@@ -19,6 +19,7 @@ client_msg_id（pet-<uuid>）幂等去重由插件负责（设计稿 §5）。
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import uuid
@@ -31,6 +32,12 @@ from .providers import StreamEvent
 
 REQUEST_TIMEOUT = 30.0
 _TOOL_ARGS_PREVIEW_CHARS = 120
+_IMAGE_NAME_BY_MIME = {
+    "image/png": "image.png",
+    "image/jpeg": "image.jpg",
+    "image/webp": "image.webp",
+    "image/gif": "image.gif",
+}
 
 
 class DshBackendError(RuntimeError):
@@ -118,14 +125,65 @@ def map_sse_event(event: str, data: Any) -> tuple[str, Any, Any]:
     return ("skip", None, None)
 
 
+def _parse_data_url(url: str) -> tuple[str, bytes] | None:
+    """data:{mime};base64,{b64} → (mime, bytes)；非图片 / 非 base64 / 解码失败 → None。"""
+    if not url.startswith("data:"):
+        return None
+    head, _, payload = url.partition(",")
+    meta = head[len("data:"):]
+    mime = meta.split(";")[0].strip().lower()
+    if not mime.startswith("image/") or "base64" not in meta:
+        return None
+    try:
+        data = base64.b64decode(payload, validate=True)
+    except Exception:
+        return None
+    if not data:
+        return None
+    return (mime, data)
+
+
+def parse_user_message(content: Any) -> tuple[str, list[tuple[str, bytes]]]:
+    """最新一条用户消息 content（str | OpenAI 多模态块数组）→ (文本, 图片[(mime, bytes)])。
+
+    多模态形状 = 桌宠主窗 `image_payloads()` 的既有产物：
+    ``{"type":"image_url","image_url":{"url":"data:{mime};base64,…"}}``——
+    M3.2 接缝：DshProvider.stream 把这些图片上传成 DSH 附件引用（M3.1 协议，
+    事实 38），调用方零改动。非图片 / 非内联 data URL 的块一律跳过（文件解读
+    走纯文本提取，不经此路径）。
+    """
+    if isinstance(content, str):
+        return (content, [])
+    if not isinstance(content, list):
+        return ("", [])
+    parts: list[str] = []
+    images: list[tuple[str, bytes]] = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+            continue
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+        elif block_type == "image_url":
+            holder = block.get("image_url")
+            url = holder.get("url") if isinstance(holder, dict) else None
+            parsed = _parse_data_url(url) if isinstance(url, str) else None
+            if parsed is not None:
+                images.append(parsed)
+    return ("\n".join(part for part in parts if part), images)
+
+
 def extract_user_text(messages: list[dict[str, Any]]) -> str | None:
-    """取最新一条**纯文本**用户消息（历史留在 DSH，重复内容不上网）。"""
+    """取最新一条用户消息的文本（多模态块数组的 text 块也算；历史留在 DSH）。"""
     for message in reversed(messages or []):
         if not isinstance(message, dict) or message.get("role") != "user":
             continue
-        content = message.get("content")
-        if isinstance(content, str) and content.strip():
-            return content
+        text, _images = parse_user_message(message.get("content"))
+        if text.strip():
+            return text
     return None
 
 
@@ -206,7 +264,8 @@ class DshProvider:
 
         返回 [{role: user|assistant, text, time, seq}]（tool 行跳过——那是过程
         不是对话面；interrupted/空 assistant 行跳过，与 wire.projectEvent 同口径）。
-        本地文件只是缓存，绝不回写（红线 6）。
+        M3.2：带附件的行渲染占位（`[图片 {name}]`）——纯图行 text 为空但 attachments>0，
+        不跳过；文图混排在文本后追加占位。本地文件只是缓存，绝不回写（红线 6）。
         """
         sid = session_id or self.resolve_session()
         query = f"?limit={max(1, min(int(limit), 200))}"
@@ -220,16 +279,40 @@ class DshProvider:
             if not isinstance(row, dict):
                 continue
             role = row.get("role")
+            if role not in ("user", "assistant"):
+                continue
             text = row.get("text")
-            if role not in ("user", "assistant") or not isinstance(text, str) or not text:
+            text = text if isinstance(text, str) else ""
+            names = row.get("attachmentNames") if isinstance(row.get("attachmentNames"), list) else []
+            placeholders = "\n".join(f"[图片 {name}]" for name in names if isinstance(name, str) and name)
+            combined = f"{text}\n{placeholders}" if text and placeholders else (text or placeholders)
+            if not combined:
                 continue
             rows.append({
                 "role": role,
-                "text": text,
+                "text": combined,
                 "time": row.get("time") or 0,
                 "seq": row.get("seq") or 0,
             })
         return rows
+
+    # ── 附件上传（M3.1 协议：{kind, data:<base64>, name?} → 宿主 ref 原样） ──
+
+    def upload_attachment(self, mime: str, data: bytes, name: str | None = None) -> dict[str, Any]:
+        """上传一张图片 → ImageAttachmentRef（sha256 内容寻址，事实 38）。"""
+        session_id = self.resolve_session()
+        payload = {
+            "kind": "image",
+            "data": base64.b64encode(data).decode("ascii"),
+            "name": name or _IMAGE_NAME_BY_MIME.get(mime, "image.bin"),
+        }
+        response = self._open(f"/pet/v1/sessions/{session_id}/attachments", payload, timeout=REQUEST_TIMEOUT)
+        with response:
+            body = json.loads(response.read().decode("utf-8"))
+        ref = (body or {}).get("attachment")
+        if not isinstance(ref, dict) or not ref.get("attachmentId"):
+            raise DshBackendError("DSH 附件上传失败：响应缺少 attachmentId")
+        return ref
 
     # ── provider 兼容面：stream 生成器 ────────────────────────────────────
 
@@ -240,13 +323,25 @@ class DshProvider:
         cancel_event: threading.Event,
         response_holder: list | None = None,
     ) -> Iterator[str | StreamEvent]:
-        text = extract_user_text(messages)
-        if not text:
+        latest = next(
+            (m for m in reversed(messages or []) if isinstance(m, dict) and m.get("role") == "user"),
+            None,
+        )
+        text, images = parse_user_message(latest.get("content") if latest else None)
+        if not text.strip():
             raise DshBackendError("没有可发送的用户文本（历史留在 DSH，本后端只发最新一条）")
         session_id = self.resolve_session()
         client_msg_id = f"pet-{uuid.uuid4().hex}"
         self.last_client_msg_id = client_msg_id
-        payload = {"text": text, "client_msg_id": client_msg_id}
+        payload: dict[str, Any] = {"text": text, "client_msg_id": client_msg_id}
+        if images:
+            # M3.2 多模态接缝：data-URL 图片 → DSH 附件（M3.1 协议）→ 引用随消息直通。
+            # 上传失败显式报错（红线 7）——绝不静默丢图。
+            attachments = []
+            for mime, data in images:
+                ref = self.upload_attachment(mime, data)
+                attachments.append({"kind": "image", "attachment": ref})
+            payload["attachments"] = attachments
         response = self._open(f"/pet/v1/sessions/{session_id}/messages", payload, timeout=600.0)
         if response_holder is not None:
             response_holder.append(response)

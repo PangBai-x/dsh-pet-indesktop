@@ -244,11 +244,14 @@ class FileInterpretController(QObject):
             return
 
         settings = self._win.cfg.chat_settings()
+        # M3.2：dsh.enabled → 大脑在 DSH（红线 8：连接配置在插件设置）——
+        # 本地 api_key 门不适用，provider 换 DshProvider（无本地回退，红线 7）。
+        dsh_enabled = bool(getattr(getattr(settings, "dsh", None), "enabled", False))
         provider = copy.copy(settings.active_config)
         # 文件内容已随消息给出，不走联网检索（省一次检索请求和等待）
         provider.web_search = None
         provider.api_key = self._win.cfg.resolve_api_key(provider)
-        if not str(provider.api_key or "").strip():
+        if not dsh_enabled and not str(provider.api_key or "").strip():
             self._state = "idle"
             self._bubble("还没配置 AI 模型的 API Key，先到设置里配好吧")
             return
@@ -256,7 +259,13 @@ class FileInterpretController(QObject):
         if self._service is None:
             # 工厂无参调用 + setParent：与测试替身（无 kwargs 构造）和真
             # ChatService(parent=None) 都兼容，生命周期仍随窗口销毁。
-            self._service = (self._service_factory or ChatService)()
+            # DSH 模式例外：必须带 provider 构造（dsh_backend.chat_provider_for）。
+            if dsh_enabled:
+                from ..chat.dsh_backend import chat_provider_for
+
+                self._service = ChatService(provider=chat_provider_for(settings))
+            else:
+                self._service = (self._service_factory or ChatService)()
             self._service.setParent(self)
             self._service.started.connect(self._on_started)
             self._service.delta.connect(self._on_delta)

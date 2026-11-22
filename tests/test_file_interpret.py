@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 
-from pet.chat.models import ChatSettings, ProviderConfig
+from pet.chat.models import ChatSettings, DshSettings, ProviderConfig
 from pet.chat.session_store import SessionStore
 from pet.config import Config
 from pet.file_interpret import (
@@ -33,12 +33,13 @@ def _qapp():
     return QApplication.instance() or QApplication([])
 
 
-def _settings(api_key: str = "sk-x") -> ChatSettings:
+def _settings(api_key: str = "sk-x", *, dsh_enabled: bool = False) -> ChatSettings:
     provider = ProviderConfig.from_dict("test", {"model": "test-model", "api_key": api_key})
     return ChatSettings(
         active_provider="test",
         default_system_prompt="sys-prompt",
         providers={"test": provider},
+        dsh=DshSettings(enabled=dsh_enabled),
     )
 
 
@@ -331,6 +332,55 @@ def test_decline_resolves_alert_without_request(tmp_path):
     assert service.sent == []
     store = SessionStore(tmp_path, "")
     assert store.list("shenshen") == []
+
+
+def test_dsh_mode_skips_local_api_key_gate_and_uses_dsh_provider(tmp_path, monkeypatch):
+    """M3.2：dsh.enabled → 文件解读走 DshProvider（大脑在 DSH，红线 8）——
+    本地 api_key 门不再适用；service_factory 替身路径保持不动（无 kwargs 契约）。"""
+    _qapp()
+    win = _FakeWin(tmp_path, api_key="")
+    win.cfg.chat_settings = lambda: _settings(api_key="", dsh_enabled=True)
+
+    sentinel_provider = object()
+    monkeypatch.setattr(
+        "pet.chat.dsh_backend.chat_provider_for", lambda settings: sentinel_provider
+    )
+    seen: dict = {}
+
+    class ProviderRecordingService(QObject):
+        started = Signal(str)
+        delta = Signal(str, str)
+        finished = Signal(str, str)
+        error = Signal(str, str)
+        stopped = Signal(str)
+        busy = False
+
+        def __init__(self, provider=None, parent=None):
+            super().__init__()
+            seen["provider"] = provider
+            self.sent: list[tuple[list[dict], object]] = []
+
+        def setParent(self, parent) -> None:  # noqa: N802
+            pass
+
+        def send(self, messages, config, request_id=None):
+            self.sent.append((messages, config))
+            return "rid-1"
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr("pet.chat.service.ChatService", ProviderRecordingService)
+    controller = FileInterpretController(win)
+    note = tmp_path / "note.md"
+    note.write_text("内容", encoding="utf-8")
+
+    controller.offer([str(note)])
+    _confirm_button(win)()
+
+    assert seen.get("provider") is sentinel_provider
+    assert controller._service.sent, "DSH 模式应发出解读请求（不被 api_key 门拦截）"
+    assert not any("API Key" in b for b in win.bubbles)
 
 
 def test_offer_twice_while_running_is_busy_hint(tmp_path):

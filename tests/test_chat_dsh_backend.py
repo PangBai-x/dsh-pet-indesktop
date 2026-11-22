@@ -23,8 +23,11 @@ from pet.chat.dsh_backend import (
     SseFrameParser,
     extract_user_text,
     map_sse_event,
+    parse_user_message,
 )
 from pet.chat.providers import StreamEvent
+
+PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 
 # ── SseFrameParser：增量帧解析 ──────────────────────────────────────────────
@@ -130,13 +133,17 @@ def test_dsh_settings_normalizes_url():
 # ── 测试 HTTP 服务器：/pet/v1 三路由的最小实现 ──────────────────────────────
 
 class _FakeDshServer:
-    """pet 插件 /pet/v1 的最小桩：health / sessions / messages(SSE)。"""
+    """pet 插件 /pet/v1 的最小桩：health / sessions / attachments / messages(SSE)。"""
 
     def __init__(self):
         self.session_posts = 0
         self.seen_clients: list[str] = []
         self.error_frame = False
         self.abort_after_first_token = False
+        self.attachment_posts: list[dict] = []  # M3.2：附件上传请求体记录
+        self.attachments_fail = False
+        self.last_message_body: dict | None = None
+        self.history_rows: list[dict] | None = None  # M3.2：历史投影桩覆盖
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -174,7 +181,7 @@ class _FakeDshServer:
 
                     params = parse_qs(urlparse(self.path).query)
                     before = int(params.get("before", ["0"])[0] or 0)
-                    rows = [
+                    rows = outer.history_rows if outer.history_rows is not None else [
                         {"seq": 5, "time": 3, "role": "assistant", "text": "回复乙"},
                         {"seq": 4, "time": 2, "role": "tool", "text": "工具结果"},
                         {"seq": 3, "time": 2, "role": "assistant", "text": ""},
@@ -198,9 +205,32 @@ class _FakeDshServer:
                     outer.session_posts += 1
                     self._json({"ok": True, "sessionId": "session-stub-1", "created": False})
                     return
+                if self.path.endswith("/attachments"):
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                    outer.attachment_posts.append(body)
+                    if outer.attachments_fail:
+                        self._json(
+                            {"ok": False, "error": {"code": "attachment-save-failed", "message": "存储不可用"}},
+                            status=500,
+                        )
+                        return
+                    self._json({
+                        "ok": True,
+                        "kind": body.get("kind") or "image",
+                        "attachment": {
+                            "attachmentId": "sha256:stub-" + str(len(outer.attachment_posts)),
+                            "mediaType": body.get("kind") and "image/png" or None,
+                            "width": 1,
+                            "height": 1,
+                            "bytes": 70,
+                            "name": body.get("name") or "stub.png",
+                        },
+                    })
+                    return
                 if self.path.endswith("/messages"):
                     outer.seen_clients.append(auth)
                     body = json.loads(raw.decode("utf-8") or "{}")
+                    outer.last_message_body = body
                     if not body.get("text") or not body.get("client_msg_id"):
                         self._json({"ok": False, "error": {"code": "missing-text", "message": "缺字段"}}, status=400)
                         return
@@ -257,6 +287,104 @@ def test_dsh_provider_reuses_session_cache(dsh_server):
     list(provider.stream([{"role": "user", "content": "一"}], None, threading.Event()))
     list(provider.stream([{"role": "user", "content": "二"}], None, threading.Event()))
     assert dsh_server.session_posts == 1
+
+
+# ── M3.2：多模态接缝（data-URL → 附件上传 → 引用随 messages） ────────────────
+
+
+def test_parse_user_message_string_and_blocks():
+    assert parse_user_message("纯文本") == ("纯文本", [])
+    text, images = parse_user_message([
+        {"type": "text", "text": "看看这个"},
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PNG_B64}"}},
+    ])
+    assert text == "看看这个"
+    assert len(images) == 1
+    mime, data = images[0]
+    assert mime == "image/png"
+    assert isinstance(data, bytes) and len(data) > 0
+
+
+def test_parse_user_message_skips_non_image_and_broken_urls():
+    text, images = parse_user_message([
+        {"type": "text", "text": "a"},
+        {"type": "image_url", "image_url": {"url": "data:application/pdf;base64,AAAA"}},  # 非图片
+        {"type": "image_url", "image_url": {"url": "http://example.com/x.png"}},  # 非 data URL
+        {"type": "image_url"},  # 异形
+        "裸字符串块",
+    ])
+    assert text == "a\n裸字符串块"
+    assert images == []
+
+
+def test_parse_user_message_empty():
+    assert parse_user_message(None) == ("", [])
+    assert parse_user_message([]) == ("", [])
+
+
+def test_extract_user_text_reads_block_content():
+    # 多模态消息（content 为块数组）里的文本也要能取到——否则带图消息在 DSH
+    # 模式下报"没有可发送的用户文本"
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text": "块里的文本"}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PNG_B64}"}}]},
+    ]
+    assert extract_user_text(messages) == "块里的文本"
+
+
+def test_dsh_provider_stream_with_image_uploads_and_references(dsh_server):
+    provider = _provider(dsh_server)
+    messages = [{
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "看看这张图"},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PNG_B64}"}},
+        ],
+    }]
+    out = list(provider.stream(messages, None, threading.Event()))
+    texts = [x for x in out if isinstance(x, str)]
+    assert texts == ["你好", "呀"]
+    # 上传一次（M3.1 协议：{kind, data, name?}）+ 引用随 messages 直通
+    assert len(dsh_server.attachment_posts) == 1
+    upload = dsh_server.attachment_posts[0]
+    assert upload["kind"] == "image"
+    assert upload["name"] == "image.png"
+    body = dsh_server.last_message_body
+    assert body["text"] == "看看这张图"
+    refs = body.get("attachments") or []
+    assert len(refs) == 1
+    assert refs[0]["kind"] == "image"
+    assert refs[0]["attachment"]["attachmentId"].startswith("sha256:stub-")
+
+
+def test_dsh_provider_stream_image_upload_failure_is_explicit(dsh_server):
+    dsh_server.attachments_fail = True
+    provider = _provider(dsh_server)
+    messages = [{
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "看看这张图"},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PNG_B64}"}},
+        ],
+    }]
+    with pytest.raises(DshBackendError):
+        list(provider.stream(messages, None, threading.Event()))
+
+
+def test_dsh_provider_fetch_history_renders_attachment_rows(dsh_server):
+    # M3.1 消息投影实证：带图 user 行 text 为空 + attachments/attachmentNames 计名
+    dsh_server.history_rows = [
+        {"seq": 4, "time": 3, "role": "assistant", "text": "回复", "attachments": 1},
+        {"seq": 3, "time": 2, "role": "user", "text": "", "attachments": 1, "attachmentNames": ["pet-1x1.png"]},
+        {"seq": 2, "time": 1, "role": "user", "text": "带图提问", "attachments": 1, "attachmentNames": ["shot.png"]},
+        {"seq": 1, "time": 0, "role": "user", "text": ""},
+    ]
+    provider = _provider(dsh_server)
+    rows = provider.fetch_history()
+    assert [r["text"] for r in rows] == [
+        "回复",
+        "[图片 pet-1x1.png]",       # 纯图行：占位渲染，不跳过
+        "带图提问\n[图片 shot.png]",  # 文图混排：占位追加
+    ]
 
 
 def test_dsh_provider_aborts_before_done_raises(dsh_server):
