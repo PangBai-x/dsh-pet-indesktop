@@ -30,6 +30,7 @@ from .chat.markdown_view import markdown_to_html
 from .chat.memory_extract import schedule_extraction
 from .chat.prompt import PromptBuilder
 from .chat.service import ChatService
+from .chat.dsh_backend import chat_provider_for
 from .chat.session_store import SessionStore
 
 _PAGE_SIZE = 500
@@ -80,7 +81,7 @@ class QuickChatBubble(QFrame):
         self.prompt_builder = PromptBuilder(Path(__file__).resolve().parent.parent / "assets" / "characters")
         self.store = SessionStore(config.dir, "" if str(getattr(config, "instance_id", "")) == "slot-0" else str(getattr(config, "instance_id", "")))
         self.session = self._get_session()
-        self.service = ChatService(parent=self)
+        self.service = ChatService(provider=chat_provider_for(self.settings), parent=self)
         self.service.memory_extract_hook = self._schedule_memory_extract
         self._active_request_id: str | None = None
         self._reply_full = ""       # AI 回答全文（会话历史/聊天窗用，不截断）

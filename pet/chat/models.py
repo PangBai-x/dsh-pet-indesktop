@@ -54,6 +54,27 @@ class WebSearchSettings:
     def resolve_api_key(self):
         return SecretStore().get(self.api_key_ref) or self.api_key
 
+DEFAULT_DSH_BASE_URL='http://127.0.0.1:3080'
+DEFAULT_DSH_ENTRY='pet-ai'
+
+@dataclass
+class DshSettings:
+    """DSH 连接参数（M2.3，桌宠设置"连接"区；红线 8：只有连接面，无 LLM 配置）。
+
+    enabled=False = 维持上游本地 provider（fork 过渡态）；DSH 原生形态终态下恒为 True。
+    entry = /pet/v1 的 channel（D24：AI 对话=pet-ai / 文件识别=pet-files / 截图=pet-shot / 屏幕=pet-screen）。
+    """
+    enabled: bool=False; base_url: str=DEFAULT_DSH_BASE_URL; token: str=''; entry: str=DEFAULT_DSH_ENTRY
+    @classmethod
+    def from_dict(cls,raw):
+        raw=raw if isinstance(raw,dict) else {}
+        base_url=str(raw.get('base_url') or DEFAULT_DSH_BASE_URL).strip().rstrip('/')
+        entry=str(raw.get('entry') or DEFAULT_DSH_ENTRY).strip().lower()
+        return cls(bool(raw.get('enabled',False)),base_url or DEFAULT_DSH_BASE_URL,str(raw.get('token') or ''),entry or DEFAULT_DSH_ENTRY)
+    def to_dict(self,include_secrets=True):
+        # token 是本机连接口令：include_secrets=False（写盘脱敏路径）时不落盘
+        return {'enabled':self.enabled,'base_url':self.base_url,**({'token':self.token} if include_secrets else {}),'entry':self.entry}
+
 @dataclass
 class ProviderConfig:
     provider_id: str
@@ -77,6 +98,8 @@ class ProviderConfig:
 @dataclass
 class ChatSettings:
     enabled: bool=True; active_provider: str='openai-main'; default_system_prompt: str='你是一只可爱的桌面宠物，请用自然、友善的中文和用户交流。'; history_message_limit: int=40; history_char_limit: int=24000; providers: dict[str,ProviderConfig]=field(default_factory=dict); web_search: WebSearchSettings=field(default_factory=WebSearchSettings)
+    # M2.3：DSH 原生后端连接面（enabled=True 时 ChatService 用 DshProvider，无本地回退）
+    dsh: DshSettings=field(default_factory=DshSettings)
     def __post_init__(self): self.attach_runtime()
     def attach_runtime(self):
         """把全局联网设置挂到每个 provider 上，调用点拿 active_config 即可带上。"""
@@ -89,9 +112,9 @@ class ChatSettings:
         raw=raw if isinstance(raw,dict) else {}; d=cls.defaults(); pr=raw.get('providers') if isinstance(raw.get('providers'),dict) else {}
         providers={str(k):ProviderConfig.from_dict(k,v) for k,v in pr.items() if isinstance(v,dict)} or d.providers
         active=str(raw.get('active_provider',next(iter(providers)))); active=active if active in providers else next(iter(providers))
-        return cls(bool(raw.get('enabled',True)),active,str(raw.get('default_system_prompt',d.default_system_prompt)),_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,WebSearchSettings.from_dict(raw.get('web_search')))
+        return cls(bool(raw.get('enabled',True)),active,str(raw.get('default_system_prompt',d.default_system_prompt)),_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,WebSearchSettings.from_dict(raw.get('web_search')),DshSettings.from_dict(raw.get('dsh')))
     def to_dict(self,include_secrets=True):
-        return {'enabled':self.enabled,'active_provider':self.active_provider,'default_system_prompt':self.default_system_prompt,'history_message_limit':self.history_message_limit,'history_char_limit':self.history_char_limit,'providers':{k:v.to_dict(include_secrets) for k,v in self.providers.items()},'web_search':self.web_search.to_dict(include_secrets)}
+        return {'enabled':self.enabled,'active_provider':self.active_provider,'default_system_prompt':self.default_system_prompt,'history_message_limit':self.history_message_limit,'history_char_limit':self.history_char_limit,'providers':{k:v.to_dict(include_secrets) for k,v in self.providers.items()},'web_search':self.web_search.to_dict(include_secrets),'dsh':self.dsh.to_dict(include_secrets)}
     @property
     def active_config(self):
         p=self.providers[self.active_provider]; p.web_search=self.web_search; return p

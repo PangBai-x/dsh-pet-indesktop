@@ -37,6 +37,7 @@ from .models import ChatMessage
 from .pet_link import PetChatLink
 from .prompt import PromptBuilder, load_character_manifest
 from .service import ChatService
+from .dsh_backend import chat_provider_for
 from .session_store import SessionStore
 from .utils import _short_title
 from ..context_menus.icons import vector_widget_icon
@@ -318,7 +319,7 @@ class ChatWindow(QDialog):
         self.prompt_builder = PromptBuilder(Path(__file__).resolve().parents[2] / "assets" / "characters")
         self.store = SessionStore(config.dir, getattr(config, "instance_id", ""))
         self.session = self._get_session()
-        self.service = ChatService(parent=self)
+        self.service = ChatService(provider=chat_provider_for(self.settings), parent=self)
         self.service.memory_extract_hook = self._schedule_memory_extract
         self.pet_link = PetChatLink(pet_window)
         self._bubble: MessageBubble | None = None
