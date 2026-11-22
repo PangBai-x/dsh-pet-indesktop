@@ -52,6 +52,11 @@ _DOMAIN_WHITELIST: dict[str, frozenset[str]] = {
 
 #: 行级豁免：行 key（去掉 ``settingRow_`` 前缀）→ 允许出现在该行文案里的 token。
 _ROW_WHITELIST: dict[str, frozenset[str]] = {
+    # DSH 连接区（M2.3）：DSH = 对话后端所在系统的产品级名字（用户侧口径，
+    # 与 file_interpret 的「AI」同性质），不是内部实现代号。
+    "dsh_enabled": frozenset({"DSH"}),
+    "dsh_base_url": frozenset({"DSH"}),
+    "dsh_token": frozenset({"DSH"}),
     # 文件识别域：解释「交给谁」的产品级说法，不是内部代号。
     "file_interpret_enabled": frozenset({"AI"}),
     # 全局快捷键：行标题必须**与右键菜单项「AI 对话」逐字一致**——用户在菜单上看到

@@ -109,6 +109,13 @@ class _AiSettingsPage(QWidget):
         # 联网搜索（全局，所有 provider 共用）
         self._web_keyed_engines = WEB_SEARCH_KEYED_ENGINES
         web = self.settings.web_search
+        # DSH 原生后端（M2.3 连接区；红线 8：这里只有连接面，模型/记忆配置都在 DSH 插件设置）
+        self.dsh_enabled = ToggleSwitch()
+        self.dsh_enabled.setChecked(bool(self.settings.dsh.enabled))
+        self.dsh_base_url = _line_edit(self.settings.dsh.base_url)
+        self.dsh_token = _line_edit(password=True)
+        self.dsh_token.setPlaceholderText("与 DSH 插件设置 localToken 一致；空 = 同机开放")
+        self.dsh_token.setText(self.settings.dsh.token)
         self.web_search_enabled = ToggleSwitch()
         self.web_search_enabled.setChecked(bool(web.enabled))
         self.web_search_engine = ModernSelect(self, width=230)
@@ -291,6 +298,17 @@ class _AiSettingsPage(QWidget):
         self.web_search_enabled.toggled.connect(self._update_thinking_web_visibility)
         self.web_search_engine.currentIndexChanged.connect(self._update_thinking_web_visibility)
         self._update_thinking_web_visibility()
+        root.addWidget(SettingsSection("DSH 连接（原生后端）", [
+            SettingRow(
+                "dsh_enabled", "启用 DSH 原生后端",
+                "对话交给 DSH 插件（/pet/v1）：会话、记忆、模型、工具全在 DSH 侧，桌宠只是壳。"
+                "启用后上方本地模型配置不再参与对话（不回退）；DSH 未连接会显式报错。"
+                "需要先在 DSH 插件设置里配好 workspacePath 与模型。",
+                self.dsh_enabled,
+            ),
+            SettingRow("dsh_base_url", "DSH 地址", "DSH 插件对话接口的地址；留空用同机默认（本机部署不用改）。", self.dsh_base_url),
+            SettingRow("dsh_token", "连接口令", "与 DSH 插件设置里的连接口令一致；同机开放模式留空。", self.dsh_token),
+        ], self))
         root.addWidget(SettingsSection("系统通知", [
             SettingRow(
                 "system_notifications_enabled", "系统通知",
@@ -839,6 +857,15 @@ class _AiSettingsPage(QWidget):
         self.config.set("chat_memory_enabled", self.chat_memory_enabled.isChecked())
         self.config.set("chat_memory_auto_extract", self.chat_memory_auto_extract.isChecked())
         self.config.set("chat_memory_extract_interval", int(self.chat_memory_extract_interval.value()))
+        # M2.3 连接区：DSH 原生后端连接面写回（enabled/base_url/token；entry 结构性固定不进 UI）
+        from .models import DEFAULT_DSH_BASE_URL, DshSettings
+
+        self.settings.dsh = DshSettings(
+            enabled=self.dsh_enabled.isChecked(),
+            base_url=(self.dsh_base_url.text().strip() or DEFAULT_DSH_BASE_URL),
+            token=self.dsh_token.text().strip(),
+            entry=self.settings.dsh.entry,
+        )
         self.config.set_chat_settings(self.settings)
 
     def _chat_memory(self) -> ChatMemory:

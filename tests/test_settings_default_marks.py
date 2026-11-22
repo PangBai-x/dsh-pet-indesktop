@@ -60,6 +60,8 @@ NO_DEFAULT_ROWS = frozenset({
     "thinking_mode", "reasoning_effort",
     # 搜索 API Key 是凭据字段（优先系统钥匙串），没有可比默认值
     "web_search_key",
+    # DSH 连接口令是凭据字段（M2.3 连接区），没有可比默认值
+    "dsh_token",
     # 岛指标行是 island_metrics **列表**的成员，不是标量键
     "island_network", "island_cpu", "island_mem", "island_gpu", "island_fps",
     # 台词编辑器的「上次打开的层」是 UI 记忆，不是偏好

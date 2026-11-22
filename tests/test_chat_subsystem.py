@@ -3491,7 +3491,7 @@ def _gated_chat_window(module, tmp_path, monkeypatch):
     provider = _GatedChatProvider()
     service = ChatService(provider=provider)
 
-    def _factory(parent=None):
+    def _factory(parent=None, provider=None):  # M2.3：窗口注入 provider，替身仍用可控 provider
         if parent is not None:
             service.setParent(parent)
         return service
@@ -3624,7 +3624,7 @@ def test_quick_chat_send_shows_generating_hint(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     provider = _GatedChatProvider()
     service = ChatService(provider=provider)
-    monkeypatch.setattr(quick_chat_mod, "ChatService", lambda parent=None: service)
+    monkeypatch.setattr(quick_chat_mod, "ChatService", lambda parent=None, provider=None: service)
 
     bubble = quick_chat_mod.QuickChatBubble(Config(tmp_path))
     try:

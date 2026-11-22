@@ -167,8 +167,25 @@ class _FakeDshServer:
             def do_GET(self):
                 if self.path == "/pet/v1/health":
                     self._json({"ok": True, "plugin": "dsh-pet-suite", "coreReady": True})
-                else:
-                    self._json({"ok": False}, status=404)
+                    return
+                if "/messages" in self.path and "/sessions/" in self.path:
+                    # 倒序游标分页桩：对话面 3 行 + tool 行 + 空 assistant 行（投影应跳过）
+                    from urllib.parse import parse_qs, urlparse
+
+                    params = parse_qs(urlparse(self.path).query)
+                    before = int(params.get("before", ["0"])[0] or 0)
+                    rows = [
+                        {"seq": 5, "time": 3, "role": "assistant", "text": "回复乙"},
+                        {"seq": 4, "time": 2, "role": "tool", "text": "工具结果"},
+                        {"seq": 3, "time": 2, "role": "assistant", "text": ""},
+                        {"seq": 2, "time": 2, "role": "assistant", "text": "回复甲"},
+                        {"seq": 1, "time": 1, "role": "user", "text": "提问甲"},
+                    ]
+                    if before:
+                        rows = [r for r in rows if r["seq"] < before]
+                    self._json({"ok": True, "messages": rows})
+                    return
+                self._json({"ok": False}, status=404)
 
             def do_POST(self):
                 length = int(self.headers.get("content-length") or 0)
@@ -303,3 +320,23 @@ def test_chat_provider_for_switches_backend():
     dsh_on = ChatSettings.defaults()
     dsh_on.dsh = DshSettings(enabled=True)
     assert isinstance(chat_provider_for(dsh_on), DshProvider)
+
+
+def test_dsh_provider_fetch_history_projects_surface(dsh_server):
+    provider = _provider(dsh_server)
+    rows = provider.fetch_history("session-stub-1", limit=50)
+    assert [(r["role"], r["text"]) for r in rows] == [
+        ("assistant", "回复乙"),
+        ("assistant", "回复甲"),
+        ("user", "提问甲"),
+    ]
+    assert rows[-1]["seq"] == 1 and rows[0]["time"] == 3
+    before_rows = provider.fetch_history("session-stub-1", before=2)
+    assert [r["seq"] for r in before_rows] == [1]
+
+
+def test_dsh_provider_fetch_history_via_resolve(dsh_server):
+    provider = _provider(dsh_server)
+    rows = provider.fetch_history()  # 不传 session_id → 走 resolve 缓存
+    assert [r["text"] for r in rows] == ["回复乙", "回复甲", "提问甲"]
+    assert dsh_server.session_posts == 1

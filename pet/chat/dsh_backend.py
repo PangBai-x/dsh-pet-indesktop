@@ -201,6 +201,36 @@ class DshProvider:
         with response:
             return json.loads(response.read().decode("utf-8"))
 
+    def fetch_history(self, session_id: str | None = None, before: int | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """拉历史（真相在 DSH）：GET messages 倒序游标分页 → 降序 seq 行投影。
+
+        返回 [{role: user|assistant, text, time, seq}]（tool 行跳过——那是过程
+        不是对话面；interrupted/空 assistant 行跳过，与 wire.projectEvent 同口径）。
+        本地文件只是缓存，绝不回写（红线 6）。
+        """
+        sid = session_id or self.resolve_session()
+        query = f"?limit={max(1, min(int(limit), 200))}"
+        if before is not None:
+            query += f"&before={int(before)}"
+        response = self._open(f"/pet/v1/sessions/{sid}/messages{query}")
+        with response:
+            body = json.loads(response.read().decode("utf-8"))
+        rows: list[dict[str, Any]] = []
+        for row in (body or {}).get("messages") or []:
+            if not isinstance(row, dict):
+                continue
+            role = row.get("role")
+            text = row.get("text")
+            if role not in ("user", "assistant") or not isinstance(text, str) or not text:
+                continue
+            rows.append({
+                "role": role,
+                "text": text,
+                "time": row.get("time") or 0,
+                "seq": row.get("seq") or 0,
+            })
+        return rows
+
     # ── provider 兼容面：stream 生成器 ────────────────────────────────────
 
     def stream(

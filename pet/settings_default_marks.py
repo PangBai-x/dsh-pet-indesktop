@@ -112,6 +112,9 @@ _ROW_DEFAULT_PATHS: dict[str, str | tuple[str, float]] = {
     "web_search_engine": "chat.web_search.engine",
     "web_search_max_results": "chat.web_search.max_results",
     "web_search_fetch_pages": "chat.web_search.fetch_pages",
+    # M2.3：DSH 连接区（enabled/base_url 有可比默认值；token 是凭据，进 NO_DEFAULT_ROWS）
+    "dsh_enabled": "chat.dsh.enabled",
+    "dsh_base_url": "chat.dsh.base_url",
     # macOS 专属行（darwin 分支才构造）：行键与配置键不同名，必须显式登记
     "dock_icon": "show_dock_icon",
 }

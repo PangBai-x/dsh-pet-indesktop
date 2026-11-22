@@ -68,6 +68,8 @@ _TEXT_EXTENSIONS = {".txt", ".md", ".json", ".csv", ".py", ".log", ".yaml", ".ym
 # 全量一次性渲染在 870 条会话上实测同步 ~3s + 事件排空数秒（AppHang 根因）。
 _PAGE_SIZE = 50
 
+log = logging.getLogger(__name__)
+
 
 def _attachment_is_image(path: Path) -> bool:
     mime = mimetypes.guess_type(path.name)[0] or ""
@@ -1166,6 +1168,7 @@ class ChatWindow(QDialog):
         self._connect()
         self._apply_character_theme()
         self._refresh_sessions()
+        self._refresh_history_from_dsh()
         self._load()
         self._style()
         self.set_follow_pet(self.follow_pet, persist=False)
@@ -1257,6 +1260,35 @@ class ChatWindow(QDialog):
     def _get_session(self):
         sessions = self.store.list(self.character_id)
         return sessions[0] if sessions else self._new_session()
+
+    def _refresh_history_from_dsh(self) -> None:
+        """DSH 模式（M2.3 当前会话视图）：开窗即拉 DSH 历史最后一页覆盖本地缓存。
+
+        真相在 DSH（设计稿 §6）；本地 session 文件降级为只读缓存——只展示、只
+        缓存，绝不回写 DSH。拉取失败显式降级：保留本地缓存展示并在空态标注
+        （红线 7 不静默；离线兜底 = 设计稿 §6"DSH 掉线时展示上次对话"）。
+        """
+        dsh = getattr(self.settings, "dsh", None)
+        if dsh is None or not bool(getattr(dsh, "enabled", False)):
+            return
+        from .dsh_backend import DshBackendError, DshProvider, chat_provider_for
+        from .models import ChatMessage
+
+        provider = chat_provider_for(self.settings)
+        if not isinstance(provider, DshProvider):
+            return
+        try:
+            rows = provider.fetch_history(limit=_PAGE_SIZE)
+        except DshBackendError as exc:
+            log.warning("DSH 历史拉取失败，降级本地缓存展示：%s", exc)
+            self._dsh_offline_hint = str(exc)
+            return
+        self._dsh_offline_hint = None
+        if rows:
+            self.session.messages = [
+                ChatMessage(role=row["role"], content=row["text"]) for row in rows
+            ]
+            self.store.save(self.session)
 
     def _new_session(self):
         session = self.store.create(
@@ -1747,6 +1779,12 @@ class ChatWindow(QDialog):
         finally:
             self._bulk_loading -= 1
         self._set_empty_state(not messages)
+        # M2.3：DSH 历史拉取失败且本地缓存为空 → 空态显式标注（红线 7，不静默）
+        hint = getattr(self, "_dsh_offline_hint", None)
+        if not messages and hint:
+            self.empty_state.setText(f"DSH 未连接，历史不可用（已显示本地缓存）\n{hint}")
+        else:
+            self.empty_state.setText("有什么可以帮你的吗？\n和桌宠开始一段新的对话")
         # 批量结束统一一次全量宽度刷新（批量期间每条只设自己的宽度，消 O(n²)）
         self._update_bubble_widths()
         self._bottom()

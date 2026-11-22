@@ -447,6 +447,14 @@ def _default_chat_data():
             "max_results": 5,
             "fetch_pages": True,
         },
+        # DSH 原生后端连接面（M2.3，与 pet/chat/models.py 的 DshSettings 保持一致；
+        # 默认值快照/行默认标记按这里的字面量走）。不写 token：凭据字段，保存路径
+        # include_secrets=False 时不落盘，写了反而让「重置→保存→重载」产生差异。
+        "dsh": {
+            "enabled": False,
+            "base_url": "http://127.0.0.1:3080",
+            "entry": "pet-ai",
+        },
     }
 
 
