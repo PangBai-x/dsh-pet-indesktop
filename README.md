@@ -13,6 +13,14 @@
 
 一个基于 **Python + PySide6** 的独立桌面宠物。项目脱离 DSH 运行时，提供透明无边框、置顶、可拖动、角色切换、动画播放、系统托盘和可选 AI 对话能力。
 
+> **fork 说明（2026-11-23，v4.4.0-whale.1）**
+>
+> 本仓库是 `MerZlin/dsh-pet-indesktop` v4.4.0 的 fork（remote `upstream`，只 fetch 不 merge），
+> 作为 DSH 原生桌宠的瘦壳使用。**「音乐」功能域已整体摘除**（歌词显示 / 音乐自动唱歌 /
+> 播放器启动联动 / SMTC·WinRT 采样，fork 设计稿 D27）：本文档中涉及右键「音乐」子菜单、
+> 「显示与音乐」标签、歌词与播放器路径设置的段落**在 fork 中不适用**（设置页标签为
+> 「显示」）。差异台账见 workspace `docs/fork-deltas.md`。
+>
 > **发布状态**
 >
 > - **最近正式发布：v4.3.4（2026-10-19）**。Release 永久地址：[`releases/tag/v4.3.4`](https://github.com/MerZlin/dsh-pet-indesktop/releases/tag/v4.3.4)，产物清单与校验值以该页面为准；说明文档见 [`docs/RELEASE-v4.3.4.md`](docs/RELEASE-v4.3.4.md)。

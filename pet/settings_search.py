@@ -4,7 +4,7 @@
 **为什么单独一个模块**：``modern_settings_dialog.py`` 的行数预算（``tests/
 test_architecture.py``）只剩 3 行余量，而本功能的主体是一张「口语词 → 行键」别名表
 加一段组标题归纳逻辑，与对话框框体无关——按本仓库既有口径（``settings_default_marks``
-``settings_network`` / ``settings_quiet`` / ``settings_music`` 都是同一个原因拆出来的）
+``settings_network`` / ``settings_quiet`` 都是同一个原因拆出来的）
 落在这里，对话框只留一行接线。
 
 第一刀遗留的两个 0 命中问题，本模块一次解决：

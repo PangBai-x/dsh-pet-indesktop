@@ -271,47 +271,6 @@ FEATURES: dict[str, FeatureSpec] = {
         batch=BATCH_SECOND,
         entry_names=("「语音报时」「点击台词朗读」「助手回复朗读」",),
     ),
-    # 音乐 music —— ENTRY-INVENTORY §音乐
-    #   菜单：registry.py:327-343（9 个注册动作）。`music`「音乐」子菜单容器只是
-    #         布局节点（menu_templates/modern-default-v1.json:15-26），不在注册表
-    #         SPECS 里，所以不登记为 menu_action_id。
-    #   配置：config.py:1163-1184（9 键，全全局键）
-    "music": FeatureSpec(
-        id="music",
-        name="音乐",
-        desc="跟着音乐唱歌、显示同步歌词，并能联动常见播放器。",
-        category=CATEGORY_VOICE,
-        search_aliases=("音乐", "唱歌", "歌词", "播放器", "foobar", "music", "lyrics"),
-        requires=(),
-        optional_deps=(),
-        menu_action_ids=(
-            "music_pause",
-            "music_next",
-            "music_prev",
-            "music_quit",
-            "music_lyric_align",
-            "music_open_netease",
-            "music_open_qqmusic",
-            "music_open_kugou",
-            "music_open_soda",
-        ),
-        config_keys=(
-            "music_sing_enabled",
-            "music_sing_grace_seconds",
-            "music_lyric_enabled",
-            "music_lyric_lead_seconds",
-            "music_lyric_cache_limit",
-            "music_browser_media_enabled",
-            "foobar_lyrics_enabled",
-            "foobar_title_format",
-            "music_player_paths",
-        ),
-        needs_network=True,  # 取词三源并发（pet/music_lyric.py:772-775）
-        needs_paid=False,
-        needs_external_process=True,  # 拉起外部播放器（shared.py:1237-1242）
-        batch=BATCH_SECOND,
-        entry_names=("「音乐」子菜单（唱歌/歌词/播放器）",),
-    ),
     # ============================================================ 第三批：智能
     # AI 对话 chat —— ENTRY-INVENTORY §AI 对话
     #   菜单：registry.py:303（chat）
@@ -629,7 +588,6 @@ MIGRATION_BASELINE: tuple[str, ...] = (
     "todo",
     "festival",
     "voice",
-    "music",
     "chat",
     "file_interpret",
     "vision",

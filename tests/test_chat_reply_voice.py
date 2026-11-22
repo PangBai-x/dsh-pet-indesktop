@@ -174,8 +174,3 @@ def test_channel_idle_is_public_and_truthful():
         "朗读要靠公开的 channel_idle 判据，而不是去摸私有 _channel_idle"
     )
 
-
-def test_lyric_chain_never_wires_reply_voice():
-    for name in ("lyric_controller.py", "lyric.py", "now_playing.py"):
-        source = (REPO_ROOT / "pet" / "music" / name).read_text(encoding="utf-8")
-        assert "chat_reply_voice" not in source, f"{name} 不该接助手回复朗读（只念对话，不念歌词）"

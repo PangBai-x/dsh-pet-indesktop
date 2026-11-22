@@ -31,7 +31,6 @@ EXPECTED_IDS = {
     "todo",
     "festival",
     "voice",
-    "music",
     "chat",
     "file_interpret",
     "vision",
@@ -137,7 +136,7 @@ class TestInventory:
     def test_batches_follow_spec_order(self):
         declared = {
             1: {"weather", "divination", "todo", "festival"},
-            2: {"voice", "music"},
+            2: {"voice"},
             3: {"chat", "file_interpret", "vision", "proactive", "agent_link", "dynamic_island"},
             4: {"quick_launch", "system_tools", "stream_capture", "cross_screen"},
         }

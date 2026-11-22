@@ -68,7 +68,7 @@ def dialog(tmp_path, monkeypatch):
 def test_page_builds_all_feature_cards_grouped_by_category(dialog):
     page = _page(dialog)
     specs = all_features()
-    assert len(specs) == 16, "清单变了（本用例按 16 模块钉住，变了请同步）"
+    assert len(specs) == 15, "清单变了（本用例按 15 模块钉住，变了请同步；music 已随 fork D27 摘除）"
     for spec in specs:
         card = page.findChild(settings_mod.QFrame, f"featureCard_{spec.id}")
         assert card is not None, f"缺卡片：{spec.id}"
@@ -241,10 +241,10 @@ def test_dependency_hint_does_not_block_saving(dialog):
 def test_discard_on_close_without_save_keeps_disk(dialog):
     page = _page(dialog)
     before = _read_disk(dialog.config)
-    page._cards["music"].toggle.setChecked(False)
+    page._cards["weather"].toggle.setChecked(False)
     page._cards["chat"].toggle.setChecked(False)
     app.processEvents()
-    assert set(page.pending()) == {s.id for s in all_features()} - {"music", "chat"}
+    assert set(page.pending()) == {s.id for s in all_features()} - {"weather", "chat"}
     assert _read_disk(dialog.config) == before, "未走保存链就落盘（取消丢弃语义被破坏）"
 
 

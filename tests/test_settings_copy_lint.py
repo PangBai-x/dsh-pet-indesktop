@@ -85,8 +85,6 @@ _ROW_WHITELIST: dict[str, frozenset[str]] = {
     "menu_font_size": frozenset({"UI"}),
     # 菜单实际显示「公网 IP / IP 属地」，只说菜单里能看到的内容；KB 是取一次的量级。
     "network_info_menu": frozenset({"IP", "KB"}),
-    # 推荐用户去装的第三方插件名（定稿明文保留，要能照着搜）。
-    "foobar_lyrics": frozenset({"foo_mediacontrol"}),
     # 键盘按键名：用户要按的就是它。
     "shift_drag": frozenset({"SHIFT"}),
     # 直播软件名（用户自己的工具）。

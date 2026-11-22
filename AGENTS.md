@@ -121,7 +121,7 @@ enabled.
 
 **Feature-module activation layer (2026-10-21, `pet/features.py` +
 `pet/feature_activation.py`).** Non-core capabilities (weather, divination,
-todo, festival, voice, music, chat, file_interpret, vision, proactive,
+todo, festival, voice, chat, file_interpret, vision, proactive,
 agent_link, dynamic_island, quick_launch, system_tools) are gated by a global
 `feature_activation` set in `config.json` (`{"version": 1, "enabled": [...]}`;
 `null` = undecided → one-time migration: upgrades inherit everything, fresh
@@ -284,15 +284,14 @@ exact breakpoint there; see `docs/agents/handoff.md`.
   when two PRs combine, and timing-test flake discipline (poll state with a wide
   budget instead of fixed sleeps).
 - Read `docs/NETWORK-PROXY-AND-VPN-2026-09-22.md` when touching any networked
-  feature (music lyrics, edge-tts voice, updater, balance, vision, chat) or when
+  feature (edge-tts voice, updater, balance, vision, chat) or when
   a report sounds like "X worked yesterday and now it doesn't": the Windows
   system proxy / VPN is a first-class suspect — it made lyric fetching 20-41s
   (all three sources timed out) on 2026-09-22, while jsdelivr update checks only
-  work *through* the proxy. Lyric requests try direct first and fall back to the
-  system proxy exactly once — only on a transport failure or HTTP 500/502/504,
-  sharing `fetch_lyrics`' single deadline budget (`pet/music/lyric.py`:
-  `_build_opener` / `_may_switch_to_proxy` / `_fallback_proxy` /
-  `_attempt_timeout`; 404/429/503 and other definitive answers never switch
+  work *through* the proxy. (fork note 2026-11-23: the music/lyric feature this
+  paragraph originally described was removed wholesale in D27 — `pet/music/`
+  no longer exists; the direct-first-fallback-once rule now lives in
+  `pet/http_util.py` and still governs the remaining networked features.)
   routes, and neither does any response carrying `Retry-After`). The fallback
   only counts when the URL's own scheme (http/https) has a proxy that the system
   `proxy_bypass` list does not exempt — a `NO_PROXY`-only or other-scheme config

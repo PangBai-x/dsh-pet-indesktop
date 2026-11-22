@@ -574,8 +574,7 @@ def read_bounded(reader, *, max_bytes: int = MAX_BODY_BYTES, deadline: float | N
 def _default_http(url: str, headers: dict, *, use_proxy: bool, timeout: float) -> str:
     """真实 HTTP GET（出口分流 + 有界读取）。
 
-    ``use_proxy=False`` 显式绕过系统代理（``ProxyHandler({})``，与
-    ``pet/music_lyric.py::_build_opener`` 同一手法）；``True`` 走
+    ``use_proxy=False`` 显式绕过系统代理（``ProxyHandler({})``）；``True`` 走
     ``urllib.request.urlopen`` 的默认行为（自动读 Windows 注册表/环境变量的系统代理）。
 
     为什么国内源必须直连：2026-10-07 本机实测（系统代理 ``http://127.0.0.1:7890``）

@@ -1722,8 +1722,12 @@ def sidebar_content_width(layout) -> int:
         widget = layout.itemAt(index).widget()
         if widget is None or widget.isHidden():
             continue
-        # 撑满列的控件（导航列表、搜索框）宽度由列决定，不参与"需要多宽"。
-        if widget.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Expanding:
+        # 撑满列的控件（导航列表、搜索框）宽度由列决定，不参与"需要多宽"；
+        # Ignored 同口径——该控件声明"布局不必为它留宽"（版本 footer：whale fork
+        # 的版本号比 upstream 长，任由它的 sizeHint 撑宽会把 200px 设计令牌顶破）。
+        if widget.sizePolicy().horizontalPolicy() in (
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored,
+        ):
             continue
         needed = max(needed, widget.sizeHint().width())
     return needed

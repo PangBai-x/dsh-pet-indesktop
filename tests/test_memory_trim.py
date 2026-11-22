@@ -1010,7 +1010,7 @@ def test_overlay_facade_host_reads_its_config_and_reports_to_the_shell(app, monk
 
     两条菜单路径（窗口 PetWindow / overlay facade）共用同一个建造器，这里钉住
     facade 这条链：宿主 cfg 是壳的配置视图、汇报气泡经 facade.show_bubble 落到
-    壳的 show_bubble（与 ``_MusicLaunchBridge`` 同一条既有通道）。
+    壳的 show_bubble（与既有的跨线程气泡桥同一通道）。
     """
     from pet.sprite_menu_facade import SpriteMenuFacade
 

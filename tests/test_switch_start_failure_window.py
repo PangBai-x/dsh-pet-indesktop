@@ -209,8 +209,7 @@ def test_close_drops_pending_switch_retry(app, tmp_path):
 def test_close_stops_all_activity_timers(app, tmp_path):
     """P1-1（生命周期）：closeEvent 必须停掉全部活动定时器，而非只停 self_talk/retry。
 
-    回归背景：closeEvent 此前漏停 _move_timer/_squash_timer/_physics_timer/
-    _music_sing_timer。这些 QTimer(self) 子对象在 win.close()（只隐藏不销毁）
+    回归背景：closeEvent 此前漏停 _move_timer/_squash_timer/_physics_timer。这些 QTimer(self) 子对象在 win.close()（只隐藏不销毁）
     之后仍残留单次 timeout，后续测试的 processEvents 触发悬空指针
     （崩溃点漂移、exit 139 的来源之一）。统一由 _stop_all_timers 收口。
     """
@@ -218,7 +217,7 @@ def test_close_stops_all_activity_timers(app, tmp_path):
     win = _make_win(tmp_path, lib)
     # 直接置为活跃以覆盖 closeEvent 的计时器收口面（不依赖真实鼠标/物理事件时序）
     timers = (
-        "_move_timer", "_squash_timer", "_physics_timer", "_music_sing_timer",
+        "_move_timer", "_squash_timer", "_physics_timer",
         "_self_talk_timer", "_animation_gap_timer", "_switch_retry_timer",
         "_drag_move_timer",
     )

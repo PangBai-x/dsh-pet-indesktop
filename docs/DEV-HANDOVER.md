@@ -37,7 +37,7 @@ imageio-ffmpeg>=0.6
 Pillow>=10
 keyring>=25
 certifi>=2024.0.0
-pycaw>=0.0.13; platform_system == "Windows"
+comtypes>=1.4; platform_system == "Windows"   # SAPI 语音报时（pet/tts/sapi.py）
 tzdata>=2024.1
 pytest>=8      # 开发依赖
 ruff>=0.5      # 开发依赖（仅 F 级规则，见 pyproject.toml）

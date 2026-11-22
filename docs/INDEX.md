@@ -145,6 +145,7 @@
 
 ## PR 报告存档
 
+- [音乐模块整体摘除（2026-11-23，fork whale.1）](PR-REPORT-MUSIC-REMOVAL-2026-11-23.md)：DSH 原生形态瘦壳化（fork 设计稿 §14.4 D27）——`pet/music/` 9 文件、接线 25 文件、music 9 配置键、bench 脚本清理、右键「音乐」子菜单与设置页「音乐关联」组整体摘除（80 文件 +371/−15914），设置页标签 `display_music`→`display`；依赖面 −pycaw/−winrt×5、comtypes 转直接声明；侧栏版本 footer Ignored 策略修复（whale 版本号顶宽回归）；`import pet.app` 761→453ms。动音乐残留、设置页标签结构或 requirements 依赖面时必读。
 - [跨屏过缝通行与落点吸附（2026-10-22）](PR-REPORT-CROSS-SCREEN-CORRIDOR-2026-10-22.md)：跨屏移动语义从 band 收窄改为「通行域=并集（含空洞）、静止域=各屏、四处收口吸附」，含侧墙低速截止、两轮 k3 盲审记录与先红后绿证据；改跨屏拖拽/抛掷物理、写 `_clamp_rects` 多矩形域、动 `snap_to_nearest_screen` 或排查「宠物停在看不见的地方」时必读。**先例**：① 语义改动要逐个收口点查吸附（落地/原地放下/落岛/弹弓取消，漏一个就是把宠钉死在空洞）；② `__init__` 里 set_pos 先于字段初始化，钳制条件必须 getattr 兜底；③ 覆盖判定用并集（QRegion）而非中心点，否则半身悬空漏判。
 - [macOS 多屏与 Dock 修复（2026-10-21）](PR-REPORT-MACOS-DESKTOP-2026-10-21.md)：Mac 双屏每屏一窗、设置进程启动即 Accessory，含用户副屏可见及单 Dock 图标确认、75 秒焦点观察、构建安装与测试证据；改 Mac 拓扑或 Dock 启动策略时查阅；多个 Spaces 的后续修复见下一项。
 - [macOS 多屏 Spaces 可见性（2026-10-21）](PR-REPORT-MACOS-SPACES-2026-10-21.md)：合成窗加入所有 Spaces，并在窗口重建后重放；包含原生策略读回、构建安装与用户跨屏/切换桌面验收；修改 Mac 合成窗 Spaces 策略或排查切换桌面后宠物消失时查阅。

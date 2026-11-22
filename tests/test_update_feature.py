@@ -43,9 +43,12 @@ def test_settings_update_page_does_not_write_config(tmp_path, monkeypatch):
     config = Config(tmp_path)
     before = config.path.read_bytes() if config.path.exists() else None
     page = UpdatePage(config, include_chat=False)
-    # 模拟版本必须比当前 __version__ 新（版本号会随发布上涨，写死必腐坏）
+    # 模拟版本必须比当前 __version__ 新（版本号会随发布上涨，写死必腐坏）。
+    # 解析走产品的 version_parts（逐段取前导数字）：fork 版本号带 -whale.N
+    # 后缀（v4.4.0-whale.1），朴素 int(seg) 会在这里炸。
     from pet import __version__ as _cur
-    _parts = [int(x) for x in _cur.split(".")]
+    from pet.updater import version_parts
+    _parts = version_parts(_cur)
     _parts[-1] += 1
     newer = ".".join(str(x) for x in _parts)
     release = {
