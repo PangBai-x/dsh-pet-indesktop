@@ -558,11 +558,17 @@ def test_topic_auto_archive_persists_via_product_path(tmp_path):
 
     不是直接调 ``note_recalled([])`` 的假绿断言：这里从真实 prompt 构建进入，
     由 daemon 写盘线程把 ``archived=True`` 落到 memory.json，再读盘核对。
+
+    时钟必须锚定**真实墙上时间**（写死日期 = 定时炸弹：``load()`` 的视图层按
+    设计用真实时钟对 topic 做 14 天隐式过期——``_normalized_entry``，假时钟
+    造出的 ``last_hit_at`` 一旦比真实时间早 14 天，解归档断言永远过不去；
+    whale.2 起改锚定 real now，条目相对测试时钟"过期 15 天"的关系全部保留）。
     """
+    real_now = datetime.now().astimezone()
     path = tmp_path / "memory.json"
-    first = ChatMemory(path, clock=lambda: NOW)
+    first = ChatMemory(path, clock=lambda: real_now)
     entry, _ = first.add("那个 Bug", layer="topic")
-    later = NOW + timedelta(days=TOPIC_ARCHIVE_DAYS + 1)
+    later = real_now + timedelta(days=TOPIC_ARCHIVE_DAYS + 1)
     later_mem = ChatMemory(path, clock=lambda: later)
     payload = memory_payload(later_mem, True)
 
@@ -676,9 +682,15 @@ def test_add_accepts_full_remember_command_text(tmp_path):
 
 
 def test_manual_pin_remember_topic_unarchives(tmp_path):
-    """D：手动钉「记住话题：」是允许解除归档的入口（自动来源不允许）。"""
+    """D：手动钉「记住话题：」是允许解除归档的入口（自动来源不允许）。
+
+    时钟锚定真实墙上时间（同 test_topic_auto_archive_persists_via_product_path
+    的定时炸弹注记：``load()`` 视图层用真实时钟做 14 天隐式过期，写死的
+    ``last_hit_at`` 过期后本用例的解归档断言恒假）。
+    """
+    real_now = datetime.now().astimezone()
     path = tmp_path / "memory.json"
-    mem = ChatMemory(path, clock=lambda: NOW)
+    mem = ChatMemory(path, clock=lambda: real_now)
     entry, _ = mem.add("记住话题：那个 Bug")
     assert mem.set_archived(entry["id"], True) is True
     assert mem.load()[0]["archived"] is True

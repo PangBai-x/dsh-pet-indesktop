@@ -19,6 +19,25 @@ def _bj(hour: int, day=31, month=8, year=2026, weekday_override=None):
     return datetime(year, month, day, hour, tzinfo=_BJ)
 
 
+def _beyond_table_year() -> int:
+    """内嵌节假日安排表**边界之后**的第一个年份（公共 API 动态探测）。
+
+    为什么动态探测：lunar-python 的内嵌安排表随版本逐年扩（whale.2 时已含
+    2027），写死表外年份 = 定时炸弹，库一更新就炸（本用例原断言 2027 表外，
+    2027-01-01 数据入库即失效——产品行为一直是对的，错的是测试假设）。
+    元旦在每年国务院安排表里必是放假日，故逐年问 1 月 1 日即可探到边界；
+    表连续覆盖 2001 起至边界年，首个「1 月 1 日无数据」的年份必然整年表外。
+    """
+    from pet.festival.calendar import statutory_holiday_name
+
+    year = 2024
+    for _ in range(100):  # 上界兜底：防库数据异常导致死循环
+        if statutory_holiday_name(date(year, 1, 1)) is None:
+            return year
+        year += 1
+    raise AssertionError("lunar-python 内嵌安排表探测 100 年未见边界")
+
+
 def test_format_balance_variants():
     assert balance.format_balance({"total": "12.34", "granted": "2.34", "topped_up": "10.00"}) == \
         "余额 ¥12.34（充值 ¥10.00 / 赠送 ¥2.34）"
@@ -214,8 +233,10 @@ def test_statutory_holiday_name_reports_free_days_only():
     assert statutory_holiday_name(date(2026, 2, 16)) == "春节"
     # 调休补班的周六（2026-10-10）是上班日，不属于放假日
     assert statutory_holiday_name(date(2026, 10, 10)) is None
-    # 内嵌安排表之外（2026-10-11 起）降级为 None = 「未知」，不是「确认上班」
-    assert statutory_holiday_name(date(2027, 1, 1)) is None
+    # 表外日期降级为 None = 「未知」，不是「确认上班」——边界动态探测，
+    # 不写死年份（写死 = 定时炸弹：内嵌表随库版本逐年扩，见 _beyond_table_year）
+    beyond = _beyond_table_year()
+    assert statutory_holiday_name(date(beyond, 1, 1)) is None
 
 
 def test_statutory_holidays_are_idle_all_day():
@@ -276,16 +297,29 @@ def test_format_switch_time_same_iso_week_uses_bare_weekday():
 
 
 def test_pricing_degrades_without_holiday_calendar_data():
-    """2027 起 HolidayUtil 无内嵌数据：不抛异常，退回星期规则。"""
-    # 2027-01-01 是周五，表外日期按工作日高峰判
-    assert balance.deepseek_pricing_tier(_bj(10, day=1, month=1, year=2027)) == "peak"
-    assert balance.deepseek_pricing_tier(_bj(13, day=1, month=1, year=2027)) == "idle"
-    # 周末规则与表无关
-    assert balance.deepseek_pricing_tier(_bj(10, day=2, month=1, year=2027)) == "idle"
+    """表外日期（内嵌安排表边界之后）：不抛异常，退回星期规则。
+
+    边界动态探测（原断言写死 2027 表外，lunar-python 2027 数据入库即炸——
+    语义不变：表外没有「法定节假日」概念，按星期规则判峰谷）。
+    """
+    beyond = _beyond_table_year()
+    first_day = date(beyond, 1, 1)
+    weekday_peak = first_day.weekday() < 5  # 周一~周五且非法定节假日 = 高峰
+    # 表外日期按工作日高峰 / 周末空闲判（取决于边界年元旦落在星期几）
+    assert balance.deepseek_pricing_tier(_bj(10, day=1, month=1, year=beyond)) == \
+        ("peak" if weekday_peak else "idle")
+    # 午休 12-14 空闲，与表无关
+    assert balance.deepseek_pricing_tier(_bj(13, day=1, month=1, year=beyond)) == "idle"
+    # 周末规则与表无关（表内固定周六）
+    assert balance.deepseek_pricing_tier(_bj(10, day=3, month=1, year=2026)) == "idle"
     # 切换扫描同样可用（不因表耗尽而抛错）
-    tier, when = balance._next_pricing_switch(_bj(10, day=1, month=1, year=2027))
-    assert tier == "idle"
-    assert when.date() == date(2027, 1, 1)
+    tier, when = balance._next_pricing_switch(_bj(10, day=1, month=1, year=beyond))
+    if weekday_peak:
+        assert tier == "idle"          # 10:00 高峰 → 下一切换 = 同日 12:00 午休
+        assert when.date() == first_day
+    else:
+        assert tier == "peak"          # 周末全天空闲 → 下一切换 = 周一 09:00
+        assert when.date() == first_day + timedelta(days=(7 - first_day.weekday()) % 7)
 
 
 def test_chat_session_title_roundtrip():
