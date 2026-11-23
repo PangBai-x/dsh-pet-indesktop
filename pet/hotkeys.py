@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """进程级全局快捷键服务：``RegisterHotKey`` → ``WM_HOTKEY`` → 回调。
 
-三个动作用户可各绑一个组合键（默认**都不绑**，行为与加这个功能之前逐位相同）：
+六个动作用户可各绑一个组合键（既有三个默认**都不绑**，行为与加这个功能之前逐位
+相同；语音输入三件套默认绑 **F9/F10/F11**，设计稿 D17 定稿）：
 
 ===============  ============================================  ==========================
 动作             落在哪个既有入口                                备注
@@ -9,11 +10,14 @@
 ``open_chat``    ``PetInstance.open_chat``                     右键菜单「AI 对话」同一条
 ``look_screen``  ``OverlayShell.look_at_screen(sprite=None)``   右键「看看屏幕」；``None`` = 主宠
 ``screen_capture`` ``OverlayShell.on_screen_capture``           右键「截图提问」同一条
+``voice_record`` ``VoiceInputController.on_record_toggle``     语音输入·录音开关（D17）
+``voice_send``   ``VoiceInputController.on_send``              语音输入·发送待发送录音
+``voice_capture_send`` ``VoiceInputController.on_capture_send`` 语音输入·截图并发送
 ===============  ============================================  ==========================
 
 纪律：
 
-- **不复制实现**：三个回调由 :class:`~pet.app.AppShell` 注入，这里只负责按键 → 动作。
+- **不复制实现**：回调由 :class:`~pet.app.AppShell` 注入，这里只负责按键 → 动作。
 - **独占失败要报**：Windows 的全局热键表是独占的，``RegisterHotKey`` 失败（通常是
   已被别的程序占用）时把失败项返回给调用方与日志，绝不假装成功。
 - **回调不在原生消息里直接跑**：``WM_HOTKEY`` 是在事件过滤器中同步到达的，重活
@@ -43,6 +47,10 @@ ACTIONS: dict[str, str] = {
     "open_chat": "hotkey_open_chat",
     "look_screen": "hotkey_look_screen",
     "screen_capture": "hotkey_screen_capture",
+    # 语音输入三件套（M3.3，D17）：默认绑 F 区（hotkey_spec 裸键放行 F1..F24）
+    "voice_record": "hotkey_voice_record",
+    "voice_send": "hotkey_voice_send",
+    "voice_capture_send": "hotkey_voice_capture",
 }
 
 #: 动作的中文名（日志/提示用）
@@ -50,6 +58,9 @@ ACTION_LABELS: dict[str, str] = {
     "open_chat": "AI 对话",
     "look_screen": "看看屏幕",
     "screen_capture": "截图提问",
+    "voice_record": "语音输入·录音开关",
+    "voice_send": "语音输入·发送",
+    "voice_capture_send": "语音输入·截图并发送",
 }
 
 #: 注册 id 基址（进程内唯一即可；不与 Windows 预定义热键冲突）

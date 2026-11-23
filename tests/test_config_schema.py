@@ -93,10 +93,13 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "game_fps_target_mode",
         "golden_spin_direct",
         "golden_spin_on_click",
-        # 全局快捷键（进程级；空串 = 不绑）
+        # 全局快捷键（进程级；空串 = 不绑；语音三件套默认 F9/F10/F11，M3.3 D17）
         "hotkey_open_chat",
         "hotkey_look_screen",
         "hotkey_screen_capture",
+        "hotkey_voice_capture",
+        "hotkey_voice_record",
+        "hotkey_voice_send",
         "harness_autostart",
         "harness_launch_target",
         "idle_low_fps_enabled",

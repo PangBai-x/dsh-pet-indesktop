@@ -10,6 +10,7 @@ ChatService._Worker 零改动切换后端（设计稿 §14.2：不保留本地 p
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -144,6 +145,10 @@ class _FakeDshServer:
         self.attachments_fail = False
         self.last_message_body: dict | None = None
         self.history_rows: list[dict] | None = None  # M3.2：历史投影桩覆盖
+        self.voice_posts: list[dict] = []  # M3.3：语音输入请求体记录
+        self.voice_status = 200  # M3.3：/voice 的 HTTP 状态桩（502/403/422 → 显式报错）
+        self.voice_code = "stt-failed"
+        self.voice_message = "STT 全链失败：openai-chat-audio: 401"
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -253,6 +258,35 @@ class _FakeDshServer:
                         self.wfile.flush()
                     if not outer.abort_after_first_token:
                         self.wfile.write(f"event: done\ndata: {json.dumps({'reason': 'completed', 'turn': 1})}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                    return
+                if self.path.endswith("/voice"):
+                    # M3.3：语音输入路由桩——事件面与 /messages 完全同构（D17 契约）
+                    outer.voice_posts.append(json.loads(raw.decode("utf-8") or "{}"))
+                    if outer.voice_status != 200:
+                        self._json(
+                            {"ok": False,
+                             "error": {"code": outer.voice_code, "message": outer.voice_message}},
+                            status=outer.voice_status,
+                        )
+                        return
+                    if outer.error_frame:
+                        self.send_response(200)
+                        self.send_header("content-type", "text/event-stream")
+                        self.send_header("connection", "close")
+                        self.end_headers()
+                        self.wfile.write("event: error\ndata: {\"code\":\"stt-empty\",\"message\":\"未识别到语音内容\"}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                        return
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.send_header("connection", "close")
+                    self.end_headers()
+                    frames = [("token", {"text": "你好呀"})]
+                    if not outer.abort_after_first_token:
+                        frames.append(("done", {"reason": "completed"}))
+                    for name, data in frames:
+                        self.wfile.write(f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8"))
                         self.wfile.flush()
                     return
                 self._json({"ok": False}, status=404)
@@ -468,3 +502,58 @@ def test_dsh_provider_fetch_history_via_resolve(dsh_server):
     rows = provider.fetch_history()  # 不传 session_id → 走 resolve 缓存
     assert [r["text"] for r in rows] == ["回复乙", "回复甲", "提问甲"]
     assert dsh_server.session_posts == 1
+
+
+# ── send_voice：语音输入（M3.3，D17） ───────────────────────────────────────
+
+def test_dsh_provider_send_voice_end_to_end(dsh_server):
+    provider = _provider(dsh_server)
+    out = list(provider.send_voice(b"RIFFfake-audio", None, threading.Event()))
+    texts = [x for x in out if isinstance(x, str)]
+    assert "".join(texts) == "你好呀"
+    body = dsh_server.voice_posts[-1]
+    assert body["audio"] == "UklGRmZha2UtYXVkaW8="
+    assert body["client_msg_id"].startswith("pet-")
+    assert "screenshot" not in body, "无截图时不得带空字段"
+
+
+def test_dsh_provider_send_voice_with_screenshot(dsh_server):
+    provider = _provider(dsh_server)
+    shot = b"\x89PNG-fake-screen"
+    out = list(provider.send_voice(b"RIFFfake", shot, threading.Event()))
+    assert "".join(x for x in out if isinstance(x, str)) == "你好呀"
+    body = dsh_server.voice_posts[-1]
+    assert body["screenshot"] == base64.b64encode(shot).decode("ascii")
+    assert body["client_msg_id"].startswith("pet-")
+
+
+def test_dsh_provider_send_voice_http_error_surfaces_detail(dsh_server):
+    dsh_server.voice_status = 502
+    dsh_server.voice_code = "stt-failed"
+    dsh_server.voice_message = "STT 全链失败：openai-chat-audio: 401"
+    provider = _provider(dsh_server)
+    with pytest.raises(DshBackendError, match="stt-failed"):
+        list(provider.send_voice(b"RIFFfake", None, threading.Event()))
+
+
+def test_dsh_provider_send_voice_sse_error_frame_raises(dsh_server):
+    dsh_server.error_frame = True
+    provider = _provider(dsh_server)
+    with pytest.raises(DshBackendError, match="stt-empty"):
+        list(provider.send_voice(b"RIFFfake", None, threading.Event()))
+
+
+def test_dsh_provider_send_voice_empty_audio_rejected_locally(dsh_server):
+    provider = _provider(dsh_server)
+    with pytest.raises(DshBackendError, match="音频为空"):
+        list(provider.send_voice(b"", None, threading.Event()))
+    assert dsh_server.voice_posts == [], "空音频不许出网"
+
+
+def test_dsh_provider_send_voice_broken_stream_raises(dsh_server):
+    """断流（无 done 帧）必须显式报错（红线 7）。"""
+    dsh_server.abort_after_first_token = True
+    dsh_server.error_frame = False
+    provider = _provider(dsh_server)
+    with pytest.raises(DshBackendError, match="SSE 流中断"):
+        list(provider.send_voice(b"RIFFfake", None, threading.Event()))

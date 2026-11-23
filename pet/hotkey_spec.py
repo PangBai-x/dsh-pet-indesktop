@@ -14,7 +14,9 @@
 ——够用，且不认识时能明确告诉用户而不是静默不生效。
 
 纪律：**必须有至少一个修饰键**。无修饰的全局热键（比如单个 ``P``）会抢走整个
-系统的按键输入，那不是快捷键，是灾难。
+系统的按键输入，那不是快捷键，是灾难。**唯一例外 = F1..F24**（2026-11-23，D17
+语音输入：F 区默认不参与打字，约定俗成的"功能键区域"，设计稿明确接受其全局吞键
+特性并默认绑裸 F9/F10/F11）——裸字母/数字/其它命名键仍然一律拒绝。
 """
 
 from __future__ import annotations
@@ -126,10 +128,23 @@ def _key_code(token: str) -> int | None:
     return _NAMED_KEYS.get(low)
 
 
+#: 裸键放行的虚拟键码区间：只认 F1..F24（0x70..0x87）——见模块纪律注记。
+_BARE_FK_RANGE = (0x70, 0x87)
+
+
+def _is_bare_function_key_token(token: str) -> bool:
+    """单个 token 是否是裸键放行的 F 区键（``F9`` / ``f24`` …）。"""
+    low = token.lower()
+    vk = _NAMED_KEYS.get(low)
+    return vk is not None and _BARE_FK_RANGE[0] <= vk <= _BARE_FK_RANGE[1]
+
+
 def parse(text) -> tuple[int, int] | None:
     """``"Ctrl+Alt+P"`` → ``(mods, vk)``；不合法/不完整返回 ``None``。
 
     合法性：至少一个修饰键 + **恰好一个**普通键；普通键必须在白名单里。
+    唯一例外：裸 ``F1..F24`` 允许零修饰键（D17 语音输入默认绑 F 区；其余裸键
+    一律拒绝——裸字母会抢走整个系统的打字输入）。
     """
     raw = str(text or "").strip()
     if not raw or len(raw) > _MAX_TEXT:
@@ -138,6 +153,11 @@ def parse(text) -> tuple[int, int] | None:
     raw = raw.replace("num+", "numplus").replace("NUM+", "numplus")
     parts = [p.strip() for p in raw.replace(" ", "").split("+")]
     parts = [p for p in parts if p]
+    if len(parts) == 1:
+        token = parts[0]
+        if token.isascii() and _is_bare_function_key_token(token):
+            return (0, _NAMED_KEYS[token.lower()])
+        return None
     if len(parts) < 2:
         return None
     mods = 0
@@ -157,7 +177,10 @@ def parse(text) -> tuple[int, int] | None:
 
 
 def canonical(mods: int, vk: int) -> str | None:
-    """``(mods, vk)`` → 规范字符串（按键不在白名单时返回 ``None``）。"""
+    """``(mods, vk)`` → 规范字符串（按键不在白名单时返回 ``None``）。
+
+    零修饰键只在 F 区（F1..F24）放行——与 :func:`parse` 的裸键例外同口径。
+    """
     name = _VK_NAMES.get(int(vk))
     if name is None:
         if 0x41 <= int(vk) <= 0x5A:
@@ -168,6 +191,8 @@ def canonical(mods: int, vk: int) -> str | None:
             return None
     order = [label for label, bit in _MODIFIER_ORDER if int(mods) & bit]
     if not order:
+        if _BARE_FK_RANGE[0] <= int(vk) <= _BARE_FK_RANGE[1]:
+            return name
         return None
     return "+".join(order + [name])
 

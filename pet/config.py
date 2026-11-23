@@ -1323,11 +1323,16 @@ class Config:
             # 把城市名报出来，与其猜一个大概率不对的城市，不如给一句可执行的引导
             # （"还没选天气城市：右键菜单 → 天气城市 → 添加城市…"）。
             # 全局快捷键（进程级，不随每宠不同）：空串 = 未绑定。
-            # 三个动作见 pet/hotkeys.py 的 ACTIONS；写进来时按 hotkey_spec 收成
+            # 动作见 pet/hotkeys.py 的 ACTIONS；写进来时按 hotkey_spec 收成
             # 规范形式，不认识的一律清空（配置里不存脏值）。
+            # 语音输入三件套（M3.3，D17）默认绑 F 区（F9/F10/F11）：吞键特性是
+            # 设计接受项；功能页关掉「语音输入」模块后这三颗键不注册（不吞键）。
             "hotkey_open_chat": "",
             "hotkey_look_screen": "",
             "hotkey_screen_capture": "",
+            "hotkey_voice_record": "F9",
+            "hotkey_voice_send": "F10",
+            "hotkey_voice_capture": "F11",
             "weather_enabled": True,  # 天气功能总开关
             "weather_city": "",  # 当前城市（空 = 还没选，菜单会引导去添加）
             "weather_city_list": [],  # 城市清单（全局，上限 12，见 weather.MAX_CITIES）
@@ -1619,6 +1624,9 @@ class Config:
             "hotkey_open_chat",
             "hotkey_look_screen",
             "hotkey_screen_capture",
+            "hotkey_voice_record",
+            "hotkey_voice_send",
+            "hotkey_voice_capture",
             "feature_activation",
         ):
             if key not in raw:
@@ -1942,7 +1950,8 @@ class Config:
         # 归一化放在这里而不是只靠设置页，是因为配置文件可能被手改。
         from . import hotkey_spec as _hotkey_spec
         for _hotkey_key in ("hotkey_open_chat", "hotkey_look_screen",
-                            "hotkey_screen_capture"):
+                            "hotkey_screen_capture", "hotkey_voice_record",
+                            "hotkey_voice_send", "hotkey_voice_capture"):
             self.data[_hotkey_key] = _hotkey_spec.normalize(self.data.get(_hotkey_key))
         # 枚举键必须先 str() 再判成员：直接 `x not in {...}` 遇到 list/dict 抛
         # TypeError: unhashable type（json 合法脏值），Config() 构造失败 → 启动崩、

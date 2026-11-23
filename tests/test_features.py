@@ -31,6 +31,8 @@ EXPECTED_IDS = {
     "todo",
     "festival",
     "voice",
+    # M3.3（D17）：语音输入（三热键，STT 在 DSH core）
+    "voice_input",
     "chat",
     "file_interpret",
     "vision",
@@ -137,7 +139,9 @@ class TestInventory:
         declared = {
             1: {"weather", "divination", "todo", "festival"},
             2: {"voice"},
-            3: {"chat", "file_interpret", "vision", "proactive", "agent_link", "dynamic_island"},
+            # M3.3：voice_input（语音输入）随第三批进清单（requires chat）
+            3: {"chat", "file_interpret", "vision", "proactive", "agent_link", "dynamic_island",
+                "voice_input"},
             4: {"quick_launch", "system_tools", "stream_capture", "cross_screen"},
         }
         for batch, ids in declared.items():

@@ -68,7 +68,7 @@ def dialog(tmp_path, monkeypatch):
 def test_page_builds_all_feature_cards_grouped_by_category(dialog):
     page = _page(dialog)
     specs = all_features()
-    assert len(specs) == 15, "清单变了（本用例按 15 模块钉住，变了请同步；music 已随 fork D27 摘除）"
+    assert len(specs) == 16, "清单变了（本用例按 16 模块钉住，变了请同步；music 已随 fork D27 摘除，voice_input 随 M3.3/D17 加入）"
     for spec in specs:
         card = page.findChild(settings_mod.QFrame, f"featureCard_{spec.id}")
         assert card is not None, f"缺卡片：{spec.id}"

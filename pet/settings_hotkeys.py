@@ -1,18 +1,25 @@
 # -*- coding: utf-8 -*-
-"""设置页「互动 · 快捷键」：三个动作的**系统级**热键录入。
+"""设置页「互动 · 快捷键」：六个动作的**系统级**热键录入。
 
-三个动作与右键菜单同名同实现（不复制行为，只换触发方式）：
+既有三个动作与右键菜单同名同实现（不复制行为，只换触发方式）：
 
 - AI 对话 → ``PetInstance.open_chat``
 - 看看屏幕 → ``OverlayShell.look_at_screen``
 - 截图提问 → ``OverlayShell.on_screen_capture``
 
+语音输入三件套（M3.3，D17）由 ``VoiceInputController`` 承载，默认绑 F 区：
+
+- 语音输入·录音开关 → F9
+- 语音输入·发送 → F10
+- 语音输入·截图并发送 → F11
+
 三条纪律：
 
-1. **默认全空**：不绑任何键，行为与加这个功能之前逐位相同（``docs/SETTINGS-CHANGE-GATES.md``
-   的"有安全默认"）。
+1. **默认口径**：既有三动作不绑任何键，行为与加这个功能之前逐位相同；语音三件套
+   默认 F9/F10/F11（``docs/SETTINGS-CHANGE-GATES.md`` 的"有安全默认"——功能页
+   关掉「语音输入」模块后这三颗键不注册，不吞键）。
 2. **必须有修饰键**：单个字母/数字的全局热键会抢走系统级打字输入，录入时就拒掉
-   （判据在 ``pet/hotkey_spec.py``，不是在这里自定义）。
+   （判据在 ``pet/hotkey_spec.py``，不是在这里自定义）。唯一例外：裸 F1..F24。
 3. **被占用要说**：Windows 的全局热键表是独占的，注册失败（通常是被别的程序占了）
    会写日志并让主进程侧的那一项不生效；这里不假装成功。
 """
@@ -32,6 +39,9 @@ _ACTION_HINTS = {
     "open_chat": "在任意程序前台时按这个组合键，直接打开 AI 对话窗口。",
     "look_screen": "按一下就让它看一眼当前屏幕并说说看到了什么。",
     "screen_capture": "按一下进入截图提问（框选区域后发给模型）。",
+    "voice_record": "按一下开始录音，再按一下停止并进入待发送（最长 60 秒）；待发送时再按会重新录。",
+    "voice_send": "把待发送的录音发出去，识别和回复都由桌宠的大脑完成。",
+    "voice_capture_send": "发送待发送录音并截取当前全屏，图和语音一起发过去。",
 }
 
 #: 占用说明（只在支持全局热键的平台上拼进 hint）。
@@ -90,6 +100,7 @@ def chord_to_text(sequence) -> str:
 
     只取第一个和弦（录入控件已限制 ``setMaximumSequenceLength(1)``）：Windows 的
     ``RegisterHotKey`` 没有"序列"概念，多和弦的尾部会被静默丢掉——不如一开始就不收。
+    例外：裸 F1..F24 放行（D17 语音输入默认绑 F 区；与 hotkey_spec.parse 同口径）。
     """
     if sequence is None or sequence.isEmpty():
         return ""
@@ -99,6 +110,10 @@ def chord_to_text(sequence) -> str:
         if combination.keyboardModifiers() & qt_mod:
             mods |= win_mod
     if not mods:
+        key = int(combination.key())
+        if int(Qt.Key.Key_F1) <= key <= int(Qt.Key.Key_F24):
+            vk = 0x70 + (key - int(Qt.Key.Key_F1))
+            return hotkey_spec.canonical(0, vk) or ""
         return ""
     key = int(combination.key())
     keypad = bool(combination.keyboardModifiers() & Qt.KeyboardModifier.KeypadModifier)
@@ -215,7 +230,7 @@ def _row_control(dialog, action: str) -> QWidget:
             # 收到一个不支持的组合（例如只按了 P、或 F13 之外的怪键）：清空并提示，
             # 绝不留一个"看着绑上了、其实永远不触发"的值。
             edit.setKeySequence(QKeySequence())
-            edit.setToolTip("需要至少一个修饰键（Ctrl/Alt/Shift/Win）+ 一个常见按键")
+            edit.setToolTip("需要至少一个修饰键（Ctrl/Alt/Shift/Win）+ 常见按键；裸 F1..F24 也允许")
         else:
             edit.setToolTip("")
         dialog._hotkey_values[action] = text

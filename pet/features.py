@@ -103,7 +103,14 @@ class FeatureSpec:
 #:
 #: 把它登记成白名单而不是编一个假的动作 id：编出来的 id 在注册表里查不到，
 #: 门控会静默失效（菜单编辑器里也点不到），比空着更危险。
-MENU_LESS_FEATURES = frozenset({"file_interpret", "stream_capture", "cross_screen"})
+MENU_LESS_FEATURES = frozenset({
+    "file_interpret",
+    "stream_capture",
+    "cross_screen",
+    # 语音输入（M3.3，D17）：唯一触发面是三热键（F9 录音 / F10 发送 / F11 截图
+    # 并发送，可改键）——不进右键菜单，菜单动作 id 无从登记。
+    "voice_input",
+})
 
 
 # ---------------------------------------------------------------- 模块清单
@@ -270,6 +277,33 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=True,  # 豆包本地变调拉 ffmpeg（pet/tts/doubao.py:199-216）
         batch=BATCH_SECOND,
         entry_names=("「语音报时」「点击台词朗读」「助手回复朗读」",),
+    ),
+    # 语音输入 voice_input —— ENTRY-INVENTORY §语音输入（M3.3，设计稿 D17）
+    #   菜单：无（三热键是唯一入口：F9 录音开关 / F10 发送 / F11 截图并发送，可改键）
+    #   配置：config.py:1330-1337（hotkey_voice_record/send/capture，默认绑 F 区）
+    #   依赖：硬依赖 chat（回复在对话面）；且**要求 DSH 连接**（dsh.enabled）——
+    #         STT 全在 DSH core（红线 8），DSH 未连接时动作显式提示、不出网。
+    #   ⚠️ 与既有 "voice"（报时/朗读 TTS 出声通道）互不依赖：录音只借它的
+    #         pause_for_recording 做防漏音静音（可选钩子，缺失也能录）。
+    "voice_input": FeatureSpec(
+        id="voice_input",
+        name="语音输入",
+        desc="按 F9 对麦克风说话，F10 发送；F11 连同当前屏幕截图一起发送（语音识别在 DSH 完成）。",
+        category=CATEGORY_VOICE,
+        search_aliases=("语音输入", "录音", "麦克风", "说话", "语音识别", "voice input", "STT", "microphone"),
+        requires=("chat",),
+        optional_deps=(),
+        menu_action_ids=(),
+        config_keys=(
+            "hotkey_voice_record",
+            "hotkey_voice_send",
+            "hotkey_voice_capture",
+        ),
+        needs_network=True,  # 音频上传 DSH 插件侧（识别供应商在 core 配置）
+        needs_paid=False,  # 计费在 DSH 侧供应商（core 的 STT 链），桌宠侧不碰凭据
+        needs_external_process=False,
+        batch=BATCH_THIRD,
+        entry_names=("F9/F10/F11 三热键（录音 / 发送 / 截图并发送）",),
     ),
     # ============================================================ 第三批：智能
     # AI 对话 chat —— ENTRY-INVENTORY §AI 对话
@@ -588,6 +622,10 @@ MIGRATION_BASELINE: tuple[str, ...] = (
     "todo",
     "festival",
     "voice",
+    # 语音输入（M3.3，D17）：升级用户继承启用（出厂绑 F9/F10/F11）；新装默认关
+    # （PURE_CORE_FOR_NEW_INSTALL）——功能页开启后才注册热键（不吞键）。
+    # 位置随 all_features() 的批次×分组排序（batch 3 × 声音）。
+    "voice_input",
     "chat",
     "file_interpret",
     "vision",

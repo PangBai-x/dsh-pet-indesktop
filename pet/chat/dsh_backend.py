@@ -314,37 +314,41 @@ class DshProvider:
             raise DshBackendError("DSH 附件上传失败：响应缺少 attachmentId")
         return ref
 
-    # ── provider 兼容面：stream 生成器 ────────────────────────────────────
+    # ── 语音输入（M3.3，D17）：wav → /voice → SSE 同 messages 事件面 ──────
 
-    def stream(
+    def send_voice(
         self,
-        messages: list[dict[str, Any]],
-        config: Any,
+        audio: bytes,
+        screenshot: bytes | None,
         cancel_event: threading.Event,
-        response_holder: list | None = None,
     ) -> Iterator[str | StreamEvent]:
-        latest = next(
-            (m for m in reversed(messages or []) if isinstance(m, dict) and m.get("role") == "user"),
-            None,
-        )
-        text, images = parse_user_message(latest.get("content") if latest else None)
-        if not text.strip():
-            raise DshBackendError("没有可发送的用户文本（历史留在 DSH，本后端只发最新一条）")
+        """语音输入：16k mono wav → ``POST /pet/v1/sessions/{sid}/voice`` → SSE。
+
+        插件侧契约（M3.3 / D17）：STT 由 core 完成（红线 8），转写作为用户消息
+        进会话，回复以同一 SSE 事件面返回；STT 失败/未配置/档禁用 = HTTP 错误
+        （插件原样给中文 detail）或 SSE error 帧——都走 :class:`DshBackendError`
+        显式报出，转写**不入会话**的语义由插件侧保证。
+
+        ``screenshot``（F11 截图并发送）：JPEG/PNG 字节，与语音**同一条消息**
+        进视觉路由（M3.1 附件协议在插件侧复用）；None = 纯语音。
+        """
+        if not audio:
+            raise DshBackendError("语音发送失败：音频为空")
         session_id = self.resolve_session()
         client_msg_id = f"pet-{uuid.uuid4().hex}"
         self.last_client_msg_id = client_msg_id
-        payload: dict[str, Any] = {"text": text, "client_msg_id": client_msg_id}
-        if images:
-            # M3.2 多模态接缝：data-URL 图片 → DSH 附件（M3.1 协议）→ 引用随消息直通。
-            # 上传失败显式报错（红线 7）——绝不静默丢图。
-            attachments = []
-            for mime, data in images:
-                ref = self.upload_attachment(mime, data)
-                attachments.append({"kind": "image", "attachment": ref})
-            payload["attachments"] = attachments
-        response = self._open(f"/pet/v1/sessions/{session_id}/messages", payload, timeout=600.0)
-        if response_holder is not None:
-            response_holder.append(response)
+        payload: dict[str, Any] = {
+            "audio": base64.b64encode(audio).decode("ascii"),
+            "client_msg_id": client_msg_id,
+        }
+        if screenshot:
+            payload["screenshot"] = base64.b64encode(screenshot).decode("ascii")
+        response = self._open(f"/pet/v1/sessions/{session_id}/voice", payload, timeout=600.0)
+        yield from self._consume_sse(response, cancel_event)
+
+    # ── SSE 消费（stream / send_voice 共用环） ────────────────────────────
+
+    def _consume_sse(self, response: Any, cancel_event: threading.Event) -> Iterator[str | StreamEvent]:
         parser = SseFrameParser()
         produced = False
         try:
@@ -377,3 +381,36 @@ class DshProvider:
         if not cancel_event.is_set():
             raise DshBackendError("SSE 流中断（未收到 done 帧）；DSH 侧回合可能仍在继续，可从历史读取")
         _ = produced  # 取消路径不校验产出
+
+    # ── provider 兼容面：stream 生成器 ────────────────────────────────────
+
+    def stream(
+        self,
+        messages: list[dict[str, Any]],
+        config: Any,
+        cancel_event: threading.Event,
+        response_holder: list | None = None,
+    ) -> Iterator[str | StreamEvent]:
+        latest = next(
+            (m for m in reversed(messages or []) if isinstance(m, dict) and m.get("role") == "user"),
+            None,
+        )
+        text, images = parse_user_message(latest.get("content") if latest else None)
+        if not text.strip():
+            raise DshBackendError("没有可发送的用户文本（历史留在 DSH，本后端只发最新一条）")
+        session_id = self.resolve_session()
+        client_msg_id = f"pet-{uuid.uuid4().hex}"
+        self.last_client_msg_id = client_msg_id
+        payload: dict[str, Any] = {"text": text, "client_msg_id": client_msg_id}
+        if images:
+            # M3.2 多模态接缝：data-URL 图片 → DSH 附件（M3.1 协议）→ 引用随消息直通。
+            # 上传失败显式报错（红线 7）——绝不静默丢图。
+            attachments = []
+            for mime, data in images:
+                ref = self.upload_attachment(mime, data)
+                attachments.append({"kind": "image", "attachment": ref})
+            payload["attachments"] = attachments
+        response = self._open(f"/pet/v1/sessions/{session_id}/messages", payload, timeout=600.0)
+        if response_holder is not None:
+            response_holder.append(response)
+        yield from self._consume_sse(response, cancel_event)

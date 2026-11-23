@@ -1,0 +1,569 @@
+# -*- coding: utf-8 -*-
+"""语音输入（M3.3，设计稿 D17）：三热键开关式 —— 录音开关 / 发送 / 截图并发送。
+
+归属与纪律：
+
+- **桌宠只录音 + 上传，STT 全在 DSH core**（红线 8：AI 配置在插件侧；§11.3
+  SttProvider 链）。本模块不识别任何语音，只把 16k 单声道 PCM 包成 wav 交给
+  :meth:`~pet.chat.dsh_backend.DshProvider.send_voice`。
+- **三热键**（默认 F9/F10/F11，可改；``hotkey_spec`` 放行 F 区裸键）：
+  录音开关（再按 = 停止进待发送；待发送中再按 = 覆盖上轮，**不设取消键**）/
+  发送 / 截图并发送（**发送那刻**截全屏，图 + 转写同一条消息进视觉路由）。
+- **录音期间暂停 TTS**（防扬声器漏音进麦克风）：经
+  :meth:`pet.voice.chime_service.VoiceChimeService.pause_for_recording` 注入的
+  钩子，不属于本模块的知识。
+- **失败显式**（红线 7）：设备占用/错误、DSH 未连接、截图失败、STT 失败全部
+  冒泡提示；发送失败的音频**保留待发**（F10 可重试），绝不静默丢弃。
+- 60s 上限自动停（字节口径：秒 × 采样率 × 声道 × 2 字节）。
+
+可测性接缝（与 ``hotkeys`` 的 user32 替身同一纪律）：
+
+- 音频源 = 注入工厂（生产 :func:`qt_audio_source_factory` 包 ``QAudioSource``
+  push 模式；测试喂字节的手工替身）。
+- 发送 = 注入 ``provider_factory``（生产：``config.chat_settings().dsh``；测试
+  的假 provider；``None`` = DSH 未启用的显式语义）。
+- 截图 / 气泡 / 朗读 = 注入回调。
+"""
+
+from __future__ import annotations
+
+import logging
+import struct
+import threading
+from typing import Callable, NamedTuple
+
+from PySide6.QtCore import QObject, Signal
+
+logger = logging.getLogger(__name__)
+
+#: 录音参数（D17：仅麦克风，16k 单声道 16bit PCM，wav 直进无需压码——§11.3 chat-audio 形态原生收 wav）
+SAMPLE_RATE = 16000
+CHANNELS = 1
+SAMPLE_BITS = 16
+
+#: 录音上限（D17）：60s 自动停。
+MAX_RECORD_SECONDS = 60.0
+
+_CapPerSecond = SAMPLE_RATE * CHANNELS * (SAMPLE_BITS // 8)
+
+
+def pcm_to_wav(pcm: bytes, *, sample_rate: int = SAMPLE_RATE, channels: int = CHANNELS,
+               bits: int = SAMPLE_BITS) -> bytes:
+    """裸 PCM（s16le）→ 标准 44 字节头 wav（桌宠录音直进，插件侧 parseWavHeader 校验）。"""
+    byte_rate = sample_rate * channels * (bits // 8)
+    block_align = channels * (bits // 8)
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + len(pcm), b"WAVE",
+        b"fmt ", 16, 1, channels, sample_rate, byte_rate, block_align, bits,
+        b"data", len(pcm),
+    )
+    return header + pcm
+
+
+class Decision(NamedTuple):
+    """状态机一步的裁决：``state`` 新状态 / ``effect`` 动作（None = 无）/ ``error``。"""
+    state: str
+    effect: str | None
+    error: str | None = None
+
+
+class VoiceStateMachine:
+    """录音/发送的生命周期状态机（纯逻辑，零 Qt）。
+
+    idle → (toggle) → recording → (toggle) → pending → (send/capture_send) → sending
+    sending → 成功 → idle；sending → 失败 → pending（音频保留，可重试）。
+    pending → (toggle) → recording（覆盖上一轮；D17 不设取消键）。
+    """
+
+    IDLE = "idle"
+    RECORDING = "recording"
+    PENDING = "pending"
+    SENDING = "sending"
+
+    def __init__(self, state: str = IDLE) -> None:
+        self.state = state
+
+    def reset(self, state: str) -> None:
+        """外部回滚/收敛（启动失败、发送收尾等由控制器裁定的路径）。"""
+        self.state = state
+
+    def force_sending(self) -> None:
+        self.state = self.SENDING
+
+    def fail_send(self) -> Decision:
+        prev = self.state
+        if prev != self.SENDING:
+            return Decision(prev, None, "not_sending")
+        self.state = self.PENDING
+        return Decision(self.PENDING, None)
+
+    def succeed_send(self) -> Decision:
+        prev = self.state
+        if prev != self.SENDING:
+            return Decision(prev, None, "not_sending")
+        self.state = self.IDLE
+        return Decision(self.IDLE, None)
+
+    def toggle_record(self) -> Decision:
+        if self.state == self.IDLE:
+            self.state = self.RECORDING
+            return Decision(self.RECORDING, "start")
+        if self.state == self.RECORDING:
+            self.state = self.PENDING
+            return Decision(self.PENDING, "stop")
+        if self.state == self.PENDING:
+            self.state = self.RECORDING
+            return Decision(self.RECORDING, "start_overwrite")
+        # sending：字节已被发送方持有，开始新一轮录音是安全的
+        self.state = self.RECORDING
+        return Decision(self.RECORDING, "start_overwrite")
+
+    def send(self) -> Decision:
+        if self.state == self.PENDING:
+            self.state = self.SENDING
+            return Decision(self.SENDING, "send")
+        if self.state == self.RECORDING:
+            return Decision(self.RECORDING, None, "stop_first")
+        if self.state == self.SENDING:
+            return Decision(self.SENDING, None, "in_flight")
+        return Decision(self.IDLE, None, "no_pending")
+
+    def capture_send(self) -> Decision:
+        if self.state == self.PENDING:
+            self.state = self.SENDING
+            return Decision(self.SENDING, "capture_send")
+        if self.state == self.RECORDING:
+            return Decision(self.RECORDING, None, "stop_first")
+        if self.state == self.SENDING:
+            return Decision(self.SENDING, None, "in_flight")
+        return Decision(self.IDLE, None, "no_pending")
+
+
+class VoiceRecorder(QObject):
+    """麦克风录音器（QAudioSource push 模式的接缝封装）。
+
+    ``source_factory`` 返回统一接缝的小对象：``start() → io``（io 有
+    ``readyRead`` 信号与 ``readAll() -> bytes``）、``stop()``、``error() → str|None``。
+    生产实现见 :func:`qt_audio_source_factory`；测试注入喂字节替身。
+
+    信号：``stopped(bytes)``（wav 全量）/ ``failed(str)``（设备错误，显式）。
+    """
+
+    stopped = Signal(bytes)
+    failed = Signal(str)
+
+    def __init__(self, *, max_seconds: float = MAX_RECORD_SECONDS,
+                 source_factory: Callable[[], object] | None = None,
+                 pause_hook: Callable[[], None] | None = None,
+                 resume_hook: Callable[[], None] | None = None,
+                 parent: QObject | None = None) -> None:
+        QObject.__init__(self, parent)
+        # 只防非正值（0/负数 = 配置错误）；下限不设"合理值"夹紧——上限语义交给调用方
+        seconds = float(max_seconds)
+        self._max_seconds = seconds if seconds > 0 else MAX_RECORD_SECONDS
+        self._source_factory = source_factory or qt_audio_source_factory
+        self.pause_hook = pause_hook
+        self.resume_hook = resume_hook
+        self._source: object | None = None
+        self._io: object | None = None
+        self._pcm = bytearray()
+        self._cap_bytes = int(self._max_seconds * _CapPerSecond)
+        self._recording = False
+        self._paused_once = False
+
+    # ------------------------------------------------------------ 状态
+    @property
+    def recording(self) -> bool:
+        return self._recording
+
+    @property
+    def captured_bytes(self) -> int:
+        return len(self._pcm)
+
+    # ------------------------------------------------------------ 生命周期
+    def start(self) -> bool:
+        """开始录音。False = 已在录（不重启）或启动失败（失败细节走 ``failed``）。"""
+        if self._recording:
+            return False
+        self._pcm = bytearray()
+        self._cap_bytes = int(self._max_seconds * _CapPerSecond)
+        try:
+            source = self._source_factory()
+            io = source.start()
+        except Exception as exc:  # noqa: BLE001 - 设备失败必须冒泡（红线 7）
+            logger.warning("语音输入：录音启动失败：%s", exc)
+            self._release_pause()
+            self.failed.emit(f"录音启动失败：{exc}")
+            return False
+        self._source = source
+        self._io = io
+        self._recording = True
+        if self.pause_hook is not None and not self._paused_once:
+            self.pause_hook()
+            self._paused_once = True
+        io.readyRead.connect(self._on_ready_read)
+        return True
+
+    def stop(self) -> None:
+        """停止并产出 wav（幂等：没在录就是无操作）。"""
+        if not self._recording:
+            return
+        self._recording = False
+        if self._io is not None:
+            try:
+                self._io.readyRead.disconnect(self._on_ready_read)
+            except Exception:  # noqa: BLE001 - 替身/已销毁时尽力而为
+                pass
+        error = self._source_error()
+        try:
+            self._source.stop()
+        except Exception:  # noqa: BLE001
+            logger.debug("语音输入：录音源 stop 异常", exc_info=True)
+        self._io = None
+        self._source = None
+        self._release_pause()
+        if error:
+            self.failed.emit(f"录音设备错误：{error}")
+            return
+        self.stopped.emit(pcm_to_wav(bytes(self._pcm)))
+
+    def shutdown(self) -> None:
+        """退出收口：丢弃在录内容（幂等）。"""
+        if self._recording:
+            self._pcm = bytearray()
+            self.stop()
+
+    # ------------------------------------------------------------ 内部
+    def _release_pause(self) -> None:
+        if self._paused_once and self.resume_hook is not None:
+            self.resume_hook()
+        self._paused_once = False
+
+    def _source_error(self) -> str | None:
+        try:
+            return self._source.error() if self._source is not None else None
+        except Exception:  # noqa: BLE001 - 替身无 error() 时按无错处理
+            return None
+
+    def _on_ready_read(self) -> None:
+        if not self._recording or self._io is None:
+            return
+        try:
+            data = self._io.readAll()
+        except Exception as exc:  # noqa: BLE001
+            self._recording = False
+            self._release_pause()
+            self.failed.emit(f"录音读取失败：{exc}")
+            return
+        if not data:
+            return
+        self._pcm += data
+        error = self._source_error()
+        if error:
+            self._recording = False
+            try:
+                self._source.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self._io = None
+            self._source = None
+            self._release_pause()
+            self.failed.emit(f"录音设备错误：{error}")
+            return
+        if len(self._pcm) >= self._cap_bytes:
+            # 60s 上限（D17）：截到上限自动停（停止路径自己把段收掉）
+            del self._pcm[self._cap_bytes:]
+            self.stop()
+
+
+def qt_audio_source_factory():
+    """生产音频源：``QAudioSource``（默认麦克风，16k 单声道 Int16，push 模式）。
+
+    统一接缝：``start() → self``（self 充当 io：``readyRead`` 信号 +
+    ``readAll() -> bytes``）、``stop()``、``error() → str|None``。QtMultimedia
+    惰性导入（打包已收集，见 scripts/build_onedir.ps1 --collect-all）。
+    """
+    from PySide6.QtMultimedia import QAudioFormat, QMediaDevices, QAudioSource
+
+    fmt = QAudioFormat()
+    fmt.setSampleRate(SAMPLE_RATE)
+    fmt.setChannelCount(CHANNELS)
+    fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+    device = QMediaDevices.defaultAudioInput()
+    if device is None or device.isNull():
+        raise RuntimeError("没有可用的麦克风设备（可能被占用或被系统禁用）")
+    return _QtAudioSourceAdapter(QAudioSource(device, fmt))
+
+
+class _QtAudioSourceAdapter(QObject):
+    """QAudioSource 的统一接缝适配（start/stop/error/readAll 一致口径）。"""
+
+    def __init__(self, source) -> None:
+        QObject.__init__(self)
+        self._source = source
+        self._io = None
+
+    def start(self):  # noqa: A003 - 接缝同名
+        self._io = self._source.start()
+        return self
+
+    @property
+    def readyRead(self):  # noqa: N802 - QIODevice 同名信号
+        return self._io.readyRead
+
+    def readAll(self) -> bytes:  # noqa: N802 - QIODevice 同名
+        if self._io is None:
+            return b""
+        return bytes(self._io.readAll())
+
+    def stop(self) -> None:
+        try:
+            self._source.stop()
+        except Exception:  # noqa: BLE001 - 设备已消失时尽力而为
+            logger.debug("语音输入：QAudioSource.stop 异常", exc_info=True)
+
+    def error(self) -> str | None:
+        from PySide6.QtMultimedia import QAudio
+
+        status = self._source.error()
+        if status == QAudio.Status.NoError:
+            return None
+        text = {
+            QAudio.Status.OpenError: "无法打开录音设备（可能被其他程序占用）",
+            QAudio.Status.IOError: "录音设备读写错误",
+            QAudio.Status.UnderrunError: "录音数据欠载",
+            QAudio.Status.FatalError: "录音设备致命错误",
+        }.get(status)
+        return text or f"录音设备错误（{status}）"
+
+
+class VoiceInputController(QObject):
+    """语音输入编排：状态机 × 录音器 × 发送（provider）× 反馈（气泡/朗读）。
+
+    热键回调 = :meth:`on_record_toggle` / :meth:`on_send` / :meth:`on_capture_send`；
+    全部可从任意入口安全调用（内部按状态机裁决，不满足的动作显式冒泡）。
+
+    反馈契约：``notice``（状态/错误提示文本）与 ``reply_ready``（完整回复文本）
+    两个信号 + 注入的 ``bubble`` / ``speaker`` 回调。发送在工作线程跑
+    （``send_inline=True`` 时同线程直跑，测试用），结果信号回 GUI 线程收口。
+    """
+
+    notice = Signal(str)
+    reply_ready = Signal(str)
+    state_changed = Signal(str)
+    send_failed = Signal(str)
+    send_completed = Signal(str)
+
+    def __init__(self, *, provider_factory: Callable[[], object | None],
+                 screenshot_fn: Callable[[], bytes | None] | None = None,
+                 speaker: Callable[[str], None] | None = None,
+                 bubble: Callable[[str], None] | None = None,
+                 recorder_factory: Callable[[], VoiceRecorder] | None = None,
+                 max_seconds: float = MAX_RECORD_SECONDS,
+                 send_inline: bool = False,
+                 parent: QObject | None = None) -> None:
+        QObject.__init__(self, parent)
+        self._provider_factory = provider_factory
+        self._screenshot_fn = screenshot_fn
+        self._speaker = speaker
+        self._bubble = bubble
+        self._recorder_factory = recorder_factory
+        self._max_seconds = max_seconds
+        self._send_inline = bool(send_inline)
+        self._sm = VoiceStateMachine()
+        self._recorder: VoiceRecorder | None = None
+        self._pending_wav: bytes | None = None
+        self._provider: object | None = None
+        self._state_before_record: str = VoiceStateMachine.IDLE
+        self._cancel_event = threading.Event()
+        self.send_failed.connect(self._on_send_failed)
+        self.send_completed.connect(self._on_send_completed)
+
+    # ------------------------------------------------------------ 状态
+    @property
+    def state(self) -> str:
+        return self._sm.state
+
+    # ------------------------------------------------------------ 热键回调
+    def on_record_toggle(self) -> None:
+        decision = self._sm.toggle_record()
+        if decision.effect in ("start", "start_overwrite"):
+            self._start_recording(decision.effect == "start_overwrite")
+        else:  # stop
+            self._commit()
+            recorder = self._recorder
+            if recorder is not None and recorder.recording:
+                recorder.stop()
+
+    def on_send(self) -> None:
+        decision = self._sm.send()
+        if decision.error is not None:
+            self._reject(decision.error)
+            self._commit()
+            return
+        if not self._pending_wav:
+            self._sm.reset(VoiceStateMachine.IDLE)
+            self._commit()
+            self._emit_notice("没有待发送的录音")
+            return
+        self._dispatch_send(with_screenshot=False)
+
+    def on_capture_send(self) -> None:
+        decision = self._sm.capture_send()
+        if decision.error is not None:
+            self._reject(decision.error)
+            self._commit()
+            return
+        if not self._pending_wav:
+            self._sm.reset(VoiceStateMachine.IDLE)
+            self._commit()
+            self._emit_notice("没有待发送的录音")
+            return
+        self._dispatch_send(with_screenshot=True)
+
+    def shutdown(self) -> None:
+        """退出收口：取消发送 + 丢弃在录内容。"""
+        self._cancel_event.set()
+        if self._recorder is not None:
+            self._recorder.shutdown()
+
+    # ------------------------------------------------------------ 内部：录音
+    def _ensure_recorder(self) -> VoiceRecorder:
+        if self._recorder is None:
+            self._recorder = self._recorder_factory() if self._recorder_factory else VoiceRecorder(
+                max_seconds=self._max_seconds)
+            self._recorder.stopped.connect(self._on_recorder_stopped)
+            self._recorder.failed.connect(self._on_recorder_failed)
+        return self._recorder
+
+    def _start_recording(self, overwrite: bool) -> None:
+        self._state_before_record = VoiceStateMachine.PENDING if overwrite else VoiceStateMachine.IDLE
+        if overwrite:
+            self._pending_wav = None  # 覆盖上一轮（D17：不设取消键）
+        try:
+            recorder = self._ensure_recorder()
+            started = recorder.start()
+        except Exception as exc:  # noqa: BLE001 - 工厂失败（无设备等）显式报
+            self._rollback_record()
+            self._emit_notice(f"录音启动失败：{exc}")
+            return
+        if started:
+            self._commit()
+            self._emit_notice("🎤 开始录音…再按一次停止（最长 60 秒）")
+        else:
+            # False = 启动失败（failed 信号已发）或在录（重入）——回滚到进来前的状态
+            self._rollback_record()
+
+    def _rollback_record(self) -> None:
+        self._sm.reset(self._state_before_record)
+        self._commit()
+
+    def _on_recorder_stopped(self, wav: bytes) -> None:
+        self._pending_wav = wav
+        if self._sm.state == VoiceStateMachine.RECORDING:
+            # 60s 上限自动停（D17）：进入待发送
+            self._sm.reset(VoiceStateMachine.PENDING)
+            self._commit()
+            self._emit_notice("⏱ 已到录音上限（60 秒），录音待发送")
+        # 手动停止路径：状态机已 PENDING，无需再动
+
+    def _on_recorder_failed(self, message: str) -> None:
+        self._rollback_record()
+        self._emit_notice(message)
+
+    # ------------------------------------------------------------ 内部：发送
+    def _reject(self, error: str) -> None:
+        texts = {
+            "no_pending": "没有待发送的录音：先按录音键录一段",
+            "stop_first": "还在录音中：先按一次停止再发送",
+            "in_flight": "正在发送中，稍候",
+            "not_sending": "",
+        }
+        text = texts.get(error, error)
+        if text:
+            self._emit_notice(text)
+
+    def _dispatch_send(self, *, with_screenshot: bool) -> None:
+        # 截图在前（F11 发送那刻的全屏，本地零网络）；截图失败不出网（红线 7）
+        screenshot: bytes | None = None
+        if with_screenshot:
+            try:
+                screenshot = self._screenshot_fn() if self._screenshot_fn else None
+            except Exception as exc:  # noqa: BLE001
+                self._send_aborted(f"截图失败：{exc}（录音保留，可重试）")
+                return
+            if not screenshot:
+                self._send_aborted("截图失败（录音保留，可重试）")
+                return
+        try:
+            provider = self._provider_factory()
+        except Exception as exc:  # noqa: BLE001
+            self._send_aborted(f"DSH 连接不可用：{exc}")
+            return
+        if provider is None:
+            self._send_aborted("语音输入需要 DSH 连接：桌宠设置 → AI 对话 → DSH 连接")
+            return
+        self._provider = provider
+        self._commit()
+        self._emit_notice("发送中…")
+        wav = self._pending_wav or b""
+        if self._send_inline:
+            self._send_worker(provider, wav, screenshot)
+        else:
+            thread = threading.Thread(
+                target=self._send_worker,
+                args=(provider, wav, screenshot),
+                name="voice-input-send",
+                daemon=True,
+            )
+            thread.start()
+
+    def _send_aborted(self, message: str) -> None:
+        """发送前的门槛失败：回 pending（音频保留），显式提示。"""
+        self._sm.reset(VoiceStateMachine.PENDING)
+        self._commit()
+        self._emit_notice(message)
+
+    def _send_worker(self, provider, wav: bytes, screenshot: bytes | None) -> None:
+        """发送（可在工作线程）：只产信号，GUI 相关一律由槽收口。"""
+        try:
+            parts = [
+                part for part in provider.send_voice(wav, screenshot, self._cancel_event)
+                if isinstance(part, str)
+            ]
+        except Exception as exc:  # noqa: BLE001 - 失败细节显式冒泡（红线 7）
+            self.send_failed.emit(str(exc))
+            return
+        self.send_completed.emit("".join(parts))
+
+    def _on_send_failed(self, message: str) -> None:
+        self._sm.fail_send()  # SENDING → PENDING（音频保留可重试）
+        self._commit()
+        self._emit_notice(f"语音发送失败：{message}")
+
+    def _on_send_completed(self, text: str) -> None:
+        self._sm.succeed_send()  # SENDING → IDLE
+        self._commit()
+        self._pending_wav = None
+        if text.strip():
+            self.reply_ready.emit(text)
+            if self._speaker is not None:
+                try:
+                    self._speaker(text)
+                except Exception:  # noqa: BLE001 - 朗读失败不影响回复展示
+                    logger.debug("语音输入：回复朗读失败", exc_info=True)
+        else:
+            self._emit_notice("（本轮没有回复内容）")
+
+    # ------------------------------------------------------------ 内部：杂项
+    def _commit(self) -> None:
+        self.state_changed.emit(self._sm.state)
+
+    def _emit_notice(self, text: str) -> None:
+        self.notice.emit(text)
+        if self._bubble is not None:
+            try:
+                self._bubble(text)
+            except Exception:  # noqa: BLE001 - 气泡失败不影响主流程
+                logger.debug("语音输入：气泡提示失败", exc_info=True)

@@ -306,3 +306,80 @@ def test_legacy_num_plus_spelling_still_parses():
     """旧写法 ``Ctrl+num+``（与分隔符冲突）在入口归一化后仍能解析。"""
     assert spec.parse("Ctrl+num+") == (spec.MOD_CONTROL, 0x6B)
     assert spec.normalize("ctrl+NUM+") == "Ctrl+numplus"
+
+
+# ---------------------------------------------------------------- F 区裸键（D17 语音输入）
+@pytest.mark.parametrize("text,vk", [("F9", 0x78), ("f10", 0x79), (" F11 ", 0x7A), ("F24", 0x87)])
+def test_parse_accepts_bare_function_keys(text, vk):
+    """D17：F 区允许裸键（吞键特性是设计接受项——裸字母是灾难，F 区是约定俗成的
+    "不参与打字"区域；语音输入三热键默认就绑裸 F9/F10/F11）。"""
+    assert spec.parse(text) == (0, vk)
+
+
+@pytest.mark.parametrize("text", ["P", "5", "Enter", "Space", "PrintScreen",
+                                  "num5", "numplus", "CapsLock"])
+def test_parse_still_rejects_bare_non_function_keys(text):
+    """原纪律保持：裸字母/数字会抢走系统打字；裸命名键同样有全局吞键问题，
+    不在 D17 放行范围内（只放 F1..F24）。"""
+    assert spec.parse(text) is None
+
+
+def test_canonical_allows_zero_mods_only_for_function_keys():
+    assert spec.canonical(0, 0x78) == "F9"
+    assert spec.canonical(0, 0x50) is None, "裸字母照样不给规范写法"
+    assert spec.canonical(spec.MOD_CONTROL, 0x78) == "Ctrl+F9"
+
+
+def test_normalize_round_trips_bare_f_keys():
+    assert spec.normalize("f9") == "F9"
+    assert spec.from_win32(spec.MOD_NOREPEAT, 0x78) == "F9"
+
+
+def test_actions_include_voice_input_trio():
+    """D17 三动作进 ACTIONS（设置页按这张表自动生成行）。"""
+    assert set(hotkeys.ACTIONS) >= {"voice_record", "voice_send", "voice_capture_send"}
+    assert hotkeys.ACTIONS["voice_record"] == "hotkey_voice_record"
+    assert hotkeys.ACTIONS["voice_send"] == "hotkey_voice_send"
+    assert hotkeys.ACTIONS["voice_capture_send"] == "hotkey_voice_capture"
+    for action in ("voice_record", "voice_send", "voice_capture_send"):
+        assert hotkeys.ACTION_LABELS.get(action), "每个动作都要有中文名"
+
+
+def test_apply_registers_bare_f_key_binding():
+    """裸 F9 全链路：apply → RegisterHotKey（仅 MOD_NOREPEAT，无修饰位）→ 派发。"""
+    qapp = QApplication.instance() or QApplication([])
+    user32 = _FakeUser32()
+    service = GlobalHotkeyService(app=qapp, user32=user32, install_native_filter=False,
+                                 supported=True)
+    fired: list[str] = []
+    failures = service.apply(
+        {"voice_record": "F9", "voice_send": "", "voice_capture_send": ""},
+        {"voice_record": lambda: fired.append("voice_record")})
+    assert failures == []
+    assert list(user32.registered.values()) == [(spec.MOD_NOREPEAT, 0x78)]
+    hotkey_id = next(iter(user32.registered))
+    handled, _ = _feed_hotkey(service, hotkey_id)
+    assert handled
+    qapp.processEvents()
+    assert fired == ["voice_record"]
+
+
+def test_voice_hotkey_defaults_are_f_zone(tmp_path):
+    """D17：语音三热键出厂默认绑 F 区（F9 录音 / F10 发送 / F11 截图并发送）。"""
+    from pet.config import Config
+
+    config = Config(base=tmp_path)
+    assert config.get("hotkey_voice_record") == "F9"
+    assert config.get("hotkey_voice_send") == "F10"
+    assert config.get("hotkey_voice_capture") == "F11"
+
+
+def test_chord_to_text_allows_bare_function_keys():
+    """录入框对裸 F 键放行（与 parse 放行同口径；裸字母仍拒）。"""
+    from PySide6.QtGui import QKeySequence
+
+    from pet import settings_hotkeys
+
+    assert settings_hotkeys.chord_to_text(QKeySequence("F9")) == "F9"
+    assert settings_hotkeys.chord_to_text(QKeySequence("F11")) == "F11"
+    assert settings_hotkeys.chord_to_text(QKeySequence("P")) == ""

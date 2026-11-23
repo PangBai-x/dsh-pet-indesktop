@@ -440,6 +440,9 @@ class VoiceChimeService:
     """
 
     TICK_INTERVAL_MS = 20_000
+
+    # 录音暂停默认关（类级默认：测试替身 object.__new__ 绕过 __init__ 时也有定义）
+    _recording_pause = False
     BUBBLE_DURATION_MS = 8000
     MAX_CACHE_FILES = 200
     # 预合成窗口：距下一报时点 ≤ 60s 时提前在后台合成并写缓存，到点直接播。
@@ -503,6 +506,11 @@ class VoiceChimeService:
         # 当前在播段是否尊重免打扰（None = 当前没有在播段）。播放出口随起播一起写，
         # 免打扰开关那一拍据此决定切不切（见 _on_quiet_state_changed）。
         self._current_respect_quiet: bool | None = None
+        # 录音暂停（M3.3，D17）：麦克风开着的时候扬声器不能出声（漏音进麦克风）。
+        # 与免打扰不同：这是**程序自己的临时状态**（录音窗口 ≤60s），不是用户开关；
+        # 出声各入口按强制静音处理（交互应答也压住），结束由
+        # resume_after_recording 释放。见 pause_for_recording / resume_after_recording。
+        self._recording_pause = False
         # 看门狗表（单次）：手动通道（立即报时 / 设置页试听）整条生命周期都不 start()，
         # 没有 20s tick 就没人跑 ``_release_stale_busy``——worker 万一漏回调，_busy 永久
         # 卡死、通道再也不出声（此后每次手动播报都只能进队列）。所以起合成（以及起播，
@@ -566,6 +574,21 @@ class VoiceChimeService:
         self.apply_config()
         self._on_tick()
         self._timer.start()
+
+    def pause_for_recording(self) -> None:
+        """录音期间静音（M3.3，D17）：停当前在播段 + 抑制新播报。
+
+        与免打扰的差别：这是**程序自己的临时状态**（录音窗口 ≤60s，防扬声器漏音
+        进麦克风），不是用户开关——不出气泡、不进暂存队列、结束不补播，由
+        :meth:`resume_after_recording` 释放。所有出声入口（含交互应答）都按强制
+        静音处理：麦克风开着的时候扬声器必须闭嘴。
+        """
+        self._recording_pause = True
+        self._stop_current_segment()
+
+    def resume_after_recording(self) -> None:
+        """录音结束：释放录音暂停（幂等）。"""
+        self._recording_pause = False
 
     def stop(self) -> None:
         """停止调度；正在播放的音频一并停住，飞行中的合成结果作废（见 _on_synthesized）。"""
@@ -659,7 +682,7 @@ class VoiceChimeService:
             return False
         # 唯一占用判据（通道真空闲 = 无合成在飞 ∧ 播放器未接管）：不空闲就排队。
         if not self._channel_idle():
-            if respect_quiet and self._quiet_muted():
+            if self._recording_pause or (respect_quiet and self._quiet_muted()):
                 # 入队即丢弃（与 _fire 的「丢弃不补播」同语义）：排队的节日语音在
                 # 免打扰结束后出队补播，等于把一条过期提醒翻出来。
                 logger.debug("免打扰期间静音，丢弃本次排队语音：%s", stripped[:20])
@@ -738,6 +761,10 @@ class VoiceChimeService:
         """
         target = Path(path)
         if not target.is_file():
+            return False
+        # 录音暂停（M3.3）：交互应答也压住——麦克风开着时扬声器必须闭嘴（D17）。
+        if self._recording_pause:
+            logger.info("%s：录音中静音，跳过本次本地播报：%s", log_tag, target.name)
             return False
         # 唯一占用判据（同 speak 的入口门）：刚起播也算被占，否则会顶掉那一段。
         if not self._channel_idle():
@@ -949,7 +976,7 @@ class VoiceChimeService:
             self._notify_missing_tts()
             return
         bubble = bubble_text if bubble_text is not None else build_bubble_sentence(now, self._cfg)
-        if respect_quiet and self._quiet_muted():
+        if self._recording_pause or (respect_quiet and self._quiet_muted()):
             # 丢弃而不是补播：报时/节日语音是时间敏感的（14:00 的报时 15:00 再响没有
             # 意义），与气泡「攒着退出后统一汇报」的语义刻意不同。
             logger.debug("免打扰期间静音，丢弃本次语音（气泡照旧）：%s", sentence[:20])
@@ -1177,8 +1204,9 @@ class VoiceChimeService:
             # 这里的 return 同时挡住下面的播放出口：写日志时"提前合好"绝不出声。
             logger.info("旁路预合成完成：%s", Path(path).name)
             return
-        if respect_quiet and self._quiet_muted():
-            # 合成期间才进入免打扰（合成要 3-8s，全屏/手动免打扰都可能在中间发生）：
+        if self._recording_pause or (respect_quiet and self._quiet_muted()):
+            # 录音暂停期间合成的结果一律丢弃（扬声器必须闭嘴）；合成期间才进入免打扰
+            # （合成要 3-8s，全屏/手动免打扰都可能在中间发生）：
             # 结果既不出声也不回放，气泡仍按既有语义走（_bubble 自己会进暂存队列）。
             logger.debug("免打扰期间静音，丢弃合成结果（气泡照旧）：%s", Path(path).name)
             if role != "speak":

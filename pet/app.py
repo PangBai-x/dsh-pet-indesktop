@@ -441,6 +441,9 @@ def _read_spawn_offset_env() -> int:
 #: ``hotkey_open_chat`` 不在此列：chat 的闸在 enable_chat 单源上。
 _VISION_HOTKEY_ACTIONS = frozenset({"look_screen", "screen_capture"})
 
+#: 归「语音输入 voice_input」模块的全局快捷键动作（M3.3，D17；双守同上）。
+_VOICE_HOTKEY_ACTIONS = frozenset({"voice_record", "voice_send", "voice_capture_send"})
+
 
 class PetInstance:
     """每窗容器 —— config/lib/win/聊天窗/设置窗/气泡与全部窗口级操作。
@@ -2759,9 +2762,10 @@ class AppShell:
     def _apply_global_hotkeys(self) -> None:
         """按当前配置重新注册全部热键（改键/启动/外部配置变更后调用）。
 
-        手动视觉（看看屏幕 / 截图提问）模块停用：这两个动作**不注册**——``apply``
-        是全量重设，从 bindings 里拿掉即顺带注销旧绑定，留着空转的键只会让用户
-        按下去毫无反应。回调落点另有早退兜底（残留绑定/老菜单直达时不再采集）。
+        手动视觉（看看屏幕 / 截图提问）与语音输入（voice_input）模块停用：对应动作
+        **不注册**——``apply`` 是全量重设，从 bindings 里拿掉即顺带注销旧绑定，
+        留着空转的键只会让用户按下去毫无反应。回调落点另有早退兜底（残留绑定/
+        老菜单直达时不再采集）。
         """
         service = getattr(self, "_hotkeys", None)
         if service is None or not getattr(service, "installed", False):
@@ -2769,18 +2773,28 @@ class AppShell:
         from .hotkeys import ACTIONS
 
         vision_active = feature_activation_mod.is_active("vision")
+        voice_active = feature_activation_mod.is_active("voice_input")
+        inactive: set[str] = set()
+        if not vision_active:
+            inactive |= _VISION_HOTKEY_ACTIONS
+        if not voice_active:
+            inactive |= _VOICE_HOTKEY_ACTIONS
+        # 空值（未绑定）不进表：``apply`` 本就跳过空串，但把 None 留在表里会让
+        # 「实际注册了什么」与「表里写了什么」对不上（诊断/测试都读这张表）。
         bindings = {
             action: self.config.get(key) for action, key in ACTIONS.items()
-            if vision_active or action not in _VISION_HOTKEY_ACTIONS
+            if action not in inactive and self.config.get(key)
         }
         callbacks = {
             "open_chat": self._hotkey_open_chat,
             "look_screen": self._hotkey_look_screen,
             "screen_capture": self._hotkey_screen_capture,
+            "voice_record": self._hotkey_voice_record,
+            "voice_send": self._hotkey_voice_send,
+            "voice_capture_send": self._hotkey_voice_capture_send,
         }
-        if not vision_active:
-            callbacks = {a: cb for a, cb in callbacks.items()
-                         if a not in _VISION_HOTKEY_ACTIONS}
+        if inactive:
+            callbacks = {a: cb for a, cb in callbacks.items() if a not in inactive}
         try:
             failures = service.apply(bindings, callbacks)
         except Exception:
@@ -2831,6 +2845,82 @@ class AppShell:
         legacy = getattr(getattr(self.instance, "win", None), "on_screen_capture", None)
         if callable(legacy):
             legacy()
+
+    # ------------------------------------------------------------ 语音输入（M3.3，D17）
+    def _hotkey_voice_record(self) -> None:
+        """语音输入·录音开关（F9）：再按=停止进待发送；待发送中再按=覆盖。
+
+        voice_input 模块停用：早退（热键本身不注册，本条防残留绑定兜底）。
+        """
+        if not feature_activation_mod.is_active("voice_input"):
+            return
+        self._voice_input().on_record_toggle()
+
+    def _hotkey_voice_send(self) -> None:
+        """语音输入·发送（F10）：待发送录音 → DSH（STT 在 core，红线 8）。"""
+        if not feature_activation_mod.is_active("voice_input"):
+            return
+        self._voice_input().on_send()
+
+    def _hotkey_voice_capture_send(self) -> None:
+        """语音输入·截图并发送（F11）：发送那刻截全屏，图+转写同条消息。"""
+        if not feature_activation_mod.is_active("voice_input"):
+            return
+        self._voice_input().on_capture_send()
+
+    def _voice_input(self):
+        """语音输入控制器（懒建：只在动作触发时创建；QtMultimedia 惰性导入）。"""
+        controller = getattr(self, "_voice_input_controller", None)
+        if controller is None:
+            from .voice_input import VoiceInputController
+
+            controller = VoiceInputController(
+                provider_factory=self._voice_provider,
+                screenshot_fn=self._voice_screenshot,
+                speaker=self._voice_reply_speaker,
+                bubble=self._voice_bubble,
+            )
+            self._voice_input_controller = controller
+        return controller
+
+    def _voice_provider(self):
+        """语音发送用的 DSH provider；``None`` = DSH 未连接（控制器的显式语义）。
+
+        语音输入是 DSH 原生能力（STT 归 core，红线 8）——上游本地 provider 无此
+        面，DSH 未启用时动作显式提示，绝不静默。
+        """
+        try:
+            dsh = self.config.chat_settings().dsh
+        except Exception:
+            logging.exception("语音输入：读取 DSH 连接配置失败")
+            return None
+        if not getattr(dsh, "enabled", False):
+            return None
+        from .chat.dsh_backend import DshProvider
+
+        return DshProvider(dsh)
+
+    def _voice_screenshot(self):
+        """F11 发送那刻的全屏 JPEG（D17）；失败返回 None（控制层显式报错）。"""
+        from .vision import capture_screen_bytes
+
+        return capture_screen_bytes()
+
+    def _voice_reply_speaker(self, text: str) -> None:
+        """回复朗读：跟「助手回复朗读」的门（默认关），共用音频通道不新起。"""
+        if not self._chat_reply_voice_wanted():
+            return
+        service = self._ensure_chime_service()
+        speak = getattr(service, "speak", None)
+        if callable(speak):
+            # 交互应答口径（回应用户刚做的动作，与点击自言自语同）。
+            speak(text, log_tag="语音输入回复", respect_quiet=False)
+
+    def _voice_bubble(self, text: str) -> None:
+        overlay = self._hotkey_overlay()
+        show = getattr(overlay, "show_bubble", None)
+        if callable(show):
+            show(text)
 
     def _install_session_watcher(self) -> None:
         """安装会话结束探测器（幂等；实例属性强引用保活，不跨实例共享）。"""
@@ -3241,6 +3331,12 @@ class AppShell:
                 hotkeys.uninstall()
             except Exception:
                 logging.debug("注销全局快捷键失败", exc_info=True)
+        voice_input = getattr(self, "_voice_input_controller", None)
+        if voice_input is not None:
+            try:
+                voice_input.shutdown()
+            except Exception:
+                logging.debug("语音输入收口失败", exc_info=True)
         if self._shared is not None:
             try:
                 self._shared.stop_all()
