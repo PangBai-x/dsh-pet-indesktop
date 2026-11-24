@@ -1,14 +1,11 @@
 # -*- coding: utf-8 -*-
-"""一键启动 DeepSeek Harness（dsh web 默认端口 38080；或桌面端应用）。
+"""一键启动 DeepSeek Harness（统一 `dsh web`，默认端口 38080）。
 
-双目标（2026-10）：``launch_harness(..., target=)`` 接受 ``"auto" | "service" |
-"web" | "desktop"``——auto 与 service 都是「只拉起 dsh 服务」（不开浏览器、不开
-界面），web/desktop 是显式要界面的选择。auto 曾经按「检测到桌面端安装就走桌面端」
-解析，那会让每次桌宠自启都把整个桌面端 GUI 拉起来；自启的本意只是拉起服务，
-故（2026-10 产品口径）auto 恒等于 service，不再做任何桌面端探测。桌面端探测与
-自动拉起**目前仅 Windows**：显式 desktop 在非 Windows 上报 ``unsupported``
-（不 Popen 目录、也不静默改开网页）。桌面端是用户的主力 GUI 应用：由桌宠拉起
-只登记不杀（退出收口只覆盖 web 服务进程）。
+单目标（2026-11-24 最终口径）：桌宠系统只认 `dsh web`；**DSH 桌面端不纳入**
+（即使机器上装了桌面版，也不探测、不拉起、不终止、不向它装插件）。``target``
+只剩 ``"auto" | "service" | "web"``——auto 与 service 都是「只拉起 dsh 服务」
+（不开浏览器、不开界面），web 是显式要界面。历史双目标（desktop）已删除；
+存量配置里的 ``harness_launch_target=desktop`` 在归一化时回退 auto（即 service）。
 
 
 启动命令解析按可靠性级联（适配不同安装方式/不同 PATH 的电脑）：
@@ -75,149 +72,16 @@ def _candidate_ports(port: int = DEFAULT_PORT) -> list[int]:
 
 
 
-# ------------------------------------------------------------------ 桌面端
-LAUNCH_TARGETS = ("auto", "service", "web", "desktop")
-DESKTOP_APP_NAME = "DeepSeek Harness"
-_DESKTOP_EXE_NAME = "DeepSeek Harness.exe"
-# 桌面端自动拉起**本轮只支持 Windows**：macOS 的 .app 是目录（Popen 不了），
-# Linux 无官方包。非 Windows 一律按「不支持」处理——自动目标（auto/service）本就
-# 只起服务、与平台无关，显式 desktop 明确回报 unsupported；绝不让占位路径把默认
-# 拐到 desktop。在线判定用的 19387 端口候选在 pet/dsh_state.py（那边是纯逻辑，
-# 不在这里重复）。
-DESKTOP_SUPPORTED = os.name == "nt"
-
-# 注册表卸载项路径（NSIS per-user 安装写 HKCU）
-_UNINSTALL_KEY = "Software" + chr(92) + "Microsoft" + chr(92) + "Windows" + chr(92) + "CurrentVersion" + chr(92) + "Uninstall"
-
-
-def _desktop_default_exe() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(
-        Path.home() / "AppData" / "Local")
-    return Path(base) / "Programs" / DESKTOP_APP_NAME / _DESKTOP_EXE_NAME
-
-
-def _display_name_matches(name) -> bool:
-    """卸载项 DisplayName 是否指桌面端。
-
-    实测值带版本后缀（``DeepSeek Harness 0.2.0-rc.2``）。只比全名会让
-    **自定义安装位**（默认位不存在时的唯一一路）永远探测不到；**受约束**放宽为
-    「全名 + 空格 + 数字开头的版本号」，避免把 ``… Helper`` 之类认成桌面端。
-    """
-    n = str(name or "").strip()
-    if n == DESKTOP_APP_NAME:
-        return True
-    if not n.startswith(DESKTOP_APP_NAME):
-        return False
-    suffix = n[len(DESKTOP_APP_NAME):]
-    return suffix.startswith(" ") and suffix.strip()[:1].isdigit()
-
-
-def _strip_icon_index(value) -> str:
-    """剥掉 DisplayIcon 尾部的图标索引并去引号。
-
-    实测值形如 ``"C:\\...\\DeepSeek Harness.exe",0``；不剥索引会拼出带 ``,0``
-    的路径，``is_file()`` 永远为假。``,`` 后面不是纯数字时原样保留（文件名
-    本身也可能含逗号，如 ``a,0.exe``）。
-    """
-    v = str(value or "").strip()
-    head, sep, tail = v.rpartition(",")
-    if sep and tail.strip().lstrip("-").isdigit():
-        return head.strip().strip('"')
-    return v.strip('"')
-
-
-def _desktop_exe_from_registry() -> Path | None:
-    """注册表卸载项兜底：兼容用户自定义安装位。"""
-    if not DESKTOP_SUPPORTED:
-        return None
-    import winreg
-
-    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        try:
-            with winreg.OpenKey(root, _UNINSTALL_KEY) as key:
-                count = winreg.QueryInfoKey(key)[0]
-                for i in range(count):
-                    try:
-                        sub = winreg.EnumKey(key, i)
-                        with winreg.OpenKey(key, sub) as sk:
-                            def _val(name):
-                                try:
-                                    return str(winreg.QueryValueEx(sk, name)[0])
-                                except OSError:
-                                    return ""
-                            if not _display_name_matches(_val("DisplayName")):
-                                continue
-                            location = _val("InstallLocation").strip()
-                            if location:
-                                cand = Path(location) / _DESKTOP_EXE_NAME
-                                if cand.is_file():
-                                    return cand
-                            icon = _strip_icon_index(_val("DisplayIcon"))
-                            if icon:
-                                cand = Path(icon)
-                                if cand.is_file() and cand.name.lower() == _DESKTOP_EXE_NAME.lower():
-                                    return cand
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    return None
-
-
-def desktop_install_path() -> Path | None:
-    """桌面端安装路径（未安装或平台不支持返回 None）。
-
-    非 Windows 直接 None——不返回 macOS ``.app``（那是目录，Popen 不了）；
-    显式 desktop 由上层的 ``unsupported`` 兜住（自动目标 auto/service 与平台
-    无关，本来就只起服务）。
-    """
-    if not DESKTOP_SUPPORTED:
-        return None
-    default = _desktop_default_exe()
-    if default.is_file():
-        return default
-    return _desktop_exe_from_registry()
-
-
-def desktop_processes() -> list[int]:
-    """正在运行的桌面端进程 pid 列表（只读枚举；平台不支持/读不到返回 []）。"""
-    if not DESKTOP_SUPPORTED:
-        return []
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        arr = (wintypes.DWORD * 4096)()
-        needed = wintypes.DWORD(0)
-        if not ctypes.windll.psapi.EnumProcesses(
-            ctypes.byref(arr), ctypes.sizeof(arr), ctypes.byref(needed),
-        ):
-            return []
-        pids: list[int] = []
-        for pid in arr[: needed.value // 4]:
-            if not pid:
-                continue
-            image = _pid_image_path(int(pid))
-            if image and Path(image).name.lower() == _DESKTOP_EXE_NAME.lower():
-                pids.append(int(pid))
-        return pids
-    except Exception:
-        logging.debug("桌面端进程枚举失败", exc_info=True)
-        return []
-
-
-def desktop_process_running() -> bool:
-    """桌面端进程是否在跑（端口探测全 miss 时的 online 旁路判定）。"""
-    return bool(desktop_processes())
+# ------------------------------------------------------------------ 启动目标
+LAUNCH_TARGETS = ("auto", "service", "web")
 
 
 def resolve_launch_target(target: str = "auto") -> str:
-    """auto → service（只拉起 dsh 服务，不开界面）；显式 service/web/desktop 直通。
+    """auto → service（只拉起 dsh 服务，不开界面）；显式 service/web 直通。
 
-    auto 曾经是「检测到桌面端安装就走桌面端」——那让每次桌宠自启都把整个桌面端
-    GUI 拉起来。产品口径（2026-10）：自启只负责把 dsh 服务拉起来，web/desktop
-    界面必须是用户显式选择，所以 auto 不再做任何桌面端探测（安装位/注册表/进程
-    一律不看），恒等于 service。非法值照旧回落 auto（即 service）。
+    产品口径（2026-11-24 最终）：桌宠系统只认 ``dsh web``，DSH 桌面端出局。
+    自启只负责把 dsh 服务拉起来，浏览器界面必须是用户显式选择（web 目标）；
+    auto 恒等于 service。非法值（含存量配置里的 desktop）照旧回落 auto。
     """
     t = str(target or "auto").strip().lower()
     if t not in LAUNCH_TARGETS:
@@ -450,11 +314,6 @@ _LAUNCHED_CHILDREN: list[subprocess.Popen] = []
 # 命令行复核身份（防 pid 复用），句柄回收则由 _LAUNCHED_CHILDREN 负责。
 _SELF_LAUNCHED_PIDS: list[int] = []
 
-# 自拉起 pid → 目标类型（"web" / "desktop"）。desktop 是用户的主力 GUI 应用：
-# 登记只为「是谁拉的」可考，退出/联动关闭收口**绝不终止** desktop（只收 web
-# 这种纯后台服务进程）——用户自己开着的应用不该被桌宠关掉。
-_SELF_LAUNCHED_KIND: dict[int, str] = {}
-
 # 登记表与子进程列表的互斥锁（G2 并发补丁）：联动关闭的收口在 daemon 线程、
 # 自动拉起在 worker 线程、正常退出在主线程——三方可能并发读写这两个列表。
 # 粒度纪律：锁只护**列表读写瞬间**（record/forget/reap/child_for/快照/spawn 登记），
@@ -472,14 +331,13 @@ def _reap_children() -> None:
                 _LAUNCHED_CHILDREN.remove(proc)
 
 
-def _record_self_launched(pid, kind: str = "web") -> None:
+def _record_self_launched(pid) -> None:
     """登记一个自拉起的 harness pid（非正整数一律忽略：宁缺勿滥）。"""
     if not isinstance(pid, int) or pid <= 0:
         return
     with _OWNERSHIP_LOCK:
         if pid not in _SELF_LAUNCHED_PIDS:
             _SELF_LAUNCHED_PIDS.append(pid)
-        _SELF_LAUNCHED_KIND[pid] = kind
 
 
 def _forget_self_launched(pid: int) -> None:
@@ -488,7 +346,6 @@ def _forget_self_launched(pid: int) -> None:
             _SELF_LAUNCHED_PIDS.remove(int(pid))
         except ValueError:
             pass
-        _SELF_LAUNCHED_KIND.pop(int(pid), None)
 
 
 def _child_for(pid: int):
@@ -539,22 +396,6 @@ def _spawn(command: list[str]) -> None:
             _record_self_launched(getattr(proc, "pid", None))
 
 
-def _spawn_desktop(exe: Path) -> None:
-    """拉起桌面端 GUI 应用（不隐藏窗口、不接管输出——它是用户的主力应用）。
-
-    登记 pid 但 kind=desktop：退出收口只读不收（见 _SELF_LAUNCHED_KIND）。
-    """
-    _reap_children()
-    proc = subprocess.Popen(
-        [str(exe)], cwd=str(exe.parent), close_fds=True,
-        env={**os.environ, "PATH": _augmented_path()},
-    )
-    if isinstance(proc, _POPEN_TYPE):
-        with _OWNERSHIP_LOCK:
-            _LAUNCHED_CHILDREN.append(proc)
-            _record_self_launched(getattr(proc, "pid", None), kind="desktop")
-
-
 def launch_harness(port: int = DEFAULT_PORT, *, open_browser: bool = True,
                    cancel_check=None, target: str = "auto") -> tuple[str, str]:
     """启动 harness；open_browser=True 时确保浏览器被打开。
@@ -568,7 +409,6 @@ def launch_harness(port: int = DEFAULT_PORT, *, open_browser: bool = True,
       （启动前无法可靠探测）。
     - ``web``：显式要界面——``open_browser=True`` 时复用已有实例会直接开页面，
       新起实例（命令带 ``--no-open``）由桌宠等就绪后开页面。
-    - ``desktop``：显式要界面——拉起桌面端 exe（见下）。
 
     open_browser=False（随桌宠自启动场景）：只起服务不开浏览器——已有实例
     直接返回，新起实例不等就绪、不开页面。
@@ -585,36 +425,10 @@ def launch_harness(port: int = DEFAULT_PORT, *, open_browser: bool = True,
     - started   已后台启动；open_browser 且命令带 --no-open 时由桌宠等待就绪后
                 打开浏览器，否则由 dsh 自己开浏览器（桌宠不重复打开）
     - aborted   cancel_check 命中：慢探测后放弃拉起（未 spawn）
-    - not-found 未找到 dsh 命令 / 未检测到桌面端安装（显式 target="desktop"）
-    - unsupported 平台不支持桌面端（非 Windows；info="desktop"）
+    - not-found 未找到 dsh 命令
     - error     启动异常（info 为异常信息）
-
-    target="desktop"（必须是显式选择；auto 不再解析成 desktop）时走桌面端：桌面端
-    进程已在跑直接返回 already（Electron 单实例，不重复拉起）；否则启动 exe，不开
-    浏览器、不就绪等待（desktop host 自报 19387，联动读方探活自会发现）。桌面端只
-    登记不杀——pet 退出/联动关闭都不会动它。非 Windows 上桌面端报 unsupported
-    （不静默回落，也不去 Popen 一个目录）。
     """
     resolved = resolve_launch_target(target)
-    if resolved == "desktop":
-        if not DESKTOP_SUPPORTED:
-            logging.warning(
-                "本平台不支持自动拉起 DeepSeek Harness 桌面端（仅 Windows），未拉起")
-            return "unsupported", "desktop"
-        if desktop_process_running():
-            return "already", "desktop"
-        exe = desktop_install_path()
-        if exe is None:
-            logging.warning("桌面端目标未检测到安装，且显式指定 desktop，不回落 web")
-            return "not-found", "desktop"
-        if cancel_check is not None and cancel_check():
-            return "aborted", "desktop"
-        try:
-            _spawn_desktop(exe)
-        except OSError as exc:
-            return "error", str(exc)
-        logging.info("已拉起 DeepSeek Harness 桌面端：%s", exe)
-        return "started", "desktop"
     if resolved == "service":
         # service（含 auto）：只拉起服务本身，强制 headless——调用方传
         # open_browser=True 也不开浏览器。置 False 后下面的等待线程分支
@@ -1134,11 +948,6 @@ def _stop_self_launched_harness_inner() -> list[int]:
             )
             _forget_self_launched(pid)
             continue
-        if _SELF_LAUNCHED_KIND.get(pid) == "desktop":
-            # 桌面端是用户的主力应用：登记只为可考，收口绝不终止。
-            # 位置在「按句柄判死」**之后**：活着的 desktop 跳过终止，但用户
-            # 已经关掉的那条登记必须销掉，否则每次退出都留一条永不消费的死 pid。
-            continue
         if not is_running_pid(pid):
             _forget_self_launched(pid)
             continue
@@ -1182,8 +991,6 @@ def restart_harness(port: int = DEFAULT_PORT, *, open_browser: bool = True) -> t
     status, info = stop_harness(port)
     if status not in ("stopped", "not-running"):
         return status, info
-    # 同 GUI 的「重启服务」：重启的是 web 服务进程，不跟随 harness_launch_target
-    # （跟随会让装了桌面端的机器重启出桌面端，或直接报「桌面端已在运行」）。
     return launch_harness(port, open_browser=open_browser, target="web")
 
 
@@ -1191,8 +998,7 @@ def launch_harness_gui(parent=None, action: str = "start", target: str = "auto")
     """GUI 菜单入口：探测/确认/启动/停止全部离开 GUI 线程，结果回 GUI 线程提示。
 
     ``target``（仅 action="start" 有意义）："auto" / "service"（只起服务，不开
-    浏览器）/ "web" / "desktop"（后两者是显式要界面）；重启/停止只作用于 web
-    服务进程（desktop 是用户的主力应用，桌宠绝不终止它）。
+    浏览器）/ "web"（显式要界面）；重启/停止只作用于 web 服务进程。
 
     命令解析可能同步执行 `npm root -g`（最长 15 秒）、进程反查在 Windows 上
     跑 PowerShell `Get-CimInstance`（最长 10 秒），放在 GUI 线程会卡住界面；
@@ -1229,12 +1035,6 @@ def launch_harness_gui(parent=None, action: str = "start", target: str = "auto")
         status = result.get("status")
         info = result.get("info", "")
         if status in ("already", "started"):
-            if info == "desktop":
-                if status == "started":
-                    _bubble("正在启动 DeepSeek Harness 桌面端……")
-                else:
-                    _bubble("DeepSeek Harness 桌面端已在运行。")
-                return
             if status == "started":
                 # 首次运行 npx 拉包 + dsh 自举可能要几分钟，不给反馈用户会以为没反应
                 _bubble("正在后台启动 dsh web（首次运行需下载组件，可能要几分钟），就绪后会自动打开浏览器……")
@@ -1252,23 +1052,7 @@ def launch_harness_gui(parent=None, action: str = "start", target: str = "auto")
                 "端口被一个不是 dsh 的进程占用，为避免误杀已放弃操作。\n\n" + info,
             )
             return
-        if status == "unsupported":
-            QMessageBox.warning(
-                parent,
-                "启动 DeepSeek Harness",
-                "当前系统暂不支持自动拉起桌面端界面（本版本仅 Windows 支持）。\n"
-                "请改用「启动 dsh web 界面」。",
-            )
-            return
         if status == "not-found":
-            if info == "desktop":
-                QMessageBox.warning(
-                    parent,
-                    "启动 DeepSeek Harness",
-                    "未检测到 DeepSeek Harness 桌面端安装。\n"
-                    "可先装桌面端，或改用「启动 dsh web 界面」。",
-                )
-                return
             QMessageBox.warning(
                 parent,
                 "启动 DeepSeek Harness",
@@ -1276,7 +1060,8 @@ def launch_harness_gui(parent=None, action: str = "start", target: str = "auto")
                 "npm install -g @deepseek-ai/dsh\n"
                 "或直接使用：npx @deepseek-ai/dsh web",
             )
-        elif status == "error":
+            return
+        if status == "error":
             QMessageBox.critical(parent, "DeepSeek Harness", f"操作失败：{info}")
 
     def worker() -> None:
@@ -1320,9 +1105,7 @@ def launch_harness_gui(parent=None, action: str = "start", target: str = "auto")
             elif action == "restart":
                 status, info = stop_harness()
                 if status in ("stopped", "not-running"):
-                    # 重启的是**服务**（web 进程），与 target 无关：否则机器上装了
-                    # 桌面端时，「重启服务」会去起桌面端（或在桌面端已运行时直接
-                    # 报「已在运行」），服务再也起不来。
+                    # 重启的是**服务**（web 进程），固定 web 目标。
                     status, info = launch_harness(target="web")
                 elif status == "not-ours":
                     pass  # 端口被别人占着：不启动第二个实例，把原因报给用户

@@ -57,23 +57,10 @@ def _qapp() -> QApplication:
 def _clean_self_launched_registry():
     """自拉起登记表是模块级状态：逐用例清空（退出收口只认它，串味会误杀）。"""
     hl._SELF_LAUNCHED_PIDS.clear()
-    hl._SELF_LAUNCHED_KIND.clear()
     hl._LAUNCHED_CHILDREN.clear()
     yield
     hl._SELF_LAUNCHED_PIDS.clear()
-    hl._SELF_LAUNCHED_KIND.clear()
     hl._LAUNCHED_CHILDREN.clear()
-
-
-@pytest.fixture(autouse=True)
-def _no_desktop_boundary(monkeypatch):
-    """本文件全部用例钉 web 路径：桌面端安装 / 运行探测是机器相关的 OS 边界。
-
-    开发机上装了**且正在跑**桌面端时，``auto`` 会解析成 desktop（单实例 → 直接
-    返回 already），本文件要测的 web 自启链路就一条都测不到。
-    """
-    monkeypatch.setattr(hl, "desktop_install_path", lambda: None)
-    monkeypatch.setattr(hl, "desktop_process_running", lambda: False)
 
 
 class _FakeProc:
@@ -244,7 +231,7 @@ def test_autostart_launches_and_registers_pid_when_dsh_link_enabled(tmp_path, sp
 
 
 def test_manual_menu_start_ignores_the_link_gate(tmp_path, monkeypatch, spawn_probe):
-    """手动「启动 dsh web 界面 / 启动桌面端界面」不受门控影响：用户明示要开就开。"""
+    """手动「启动 dsh web 界面」不受门控影响：用户明示要开就开。"""
     calls: list[dict] = []
     monkeypatch.setattr(
         hl, "launch_harness",
@@ -748,14 +735,12 @@ def test_stop_self_launched_single_flight(monkeypatch):
     assert terminated == [4242]
 
 
-# ---------------------------------------------------------------- 双目标自启
+# ---------------------------------------------------------------- 自启路径
 def test_autostart_delegates_existing_instance_check_to_launcher(tmp_path, monkeypatch):
     """已有 web 实例在线时，自启也必须把判定交给 launcher——不能在 app 层提前 return。
 
-    回归（2026-10 双目标）：app 层用「web 端口在线就 return」当复用判定，会把
-    ``harness_launch_target=desktop`` 的选择一起挡掉（桌面端不听 web 端口，
-    本机有 web 实例 ≠ 用户要的桌面端已在跑）。auto 现已解析成 service，本用例
-    钉的仍是「判定下沉、一次都不 spawn」这条契约。
+    「是否已有实例」的端口候选（3080/38080/DSH_PORT）归 ``launch_harness`` 一处
+    维护；app 层再写一份就成两处判定。本用例钉「判定下沉、一次都不 spawn」。
     """
     shell = _gate_shell(tmp_path, dsh_link=True)
     launched: list[dict] = []
@@ -769,89 +754,17 @@ def test_autostart_delegates_existing_instance_check_to_launcher(tmp_path, monke
     assert launched[0].get("target") == "auto", "自启必须带上配置里的目标"
 
 
-def test_autostart_default_target_starts_service_without_gui_or_browser(
+def test_autostart_default_target_starts_service_without_browser(
         tmp_path, monkeypatch, spawn_probe):
-    """默认目标（auto）在装了桌面端的机器上：只拉服务，不拉 GUI、不开浏览器。
+    """默认目标（auto）只拉 dsh web 服务，不开浏览器。
 
-    回归（2026-10 语义收紧）：auto 曾解析成 desktop（检测到桌面端安装优先），
-    于是每次桌宠启动都把整个桌面端 GUI 拉起来。产品口径：自启只负责把 dsh 服务
-    拉起来，要界面必须显式选 web / 桌面端目标。
-
-    消融判别（实测）：把 ``resolve_launch_target`` 的 auto 改回 desktop，本用例
-    变红——服务没被拉起，反而是桌面端 ``_spawn_desktop`` 被调用。
+    2026-11-24 统一 `dsh web`：桌面端分支已整体删除，本用例保留的是「自启只
+    负责把服务拉起来」这条产品口径。
     """
     shell = _gate_shell(tmp_path, dsh_link=True)  # 目标取配置默认 auto
-    exe = tmp_path / "DeepSeek Harness.exe"
-    exe.write_bytes(b"MZ")
-    desktop_spawned: list = []
     opened: list[str] = []
-    monkeypatch.setattr(hl, "DESKTOP_SUPPORTED", True)
-    monkeypatch.setattr(hl, "desktop_install_path", lambda: exe)
-    monkeypatch.setattr(hl, "desktop_process_running", lambda: False)
-    monkeypatch.setattr(hl, "_spawn_desktop", lambda path: desktop_spawned.append(path))
     monkeypatch.setattr(hl.webbrowser, "open", lambda url: opened.append(url))
 
     shell._maybe_autostart_harness()
     assert _wait_for(lambda: bool(spawn_probe)), "auto 必须照常把 dsh 服务拉起来"
-    assert desktop_spawned == [], "自启不得拉起桌面端 GUI"
     assert opened == [], "自启不得打开浏览器"
-
-
-def test_autostart_desktop_not_spawned_when_toggle_flipped_during_probe(tmp_path, monkeypatch):
-    """探测期间关掉「随桌宠启动」→ 桌面端不得被拉起（走产品的 cancel_check 门）。
-
-    回归（2026-10 双目标）：``_harness_autostart_wanted`` 只在调度时查一次，
-    launch 的 cancel_check 原来只认退出/会话结束标记——用户在慢探测（真机是注册表
-    枚举）期间关掉开关不算数。desktop 目标下这一格的代价是真弹出一个用户刚说不
-    想要的 GUI 窗口。
-
-    本用例走产品真线程 + 真 ``launch_harness``，只打桩 OS 边界（安装探测 / 进程
-    枚举 / 拉起），并借「返回后立即收口」那一分支当线程收尾信号（不赌固定 sleep）。
-
-    消融判别：删掉 app 里 cancel_check 的 ``not self._harness_autostart_wanted()``
-    一项，本用例必须变红（``_spawn_desktop`` 被调用）。
-    """
-    shell = _gate_shell(tmp_path, dsh_link=True)
-    shell.config.set("harness_launch_target", "desktop")
-    exe = tmp_path / "DeepSeek Harness.exe"
-    exe.write_bytes(b"MZ")
-    spawned: list = []
-    done = threading.Event()
-
-    def _probe_then_flip():
-        # 慢探测期间用户把开关关掉（这正是 launch_harness 里 cancel_check 的窗口）
-        shell.config.set("harness_autostart", False)
-        return exe
-
-    monkeypatch.setattr(hl, "DESKTOP_SUPPORTED", True)
-    monkeypatch.setattr(hl, "desktop_install_path", _probe_then_flip)
-    monkeypatch.setattr(hl, "desktop_process_running", lambda: False)
-    monkeypatch.setattr(hl, "_spawn_desktop", lambda path: spawned.append(path))
-    # launch 返回后 app 会走「刚拉起又被关 → 立即收口」分支：用它当线程收尾信号
-    monkeypatch.setattr(
-        hl, "stop_self_launched_harness", lambda: done.set() or [])
-
-    shell._maybe_autostart_harness()
-    assert done.wait(timeout=10.0), "自启线程没跑完（探测/中止链路卡住）"
-    assert spawned == [], "开关已被关掉：desktop 不得被拉起"
-
-
-def test_autostart_desktop_spawns_when_toggle_stays_on(tmp_path, monkeypatch):
-    """对照：开关一直开着 → desktop 照常拉起（别把门焊死）。
-
-    没有这条，上面那条「不拉起」在 cancel_check 永远返回 True 的实现下也是绿的。
-    """
-    shell = _gate_shell(tmp_path, dsh_link=True)
-    shell.config.set("harness_launch_target", "desktop")
-    exe = tmp_path / "DeepSeek Harness.exe"
-    exe.write_bytes(b"MZ")
-    spawned: list = []
-
-    monkeypatch.setattr(hl, "DESKTOP_SUPPORTED", True)
-    monkeypatch.setattr(hl, "desktop_install_path", lambda: exe)
-    monkeypatch.setattr(hl, "desktop_process_running", lambda: False)
-    monkeypatch.setattr(hl, "_spawn_desktop", lambda path: spawned.append(path))
-
-    shell._maybe_autostart_harness()
-    assert _wait_for(lambda: bool(spawned)), "开关开着时 desktop 目标必须被拉起"
-    assert spawned == [exe]

@@ -181,7 +181,7 @@ def _write(events_dir: Path, name: str, *records) -> None:
 
 @pytest.fixture(autouse=True)
 def _dsh_probe_pinned_online(monkeypatch):
-    """把 DSH 探活（真连 3080/19387/38080 + 枚举 OS 进程）钉成「在线」。
+    """把 DSH 探活（真连 3080/38080 + DSH_PORT）钉成「在线」。
 
     ``DshMonitor._poll`` 每 2 拍探活一次，本模块手动驱动 ``_poll`` 且都要记录被
     消费——不钉就取决于跑测试这台机器上有没有 DSH：本机有 ⇒ 假绿，CI 没有 ⇒
@@ -190,7 +190,6 @@ def _dsh_probe_pinned_online(monkeypatch):
     真实离线口径由 ``test_offline_probe_override_...`` 在用例体内覆盖（后打的补丁生效）。
     """
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: True)
 
 
 def _build(tmp_path, win):
@@ -405,7 +404,6 @@ def test_overflow_drops_locally_without_touching_the_source(tmp_path, monkeypatc
     win = _MergingWin()
     mgr, mon = _build(tmp_path, win)
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: True)
     cap = AgentLinkManager._PENDING_INTERACTION_MAX
     source = mon.events_dir / "dsh-1001.jsonl"
     try:
@@ -549,7 +547,6 @@ def test_offline_probe_override_clears_pending_and_stops_converging(tmp_path, mo
     消费」要求探活在线的机制。
     """
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
-    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
     win = _MergingWin()
     mgr, mon = _build(tmp_path, win)
     converged: list[tuple] = []
@@ -615,7 +612,6 @@ def test_destroyed_worker_does_not_raise_out_of_thread(tmp_path, monkeypatch):
     """真实生命周期边界：父链析构正好落在 worker 首轮发射窗口内 → 线程内不得有
     未捕获异常（pytest 的 ``PytestUnhandledThreadExceptionWarning`` 即来自这里）。"""
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
-    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
     cfg = Config(base=tmp_path)
     mgr = AgentLinkManager(None, cfg)
     mon = mgr.monitors["dsh"]

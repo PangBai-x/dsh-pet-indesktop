@@ -145,6 +145,7 @@
 
 ## PR 报告存档
 
+- [统一 dsh web：DSH 桌面端出局（2026-11-24，fork whale.6）](PR-REPORT-DESKTOP-REMOVAL-2026-11-24.md)：删除桌面端启动目标与全部配套（注册表/进程探测、`_spawn_desktop`、19387 端口、desktop profile 桥接安装、设置页/菜单入口）；存量 `harness_launch_target=desktop` 回落 auto；离线探活周期实测 1501.6→1001.4ms。改启动目标、在线探活、桥接安装范围或设置页自启区时必读。
 - [语音输入交互改版（2026-11-24，fork whale.5）](PR-REPORT-VOICE-CANCEL-2026-11-24.md)：F9 录音中再按=取消并丢弃（状态机 recording→idle + `cancel` 效果 + `VoiceRecorder.cancel()`）；F10/F11 在录音中先结束录音再发送（`_finish_recording_for_send`，结束由发送判定）；录音期气泡常驻（`bubble_hold` 注入，时长覆盖 60s 上限）。改语音输入热键语义、录音器取消路径或气泡反馈时必读。
 - [语音输入桌宠侧（2026-11-24，fork whale.4）](PR-REPORT-VOICE-INPUT-2026-11-24.md)：三热键（录音/发送/截图并发送）+ `QAudioSource` 16k 单声道录音 + 60s 上限 + 录音期 TTS 静音 + `send_voice`（`/pet/v1/sessions/{id}/voice`，截图同条）+ 失败回 pending 可重试；改录音管线、语音发送或热键编排时必读（交互语义已由 whale.5 改版）。
 - [DSH 原生后端接入（2026-11-23，fork whale.2）](PR-REPORT-DSH-BACKEND-2026-11-23.md)：桌宠聊天接上 dsh-pet-suite 插件 `/pet/v1`（HTTP+SSE）——`pet/chat/dsh_backend.py`（provider 兼容接缝：SSE 解析/事件映射/会话解析缓存/断流显式报错）、`ChatSettings.dsh` 连接面、主窗/旧窗/快速对话三处 `chat_provider_for` 注入（dsh.enabled → DshProvider，无本地回退）、开窗拉 DSH 历史覆盖本地缓存（红线 6 只读缓存）、设置页"DSH 连接"区；文件识别/截图/识屏留本地过渡（M3 附件接入）。改对话后端、SSE 解析、历史缓存语义或设置页连接区时必读。

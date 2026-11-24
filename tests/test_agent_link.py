@@ -1262,14 +1262,16 @@ class TestModernSettingsProactivePage:
 # 12. DSH profile 枚举（桥接插件安装/卸载目标）
 # ============================================================================
 class TestDshProfileEnumeration:
-    """_real_profiles 只认含 package.json 的目录，过滤 node_modules 等杂项残留。"""
+    """_real_profiles 只认含 package.json 的目录，过滤杂项与 desktop profile。"""
 
-    def test_real_profiles_filters_node_modules_and_empty_dirs(self, tmp_path, monkeypatch):
+    def test_real_profiles_filters_node_modules_empty_dirs_and_desktop(self, tmp_path, monkeypatch):
         # issue #23：~/.dsh/profiles 下可能有 pnpm 产生的 node_modules 等杂项目录，
         # 安装/卸载桥接插件时只能枚举真实 profile（含 package.json 的目录）。
+        # 2026-11-24 统一 `dsh web`：desktop profile 即使存在也一律排除——
+        # 桌面端不纳入本项目，不向它装桥、不探测它。
         dsh_home = tmp_path / "dsh-home"
         profiles = dsh_home / "profiles"
-        for name in ("web", "headless"):
+        for name in ("web", "headless", "desktop"):
             profile = profiles / name
             profile.mkdir(parents=True)
             (profile / "package.json").write_text("{}", encoding="utf-8")
@@ -5459,7 +5461,6 @@ class TestMultiDshInstanceIsolation:
             monkeypatch.setattr(click_sound._pool, fn,
                                 lambda path, volume=1.0: sounds.append(Path(path).name) or True)
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: True)
 
         class DummyWin:
             cats = {"acts": ["写代码", "吃Token"]}
@@ -5968,7 +5969,6 @@ class TestMultiDshInstanceIsolation:
             mon._running = True
             mon._dead_probe_cursor = limit
             monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
-            monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
             mon._probe_online()
             assert mon._online is False and not mon._owner_files
             assert mon._dead_probe_cursor == 0, "离线清空写者镜像时必须复位游标"
@@ -6021,9 +6021,8 @@ class TestMultiDshInstanceIsolation:
             mon._poll()
             assert mgr.any_busy() is True
 
-            # DSH 整体离线（真探活路径：端口与桌面端进程都探不到）
+            # DSH 整体离线（真探活路径：端口探不到）
             monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
-            monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
             mon._probe_tick = mon._ONLINE_PROBE_EVERY_N_POLLS - 1
             mon._poll()
             assert mgr.any_busy() is False, "offline 后不得还停在上一个写者的忙态"

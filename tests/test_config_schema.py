@@ -624,14 +624,14 @@ def _launch_target_config(tmp_path, raw: str) -> Config:
 
 
 def test_harness_launch_target_accepts_service_and_falls_back_to_auto(tmp_path):
-    """归一化认 ``service``（新增的自启目标），非法值仍回落 ``auto``。
+    """归一化认 ``service``（显式只起服务），非法值与已删除的 ``desktop`` 回落 ``auto``。
 
-    语义收紧（2026-10）：auto 不再解析成 desktop，而是只拉起 dsh 服务；设置页
-    新增「仅 dsh 服务」项后，该值必须能落盘、重载后不被归一化抹掉。
+    2026-11-24 统一 `dsh web`：桌面端目标删除；存量配置里的 desktop 必须回退
+    auto（= service），且该规则在每次加载的归一化里生效。
     """
     assert _launch_target_config(tmp_path / "svc", "service").get("harness_launch_target") == "service"
     assert _launch_target_config(tmp_path / "auto", "auto").get("harness_launch_target") == "auto"
-    for i, bad in enumerate(("desktop-gui", "SERVICE2", "", "0")):
+    for i, bad in enumerate(("desktop", "desktop-gui", "SERVICE2", "", "0")):
         cfg = _launch_target_config(tmp_path / f"bad{i}", bad)
         assert cfg.get("harness_launch_target") == "auto", f"非法值 {bad!r} 必须回退 auto"
 

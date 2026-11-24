@@ -111,7 +111,7 @@ CROSS_SCREEN_HINT = (
 #: - ``stream_capture`` 只 Windows 有行（非 Windows 找不到就跳过）；
 #: - harness 两行在任何身份下都影响全局（dsh 服务与登录项都只有一份）；
 #: - 全部行的说明末尾都逐字带着这句原文（``STREAM_CAPTURE_RESTART_HINT`` /
-#:   ``HARNESS_TARGET_HINT_*`` / 主文件里「开机自启」那一行），所以削得掉、不用另抄。
+#:   ``HARNESS_TARGET_HINT`` / 主文件里「开机自启」那一行），所以削得掉、不用另抄。
 GLOBAL_SCOPE_ROWS: tuple[tuple[str, str], ...] = (
     ("autostart", GLOBAL_SCOPE_NOTE),
     ("stream_capture", GLOBAL_SCOPE_NOTE),
@@ -133,23 +133,12 @@ IDLE_LOW_FPS_LEGACY_HINT = (
     "并停止后台动画预热，任何交互立即恢复全帧率。"
 )
 
-#: 「自启目标」（harness_launch_target）说明文案，按桌面端能力分流（能力口径是
-#: ``harness_launcher.DESKTOP_SUPPORTED``，设置页不另写一份平台判定）。
-#:
-#: 两句共用首句与末句，差别只在桌面端能不能自动拉起：支持时如实说可选
-#: web / 桌面端；不支持时该项在设置页保留但置灰（"暂不可用 ≠ 永久不支持"），
-#: 文案必须给出原因——不能留着「选桌面端界面」这种本平台做不到的话，也不能
-#: 反过来说成「只有服务可选」（dsh web 界面在本平台仍可选，见下方分流函数）。
-HARNESS_TARGET_HINT_DESKTOP = (
+#: 「自启目标」（harness_launch_target）说明文案（2026-11-24 统一 `dsh web`，
+#: 桌面端目标已删除，不再按平台分流）。
+HARNESS_TARGET_HINT = (
     "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；"
-    "也可以显式选择打开 web 界面或桌面端。右键菜单的手动启动不受此设置影响。"
+    "也可以显式选择打开 dsh web 界面。右键菜单的手动启动不受此设置影响。"
     "此设置影响所有桌宠。"
-)
-HARNESS_TARGET_HINT_UNSUPPORTED = (
-    "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；"
-    "本平台暂不支持自动拉起桌面端（本版本仅 Windows），「桌面端界面」置灰，"
-    "想在自启时进界面只能显式选「dsh web 界面」。"
-    "右键菜单的手动启动不受此设置影响。此设置影响所有桌宠。"
 )
 
 #: overlay 单合成窗下物理上只能整窗生效的窗口级键（一窗多宠）：一套窗旗标
@@ -201,19 +190,13 @@ def idle_low_fps_hint() -> str:
     return IDLE_LOW_FPS_LEGACY_HINT
 
 
-def harness_target_hint(desktop_available: bool) -> str:
-    """「自启目标」说明文案（按桌面端能力分流）。
-
-    ``desktop_available`` 由调用方从 ``harness_launcher.DESKTOP_SUPPORTED`` 读入
-    （该常量是桌面端能力的唯一平台口径，设置页不另写一份判定）：本函数只做文案
-    选择，不自己探平台，两个分支都能脱离真实平台直接测。
+def harness_target_hint() -> str:
+    """「自启目标」说明文案（统一 `dsh web`：无桌面端分支）。
 
     文案落在本模块（与 ``stream_capture_hint`` 同一先例）而不是
     ``modern_settings_dialog``：后者的行数预算只随实测校准，能不加行就不加。
     """
-    if desktop_available:
-        return HARNESS_TARGET_HINT_DESKTOP
-    return HARNESS_TARGET_HINT_UNSUPPORTED
+    return HARNESS_TARGET_HINT
 
 
 def _apply_window_scope_rows(host) -> None:

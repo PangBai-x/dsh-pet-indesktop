@@ -1083,13 +1083,10 @@ def add_harness(menu: QMenu, pet, *, icons: bool = True):
     # 所有动作都 close_on_trigger：菜单先关闭、回调延迟到菜单关闭后执行——
     # 重启/停止的确认框是模态框，macOS 原生菜单跟踪会话中弹模态框会被
     # AppKit 抑制（与设置对话框首次点击无反应同源）。
-    # 启动分双目标（2026-10）：web 界面 / 桌面端界面；重启/停止只作用于
-    # web 服务进程（桌面端是用户的主力应用，桌宠绝不终止它）。
+    # 启动只有 web 界面（2026-11-24 统一 `dsh web`，桌面端目标删除）；
+    # 重启/停止只作用于 web 服务进程。
     add_action(submenu, "启动 dsh web 界面", start_icon,
                lambda: _launch("start", "web"),
-               close_on_trigger=True)
-    add_action(submenu, "启动桌面端界面", start_icon,
-               lambda: _launch("start", "desktop"),
                close_on_trigger=True)
     add_action(
         submenu, "重启服务", "play" if icons else None,

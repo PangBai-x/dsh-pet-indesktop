@@ -3086,20 +3086,17 @@ class AppShell:
 
         目标 auto/service 都是**只拉起 dsh 服务**：全程静默（CREATE_NO_WINDOW
         隐藏控制台 + open_browser=False，不开浏览器、不开界面、无弹窗）——自启的
-        本意就是把服务准备好，要界面得用户显式选 web/desktop 目标（菜单里点哪项
-        起哪项）。目标是 desktop 时直接打开桌面端应用（用户的主力应用，桌宠退出
-        **不会**关它）；auto 已不再解析成 desktop（2026-10 语义收紧：否则每次
-        桌宠启动都会把整个桌面端 GUI 拉起来）。
+        本意就是把服务准备好，要界面得用户显式选 web 目标（菜单里点哪项起哪项）。
+        2026-11-24 统一 `dsh web` 定案：桌面端目标已删除，DSH 桌面端不纳入本项目。
 
-        「本机已有实例」的判定交给 ``launch_harness`` 自己做：它同时会看 web
-        端口候选与桌面端单实例；在这里按 web 端口提前 return，会把用户选的
-        桌面端目标一起挡掉（桌面端根本不上那个端口）。
+        「本机已有实例」的判定交给 ``launch_harness`` 自己做（web 端口候选 +
+        配置端口）；在这里按端口提前 return 会把端口候选的复用逻辑拆成两处。
 
         机器级语义：仅主窗就绪时调度一次（进程内新窗不重复触发）。
 
         门控见 ``_harness_autostart_wanted``（本批收紧：DSH 联动没开不拉）。
-        注：``launch_harness`` 本身不带门——菜单「启动 dsh web 界面 / 启动桌面端
-        界面」是用户明示动作，必须照常可用。
+        注：``launch_harness`` 本身不带门——菜单「启动 dsh web 界面」是用户明示
+        动作，必须照常可用。
         """
         if not self._harness_autostart_wanted():
             return
@@ -3118,8 +3115,7 @@ class AppShell:
                     open_browser=False,
                     target=str(self.config.get("harness_launch_target", "auto")),
                     # 探测期间一切「用户已经不想要了」的状态都要能中止拉起：
-                    # 退出/会话结束之外，还要算上开关或联动被关——desktop 目标下
-                    # 这一步的代价是弹出一个用户刚说不想要的 GUI 窗口。
+                    # 退出/会话结束之外，还要算上开关或联动被关。
                     cancel_check=lambda: (
                         getattr(self, "_quitting", False)
                         or getattr(self, "_session_end_done", False)
@@ -5185,7 +5181,6 @@ class AppShell:
             if feature_activation_mod.is_active("system_tools"):
                 # dsh 服务管理属系统工具模块（与 chat 无关，只挂构建能力分支）
                 menu.addAction('启动 dsh web 界面', lambda: launch_harness_gui(win, target="web"))
-                menu.addAction('启动桌面端界面', lambda: launch_harness_gui(win, target="desktop"))
         else:
             # 纯桌宠版本不提供本地 DSH 启动入口，只保留网页版入口
             menu.addAction('打开网页版 DeepSeek', open_deepseek_web)

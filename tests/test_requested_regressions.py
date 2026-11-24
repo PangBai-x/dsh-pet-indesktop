@@ -255,12 +255,11 @@ def test_readme_lists_the_settings_that_are_not_effective_immediately():
     assert "重启" in exceptions and ("注销" in exceptions or "重新登录" in exceptions)
 
 
-def test_harness_target_desktop_disabled_and_never_saved_on_unsupported_platform(tmp_path, monkeypatch):
-    """非 Windows：桌面端目标保留但置灰，且绝不写回 desktop。
+def test_harness_target_desktop_item_removed_and_never_saved(tmp_path, monkeypatch):
+    """统一 `dsh web` 后桌面端项彻底消失，存量/程序化 desktop 都回落 auto。
 
-    该平台上 ``launch_harness(target="desktop")`` 报 unsupported（web 也不起）：
-    设置页若仍允许选中并保存，用户下一次开自启就是「什么都没发生」，且这句谎话
-    会一直躺在配置里。存量 desktop（比如从 Windows 带过来的配置）必须回落。
+    2026-11-24 定案：DSH 桌面端不纳入本项目。设置页不再保留（更不置灰）
+    「桌面端界面」；存量 desktop（比如旧配置）与程序化硬选都不得写回。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -269,25 +268,13 @@ def test_harness_target_desktop_disabled_and_never_saved_on_unsupported_platform
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(settings_mod.harness_mod, "DESKTOP_SUPPORTED", False)
     config = Config(tmp_path)
     config.set("harness_launch_target", "desktop")  # 存量配置
 
     dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
     select = dialog.harness_launch_target_select
-    desktop_idx = select.findData("desktop")
-    assert desktop_idx >= 0, "项要保留（暂不可用 ≠ 永久不支持），只是置灰"
-    assert select.isItemDisabled(desktop_idx)
-    assert select.currentData() == "auto", "存量 desktop 必须回落到本平台合法的目标"
-
-    select.showPopup()
-    actions = {action.text(): action for action in select._popup.actions()}
-    assert actions["桌面端界面"].isEnabled() is False, "置灰必须落到弹窗项（点不动）"
-    assert actions["dsh web 界面"].isEnabled() is True
-    select._popup.close()
-
-    row = dialog.findChild(settings_mod.SettingRow, "settingRow_harness_launch_target")
-    assert "暂不支持" in row.hint_label.text(), "置灰项必须在说明里给出原因"
+    assert select.findData("desktop") < 0, "桌面端项必须删除"
+    assert select.currentData() == "auto", "存量 desktop 必须回落 auto"
 
     # 程序化硬选 desktop 也存不下去：保存处还有一道门
     select.setCurrentData("desktop")
@@ -297,36 +284,11 @@ def test_harness_target_desktop_disabled_and_never_saved_on_unsupported_platform
     app.processEvents()
 
 
-def test_harness_target_desktop_selectable_on_supported_platform(tmp_path, monkeypatch):
-    """对照（Windows）：桌面端项可选可存，说明里不出现「暂不支持」（别把门焊死）。"""
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(settings_mod.harness_mod, "DESKTOP_SUPPORTED", True)
-
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    select = dialog.harness_launch_target_select
-    assert not select.isItemDisabled(select.findData("desktop"))
-    row = dialog.findChild(settings_mod.SettingRow, "settingRow_harness_launch_target")
-    assert "暂不支持" not in row.hint_label.text()
-
-    select.setCurrentData("desktop")
-    assert dialog._write_config() is True
-    assert Config(tmp_path).get("harness_launch_target") == "desktop"
-    dialog.close()
-    app.processEvents()
-
-
 def test_harness_target_offers_service_item_and_auto_says_headless(tmp_path, monkeypatch):
     """自启目标：新增「仅 dsh 服务」项；auto 措辞改成「仅服务，不开界面」。
 
-    语义收紧（2026-10，产品口径）：自启的本意只是把 dsh 服务拉起来——不开浏览器、
-    不开桌面端界面；要界面必须自己选 web / 桌面端。旧措辞「自动（桌面端优先）」
-    描述的是被撤掉的旧语义（装上桌面端就拐 desktop），留着就是骗用户。
+    语义：自启的本意只是把 dsh 服务拉起来——不开浏览器、不开界面；要界面必须
+    自己选 web。旧措辞「自动（桌面端优先）」描述的是被撤掉的旧语义，留着就是骗用户。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -335,7 +297,6 @@ def test_harness_target_offers_service_item_and_auto_says_headless(tmp_path, mon
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(settings_mod.harness_mod, "DESKTOP_SUPPORTED", True)
 
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
     select = dialog.harness_launch_target_select
@@ -346,14 +307,10 @@ def test_harness_target_offers_service_item_and_auto_says_headless(tmp_path, mon
     assert service_idx == 1, "「仅 dsh 服务」排在 auto 之后"
     assert select.itemText(service_idx) == "仅 dsh 服务（不开界面）"
     assert not select.isItemDisabled(service_idx)
-    # web / desktop 两项不动
     assert select.itemText(select.findData("web")) == "dsh web 界面"
-    assert select.itemText(select.findData("desktop")) == "桌面端界面"
 
     row = dialog.findChild(settings_mod.SettingRow, "settingRow_harness_launch_target")
     hint = row.hint_label.text()
-    # 2026-10-07 第一刀：定稿把重复表述「（不开浏览器、不开桌面端界面）」收敛成
-    # 「不打开界面」，语义断言不变（auto = 只起服务、不进界面）。
     assert "自动" in hint and "不打开界面" in hint, "说明里必须写清 auto = 只起服务不进界面"
 
     select.setCurrentData("service")
@@ -363,42 +320,27 @@ def test_harness_target_offers_service_item_and_auto_says_headless(tmp_path, mon
     app.processEvents()
 
 
-def test_harness_target_hint_helper_keeps_both_platform_copies_verbatim():
-    """自启目标说明的逐字文案住在 ``settings_pet_controls.harness_target_hint``。
+def test_harness_target_hint_is_single_web_only_copy():
+    """自启目标说明只有一份逐字文案（桌面端删除后不再按平台分流）。"""
+    from pet.settings_pet_controls import HARNESS_TARGET_HINT, harness_target_hint
 
-    搬迁原因（2026-10-10）：``modern_settings_dialog`` 撞了行数预算，两句纯文案
-    选择挪到 ``settings_pet_controls``（``stream_capture_hint`` 同一先例）。两支
-    共用首句与末句，差别只在桌面端能不能自动拉起——本用例逐字钉住，搬迁不许
-    顺手改字（改字会同时骗过「暂不支持」的存在性断言）。
-    """
-    from pet.settings_pet_controls import (
-        HARNESS_TARGET_HINT_DESKTOP,
-        HARNESS_TARGET_HINT_UNSUPPORTED,
-        harness_target_hint,
-    )
-
-    assert harness_target_hint(True) == HARNESS_TARGET_HINT_DESKTOP
-    assert harness_target_hint(False) == HARNESS_TARGET_HINT_UNSUPPORTED
-    for hint in (HARNESS_TARGET_HINT_DESKTOP, HARNESS_TARGET_HINT_UNSUPPORTED):
-        assert hint.startswith(
-            "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；"
-        ), "auto / service = 只起服务不进界面，这句两平台一字不差"
-        assert "右键菜单的手动启动不受此设置影响。" in hint
-        # 规范 §五：全局键必须写明作用域（本轮已修的「影响所有桌宠」不许回退）。
-        assert "此设置影响所有桌宠。" in hint
-    assert "也可以显式选择打开 web 界面或桌面端。" in HARNESS_TARGET_HINT_DESKTOP
-    assert "暂不支持" not in HARNESS_TARGET_HINT_DESKTOP, "支持平台上不许出现「暂不支持」"
-    assert "本平台暂不支持自动拉起桌面端（本版本仅 Windows）" in HARNESS_TARGET_HINT_UNSUPPORTED
-    assert "想在自启时进界面只能显式选「dsh web 界面」。" in HARNESS_TARGET_HINT_UNSUPPORTED
-    assert "也可以显式选择打开 web 界面或桌面端。" not in HARNESS_TARGET_HINT_UNSUPPORTED
+    assert harness_target_hint() == HARNESS_TARGET_HINT
+    hint = HARNESS_TARGET_HINT
+    assert hint.startswith(
+        "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；"
+    ), "auto / service = 只起服务不进界面"
+    assert "也可以显式选择打开 dsh web 界面。" in hint
+    assert "右键菜单的手动启动不受此设置影响。" in hint
+    # 规范 §五：全局键必须写明作用域（「影响所有桌宠」不许回退）。
+    assert "此设置影响所有桌宠。" in hint
+    assert "桌面端" not in hint, "桌面端出局后说明里不得再提"
 
 
-@pytest.mark.parametrize("desktop_available", [True, False])
-def test_harness_target_row_hint_is_the_helper_output(tmp_path, monkeypatch, desktop_available):
-    """调用路径：真实设置页那一行的 hint 必须等于 helper 对应分支的逐字文案。
+def test_harness_target_row_hint_is_the_helper_output(tmp_path, monkeypatch):
+    """调用路径：真实设置页那一行的 hint 必须等于 helper 的逐字文案。
 
-    只测 helper 会漏掉「接线断了」（搬迁后 dialog 忘了调用它）；只测行会漏掉
-    另一分支。此处两个平台能力都钉一遍，取行文本时剥掉可能被追加的「默认：」小字。
+    只测 helper 会漏掉「接线断了」；只测行会漏掉文案来源。取行文本时剥掉可能
+    被追加的「默认：」小字。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -408,7 +350,6 @@ def test_harness_target_row_hint_is_the_helper_output(tmp_path, monkeypatch, des
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(settings_mod.harness_mod, "DESKTOP_SUPPORTED", desktop_available)
 
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
@@ -417,7 +358,7 @@ def test_harness_target_row_hint_is_the_helper_output(tmp_path, monkeypatch, des
         rendered = row.hint_label.text().split("默认：", 1)[0].rstrip("\n")
         # 作用域那句已从说明末尾拆成行内独立标注（见 SettingRow.set_scope_note）；
         # 两者拼起来仍必须逐字等于 helper 的输出——文案来源没有第二份。
-        assert rendered + row.scope_note.text() == harness_target_hint(desktop_available)
+        assert rendered + row.scope_note.text() == harness_target_hint()
         assert row.scope_note.text() == "此设置影响所有桌宠。"
     finally:
         dialog.close()

@@ -339,12 +339,12 @@ def test_approval_latch_timeout_releases_to_working():
     assert conv.current_state is DshState.WORKING
 
 
-def test_candidate_ports_include_desktop_host():
-    """端口候选必须含 desktop 桌面端硬编码端口 19387（web 3080 / 避让 38080 之外）。"""
+def test_candidate_ports_exclude_retired_desktop_host():
+    """端口候选只有 web 的 3080/38080；桌面端 19387 随桌面端出局一并删除。"""
     ports = candidate_ports()
     assert 3080 in ports
     assert 38080 in ports
-    assert 19387 in ports, "desktop 桌面端 host 在 127.0.0.1:19387，漏探会把桌面端误判 offline"
+    assert 19387 not in ports, "2026-11-24 统一 dsh web 后不得再探测桌面端 19387"
 
 
 # ---------------------------------------------------------------------------

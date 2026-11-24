@@ -784,3 +784,31 @@ recovery
    离线性能实测 / 实机运行记录）并在 [`INDEX.md`](INDEX.md) 的「PR 报告存档」登记。
    `CONTEXT.md` 无新概念需要登记（「每日一签」的口径写在 `pet/divination.py` 的模块
    docstring 与设置页文案里）。
+
+### 2026-11-24 — 删除「桌面端界面」自启目标（`harness_launch_target`）
+
+- **准入**：这是**删除**既有选项，而非新增偏好。依据用户 2026-11-24 最终裁定：
+  Windows/Linux 统一 `dsh web`，DSH 桌面端不纳入本项目（装了也不影响桌宠）。
+  选项继续保留会成为无声死选项（选了不生效），必须整体移除。
+- **契约**：
+  - `setting_id` 不变（`harness_launch_target`），取值域从 `auto|service|web|desktop`
+    收窄为 `auto|service|web`；默认值仍 `auto`。
+  - 归属不变（「应用启动」分组、全局键、`GLOBAL_SCOPE_ROWS` 作用域标注不变）。
+  - migration：存量配置里的 `desktop` 在 `Config._normalize_pet_settings` 回落
+    `auto`（即 service）；设置页打开时若仍读到 desktop，显示与保存两处也回落
+    auto，绝不写回。旧值不会导致启动失败。
+  - recovery：无需新增——desktop 已无任何执行分支；回退路径就是 auto/service。
+- **准出对应**：
+  1. **契约**：只剩 auto/service/web；说明文案合并为单一 `HARNESS_TARGET_HINT`
+     （不再按平台分流、不再提桌面端）；菜单入口只剩「启动 dsh web 界面」。
+  2. **TDD**：`test_requested_regressions` 改为「桌面端项删除 + 存量回落 + 程序化
+     硬选不落盘」；`test_config_schema` 把 `desktop` 列入非法值回落；菜单/托盘/
+     lifecycle 用例同步为三项（启动/重启/停止）。
+  3. **布局**：下拉少一项后宽度按现存最长项（「仅 dsh 服务（不开界面）」）测量，
+     不写死；无新增控件。
+  4. **跨平台**：三端共享同一取值域与保存语义；不再有平台 capability 分支
+     （原「非 Windows 置灰并解释」条目随能力删除而消失——属于「永久不支持的能力
+     不创建控件」，不再是「暂不可用保留并解释」）。
+  5. **视觉与文档**：变更记录即本文；交付证据见
+     [`PR-REPORT-DESKTOP-REMOVAL-2026-11-24.md`](PR-REPORT-DESKTOP-REMOVAL-2026-11-24.md)，
+     并在 [`INDEX.md`](INDEX.md) 登记。

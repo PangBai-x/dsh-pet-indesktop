@@ -60,7 +60,6 @@ def out_of_box(tmp_path, monkeypatch):
     probed: list[int] = []
     monkeypatch.setattr(harness_launcher, "is_running",
                         lambda port: probed.append(port) or False)
-    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
     stopped: list[int] = []
     monkeypatch.setattr(harness_launcher, "stop_self_launched_harness",
                         lambda: stopped.append(1) or [])
@@ -88,7 +87,7 @@ def assert_no_process_side_effects(env) -> None:
     """
     assert env.pnpm == [], "测试不得执行真实 pnpm"
     assert env.probed, "端口探活必须走替身（表为空说明探活没发生）"
-    assert set(env.probed) <= {3080, 19387, 19389, 38080}, \
+    assert set(env.probed) <= {3080, 38080, 19389}, \
         f"探测端口超出了文档化的候选集: {sorted(set(env.probed))}"
 
 

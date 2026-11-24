@@ -69,7 +69,6 @@ def _make_rig(tmp_path, monkeypatch) -> _Rig:
     """构造真 manager/monitor；**不碰** ``_initial_backfill_done``（回填保持开着）。"""
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: True)
 
     bubbles: list[str] = []
     sounds: list[str] = []

@@ -228,7 +228,7 @@ def test_restart_stops_before_starting(monkeypatch):
     def fake_launch(port=hl.DEFAULT_PORT, *, open_browser=True, target="auto"):
         order.append("launch")
         # 重启的是 web 服务进程：必须显式钉 web，不跟随 harness_launch_target
-        assert target == "web", "restart 必须钉 web（否则装了桌面端的机器会重启出桌面端）"
+        assert target == "web", "restart 必须钉 web"
         return "started", f"http://127.0.0.1:{port}"
 
     monkeypatch.setattr(hl, "stop_harness", fake_stop)
@@ -433,8 +433,8 @@ def _harness_submenu(menu):
 def test_harness_submenu_wires_three_lifecycle_actions(tmp_path, monkeypatch):
     """子菜单齐全，且各自绑到正确的 (action, target)（启动/重启/停止 不能串线）。
 
-    启动是**双目标**（2026-10）：web 界面 / 桌面端界面各一个入口；重启/停止仍
-    只有一套（只作用于 web 服务进程，不跟随拉起目标）。
+    启动只有 web 界面一个入口（2026-11-24 统一 `dsh web`）；重启/停止仍是
+    一套（只作用于 web 服务进程，不跟随拉起目标）。
     """
     from PySide6.QtWidgets import QApplication, QMenu
 
@@ -454,7 +454,7 @@ def test_harness_submenu_wires_three_lifecycle_actions(tmp_path, monkeypatch):
     add_harness(menu, _Pet())
     submenu = _harness_submenu(menu)
     assert _menu_labels(submenu) == [
-        "启动 dsh web 界面", "启动桌面端界面", "重启服务", "停止服务",
+        "启动 dsh web 界面", "重启服务", "停止服务",
     ]
     for action in submenu.actions():
         action.trigger()
@@ -462,7 +462,7 @@ def test_harness_submenu_wires_three_lifecycle_actions(tmp_path, monkeypatch):
     menu.close()
     app.processEvents()
     assert calls == [
-        ("start", "web"), ("start", "desktop"), ("restart", "auto"), ("stop", "auto"),
+        ("start", "web"), ("restart", "auto"), ("stop", "auto"),
     ]
     del app, tmp_path
 
@@ -494,7 +494,7 @@ def test_lite_build_hides_the_harness_submenu(tmp_path, monkeypatch):
     assert "harness" in MENU_ACTIONS.available_ids(_FullPet())
 
     # 子菜单的顶层标题（旧的平级项「启动 DeepSeek Harness」已不存在）：
-    # 轻量替身也验证四个入口都在子菜单内、不会绕过门禁漏成平级项。
+    # 轻量替身也验证启动/重启/停止都在子菜单内、不会绕过门禁漏成平级项。
     from pet.context_menus.shared import add_harness
 
     class _Pet:
@@ -504,11 +504,11 @@ def test_lite_build_hides_the_harness_submenu(tmp_path, monkeypatch):
     add_harness(menu, _Pet())
     assert "DeepSeek Harness" in _menu_labels(menu)
     assert "启动 dsh web 界面" not in _menu_labels(menu)
-    assert "启动桌面端界面" not in _menu_labels(menu)
+    assert "启动桌面端界面" not in _menu_labels(menu), "桌面端入口已随桌面端出局删除"
     assert "停止服务" not in _menu_labels(menu)
     submenu = _harness_submenu(menu)
     assert _menu_labels(submenu) == [
-        "启动 dsh web 界面", "启动桌面端界面", "重启服务", "停止服务",
+        "启动 dsh web 界面", "重启服务", "停止服务",
     ]
     menu.close()
     app.processEvents()
@@ -531,7 +531,7 @@ def test_harness_submenu_actions_close_on_trigger(tmp_path, monkeypatch):
     add_harness(menu, _Pet())
     submenu = _harness_submenu(menu)
     assert _menu_labels(submenu) == [
-        "启动 dsh web 界面", "启动桌面端界面", "重启服务", "停止服务",
+        "启动 dsh web 界面", "重启服务", "停止服务",
     ]
     for action in submenu.actions():
         assert bool(action.property("closeOnTrigger")), action.text()

@@ -189,11 +189,8 @@ def test_v1_rewritten_rows_carry_the_final_wording(tmp_path, monkeypatch):
 
         target = _row(dialog, "harness_launch_target").hint_label.text()
         assert "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；" in target
+        assert "也可以显式选择打开 dsh web 界面。" in target
         assert "右键菜单的手动启动不受此设置影响。" in target
-        if sys.platform == "win32":
-            assert "也可以显式选择打开 web 界面或桌面端。" in target
-        else:
-            assert "本平台暂不支持自动拉起桌面端" in target
     finally:
         dialog.close()
 

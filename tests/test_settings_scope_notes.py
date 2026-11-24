@@ -239,7 +239,7 @@ def test_the_longest_annotation_still_fits_next_to_its_label():
     """最紧的一对（最长标注 + 最长标签）在最小窗口列宽下仍放得下。
 
     标注不换行 ⇒ 放不下就会被裁字，所以这条按"最坏组合 + 1.5 倍字体"直接量：
-    「随桌宠启动 dsh 服务」+「此设置影响所有桌宠。」（``HARNESS_TARGET_HINT_*`` 那一族，
+    「随桌宠启动 dsh 服务」+「此设置影响所有桌宠。」（``HARNESS_TARGET_HINT``，
     全局键里最长的两句）。列宽取 720 窗口下的实测值（``tests/test_settings_sidebar_and_chrome``
     的同一口径）。
     """

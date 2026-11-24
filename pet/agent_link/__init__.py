@@ -172,7 +172,9 @@ _HIDDEN_KWARGS: dict = (
 def _real_profiles() -> list[Path]:
     """真实存在的 dsh profile：profiles 目录下含 package.json 的子目录。
 
-    排除 node_modules 等非 profile 目录（旧版曾把它们当成 profile 去安装）。
+    排除 node_modules 等非 profile 目录（旧版曾把它们当成 profile 去安装）；
+    **desktop profile 一律排除**（2026-11-24 统一 `dsh web` 定案）：桌面端不纳入
+    本项目，不向它装桥/插件、不探测它，装了也不影响桌宠系统。
     """
     profiles_dir = DSH_PROFILE_HOME / "profiles"
     if not profiles_dir.is_dir():
@@ -180,6 +182,7 @@ def _real_profiles() -> list[Path]:
     return sorted(
         p for p in profiles_dir.iterdir()
         if p.is_dir() and (p / "package.json").is_file()
+        and p.name.lower() != "desktop"
     )
 
 
@@ -2383,10 +2386,6 @@ class DshMonitor(BaseAgentMonitor):
         在本线程阻塞无碍——这正是双读方合并省掉旧探测线程的原因）。"""
         try:
             online = any(harness_launcher.is_running(p) for p in _dsh_state_candidate_ports())
-            if not online:
-                # 桌面端旁路：desktop host 端口随版本硬编码（本机实测 19387，已在
-                # 候选里），不赌死——端口全 miss 时以「桌面端进程在跑」兜底 online
-                online = harness_launcher.desktop_process_running()
         except Exception:
             log.exception("DSH 在线探测异常")
             online = False

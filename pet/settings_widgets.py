@@ -774,7 +774,7 @@ class ModernSelect(QAbstractButton):
         self._index = -1
         self._hovered = False
         self._popup: QMenu | None = None
-        # 置灰项（能力暂不可用，如非 Windows 的「桌面端界面」）：只影响弹窗里
+        # 置灰项（能力暂不可用）：只影响弹窗里
         # 该项能否被点中。自绘文本区永远是当前值，调用方保证当前值不是置灰项。
         self._disabled: set[int] = set()
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1039,7 +1039,7 @@ class SettingRow(QFrame):
         而它讲的是**改了谁受影响**——两件事该分开。拆法：
 
         - 说明里**已经带着这句**时（文案表里逐字写着，如 ``STREAM_CAPTURE_RESTART_HINT``、
-          ``HARNESS_TARGET_HINT_*``）：从说明末尾削掉，挪到标注里。文案表因此仍是唯一
+          ``HARNESS_TARGET_HINT``）：从说明末尾削掉，挪到标注里。文案表因此仍是唯一
           来源，不必在别处再抄一份。
         - 说明里没有这句时（overlay 窗口级键是运行期按拓扑补的）：只挂标注。
 

@@ -114,7 +114,6 @@ def harness(tmp_path, monkeypatch):
         monkeypatch.setattr(click_sound._pool, fn,
                             lambda path, volume=1.0: sounds.append(Path(path).name) or True)
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: True)
 
     cfg = Config(base=tmp_path / "cfg")
     # 注意**不**打开 agent_link.dsh：打开会让 apply_config 真的启动监视器 worker

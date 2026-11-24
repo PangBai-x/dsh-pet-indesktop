@@ -71,7 +71,6 @@ from PySide6.QtWidgets import (
 from . import __version__
 from . import autostart as autostart_mod
 from . import catalog
-from . import harness_launcher as harness_mod
 from .click_sound import warm_click_sound_effects
 from .config import (
     DEFAULT_CONTEXT_MENU_APPEARANCE,
@@ -379,35 +378,22 @@ class ModernSettingsDialog(QDialog):
         self.harness_autostart_check = ToggleSwitch(self)
         self._harness_autostart_initial = bool(self.config.get("harness_autostart", False))
         self.harness_autostart_check.setChecked(self._harness_autostart_initial)
-        # 自启目标下拉（2026-10 双目标；2026-10 语义收紧）：auto 与 service 都是
-        # 「只拉起 dsh 服务」（不开浏览器、不开界面），web/desktop 才是显式要界面；
-        # 只作用于「随桌宠启动」，菜单的两个启动入口是显式选择（不受本项影响）。
-        # 桌面端探测/自动拉起本轮只支持 Windows，唯一口径是
-        # harness_launcher.DESKTOP_SUPPORTED（不在设置页另写一份平台判定）。
-        # 不支持的平台上该项**保留但置灰**（能力暂不可用 ≠ 永久不支持，见
-        # docs/SETTINGS-CHANGE-GATES.md §4「暂不可用的能力保留并解释原因」），
-        # 并保证 desktop 绝不会被写回：显示与保存两处都回落 auto（auto 与平台
-        # 无关，解析就是 service），存量配置里的 desktop 因此不会变成无声死选项。
-        self._harness_desktop_available = bool(harness_mod.DESKTOP_SUPPORTED)
+        # 自启目标下拉（2026-11-24 统一 `dsh web` 定案）：auto 与 service 都是
+        # 「只拉起 dsh 服务」（不开浏览器、不开界面），web 才是显式要界面；
+        # 只作用于「随桌宠启动」，菜单的启动入口是显式选择（不受本项影响）。
+        # DSH 桌面端已出局，桌面端目标项删除；存量配置里的 desktop 在归一化
+        # （Config._normalize_pet_settings）与显示两处都回落 auto（即 service）。
         self.harness_launch_target_select = ModernSelect(self, width=190)
         self.harness_launch_target_select.addItem("自动（仅服务，不开界面）", "auto")
         self.harness_launch_target_select.addItem("仅 dsh 服务（不开界面）", "service")
         self.harness_launch_target_select.addItem("dsh web 界面", "web")
-        self.harness_launch_target_select.addItem("桌面端界面", "desktop")
         # 自绘文本区不带省略号：控件宽度按**最长项文案**算，不写死固定值
         # （「仅 dsh 服务（不开界面）」在默认字体下要 216px，写死 190 会把尾部裁掉）。
         self.harness_launch_target_select.setFixedWidth(
             max(190, self.harness_launch_target_select.suggestedWidth())
         )
-        if not self._harness_desktop_available:
-            self.harness_launch_target_select.setItemDisabled(
-                self.harness_launch_target_select.findData("desktop"), True
-            )
-            self.harness_launch_target_select.setToolTip(
-                "本平台暂不支持自动拉起桌面端（本版本仅 Windows）"
-            )
         target = str(self.config.get("harness_launch_target", "auto") or "auto")
-        if target == "desktop" and not self._harness_desktop_available:
+        if target == "desktop":
             target = "auto"
         idx = self.harness_launch_target_select.findData(target)
         self.harness_launch_target_select.setCurrentIndex(max(0, idx))
@@ -512,24 +498,21 @@ class ModernSettingsDialog(QDialog):
         general_layout = QVBoxLayout(general_content)
         general_layout.setContentsMargins(0, 0, 0, 0)
         general_layout.setSpacing(18)
-        # 「自启目标」的说明随平台变：桌面端项在非 Windows 上置灰，文案必须
-        # 说清原因（不能留着「选桌面端界面」这种本平台做不到的话）。逐字文案
-        # 落在 settings_pet_controls.harness_target_hint（同行数预算约定）。
+        # 「自启目标」的说明逐字文案落在 settings_pet_controls.harness_target_hint
+        # （同行数预算约定）；2026-11-24 统一 `dsh web` 后不再按平台分流。
         # 「开机自启」的范围声明同理：由 settings_pet_controls 的作用域 pass 拆成行内标注
         # （挂在标签那一行，不占额外一行），说明与拆分机制同一处（GLOBAL_SCOPE_ROWS）。
-        harness_target_hint = settings_pet_controls.harness_target_hint(
-            self._harness_desktop_available
-        )
+        harness_target_hint = settings_pet_controls.harness_target_hint()
         launch_rows = [
             SettingRow("autostart", "开机自启", "登录系统后自动启动桌宠。", self.autostart_check),
             SettingRow(
                 "harness_autostart",
                 "随桌宠启动 dsh 服务",
-                "桌宠启动后自动拉起下面「自启目标」：dsh web 时在后台静默起服务（不开浏览器、不弹窗口），桌面端界面时直接打开桌面端应用。"
+                "桌宠启动后自动拉起下面「自启目标」：auto/仅服务在后台静默起服务（不开浏览器、不弹窗口），dsh web 界面时打开页面。"
                 "本项要同时开着 DSH 联动才会自启——联动关着时 dsh web 没有消费者，拉起只是白占一个进程。"
                 "关闭本项后不再自动拉起；已经跑起来的 dsh web 不因此退出，例外是刚在拉起探测期间关掉本项——"
                 "那一次刚拉起的实例会被立刻收掉。稳态下要等桌宠退出或关闭 DSH 联动时才收口。"
-                "桌面端是你自己的应用，桌宠退出或关闭本项都不会结束它。此设置影响所有桌宠。",
+                "此设置影响所有桌宠。",
                 self.harness_autostart_check,
             ),
             SettingRow(
@@ -2622,10 +2605,10 @@ class ModernSettingsDialog(QDialog):
             self.config.set("proactive_screen", pro_data)
         self.config.set("autostart_wanted", self.autostart_check.isChecked())
         self.config.set("harness_autostart", self.harness_autostart_check.isChecked())
-        # 最后一道门：本平台不支持桌面端时绝不把 desktop 落盘（下拉里那项已置灰，
-        # 但存量配置/程序化设置仍可能带着它走到这里）——存下去就是无声死选项。
+        # 最后一道门：下拉已无 desktop 项，但存量配置/程序化设置仍可能带着它
+        # 走到这里——绝不把已删除的目标落盘。
         harness_target = str(self.harness_launch_target_select.currentData() or "auto")
-        if harness_target == "desktop" and not self._harness_desktop_available:
+        if harness_target == "desktop":
             harness_target = "auto"
         self.config.set("harness_launch_target", harness_target)
         # 批 C：落种占位语义——仅当用户在该子肥鱼自己的设置界面保存过才置真；

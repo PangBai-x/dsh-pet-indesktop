@@ -415,7 +415,8 @@ def test_divination_entry_appears_when_app_shell_provides_the_callback(tmp_path)
 
 
 def test_harness_launcher_gets_widget_dialog_parent(tmp_path, monkeypatch):
-    """harness 四个入口的模态父必须是 QWidget（facade 不能当 QMessageBox parent）。
+    """harness 三个入口（启动/重启/停止）的模态父必须是 QWidget（facade 不能当
+    QMessageBox parent）。
 
     同时锁住宿主形气泡面：``launch_harness_gui`` 用 ``parent.show_bubble`` 反馈。
     """
@@ -443,7 +444,7 @@ def test_harness_launcher_gets_widget_dialog_parent(tmp_path, monkeypatch):
         for action in harness.actions():
             action.trigger()            # 菜单未弹出 → 回调立即执行
         assert [(action, target) for _, action, target in captured] == [
-            ("start", "web"), ("start", "desktop"), ("restart", "auto"), ("stop", "auto"),
+            ("start", "web"), ("restart", "auto"), ("stop", "auto"),
         ]
         assert all(isinstance(parent, QWidget) for parent, _, _ in captured)
         assert all(parent is shell.overlay for parent, _, _ in captured)
