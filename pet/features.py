@@ -288,7 +288,7 @@ FEATURES: dict[str, FeatureSpec] = {
     "voice_input": FeatureSpec(
         id="voice_input",
         name="语音输入",
-        desc="按 F9 对麦克风说话，F10 发送；F11 连同当前屏幕截图一起发送（语音识别在 DSH 完成）。",
+        desc="按 F9 开始录音（再按取消，到上限也会取消丢弃），F10 发送；F11 连同当前屏幕截图一起发送（语音识别由桌宠的大脑完成）。",
         category=CATEGORY_VOICE,
         search_aliases=("语音输入", "录音", "麦克风", "说话", "语音识别", "voice input", "STT", "microphone"),
         requires=("chat",),

@@ -170,8 +170,8 @@ def test_chord_to_text_requires_a_modifier_and_known_key():
 
 
 def test_hotkey_rows_exist_and_save_round_trips(tmp_path, monkeypatch):
-    """「互动 · 快捷键」三行确实在页里，保存能把录入值写进配置。"""
-    from PySide6.QtWidgets import QApplication
+    """「互动 · 快捷键」三行 + 录音上限确实在页里，保存能把值写进配置。"""
+    from PySide6.QtWidgets import QApplication, QSpinBox
 
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog
@@ -185,16 +185,24 @@ def test_hotkey_rows_exist_and_save_round_trips(tmp_path, monkeypatch):
             assert dialog.findChild(object, f"hotkeyEdit_{action}") is not None
             assert dialog.findChild(object, f"hotkeyClear_{action}") is not None
 
+        limit = dialog.findChild(QSpinBox, "voiceMaxSecondsSpin")
+        assert limit is not None, "录音上限行必须在「互动 · 快捷键」页"
+        assert limit.minimum() == 10 and limit.maximum() == 240
+        assert limit.value() == 60, "默认 60 秒"
+
         dialog._hotkey_values = {"open_chat": "Ctrl+Alt+P",
                                  "look_screen": "", "screen_capture": ""}
+        limit.setValue(120)
         from pet import settings_hotkeys
 
         settings_hotkeys.save_hotkey_settings(dialog)
         # 设置页用的是 SlotRoutedConfig（全局键最终落主 config.json）
         assert dialog.config.get("hotkey_open_chat") == "Ctrl+Alt+P"
         assert dialog.config.get("hotkey_look_screen") == ""
+        assert dialog.config.get("voice_input_max_seconds") == 120
         dialog.config.save()
         assert Config(base=tmp_path).get("hotkey_open_chat") == "Ctrl+Alt+P", "要真落盘"
+        assert Config(base=tmp_path).get("voice_input_max_seconds") == 120, "上限落盘"
 
         dialog._hotkey_values = {"open_chat": "nonsense"}
         settings_hotkeys.save_hotkey_settings(dialog)

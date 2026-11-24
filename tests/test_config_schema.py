@@ -100,6 +100,8 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "hotkey_voice_capture",
         "hotkey_voice_record",
         "hotkey_voice_send",
+        # 语音输入录音上限（秒；10–240 夹紧，D17 2026-11-24 改可调）
+        "voice_input_max_seconds",
         "harness_autostart",
         "harness_launch_target",
         "idle_low_fps_enabled",
@@ -872,3 +874,32 @@ def test_dirty_value_scan_covers_every_config_key(tmp_path):
             except Exception as exc:  # noqa: BLE001 - 探针要把任何异常都记下来
                 failures.append(f"{key}={label}: {type(exc).__name__}: {exc}")
     assert failures == [], "脏值不得阻断 Config() 构造：\n" + "\n".join(failures)
+
+
+def _voice_limit_config(tmp_path, raw):
+    cfg_dir = tmp_path / config_mod.APP_DIR_NAME
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.json").write_text(
+        json.dumps({"version": 4, "voice_input_max_seconds": raw}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return Config(base=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [("abc", 60), (5, 10), (999, 240), ("120", 120), (None, 60)],
+)
+def test_voice_input_max_seconds_is_clamped(tmp_path, raw, expected):
+    """录音上限（D17 2026-11-24）：脏值回默认 60，越界夹到 10–240。"""
+    cfg = _voice_limit_config(tmp_path, raw)
+    assert cfg.data["voice_input_max_seconds"] == expected
+
+
+def test_set_normalizes_voice_input_max_seconds(tmp_path):
+    """设置页写回走 set()：同一夹紧口径，不绕过钳制。"""
+    cfg = Config(base=tmp_path)
+    cfg.set("voice_input_max_seconds", 999)
+    assert cfg.data["voice_input_max_seconds"] == 240
+    cfg.set("voice_input_max_seconds", "abc")
+    assert cfg.data["voice_input_max_seconds"] == 60

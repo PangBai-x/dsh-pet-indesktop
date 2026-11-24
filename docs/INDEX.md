@@ -145,6 +145,8 @@
 
 ## PR 报告存档
 
+- [语音输入交互改版（2026-11-24，fork whale.5）](PR-REPORT-VOICE-CANCEL-2026-11-24.md)：F9 录音中再按=取消并丢弃（状态机 recording→idle + `cancel` 效果 + `VoiceRecorder.cancel()`）；F10/F11 在录音中先结束录音再发送（`_finish_recording_for_send`，结束由发送判定）；录音期气泡常驻（`bubble_hold` 注入，时长覆盖 60s 上限）。改语音输入热键语义、录音器取消路径或气泡反馈时必读。
+- [语音输入桌宠侧（2026-11-24，fork whale.4）](PR-REPORT-VOICE-INPUT-2026-11-24.md)：三热键（录音/发送/截图并发送）+ `QAudioSource` 16k 单声道录音 + 60s 上限 + 录音期 TTS 静音 + `send_voice`（`/pet/v1/sessions/{id}/voice`，截图同条）+ 失败回 pending 可重试；改录音管线、语音发送或热键编排时必读（交互语义已由 whale.5 改版）。
 - [DSH 原生后端接入（2026-11-23，fork whale.2）](PR-REPORT-DSH-BACKEND-2026-11-23.md)：桌宠聊天接上 dsh-pet-suite 插件 `/pet/v1`（HTTP+SSE）——`pet/chat/dsh_backend.py`（provider 兼容接缝：SSE 解析/事件映射/会话解析缓存/断流显式报错）、`ChatSettings.dsh` 连接面、主窗/旧窗/快速对话三处 `chat_provider_for` 注入（dsh.enabled → DshProvider，无本地回退）、开窗拉 DSH 历史覆盖本地缓存（红线 6 只读缓存）、设置页"DSH 连接"区；文件识别/截图/识屏留本地过渡（M3 附件接入）。改对话后端、SSE 解析、历史缓存语义或设置页连接区时必读。
 - [音乐模块整体摘除（2026-11-23，fork whale.1）](PR-REPORT-MUSIC-REMOVAL-2026-11-23.md)：DSH 原生形态瘦壳化（fork 设计稿 §14.4 D27）——`pet/music/` 9 文件、接线 25 文件、music 9 配置键、bench 脚本清理、右键「音乐」子菜单与设置页「音乐关联」组整体摘除（80 文件 +371/−15914），设置页标签 `display_music`→`display`；依赖面 −pycaw/−winrt×5、comtypes 转直接声明；侧栏版本 footer Ignored 策略修复（whale 版本号顶宽回归）；`import pet.app` 761→453ms。动音乐残留、设置页标签结构或 requirements 依赖面时必读。
 - [跨屏过缝通行与落点吸附（2026-10-22）](PR-REPORT-CROSS-SCREEN-CORRIDOR-2026-10-22.md)：跨屏移动语义从 band 收窄改为「通行域=并集（含空洞）、静止域=各屏、四处收口吸附」，含侧墙低速截止、两轮 k3 盲审记录与先红后绿证据；改跨屏拖拽/抛掷物理、写 `_clamp_rects` 多矩形域、动 `snap_to_nearest_screen` 或排查「宠物停在看不见的地方」时必读。**先例**：① 语义改动要逐个收口点查吸附（落地/原地放下/落岛/弹弓取消，漏一个就是把宠钉死在空洞）；② `__init__` 里 set_pos 先于字段初始化，钳制条件必须 getattr 兜底；③ 覆盖判定用并集（QRegion）而非中心点，否则半身悬空漏判。

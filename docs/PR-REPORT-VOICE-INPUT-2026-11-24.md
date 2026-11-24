@@ -6,7 +6,7 @@
   D17 三热键定稿、D32（附件通道桌宠侧）
 - 台账：[docs/fork-deltas.md](../docs/fork-deltas.md) D34
 
-## 一、改了什么（16 文件 + 2 个测试文件）
+## 一、修改文件说明（16 文件 + 2 个测试文件）
 
 | 文件 | 变更 |
 |---|---|
@@ -26,7 +26,11 @@
 | `tests/test_feature_modules_gating.py` | +1（voice_input 停用不注册不吞键）+ 既有视觉用例同步 |
 | `tests/test_features.py` / `test_settings_features.py` / `test_config_schema.py` | 清单/快照同步（16 模块、三新键） |
 
-## 二、怎么验的（三份证据）
+## 二、性能分析与验证（三份证据）
+
+性能：本次改动全在交互路径（热键按下时一次状态机裁决；录音器只做字节拼接与
+一次 `QAudioSource.stop()`），无新增轮询/定时器/常驻线程；单测总耗时 < 1s，
+受影响面 51s 内跑完。启动期 `import pet.app` 无新增重型依赖（QtMultimedia 惰性）。
 
 ### 1. 单测（新增 + 受影响面）
 
@@ -73,9 +77,10 @@ DshProvider.send_voice(hello.wav, None)  → DshBackendError:
 - AI 配置归属（红线 8）：桌宠不存任何 STT 供应商凭据，只读 `chat_settings().dsh`
   连接面。
 - 默认安全：既有三热键默认仍不绑；语音三件套默认 F 区（吞键代价在设计稿 D17
-  显式接受并写进设置页 hint）；60s 上限自动停；录音期间 TTS 静音。
+  显式接受并写进设置页 hint）；60s 上限自动停；录音期间 TTS 静音。**（whale.5 已改版：
+  上限可调且到上限整段取消丢弃，见 [VOICE-CANCEL 报告](PR-REPORT-VOICE-CANCEL-2026-11-24.md)。）**
 
-## 四、已知边界 / 待实机
+## 四、实机运行记录与已知边界
 
 1. **真实麦克风采集**：`QAudioSource` 在 `offscreen` 无设备，单测全走注入替身；
    带窗 GUI 实机点按随 M3 验收（设计稿 §17-20）。

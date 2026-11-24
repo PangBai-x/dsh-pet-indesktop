@@ -2071,6 +2071,11 @@ class AppShell:
         只看主窗——外部改配置的那个实例不一定是主窗。
         """
         self._apply_global_hotkeys()
+        # 录音上限也随外部保存收敛（设置页跑在独立进程时只有这条链）：
+        # 控制器已懒建才更新；下次录音 start 用新上限，不打断当前录音。
+        voice_controller = getattr(self, "_voice_input_controller", None)
+        if voice_controller is not None:
+            voice_controller.set_max_seconds(self._voice_max_seconds())
         for inst in getattr(self, "_instances", []):
             win = getattr(inst, "win", None)
             if win is not None:
@@ -2848,7 +2853,7 @@ class AppShell:
 
     # ------------------------------------------------------------ 语音输入（M3.3，D17）
     def _hotkey_voice_record(self) -> None:
-        """语音输入·录音开关（F9）：再按=停止进待发送；待发送中再按=覆盖。
+        """语音输入·录音开关（F9）：空闲按=开始录音；录音中按=**取消并丢弃**。
 
         voice_input 模块停用：早退（热键本身不注册，本条防残留绑定兜底）。
         """
@@ -2857,13 +2862,13 @@ class AppShell:
         self._voice_input().on_record_toggle()
 
     def _hotkey_voice_send(self) -> None:
-        """语音输入·发送（F10）：待发送录音 → DSH（STT 在 core，红线 8）。"""
+        """语音输入·发送（F10）：录音中先结束录音，再发送（STT 在 core，红线 8）。"""
         if not feature_activation_mod.is_active("voice_input"):
             return
         self._voice_input().on_send()
 
     def _hotkey_voice_capture_send(self) -> None:
-        """语音输入·截图并发送（F11）：发送那刻截全屏，图+转写同条消息。"""
+        """语音输入·截图并发送（F11）：录音中先结束录音；发送那刻截全屏。"""
         if not feature_activation_mod.is_active("voice_input"):
             return
         self._voice_input().on_capture_send()
@@ -2879,6 +2884,8 @@ class AppShell:
                 screenshot_fn=self._voice_screenshot,
                 speaker=self._voice_reply_speaker,
                 bubble=self._voice_bubble,
+                bubble_hold=self._voice_bubble_hold,
+                max_seconds=float(self._voice_max_seconds()),
             )
             self._voice_input_controller = controller
         return controller
@@ -2921,6 +2928,22 @@ class AppShell:
         show = getattr(overlay, "show_bubble", None)
         if callable(show):
             show(text)
+
+    def _voice_bubble_hold(self, text: str) -> None:
+        """录音期间的气泡常驻（不自动消失；取消/发送/到上限由结果提示替换）。"""
+        overlay = self._hotkey_overlay()
+        show = getattr(overlay, "show_bubble", None)
+        if not callable(show):
+            return
+        show(text, int((self._voice_max_seconds() + 5) * 1000))
+
+    def _voice_max_seconds(self) -> int:
+        """录音上限（秒；配置已夹紧 10–240，读取侧再兜底一次）。"""
+        try:
+            value = int(self.config.get("voice_input_max_seconds") or 60)
+        except (TypeError, ValueError, OverflowError):
+            value = 60
+        return max(10, min(240, value))
 
     def _install_session_watcher(self) -> None:
         """安装会话结束探测器（幂等；实例属性强引用保活，不跨实例共享）。"""

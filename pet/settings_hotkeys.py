@@ -28,20 +28,26 @@ from __future__ import annotations
 
 from PySide6.QtCore import QKeyCombination, Qt
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QHBoxLayout, QKeySequenceEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout, QKeySequenceEdit, QPushButton, QSpinBox, QWidget,
+)
 
 from . import hotkey_spec
 from .hotkeys import ACTIONS, ACTION_LABELS, is_supported
 from .settings_widgets import SettingRow
+
+#: 录音上限范围（D17，2026-11-24 可调；上限 240s ≈ 7.68MB，留在插件 8MB 之下）
+VOICE_MAX_SECONDS_MIN = 10
+VOICE_MAX_SECONDS_MAX = 240
 
 #: 动作 → 给用户的一句说明（行 hint）
 _ACTION_HINTS = {
     "open_chat": "在任意程序前台时按这个组合键，直接打开 AI 对话窗口。",
     "look_screen": "按一下就让它看一眼当前屏幕并说说看到了什么。",
     "screen_capture": "按一下进入截图提问（框选区域后发给模型）。",
-    "voice_record": "按一下开始录音，再按一下停止并进入待发送（最长 60 秒）；待发送时再按会重新录。",
-    "voice_send": "把待发送的录音发出去，识别和回复都由桌宠的大脑完成。",
-    "voice_capture_send": "发送待发送录音并截取当前全屏，图和语音一起发过去。",
+    "voice_record": "按一下开始录音，再按一下取消并丢弃；录音结束由发送键决定（上限见下方「录音上限」）。",
+    "voice_send": "结束录音并把这段语音发出去，识别和回复都由桌宠的大脑完成。",
+    "voice_capture_send": "结束录音并截取当前全屏，图和语音一起发过去。",
 }
 
 #: 占用说明（只在支持全局热键的平台上拼进 hint）。
@@ -210,6 +216,28 @@ def create_hotkey_controls(dialog) -> None:
         dialog._hotkey_edits[action] = edit
 
 
+def create_voice_limit_control(dialog) -> QSpinBox:
+    """幂等建立「录音上限」数字框（秒；初值取配置，脏值回默认 60）。"""
+    spin = getattr(dialog, "_voice_max_spin", None)
+    if spin is not None:
+        return spin
+    spin = QSpinBox(dialog)
+    spin.setObjectName("voiceMaxSecondsSpin")
+    spin.setRange(VOICE_MAX_SECONDS_MIN, VOICE_MAX_SECONDS_MAX)
+    spin.setSingleStep(10)
+    spin.setSuffix(" 秒")
+    spin.setToolTip(
+        f"录音到上限会自动取消并丢弃本次录音（{VOICE_MAX_SECONDS_MIN}–"
+        f"{VOICE_MAX_SECONDS_MAX} 秒）。")
+    try:
+        value = int(dialog.config.get("voice_input_max_seconds") or 60)
+    except (TypeError, ValueError, OverflowError):
+        value = 60
+    spin.setValue(max(VOICE_MAX_SECONDS_MIN, min(VOICE_MAX_SECONDS_MAX, value)))
+    dialog._voice_max_spin = spin
+    return spin
+
+
 def _row_control(dialog, action: str) -> QWidget:
     """一行里的控件：录入框 + 「清除」。"""
     holder = QWidget(dialog)
@@ -249,7 +277,7 @@ _UNSUPPORTED_HINT = "（当前系统不支持系统级快捷键：这里可以�
 
 
 def build_hotkey_rows(dialog) -> list[SettingRow]:
-    """「互动 · 快捷键」一节的行装配（三项）。"""
+    """「互动 · 快捷键」一节的行装配（三热键 + 录音上限）。"""
     create_hotkey_controls(dialog)
     supported = is_supported()
     rows = []
@@ -263,13 +291,27 @@ def build_hotkey_rows(dialog) -> list[SettingRow]:
         if not supported:
             dialog._hotkey_edits[action].setEnabled(False)
         rows.append(row)
+    limit_row = SettingRow(
+        "voice_input_max_seconds",
+        "录音上限",
+        f"录到上限会自动取消并丢弃本次录音（{VOICE_MAX_SECONDS_MIN}–"
+        f"{VOICE_MAX_SECONDS_MAX} 秒）；识别在桌宠的大脑里做。",
+        create_voice_limit_control(dialog),
+    )
+    limit_row.set_scope_note("影响所有桌宠")
+    rows.append(limit_row)
     return rows
 
 
 def save_hotkey_settings(dialog) -> None:
-    """写回三个配置键（空串 = 不绑）。真正注册由主进程侧的热键服务负责。"""
+    """写回三个热键配置键（空串 = 不绑）+ 录音上限。注册由主进程热键服务负责。"""
     values = getattr(dialog, "_hotkey_values", None) or {}
     for action, key in ACTIONS.items():
         text = hotkey_spec.normalize(values.get(action, ""))
         if text != hotkey_spec.normalize(dialog.config.get(key)):
             dialog.config.set(key, text)
+    spin = getattr(dialog, "_voice_max_spin", None)
+    if spin is not None:
+        value = max(VOICE_MAX_SECONDS_MIN, min(VOICE_MAX_SECONDS_MAX, int(spin.value())))
+        if value != int(dialog.config.get("voice_input_max_seconds") or 60):
+            dialog.config.set("voice_input_max_seconds", value)

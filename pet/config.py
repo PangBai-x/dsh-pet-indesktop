@@ -1333,6 +1333,10 @@ class Config:
             "hotkey_voice_record": "F9",
             "hotkey_voice_send": "F10",
             "hotkey_voice_capture": "F11",
+            # 语音输入录音上限（D17，2026-11-24 改为可调）：默认 60 秒；
+            # 10–240 秒夹紧（240s × 32KB/s ≈ 7.68MB，留余量给插件 8MB 上限）；
+            # 到上限 = 整段取消丢弃（不截断、不进待发送）。
+            "voice_input_max_seconds": 60,
             "weather_enabled": True,  # 天气功能总开关
             "weather_city": "",  # 当前城市（空 = 还没选，菜单会引导去添加）
             "weather_city_list": [],  # 城市清单（全局，上限 12，见 weather.MAX_CITIES）
@@ -1627,6 +1631,7 @@ class Config:
             "hotkey_voice_record",
             "hotkey_voice_send",
             "hotkey_voice_capture",
+            "voice_input_max_seconds",
             "feature_activation",
         ):
             if key not in raw:
@@ -1953,6 +1958,13 @@ class Config:
                             "hotkey_screen_capture", "hotkey_voice_record",
                             "hotkey_voice_send", "hotkey_voice_capture"):
             self.data[_hotkey_key] = _hotkey_spec.normalize(self.data.get(_hotkey_key))
+        # 语音输入录音上限（D17，2026-11-24）：10–240 秒夹紧；脏值回默认 60。
+        # 240s × 16k mono × 2B ≈ 7.68MB，留在插件 MAX_STT_BYTES=8MB 之下。
+        try:
+            _voice_max_seconds = int(self.data.get("voice_input_max_seconds", 60))
+        except (TypeError, ValueError, OverflowError):
+            _voice_max_seconds = 60
+        self.data["voice_input_max_seconds"] = max(10, min(240, _voice_max_seconds))
         # 枚举键必须先 str() 再判成员：直接 `x not in {...}` 遇到 list/dict 抛
         # TypeError: unhashable type（json 合法脏值），Config() 构造失败 → 启动崩、
         # 连独立设置页都进不去。同族写法一律抄这一行。
@@ -2201,6 +2213,7 @@ class Config:
             "island_network_enabled",
             "network_probe_interval_seconds",
             "network_info_menu_enabled",
+            "voice_input_max_seconds",
         }:
             self._normalize_pet_settings()
             # 本次显式赋的键是**整值替换**，不是"用户删了里面的子键"：把它的规范化

@@ -7,14 +7,19 @@
   SttProvider 链）。本模块不识别任何语音，只把 16k 单声道 PCM 包成 wav 交给
   :meth:`~pet.chat.dsh_backend.DshProvider.send_voice`。
 - **三热键**（默认 F9/F10/F11，可改；``hotkey_spec`` 放行 F 区裸键）：
-  录音开关（再按 = 停止进待发送；待发送中再按 = 覆盖上轮，**不设取消键**）/
-  发送 / 截图并发送（**发送那刻**截全屏，图 + 转写同一条消息进视觉路由）。
+  录音开关（**再按 = 取消并丢弃**）、发送（**录音中先结束录音再发送**）、
+  截图并发送（同前，**发送那刻**截全屏，图 + 转写同一条消息进视觉路由）。
+  **结束录音由发送判定**（2026-11-24 D17 改版）；待发送只在发送失败后保留
+  （F10 重试），**到录音上限 = 整段取消丢弃**。
+- **录音期间气泡常驻**（``bubble_hold``）：开始录音的提示不自动消失，取消/发送/
+  到上限时由结果提示替换收尾。
 - **录音期间暂停 TTS**（防扬声器漏音进麦克风）：经
   :meth:`pet.voice.chime_service.VoiceChimeService.pause_for_recording` 注入的
   钩子，不属于本模块的知识。
 - **失败显式**（红线 7）：设备占用/错误、DSH 未连接、截图失败、STT 失败全部
   冒泡提示；发送失败的音频**保留待发**（F10 可重试），绝不静默丢弃。
-- 60s 上限自动停（字节口径：秒 × 采样率 × 声道 × 2 字节）。
+- **到录音上限 = 取消整段并丢弃**（2026-11-24 用户口径：不截断保留、不自动发送）；
+  气泡显式说明上限值。
 
 可测性接缝（与 ``hotkeys`` 的 user32 替身同一纪律）：
 
@@ -71,9 +76,12 @@ class Decision(NamedTuple):
 class VoiceStateMachine:
     """录音/发送的生命周期状态机（纯逻辑，零 Qt）。
 
-    idle → (toggle) → recording → (toggle) → pending → (send/capture_send) → sending
-    sending → 成功 → idle；sending → 失败 → pending（音频保留，可重试）。
-    pending → (toggle) → recording（覆盖上一轮；D17 不设取消键）。
+    idle → (toggle) → recording → (toggle) → idle（**取消并丢弃**，D17 2026-11-24）
+    recording → (send/capture_send) → 控制器先停录音收 wav → sending
+    recording → 到上限 → idle（整段取消丢弃，不经 pending）
+    pending（仅发送失败保留）→ (send/capture_send) → sending
+    pending → (toggle) → recording（重新录，上一段丢弃）
+    sending → 成功 → idle；失败 → pending（音频保留，可重试）。
     """
 
     IDLE = "idle"
@@ -110,8 +118,9 @@ class VoiceStateMachine:
             self.state = self.RECORDING
             return Decision(self.RECORDING, "start")
         if self.state == self.RECORDING:
-            self.state = self.PENDING
-            return Decision(self.PENDING, "stop")
+            # 2026-11-24 改版：录音中再按 = 取消（直接丢弃），不再进待发送
+            self.state = self.IDLE
+            return Decision(self.IDLE, "cancel")
         if self.state == self.PENDING:
             self.state = self.RECORDING
             return Decision(self.RECORDING, "start_overwrite")
@@ -124,7 +133,8 @@ class VoiceStateMachine:
             self.state = self.SENDING
             return Decision(self.SENDING, "send")
         if self.state == self.RECORDING:
-            return Decision(self.RECORDING, None, "stop_first")
+            # 结束由发送判定：控制器先停录音（收 wav）再回到本机发
+            return Decision(self.RECORDING, "stop_send")
         if self.state == self.SENDING:
             return Decision(self.SENDING, None, "in_flight")
         return Decision(self.IDLE, None, "no_pending")
@@ -134,7 +144,7 @@ class VoiceStateMachine:
             self.state = self.SENDING
             return Decision(self.SENDING, "capture_send")
         if self.state == self.RECORDING:
-            return Decision(self.RECORDING, None, "stop_first")
+            return Decision(self.RECORDING, "stop_capture_send")
         if self.state == self.SENDING:
             return Decision(self.SENDING, None, "in_flight")
         return Decision(self.IDLE, None, "no_pending")
@@ -152,6 +162,8 @@ class VoiceRecorder(QObject):
 
     stopped = Signal(bytes)
     failed = Signal(str)
+    #: 到录音上限自动取消（整段丢弃）：消息给控制器做显式气泡，不产出 wav。
+    auto_cancelled = Signal(str)
 
     def __init__(self, *, max_seconds: float = MAX_RECORD_SECONDS,
                  source_factory: Callable[[], object] | None = None,
@@ -180,6 +192,15 @@ class VoiceRecorder(QObject):
     @property
     def captured_bytes(self) -> int:
         return len(self._pcm)
+
+    def set_max_seconds(self, seconds: float) -> None:
+        """更新录音上限（下一次 start 生效；非法值忽略）。"""
+        try:
+            value = float(seconds)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if value > 0:
+            self._max_seconds = value
 
     # ------------------------------------------------------------ 生命周期
     def start(self) -> bool:
@@ -228,11 +249,28 @@ class VoiceRecorder(QObject):
             return
         self.stopped.emit(pcm_to_wav(bytes(self._pcm)))
 
+    def cancel(self) -> None:
+        """取消录音：停设备并丢弃已采集内容（不产 wav、不发 stopped；幂等）。"""
+        if not self._recording:
+            return
+        self._recording = False
+        if self._io is not None:
+            try:
+                self._io.readyRead.disconnect(self._on_ready_read)
+            except Exception:  # noqa: BLE001 - 替身/已销毁时尽力而为
+                pass
+        try:
+            self._source.stop()
+        except Exception:  # noqa: BLE001
+            logger.debug("语音输入：录音源 stop 异常", exc_info=True)
+        self._io = None
+        self._source = None
+        self._pcm = bytearray()
+        self._release_pause()
+
     def shutdown(self) -> None:
         """退出收口：丢弃在录内容（幂等）。"""
-        if self._recording:
-            self._pcm = bytearray()
-            self.stop()
+        self.cancel()
 
     # ------------------------------------------------------------ 内部
     def _release_pause(self) -> None:
@@ -272,9 +310,10 @@ class VoiceRecorder(QObject):
             self.failed.emit(f"录音设备错误：{error}")
             return
         if len(self._pcm) >= self._cap_bytes:
-            # 60s 上限（D17）：截到上限自动停（停止路径自己把段收掉）
-            del self._pcm[self._cap_bytes:]
-            self.stop()
+            # 到上限（2026-11-24 用户口径）：整段取消丢弃，不截断保留、不进待发送
+            self.cancel()
+            self.auto_cancelled.emit(
+                f"⏱ 已到录音上限（{self._max_seconds:g} 秒），本次录音已取消丢弃")
 
 
 def qt_audio_source_factory():
@@ -359,6 +398,7 @@ class VoiceInputController(QObject):
                  screenshot_fn: Callable[[], bytes | None] | None = None,
                  speaker: Callable[[str], None] | None = None,
                  bubble: Callable[[str], None] | None = None,
+                 bubble_hold: Callable[[str], None] | None = None,
                  recorder_factory: Callable[[], VoiceRecorder] | None = None,
                  max_seconds: float = MAX_RECORD_SECONDS,
                  send_inline: bool = False,
@@ -368,6 +408,7 @@ class VoiceInputController(QObject):
         self._screenshot_fn = screenshot_fn
         self._speaker = speaker
         self._bubble = bubble
+        self._bubble_hold = bubble_hold
         self._recorder_factory = recorder_factory
         self._max_seconds = max_seconds
         self._send_inline = bool(send_inline)
@@ -385,32 +426,38 @@ class VoiceInputController(QObject):
     def state(self) -> str:
         return self._sm.state
 
+    def set_max_seconds(self, seconds: float) -> None:
+        """设置变化后更新上限（下一次录音生效；当前录音不收口）。"""
+        try:
+            value = float(seconds)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if value <= 0:
+            return
+        self._max_seconds = value
+        if self._recorder is not None:
+            self._recorder.set_max_seconds(value)
+
     # ------------------------------------------------------------ 热键回调
     def on_record_toggle(self) -> None:
         decision = self._sm.toggle_record()
         if decision.effect in ("start", "start_overwrite"):
             self._start_recording(decision.effect == "start_overwrite")
-        else:  # stop
-            self._commit()
-            recorder = self._recorder
-            if recorder is not None and recorder.recording:
-                recorder.stop()
+        elif decision.effect == "cancel":
+            self._cancel_recording()
 
     def on_send(self) -> None:
-        decision = self._sm.send()
-        if decision.error is not None:
-            self._reject(decision.error)
-            self._commit()
-            return
-        if not self._pending_wav:
-            self._sm.reset(VoiceStateMachine.IDLE)
-            self._commit()
-            self._emit_notice("没有待发送的录音")
-            return
-        self._dispatch_send(with_screenshot=False)
+        self._handle_send(with_screenshot=False)
 
     def on_capture_send(self) -> None:
-        decision = self._sm.capture_send()
+        self._handle_send(with_screenshot=True)
+
+    def _handle_send(self, *, with_screenshot: bool) -> None:
+        """F10/F11：录音中先结束录音（收 wav），再走发送；其余状态按状态机裁决。"""
+        if self._sm.state == VoiceStateMachine.RECORDING:
+            if not self._finish_recording_for_send():
+                return
+        decision = self._sm.capture_send() if with_screenshot else self._sm.send()
         if decision.error is not None:
             self._reject(decision.error)
             self._commit()
@@ -420,7 +467,24 @@ class VoiceInputController(QObject):
             self._commit()
             self._emit_notice("没有待发送的录音")
             return
-        self._dispatch_send(with_screenshot=True)
+        self._dispatch_send(with_screenshot=with_screenshot)
+
+    def _finish_recording_for_send(self) -> bool:
+        """结束当前录音并收 wav（同步路径）。False = 设备失败，发送中止。"""
+        recorder = self._recorder
+        if recorder is None or not recorder.recording:
+            return True
+        recorder.stop()
+        return self._sm.state == VoiceStateMachine.PENDING
+
+    def _cancel_recording(self) -> None:
+        """F9 再按：停止并丢弃本段（不产 wav、不进待发送）。"""
+        self._pending_wav = None
+        recorder = self._recorder
+        if recorder is not None and recorder.recording:
+            recorder.cancel()
+        self._commit()
+        self._emit_notice("已取消录音（录音已丢弃）")
 
     def shutdown(self) -> None:
         """退出收口：取消发送 + 丢弃在录内容。"""
@@ -435,6 +499,7 @@ class VoiceInputController(QObject):
                 max_seconds=self._max_seconds)
             self._recorder.stopped.connect(self._on_recorder_stopped)
             self._recorder.failed.connect(self._on_recorder_failed)
+            self._recorder.auto_cancelled.connect(self._on_recorder_auto_cancelled)
         return self._recorder
 
     def _start_recording(self, overwrite: bool) -> None:
@@ -450,7 +515,9 @@ class VoiceInputController(QObject):
             return
         if started:
             self._commit()
-            self._emit_notice("🎤 开始录音…再按一次停止（最长 60 秒）")
+            self._emit_hold_notice(
+                f"🎤 录音中…再按录音键=取消；发送键=发送，截图键=带图发送"
+                f"（最长 {int(self._max_seconds)} 秒）")
         else:
             # False = 启动失败（failed 信号已发）或在录（重入）——回滚到进来前的状态
             self._rollback_record()
@@ -462,11 +529,16 @@ class VoiceInputController(QObject):
     def _on_recorder_stopped(self, wav: bytes) -> None:
         self._pending_wav = wav
         if self._sm.state == VoiceStateMachine.RECORDING:
-            # 60s 上限自动停（D17）：进入待发送
+            # 发送路径（F10/F11 先停录音收 wav）——无提示，紧接着 dispatch
             self._sm.reset(VoiceStateMachine.PENDING)
             self._commit()
-            self._emit_notice("⏱ 已到录音上限（60 秒），录音待发送")
-        # 手动停止路径：状态机已 PENDING，无需再动
+
+    def _on_recorder_auto_cancelled(self, message: str) -> None:
+        """录音到上限：整段已丢弃（recorder.cancel），回到空闲并显式提示。"""
+        self._pending_wav = None
+        self._sm.reset(VoiceStateMachine.IDLE)
+        self._commit()
+        self._emit_notice(message)
 
     def _on_recorder_failed(self, message: str) -> None:
         self._rollback_record()
@@ -476,7 +548,6 @@ class VoiceInputController(QObject):
     def _reject(self, error: str) -> None:
         texts = {
             "no_pending": "没有待发送的录音：先按录音键录一段",
-            "stop_first": "还在录音中：先按一次停止再发送",
             "in_flight": "正在发送中，稍候",
             "not_sending": "",
         }
@@ -567,3 +638,13 @@ class VoiceInputController(QObject):
                 self._bubble(text)
             except Exception:  # noqa: BLE001 - 气泡失败不影响主流程
                 logger.debug("语音输入：气泡提示失败", exc_info=True)
+
+    def _emit_hold_notice(self, text: str) -> None:
+        """录音期提示：气泡不自动消失（优先 ``bubble_hold``，缺省退回普通气泡）。"""
+        self.notice.emit(text)
+        target = self._bubble_hold or self._bubble
+        if target is not None:
+            try:
+                target(text)
+            except Exception:  # noqa: BLE001 - 气泡失败不影响主流程
+                logger.debug("语音输入：录音气泡常驻失败", exc_info=True)
