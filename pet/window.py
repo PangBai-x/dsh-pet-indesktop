@@ -103,6 +103,7 @@ from .platform_mac import (
 from .platform_win import (
     GWL_EXSTYLE as GWL_EXSTYLE,
     _set_windows_click_through as _set_windows_click_through,
+    _set_windows_display_affinity as _set_windows_display_affinity,
     _set_windows_no_activate as _set_windows_no_activate,
     WindowsPerPixelInputController as WindowsPerPixelInputController,
     _fullscreen_geometry_hit as _fullscreen_geometry_hit,
@@ -520,6 +521,11 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         # 后台线程轮询 + 信号回主线程：QTimer 轮询在实测中多起「启动数秒后
         # 静默停发 timeout」的疑难，线程通道不受其影响；检测为纯 win32 调用。
         self.auto_hide_fullscreen: bool = bool(config.get('auto_hide_fullscreen', True))
+        # D48（2026-11-26）：全屏时穿透优先于隐藏；捕获排除是 HWND 属性，
+        # 每次 showEvent 重放（见 _apply_capture_exclusion）。
+        self.fullscreen_passthrough: bool = bool(config.get('fullscreen_passthrough', False))
+        self.hide_from_capture: bool = bool(config.get('hide_from_capture', False))
+        self._auto_fullscreen_passthrough = False  # 全屏探测置位，退出即清
         self._auto_hidden = False  # 只恢复"由本 watcher 隐藏"的状态，尊重手动隐藏
         self._fs_stop = threading.Event()
         self._fs_thread: threading.Thread | None = None
@@ -1142,6 +1148,8 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         # 原生窗口此刻已就绪：置位 WS_EX_NOACTIVATE，点击桌宠不夺前台（issue #98）。
         # 放在 showEvent 是因为改 flags / 重建原生窗口都可能丢掉扩展样式位。
         self._apply_windows_no_activate()
+        # D48：捕获排除同样是 HWND 属性，改 flags 重建原生窗口后会丢——每次显示重放。
+        self._apply_capture_exclusion()
         self._schedule_macos_window_level(bool(self.cfg.get('on_top', True)))
         self._apply_opacity()
         # 启动即登记 runtime 标记：否则没被拖动过的新生小肥鱼没有标记，
@@ -1436,6 +1444,14 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
     def set_auto_hide_fullscreen(self, *args, **kwargs):
         """Compatibility delegation (window_screen.set_auto_hide_fullscreen)."""
         return window_screen.set_auto_hide_fullscreen(self, *args, **kwargs)
+
+    def set_fullscreen_passthrough(self, *args, **kwargs):
+        """Compatibility delegation (window_screen.set_fullscreen_passthrough, D48)."""
+        return window_screen.set_fullscreen_passthrough(self, *args, **kwargs)
+
+    def set_hide_from_capture(self, *args, **kwargs):
+        """Compatibility delegation (window_screen.set_hide_from_capture, D48)."""
+        return window_screen.set_hide_from_capture(self, *args, **kwargs)
 
     def set_cursor_hidden_passthrough(self, *args, **kwargs):
         """Compatibility delegation (window_screen.set_cursor_hidden_passthrough)."""
@@ -3833,6 +3849,12 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         desired_auto_hide = bool(self.cfg.get('auto_hide_fullscreen', True))
         if desired_auto_hide != self.auto_hide_fullscreen:
             self.set_auto_hide_fullscreen(desired_auto_hide)
+        desired_fs_passthrough = bool(self.cfg.get('fullscreen_passthrough', False))
+        if desired_fs_passthrough != self.fullscreen_passthrough:
+            self.set_fullscreen_passthrough(desired_fs_passthrough)
+        desired_hide_from_capture = bool(self.cfg.get('hide_from_capture', False))
+        if desired_hide_from_capture != self.hide_from_capture:
+            self.set_hide_from_capture(desired_hide_from_capture)
         desired_stream_capture = bool(self.cfg.get('stream_capture_mode', False))
         if desired_stream_capture != self._stream_capture_mode:
             from . import overlay_settings_command
@@ -4071,8 +4093,20 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
                 duration_ms=7000,
             )
 
+    def _apply_capture_exclusion(self) -> bool:
+        """把「不出现在截屏/录屏」落到原生窗口（D48；失败静默，不阻塞显示）。"""
+        if os.name != 'nt':
+            return False
+        try:
+            return _set_windows_display_affinity(
+                int(self.winId()), bool(getattr(self, 'hide_from_capture', False)))
+        except (AttributeError, OSError, RuntimeError):
+            logging.debug('设置窗口捕获排除失败', exc_info=True)
+            return False
+
     def _apply_effective_mouse_through(self, enabled: bool | None = None) -> None:
-        effective = (bool(self._user_mouse_through or self._auto_cursor_hidden)
+        effective = (bool(self._user_mouse_through or self._auto_cursor_hidden
+                          or self._auto_fullscreen_passthrough)
                      if enabled is None else bool(enabled))
         if effective == self.mouse_through:
             return

@@ -309,7 +309,10 @@ WINDOW_PY_LINE_BUDGET = 4671
 # roleplay_scene），行本体在 _AiSettingsPage。实测 2722。
 # 2026-11-26 下调到 2636：whale.8 摘除本地 AI 配置面后，AI 域只剩 DSH 连接 / 系统通知 /
 # 朗读 / 视觉 / 对话窗口 / 余额六组，设置页接线随之净减。实测 2636。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2636  # 2026-11-26：whale.8 摘除本地 AI 配置面后实测
+# 2026-11-26 上调到 2647：D48 在「窗口与系统」组加两行（全屏时鼠标穿透 /
+# 不出现在截屏录屏）+ 两行写回 + claim 表换行。控件与文案都在
+# settings_pet_controls（无预算），本文件只加装配行。实测 2647。
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2647  # 2026-11-26：D48 两个窗口开关实测
 
 
 def _read(name: str) -> str:

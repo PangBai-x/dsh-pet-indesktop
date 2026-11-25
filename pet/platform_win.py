@@ -34,6 +34,12 @@ _WS_EX_TRANSPARENT = 0x00000020
 # Ctrl+C/Ctrl+V —— 观感就是"整机复制粘贴失效"，点回原窗口或退出桌宠才恢复。
 _WS_EX_NOACTIVATE = 0x08000000
 
+# ---- Win32：捕获排除（SetWindowDisplayAffinity）用常量 ----
+_WDA_NONE = 0x00000000
+# 窗口对截屏/录屏/所有捕获 API 不可见（Win10 2004+）。注意它**无法只排除某一类
+# 捕获**：OBS 窗口捕获同样看不到桌宠（D48，2026-11-26 用户口径：只警告不互斥）。
+_WDA_EXCLUDEFROMCAPTURE = 0x00000011
+
 # ---- Win32：置顶重申（SetWindowPos）用常量 ----
 _HWND_TOPMOST = -1      # 插到 topmost 带最上（每次调用都重排，不只是置样式位）
 _HWND_NOTOPMOST = -2
@@ -84,6 +90,34 @@ def _set_windows_no_activate(hwnd: int, user32=None) -> bool:
         return False
     user32.SetWindowLongW(hwnd, GWL_EXSTYLE, updated)
     return True
+
+
+def _set_windows_display_affinity(hwnd: int, on: bool, user32=None) -> bool:
+    """切换「不出现在截屏/录屏」（D48，2026-11-26）。
+
+    ``SetWindowDisplayAffinity(HWND, WDA_EXCLUDEFROMCAPTURE)``：窗口对截屏、
+    录屏、OBS/直播软件的**所有**捕获 API 不可见（显示捕获里是一块空洞）。
+
+    两点必须知道：
+
+    - **无法只排除某一类捕获**——OBS 的窗口捕获同样看不到桌宠。所以「直播捕获
+      兼容」（``stream_capture_mode``）与本开关共存时，设置行只给红字警告，
+      不互相禁用（用户口径 2026-11-26）。
+    - 属性挂在 HWND 上：``setWindowFlag``（置顶/穿透）重建原生窗口后会丢失，
+      每次 ``showEvent`` 都要重放（与 ``_set_windows_non_rude_hwnd`` 同一先例）。
+
+    ``WDA_EXCLUDEFROMCAPTURE`` 需要 Win10 2004+；更老的系统上 API 返回 False，
+    这里按「尽力而为、失败静默」处理（调用方不阻塞显示）。返回 True = 本次
+    调用被系统接受。
+    """
+    user32 = user32 or ctypes.windll.user32
+    try:
+        user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+    except Exception:  # noqa: BLE001 - 替身/老系统没有这个导出
+        pass
+    return bool(user32.SetWindowDisplayAffinity(
+        hwnd, _WDA_EXCLUDEFROMCAPTURE if on else _WDA_NONE))
 
 
 def _set_windows_topmost(hwnd: int, on: bool, user32=None) -> bool:

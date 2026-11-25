@@ -123,7 +123,11 @@ def watch_required(host) -> bool:
     # teardown can race the polling thread during test/process shutdown.
     if os.environ.get('QT_QPA_PLATFORM', '').lower() == 'offscreen':
         return False
-    return os.name == 'nt' and (host.auto_hide_fullscreen or host._cursor_hidden_passthrough_enabled())
+    return os.name == 'nt' and (
+        host.auto_hide_fullscreen
+        or bool(getattr(host, 'fullscreen_passthrough', False))
+        or host._cursor_hidden_passthrough_enabled()
+    )
 
 
 def cursor_transition_blocked(host) -> bool:
@@ -159,16 +163,77 @@ def on_cursor_visibility_changed(host, visibility: str, *, monotonic=None) -> No
 
 
 def on_fullscreen_changed(host, hit: bool) -> None:
-    """主线程：全屏出现 → 隐藏桌宠；全屏退出 → 恢复。"""
-    logging.info("全屏状态变化 hit=%s auto_hidden=%s visible=%s", hit, host._auto_hidden, host.isVisible())
+    """主线程：全屏出现 → 隐藏桌宠（或按 D48 改为整窗穿透）；退出 → 恢复。
+
+    ``fullscreen_passthrough``（D48，2026-11-26）优先于 ``auto_hide_fullscreen``：
+    开启后全屏应用出现时桌宠**不隐藏**，而是整窗鼠标穿透——看得见、点不到，
+    不会挡住游戏/视频的点击。
+    """
+    logging.info("全屏状态变化 hit=%s auto_hidden=%s passthrough=%s visible=%s",
+                 hit, host._auto_hidden,
+                 bool(getattr(host, 'fullscreen_passthrough', False)), host.isVisible())
     if hit:
+        if getattr(host, 'fullscreen_passthrough', False):
+            # 穿透优先：先解除上一次的全屏隐藏，再置穿透标志
+            if host._auto_hidden:
+                host._auto_hidden = False
+                host.show()
+            host._auto_fullscreen_passthrough = True
+            host._apply_effective_mouse_through()
+            return
         if not host._auto_hidden and host.isVisible():
             host._auto_hidden = True
             host._speech_bubble.hide()
             host.hide(notify=False)  # 自动隐藏是内部语义，不弹"桌宠已隐藏"托盘通知
-    elif host._auto_hidden:
+        return
+    if getattr(host, '_auto_fullscreen_passthrough', False):
+        host._auto_fullscreen_passthrough = False
+        host._apply_effective_mouse_through()
+    if host._auto_hidden:
         host._auto_hidden = False
         host.show()
+
+
+def set_fullscreen_passthrough(host, on: bool) -> None:
+    """全屏时鼠标穿透开关（D48；与「全屏时自动隐藏」同时开时本项优先）。"""
+    on = bool(on)
+    host.fullscreen_passthrough = on
+    host.cfg.set('fullscreen_passthrough', on)
+    host.cfg.save()
+    if not on:
+        host._auto_fullscreen_passthrough = False
+        host._apply_effective_mouse_through()
+    elif getattr(host, "_fs_last", False) and not host._auto_fullscreen_passthrough:
+        # 打开开关时已处于全屏：按最后一次探测结果立即生效（探测只在翻转时发信号）
+        host._auto_fullscreen_passthrough = True
+        host._apply_effective_mouse_through()
+    if host._watch_required():
+        host._start_fs_watch()
+    else:
+        host._stop_fs_watch()
+
+
+def set_hide_from_capture(host, on: bool) -> None:
+    """不出现在截屏/录屏开关（D48，Windows）：立即对当前窗口生效。"""
+    on = bool(on)
+    host.hide_from_capture = on
+    host.cfg.set('hide_from_capture', on)
+    host.cfg.save()
+    apply_capture_exclusion(host)
+
+
+def apply_capture_exclusion(host) -> bool:
+    """把 ``hide_from_capture`` 落到原生窗口（幂等；非 Windows 恒 False）。
+
+    捕获排除是 HWND 属性，窗口重建（置顶/穿透改 flags）后会丢——所以
+    ``showEvent`` 也重放一次（见 ``window.py`` 的 ``_apply_capture_exclusion``）。
+    """
+    if os.name != 'nt':
+        return False
+    apply = getattr(host, '_apply_capture_exclusion', None)
+    if callable(apply):
+        return bool(apply())
+    return False
 
 
 def set_auto_hide_fullscreen(host, on: bool) -> None:

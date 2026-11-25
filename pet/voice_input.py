@@ -7,7 +7,8 @@
   SttProvider 链）。本模块不识别任何语音，只把 16k 单声道 PCM 包成 wav 交给
   :meth:`~pet.chat.dsh_backend.DshProvider.send_voice`。
 - **三热键**（默认 F9/F10/F11，可改；``hotkey_spec`` 放行 F 区裸键）：
-  录音开关（**再按 = 取消并丢弃**）、发送（**录音中先结束录音再发送**）、
+  录音开关（**空闲时连按两下**才开录——D47 防误触；**录音中再按 = 取消并丢弃**）、
+  发送（**录音中先结束录音再发送**）、
   截图并发送（同前，**发送那刻**截全屏，图 + 转写同一条消息进视觉路由）。
   **结束录音由发送判定**（2026-11-24 D17 改版）；待发送只在发送失败后保留
   （F10 重试），**到录音上限 = 整段取消丢弃**。
@@ -35,6 +36,7 @@ from __future__ import annotations
 import logging
 import struct
 import threading
+import time
 from typing import Callable, NamedTuple
 
 from PySide6.QtCore import QObject, Signal
@@ -48,6 +50,10 @@ SAMPLE_BITS = 16
 
 #: 录音上限（D17）：60s 自动停。
 MAX_RECORD_SECONDS = 60.0
+
+#: 「开始录音」双击确认窗口（D47，2026-11-26 用户口径：防误触）。
+#: 只作用于**空闲时开始录音**；录音中取消 / 发送 / 截图发送仍单击立即执行。
+CONFIRM_WINDOW_MS = 600.0
 
 _CapPerSecond = SAMPLE_RATE * CHANNELS * (SAMPLE_BITS // 8)
 
@@ -402,6 +408,8 @@ class VoiceInputController(QObject):
                  recorder_factory: Callable[[], VoiceRecorder] | None = None,
                  max_seconds: float = MAX_RECORD_SECONDS,
                  send_inline: bool = False,
+                 confirm_window_ms: float = CONFIRM_WINDOW_MS,
+                 clock: Callable[[], float] | None = None,
                  parent: QObject | None = None) -> None:
         QObject.__init__(self, parent)
         self._provider_factory = provider_factory
@@ -412,6 +420,15 @@ class VoiceInputController(QObject):
         self._recorder_factory = recorder_factory
         self._max_seconds = max_seconds
         self._send_inline = bool(send_inline)
+        # D47：开始录音要连按两下。窗口 <= 0 = 关闭确认（退回单击即开录）。
+        try:
+            window = float(confirm_window_ms)
+        except (TypeError, ValueError, OverflowError):
+            window = CONFIRM_WINDOW_MS
+        self._confirm_window = max(0.0, window) / 1000.0
+        self._clock = clock or time.monotonic
+        #: 首击时间戳（None = 未处于待确认状态）；可注入 clock 以便零等待测试。
+        self._record_armed_at: float | None = None
         self._sm = VoiceStateMachine()
         self._recorder: VoiceRecorder | None = None
         self._pending_wav: bytes | None = None
@@ -440,16 +457,40 @@ class VoiceInputController(QObject):
 
     # ------------------------------------------------------------ 热键回调
     def on_record_toggle(self) -> None:
+        """录音键：空闲时**连按两下**才开录（D47 防误触）；录音中单击即取消。"""
+        if self._sm.state == VoiceStateMachine.IDLE and not self._confirm_record_press():
+            return
+        self._record_armed_at = None
         decision = self._sm.toggle_record()
         if decision.effect in ("start", "start_overwrite"):
             self._start_recording(decision.effect == "start_overwrite")
         elif decision.effect == "cancel":
             self._cancel_recording()
 
+    def _confirm_record_press(self) -> bool:
+        """空闲态下的首击确认：True = 可以开录（窗口内第二击，或确认已关闭）。
+
+        - 窗口 <= 0：不确认，直接开录（旧行为，测试/兼容用）。
+        - 首击：记时间戳 + 气泡提示，状态机不动。
+        - 窗口内第二击：放行。
+        - 超时后再按：当作新的首击（重新计时 + 再提示），绝不「隔很久后一按就录」。
+        """
+        if self._confirm_window <= 0:
+            return True
+        now = self._clock()
+        armed = self._record_armed_at
+        if armed is not None and 0 <= now - armed <= self._confirm_window:
+            return True
+        self._record_armed_at = now
+        self._emit_notice("再按一次录音键开始录音（防误触）")
+        return False
+
     def on_send(self) -> None:
+        self._record_armed_at = None
         self._handle_send(with_screenshot=False)
 
     def on_capture_send(self) -> None:
+        self._record_armed_at = None
         self._handle_send(with_screenshot=True)
 
     def _handle_send(self, *, with_screenshot: bool) -> None:

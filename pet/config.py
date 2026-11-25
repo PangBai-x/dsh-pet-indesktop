@@ -1123,6 +1123,13 @@ class Config:
             "anim_menu_stay_open": False,
             "quick_launch_apps": [dict(item) for item in DEFAULT_QUICK_LAUNCH_APPS],
             "auto_hide_fullscreen": True,  # 全屏应用自动隐藏（Windows）
+            # 全屏应用出现时**不隐藏、改为整窗鼠标穿透**（D48，2026-11-26）：
+            # 与 auto_hide_fullscreen 同时开时本项优先；两项都关 = 全屏时什么都不做。
+            "fullscreen_passthrough": False,
+            # 不出现在截屏/录屏（D48，Windows）：SetWindowDisplayAffinity
+            # WDA_EXCLUDEFROMCAPTURE。**OBS 窗口捕获也会看不到**，与
+            # stream_capture_mode 共存时只给警告（用户口径 2026-11-26）。
+            "hide_from_capture": False,
             # 允许桌宠跨屏（全局键、重启级）：开启后每块有桌宠的屏各一张合成窗，
             # 拖动可以跨显示器；关闭时全部桌宠只留在启动时那块屏。默认关 =
             # 单显示器用户与旧行为逐位相同（见 overlay_shell._cross_screen_allowed）。
@@ -1483,6 +1490,8 @@ class Config:
             "menu_easter_egg",
             "anim_menu_stay_open",
             "auto_hide_fullscreen",
+            "fullscreen_passthrough",
+            "hide_from_capture",
             "quiet_minutes_default",
             "quiet_also_on_fullscreen",
             "click_sound_enabled",
@@ -1930,6 +1939,8 @@ class Config:
         self.data["animation_gap_seconds"] = _float_or_default(self.data.get("animation_gap_seconds"), DEFAULT_ANIMATION_GAP_SECONDS, 0.0, 3600.0)
         self.data["self_talk_voice_precache_enabled"] = _bool_or_default(self.data.get("self_talk_voice_precache_enabled"), False)
         self.data["cursor_hidden_passthrough"] = _bool_or_default(self.data.get("cursor_hidden_passthrough"), True)
+        self.data["fullscreen_passthrough"] = _bool_or_default(self.data.get("fullscreen_passthrough"), False)
+        self.data["hide_from_capture"] = _bool_or_default(self.data.get("hide_from_capture"), False)
         self.data["allow_cross_screen"] = _bool_or_default(self.data.get("allow_cross_screen"), False)
         self.data["spawn_inherit_size"] = _bool_or_default(self.data.get("spawn_inherit_size"), True)
         self.data["spawn_scale"] = _float_or_default(self.data.get("spawn_scale"), catalog.DEFAULT_SCALE, 0.1, 4.0)

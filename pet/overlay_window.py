@@ -37,6 +37,7 @@ Phase 4 M-2：仿真推进（行为/碰撞/抛掷物理）与 tick 时钟、M-1 
 
 from __future__ import annotations
 
+import logging
 import sys
 
 import shiboken6
@@ -60,6 +61,7 @@ from .tick_driver import TickDriver
 if sys.platform == "win32":
     from .platform_win import (
         WindowsPerPixelInputController,
+        _set_windows_display_affinity,
         _set_windows_no_activate,
         _set_windows_non_rude_hwnd,
     )
@@ -136,6 +138,8 @@ class OverlayWindow(QWidget):
         # mouse_through = 用户手动"鼠标穿透"开关（恒穿透）；_press_global 非 None
         # = 拖拽中（穿透轮询据此降频并强制不穿透）。
         self.mouse_through = False
+        # D48（2026-11-26）：不出现在截屏/录屏（HWND 属性，壳层下发 + showEvent 重放）
+        self.hide_from_capture = False
         self._press_global: QPoint | None = None
         self._drag_committed = False  # 过 DRAG_THRESHOLD 才升级真拖拽（点击候选期 False）
         # 拖拽闸门（config 写入口，壳层经 _apply_window_capabilities 注入）：
@@ -282,6 +286,8 @@ class OverlayWindow(QWidget):
             # 点击宠物不夺前台焦点（issue #98 语义沿用）。每次显示都补一次：
             # on_top 开关会重建原生窗口，新句柄不带 WS_EX_NOACTIVATE。
             _set_windows_no_activate(int(self.winId()))
+            # D48：捕获排除也是 HWND 属性，改 flags 重建原生窗口后丢失——每次显示重放
+            self._apply_capture_exclusion()
         else:
             # 非 Windows（X11/macOS）同一条逐像素穿透：落点是 Qt 属性
             # WA_TransparentForMouseEvents + 原生输入穿透标志，判定与档位协议
@@ -784,6 +790,17 @@ class OverlayWindow(QWidget):
         if self._applied_opacity is None or abs(self._applied_opacity - opacity) >= 0.005:
             self.setWindowOpacity(opacity)
             self._applied_opacity = opacity
+
+    def _apply_capture_exclusion(self) -> bool:
+        """把「不出现在截屏/录屏」落到原生窗口（D48；失败静默，不阻塞显示）。"""
+        if sys.platform != "win32":
+            return False
+        try:
+            return _set_windows_display_affinity(
+                int(self.winId()), bool(getattr(self, "hide_from_capture", False)))
+        except (AttributeError, OSError, RuntimeError):
+            logging.debug("overlay: 设置窗口捕获排除失败", exc_info=True)
+            return False
 
     def set_mouse_through(self, on: bool) -> None:
         """用户手动穿透开关的统一直写点（菜单/集成层）；shell 可挂

@@ -38,6 +38,8 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "anim_menu_stay_open",
         "animation_gap_seconds",
         "auto_hide_fullscreen",
+        "fullscreen_passthrough",
+        "hide_from_capture",
         "autostart_wanted",
         "balance_refresh_minutes",
         "balance_tier_color_enabled",
@@ -234,6 +236,8 @@ SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "ch
 # 一次；共创者定稿的 token 成本闸），白名单 159。
 # 2026-10-22 加场景扮演 3 键（roleplay_enabled / roleplay_scene / roleplay_cast；
 # 每宠键，默认关/空），白名单 162。
+# 2026-11-26 D48 加 2 键（fullscreen_passthrough / hide_from_capture，默认关；Windows
+# 窗口隐私开关）。
 # 2026-11-26 whale.8 摘除本地记忆 3 键（chat_memory_enabled / chat_memory_auto_extract /
 # chat_memory_extract_interval）与场景扮演 3 键（roleplay_enabled / roleplay_scene /
 # roleplay_cast）：记忆与人格全部归 DSH 侧，桌宠不再持有这些配置面。

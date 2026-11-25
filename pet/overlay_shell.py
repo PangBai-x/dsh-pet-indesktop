@@ -1296,6 +1296,14 @@ class OverlayShell(QObject):
         self._auto_hidden = False
         self._user_mouse_through = bool(self._config.get("mouse_through", False))
         self._auto_cursor_hidden = False
+        # D48（2026-11-26）：全屏穿透优先于全屏隐藏；捕获排除逐窗下发
+        self._fullscreen_passthrough = bool(self._config.get("fullscreen_passthrough", False))
+        self._hide_from_capture = bool(self._config.get("hide_from_capture", False))
+        self._auto_fullscreen_passthrough = False
+        # 运行期开关：探测只在翻转时发信号，若此刻已处于全屏，按 watcher 的最后
+        # 一次结果立即收敛（否则要等用户退出再进全屏才生效）。
+        if self._fullscreen_passthrough and getattr(self._watcher, "_fs_last", False):
+            self._auto_fullscreen_passthrough = True
         self._cursor_restore_pending = False
         # 收敛请求的待办：被 grab 闸挡住的收敛不许丢弃，由 grab 收尾补做
         # （见 _converge_auto_cursor_hidden / _on_grab_finished）。
@@ -4527,13 +4535,17 @@ class OverlayShell(QObject):
         设置只在主屏生效）。
         """
         self._user_mouse_through = bool(self._config.get("mouse_through", False))
+        # D48（2026-11-26）：全屏穿透（优先于全屏隐藏）与捕获排除都是整窗键
+        self._fullscreen_passthrough = bool(self._config.get("fullscreen_passthrough", False))
+        self._hide_from_capture = bool(self._config.get("hide_from_capture", False))
         self._apply_effective_mouse_through()
         self.set_on_top(bool(self._config.get("on_top", True)), persist=False)
         for host in self._hosts:
             self._apply_host_window_caps(host)
         self._sync_sprite_settings()
         self._watcher.set_fullscreen_enabled(
-            bool(self._config.get("auto_hide_fullscreen", True)))
+            bool(self._config.get("auto_hide_fullscreen", True))
+            or bool(self._config.get("fullscreen_passthrough", False)))
         self._watcher.set_cursor_enabled(
             bool(self._config.get("cursor_hidden_passthrough", True)))
         # 预测预热提前量（config predict_prewarm_lead_ms，范围 200-600，0=关）
@@ -4557,7 +4569,13 @@ class OverlayShell(QObject):
         overlay = host.overlay
         self.set_on_top(bool(self._config.get("on_top", True)), persist=False)
         overlay.mouse_through = bool(
-            self._user_mouse_through or self._auto_cursor_hidden)
+            self._user_mouse_through or self._auto_cursor_hidden
+            or getattr(self, "_auto_fullscreen_passthrough", False))
+        # D48：捕获排除逐窗下发（HWND 属性，窗口重建后由 showEvent 重放）
+        overlay.hide_from_capture = self._hide_from_capture
+        apply_capture = getattr(overlay, "_apply_capture_exclusion", None)
+        if callable(apply_capture):
+            apply_capture()
         # M5a/M5b：拖拽闸门（锁定位 / SHIFT 门）推到 overlay——命中按下不进
         # 拖拽 grab，点击语义保留（legacy window.py:3126-3133 / :3172-3181）
         overlay.lock_position = bool(self._config.get("lock_position", False))
@@ -4786,7 +4804,8 @@ class OverlayShell(QObject):
         逐宿主下发：穿透/避让都是"整组桌宠"的状态，只给主屏窗口设会让副屏那张
         overlay 一直吞点击（用户看到的是"副屏的宠盖住了我的桌面"）。
         """
-        through = bool(self._user_mouse_through or self._auto_cursor_hidden)
+        through = bool(self._user_mouse_through or self._auto_cursor_hidden
+                       or getattr(self, "_auto_fullscreen_passthrough", False))
         for host in self._hosts:
             host.overlay.mouse_through = through
 
@@ -4824,6 +4843,20 @@ class OverlayShell(QObject):
 
         if hit:
             quiet_mode.note_fullscreen(True)
+            if getattr(self, "_fullscreen_passthrough", False):
+                # D48：穿透优先——不隐藏，只把整窗设为点不到（看得见、不挡点击）
+                if self._auto_hidden:
+                    self._auto_hidden = False
+                    self._show_all_hosts()
+                    self._restore_sticky_bubble()
+                    self._resume_shared_subsystems()
+                    self._set_all_clips_paused(False)
+                    self._resume_warm_all()
+                if not self._auto_fullscreen_passthrough:
+                    self._auto_fullscreen_passthrough = True
+                    self._apply_effective_mouse_through()
+                    self._note_sprite_visibility_changed()
+                return
             if not self._auto_hidden and self._any_host_visible():
                 self._auto_hidden = True
                 self._hide_bubble_for_visibility()
@@ -4833,6 +4866,9 @@ class OverlayShell(QObject):
                 self._pause_warm_all()
                 self._note_sprite_visibility_changed()
             return
+        if getattr(self, "_auto_fullscreen_passthrough", False):
+            self._auto_fullscreen_passthrough = False
+            self._apply_effective_mouse_through()
         if self._auto_hidden:
             self._auto_hidden = False
             self._show_all_hosts()

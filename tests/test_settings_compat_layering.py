@@ -115,9 +115,13 @@ def test_cursor_passthrough_is_back_in_the_window_group(tmp_path, monkeypatch):
                 "Windows 上必须有「光标隐藏时自动穿透」这一行：平台闸门只在非 Windows 关")
             pytest.skip("本平台不构造 Windows 专属的光标隐藏穿透行（平台闸门另有专用用例）")
         section = _section_of(row)
+        # D48（2026-11-26）：全屏穿透 / 截屏录屏排除两行插在光标穿透之前
+        # （末两行仍是 cursor_hidden_passthrough / cross_screen，见行序用例）
         assert [r.objectName() for r in section.rows] == [
             "settingRow_on_top",
             "settingRow_auto_hide_fullscreen",
+            "settingRow_fullscreen_passthrough",
+            "settingRow_hide_from_capture",
             "settingRow_cursor_hidden_passthrough",
             "settingRow_cross_screen",
         ]
@@ -219,12 +223,28 @@ def test_search_finds_the_capture_row_and_expands_the_group(tmp_path, monkeypatc
 
 
 def test_search_on_the_group_title_reaches_the_capture_row(tmp_path, monkeypatch):
-    """搜组标题（「直播捕获」）：该行进候选（高级组标题进索引）且实际可达。"""
+    """搜组标题（「直播捕获」）：该行进候选（高级组标题进索引）且实际可达。
+
+    D48 起「不出现在截屏/录屏」的警告文案里也提到「直播捕获兼容」，所以搜这个词
+    会命中两行——这里按「捕获行在候选里且可达」断言，不再假定它排第一。
+    """
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         _capture_section(dialog)
-        hit = _search(dialog, "直播捕获")
-        assert hit is not None and hit.objectName() == "settingRow_stream_capture"
+        dialog.search_edit.setText("")
+        app.processEvents()
+        dialog.search_edit.setText("直播捕获")
+        app.processEvents()
+        names = [r.objectName() for r in dialog._search_matches]
+        assert "settingRow_stream_capture" in names, f"捕获行必须进候选，实际 {names}"
+        # 命中可能不止一条（D48 的截屏排除警告也提这个词）：回车遍历到捕获行，
+        # 再断言它真的可见（组要跟着展开）。
+        for _step in range(len(dialog._search_matches)):
+            if dialog._search_matches[dialog._search_index].objectName() == "settingRow_stream_capture":
+                break
+            QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
+            app.processEvents()
+        assert dialog._search_matches[dialog._search_index].objectName() == "settingRow_stream_capture"
         assert _row(dialog, "stream_capture").isVisibleTo(_current_page(dialog))
     finally:
         dialog.close()

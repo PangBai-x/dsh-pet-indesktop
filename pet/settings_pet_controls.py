@@ -80,6 +80,24 @@ STREAM_CAPTURE_RESTART_HINT = (
     + GLOBAL_SCOPE_NOTE
 )
 
+#: 「全屏时鼠标穿透」文案（D48，2026-11-26）：与「全屏时自动隐藏」同时开时本项优先。
+FULLSCREEN_PASSTHROUGH_HINT = (
+    "全屏游戏或视频期间桌宠不隐藏，而是整窗鼠标穿透：看得见、点不到，"
+    "不会挡住游戏里的点击。与「全屏时自动隐藏」同时开启时本项优先。"
+)
+
+#: 「不出现在截屏/录屏」基础文案（D48）。
+HIDE_FROM_CAPTURE_HINT = (
+    "让桌宠不出现在截屏、录屏和直播画面里（Windows 捕获排除）。"
+)
+
+#: 与「直播捕获兼容」共存时的红字警告：捕获排除是整类排除，无法只排除截图工具。
+#: 用户口径 2026-11-26：两个开关允许同时开，只给警告，不互相禁用。
+HIDE_FROM_CAPTURE_STREAM_CONFLICT = (
+    "⚠ 与「直播捕获兼容」同时开启时，直播/录屏软件的窗口捕获也会看不到桌宠"
+    "（Windows 的捕获排除对截图与录屏一视同仁）。"
+)
+
 #: 子宠设置页对这些键的补充说明（窗口级键：一窗多宠里作用于整窗）。
 ALL_PETS_SCOPE_NOTE = "（对所有桌宠生效）"
 
@@ -152,6 +170,8 @@ OVERLAY_WINDOW_SCOPE_IDS = (
     "shift_drag",
     "cursor_hidden_passthrough",
     "auto_hide_fullscreen",
+    "fullscreen_passthrough",
+    "hide_from_capture",
 )
 
 
@@ -437,10 +457,17 @@ def build_pet_controls(host) -> None:
         host.balance_tier_color_check = ToggleSwitch(host)
         host.balance_tier_color_check.setChecked(bool(host.config.get("balance_tier_color_enabled", True)))
     host.auto_hide_fullscreen_check = None
+    host.fullscreen_passthrough_check = None
+    host.hide_from_capture_check = None
     host.stream_capture_check = None
     if sys.platform == "win32":
         host.auto_hide_fullscreen_check = ToggleSwitch(host)
         host.auto_hide_fullscreen_check.setChecked(bool(host.config.get("auto_hide_fullscreen", True)))
+        # D48（2026-11-26）：全屏时穿透 / 不出现在截屏录屏
+        host.fullscreen_passthrough_check = ToggleSwitch(host)
+        host.fullscreen_passthrough_check.setChecked(bool(host.config.get("fullscreen_passthrough", False)))
+        host.hide_from_capture_check = ToggleSwitch(host)
+        host.hide_from_capture_check.setChecked(bool(host.config.get("hide_from_capture", False)))
         host.stream_capture_check = ToggleSwitch(host)
         host.stream_capture_check.setChecked(bool(host.config.get("stream_capture_mode", False)))
         # F03（2026-10-10 终审）：这里**不**按身份置灰。旧实现的理由是"子宠页保存只写

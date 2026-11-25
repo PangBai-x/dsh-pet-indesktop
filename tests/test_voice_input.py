@@ -303,6 +303,10 @@ def _make_controller(**overrides):
         bubble_hold=holds.append,
         recorder_factory=recorder_factory,
         send_inline=True,
+        # D47：默认关掉「开始录音双击确认」，让既有的单按流程用例逐位不变；
+        # 双击确认本身在下面的专用用例里用假 clock 覆盖。
+        confirm_window_ms=overrides.pop("confirm_window_ms", 0),
+        clock=overrides.pop("clock", None),
     )
     controller.reply_ready.connect(replies.append)
     controller.state_changed.connect(lambda _state: None)
@@ -384,7 +388,8 @@ def test_controller_recording_bubble_is_held_until_outcome(qapp_):
         recorder_factory=recorder_factory,
         send_inline=True,
     )
-    controller.on_record_toggle()
+    controller.on_record_toggle()  # D47：首击只提示
+    controller.on_record_toggle()  # 第二击才开录
     assert holds and "录音中" in holds[0]
     assert "录音键" in holds[0] and "发送键" in holds[0] and "取消" in holds[0]
     assert "最长 60 秒" in holds[0]
@@ -408,7 +413,8 @@ def test_controller_recording_tip_uses_configured_limit(qapp_):
         max_seconds=120.0,
         send_inline=True,
     )
-    controller.on_record_toggle()
+    controller.on_record_toggle()  # D47：首击只提示
+    controller.on_record_toggle()  # 第二击才开录
     assert holds and "最长 120 秒" in holds[0]
     controller.on_record_toggle()
 
@@ -427,11 +433,13 @@ def test_controller_set_max_seconds_applies_next_recording(qapp_):
         recorder_factory=recorder_factory,
         send_inline=True,
     )
-    controller.on_record_toggle()
+    controller.on_record_toggle()  # D47：首击只提示
+    controller.on_record_toggle()  # 第二击才开录
     assert "最长 60 秒" in holds[0]
-    controller.on_record_toggle()  # 取消
+    controller.on_record_toggle()  # 取消（录音中单击即取消）
     controller.set_max_seconds(120)
-    controller.on_record_toggle()
+    controller.on_record_toggle()  # 首击
+    controller.on_record_toggle()  # 第二击
     assert "最长 120 秒" in holds[-1]
     controller.on_record_toggle()
 
@@ -553,3 +561,88 @@ def test_controller_sending_state_guards(qapp_):
 def test_controller_max_seconds_default_is_design_value():
     """D17：录音 60s 上限。"""
     assert MAX_RECORD_SECONDS == 60.0
+
+
+# ---------------------------------------------------------------- D47 双击确认
+class _FakeClock:
+    """可拨动的单调时钟（D47 测试零等待）。"""
+
+    def __init__(self, now: float = 1000.0):
+        self.now = float(now)
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += float(seconds)
+
+
+def _make_confirm_controller(window_ms: float = 600.0):
+    clock = _FakeClock()
+    controller, bundle, notices, replies, spoken = _make_controller(
+        confirm_window_ms=window_ms, clock=clock)
+    return controller, bundle, notices, replies, spoken, clock
+
+
+def test_record_start_requires_two_presses(qapp_):
+    """D47：空闲时首击只提示、不开录；窗口内第二击才进录音。"""
+    controller, bundle, notices, _replies, _spoken, _clock = _make_confirm_controller()
+
+    controller.on_record_toggle()
+    assert controller.state == VoiceStateMachine.IDLE, "首击不得开录（防误触）"
+    assert "recorder" not in bundle, "首击连录音器都不该创建"
+    assert notices and "再按一次" in notices[-1], "首击要有显式提示"
+
+    controller.on_record_toggle()
+    assert controller.state == VoiceStateMachine.RECORDING, "窗口内第二击开录"
+    assert bundle["recorder"].recording is True
+
+
+def test_record_start_confirmation_expires(qapp_):
+    """超过确认窗口后，那一按只算新的首击——绝不「隔很久一按就录」。"""
+    controller, bundle, notices, _replies, _spoken, clock = _make_confirm_controller()
+
+    controller.on_record_toggle()
+    clock.advance(0.7)  # > 600ms
+    controller.on_record_toggle()
+    assert controller.state == VoiceStateMachine.IDLE, "过期首击不算确认"
+    assert "recorder" not in bundle, "过期首击不得创建录音器"
+    assert sum("再按一次" in n for n in notices) == 2, "每次首击都重新提示"
+
+    clock.advance(0.1)  # 距上一次首击 100ms，窗口内
+    controller.on_record_toggle()
+    assert controller.state == VoiceStateMachine.RECORDING
+
+
+def test_record_cancel_while_recording_is_single_press(qapp_):
+    """录音中再按 = 立即取消（用户口径：只有「开始录音」需要双击）。"""
+    controller, bundle, notices, _replies, _spoken, _clock = _make_confirm_controller()
+    controller.on_record_toggle()
+    controller.on_record_toggle()
+    assert controller.state == VoiceStateMachine.RECORDING
+
+    controller.on_record_toggle()
+    assert controller.state == VoiceStateMachine.IDLE, "录音中单击即取消"
+    assert bundle["recorder"].recording is False
+    assert notices and "已取消录音" in notices[-1]
+
+
+def test_send_and_capture_send_are_single_press(qapp_):
+    """F10/F11 不受双击确认影响，且会清掉待确认的首击。"""
+    controller, bundle, notices, _replies, _spoken, clock = _make_confirm_controller()
+    controller.on_record_toggle()  # 首击：待确认
+    controller.on_send()  # 未在录音 → 显式提示没有待发送
+    assert "没有待发送的录音" in notices[-1]
+
+    clock.advance(0.1)
+    controller.on_record_toggle()  # 上一步清了待确认，这次又是首击
+    assert controller.state == VoiceStateMachine.IDLE
+    assert "再按一次" in notices[-1]
+
+
+def test_record_confirmation_can_be_disabled(qapp_):
+    """confirm_window_ms=0 = 旧行为（单击即开录），供兼容/测试用。"""
+    controller, bundle, _notices, _replies, _spoken = _make_controller(confirm_window_ms=0)
+    controller.on_record_toggle()
+    assert controller.state == VoiceStateMachine.RECORDING
+    assert bundle["recorder"].recording is True

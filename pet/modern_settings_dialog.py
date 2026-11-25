@@ -539,6 +539,12 @@ class ModernSettingsDialog(QDialog):
             window_rows.extend(
                 [
                     SettingRow("auto_hide_fullscreen", "全屏时自动隐藏", "全屏游戏或视频期间自动隐藏桌宠。", self.auto_hide_fullscreen_check),
+                    # D48（2026-11-26）：全屏时穿透（与上一项同时开时本项优先）
+                    SettingRow("fullscreen_passthrough", "全屏时鼠标穿透", settings_pet_controls.FULLSCREEN_PASSTHROUGH_HINT, self.fullscreen_passthrough_check),
+                    # D48：不出现在截屏/录屏（与直播捕获共存只警告，不互斥）
+                    SettingRow("hide_from_capture", "不出现在截屏/录屏",
+                               settings_pet_controls.HIDE_FROM_CAPTURE_HINT + settings_pet_controls.HIDE_FROM_CAPTURE_STREAM_CONFLICT,
+                               self.hide_from_capture_check),
                     SettingRow(
                         "cursor_hidden_passthrough",
                         "光标隐藏时自动穿透",
@@ -1836,7 +1842,8 @@ class ModernSettingsDialog(QDialog):
                 ("应用启动", claim("autostart")),
                 # 「光标隐藏时自动穿透」回主组：它也是窗口旗标类偏好（与置顶/全屏隐藏同族），
                 # 用户找它会先看这一组；原先跟「直播捕获」一起塞进"Windows 兼容"是埋掉了它。
-                ("窗口与系统", claim("dock_icon", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "cross_screen")),
+                ("窗口与系统", claim("dock_icon", "on_top", "auto_hide_fullscreen", "fullscreen_passthrough",
+                                     "hide_from_capture", "cursor_hidden_passthrough", "cross_screen")),
                 # 「直播捕获兼容」单独进一层折叠：行说明有四段（重启级切换、OBS 捕获方式、
                 # 平台限制、作用域），平铺在首屏就是逼用户读完。组描述只写一句"这一项做什么"，
                 # 重启/平台限制/作用域全部留在行内（展开即见全文），搜索照旧可达。
@@ -2415,6 +2422,10 @@ class ModernSettingsDialog(QDialog):
             self.config.set("balance_tier_color_enabled", self.balance_tier_color_check.isChecked())
         if self.auto_hide_fullscreen_check is not None:
             self.config.set("auto_hide_fullscreen", self.auto_hide_fullscreen_check.isChecked())
+        if getattr(self, "fullscreen_passthrough_check", None) is not None:
+            self.config.set("fullscreen_passthrough", self.fullscreen_passthrough_check.isChecked())
+        if getattr(self, "hide_from_capture_check", None) is not None:
+            self.config.set("hide_from_capture", self.hide_from_capture_check.isChecked())
         if getattr(self, "cross_screen_check", None) is not None and _fa.is_active("cross_screen"):
             self.config.set("allow_cross_screen", self.cross_screen_check.isChecked())
         # 「单进程多开」键不落盘控件值：开关已隐藏（拓扑收口 Phase A），
