@@ -112,7 +112,6 @@ def _dirty_config(base: Path) -> Config:
             "chat": {
                 "enabled": False,
                 "active_provider": "relay",
-                "default_system_prompt": "自定义提示词",
                 "history_message_limit": 5,
                 "providers": {
                     "openai-main": {
@@ -231,7 +230,8 @@ def test_reset_does_not_touch_keyring_and_drops_non_credential_fields(tmp_path: 
     assert providers["relay"]["api_key"] == "sk-relay"          # 只有凭据活着
     assert providers["relay"]["name"] == "中转"                  # 骨架名（便于认出是哪个服务商）
     assert cfg.data["chat"]["active_provider"] == "openai-main"
-    assert cfg.data["chat"]["default_system_prompt"] != "自定义提示词"
+    # whale.8：本地提示词键已摘除，重置后不得再出现
+    assert "default_system_prompt" not in cfg.data["chat"]
 
 
 def test_reset_result_survives_reload(tmp_path: Path):

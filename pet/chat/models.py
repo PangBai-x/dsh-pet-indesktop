@@ -5,7 +5,6 @@ import logging
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any
 
 def utc_now(): return datetime.now(timezone.utc).isoformat()
 
@@ -30,31 +29,14 @@ def _safe_int(v, default, lo=None, hi=None):
 
 THINKING_MODES=('auto','enabled','disabled')
 REASONING_EFFORTS=('low','high','max')
-WEB_SEARCH_ENGINES=('baidu','duckduckgo','bocha','tavily')
-# 需要 API Key 的搜索引擎（其余为免 Key 的网页抓取）
-WEB_SEARCH_KEYED_ENGINES=('bocha','tavily')
 
 def _choice(v, choices, default):
     v=str(v or '').strip().lower()
     return v if v in choices else default
 
-@dataclass
-class WebSearchSettings:
-    """联网搜索（全局，所有 provider 共用）。DeepSeek 官方 API 无内置联网，
-    由桌宠先调用搜索引擎、再把结果作为上下文交给模型。"""
-    enabled: bool=False; engine: str='baidu'; api_key_ref: str='websearch/api'; api_key: str=''; max_results: int=5; fetch_pages: bool=True
-    @classmethod
-    def from_dict(cls,raw):
-        raw=raw if isinstance(raw,dict) else {}
-        return cls(bool(raw.get('enabled',False)),_choice(raw.get('engine','baidu'),WEB_SEARCH_ENGINES,'baidu'),str(raw.get('api_key_ref','websearch/api') or 'websearch/api'),str(raw.get('api_key','')),_safe_int(raw.get('max_results',5),5,lo=1,hi=10),bool(raw.get('fetch_pages',True)))
-    def to_dict(self,include_secret=True):
-        d=asdict(self)
-        if not include_secret: d.pop('api_key',None)
-        return d
-    def resolve_api_key(self):
-        return SecretStore().get(self.api_key_ref) or self.api_key
-
 DEFAULT_DSH_BASE_URL='http://127.0.0.1:3080'
+#: DSH 连接口令的系统钥匙串条目（whale.8：口令不再明文落盘）
+DSH_TOKEN_REF='dsh/token'
 DEFAULT_DSH_ENTRY='pet-ai'
 
 @dataclass
@@ -70,7 +52,9 @@ class DshSettings:
         raw=raw if isinstance(raw,dict) else {}
         base_url=str(raw.get('base_url') or DEFAULT_DSH_BASE_URL).strip().rstrip('/')
         entry=str(raw.get('entry') or DEFAULT_DSH_ENTRY).strip().lower()
-        return cls(bool(raw.get('enabled',False)),base_url or DEFAULT_DSH_BASE_URL,str(raw.get('token') or ''),entry or DEFAULT_DSH_ENTRY)
+        # 口令优先读系统钥匙串；旧配置里的明文 token 只作为一次性迁移来源
+        token=SecretStore().get(DSH_TOKEN_REF) or str(raw.get('token') or '')
+        return cls(bool(raw.get('enabled',False)),base_url or DEFAULT_DSH_BASE_URL,token,entry or DEFAULT_DSH_ENTRY)
     def to_dict(self,include_secrets=True):
         # token 是本机连接口令：include_secrets=False（写盘脱敏路径）时不落盘
         return {'enabled':self.enabled,'base_url':self.base_url,**({'token':self.token} if include_secrets else {}),'entry':self.entry}
@@ -81,8 +65,6 @@ class ProviderConfig:
     name: str='DeepSeek'; base_url: str='https://api.deepseek.com'; chat_path: str='/v1/chat/completions'; model: str='deepseek-v4-flash'; api_key_ref: str=''; api_key: str=''; timeout: float=60.0; temperature: float=0.7; max_tokens: int=2048; vision_model: str=''; vision_same_as_chat: bool=True; vision_base_url: str=''; vision_api_key_ref: str=''; vision_api_key: str=''; verify_ssl: bool=True
     # 深度思考：auto=不发送思考参数（沿用服务端默认；DeepSeek V4 默认开启思考）；enabled/disabled=显式开关
     thinking: str='auto'; reasoning_effort: str='high'
-    # 运行时注入的联网搜索设置（来自 ChatSettings.web_search，不随 provider 落盘）
-    web_search: Any=field(default=None, repr=False, compare=False)
     @classmethod
     def from_dict(cls,pid,raw):
         c = cls(str(pid), str(raw.get('name', pid)), str(raw.get('base_url', 'https://api.deepseek.com')), str(raw.get('chat_path', '/v1/chat/completions')), str(raw.get('model', 'deepseek-v4-flash')), str(raw.get('api_key_ref', f'provider/{pid}')), str(raw.get('api_key', '')), _safe_float(raw.get('timeout', 60), 60.0, lo=1.), _safe_float(raw.get('temperature', .7), 0.7, lo=0., hi=2.), _safe_int(raw.get('max_tokens', 2048), 2048, lo=1), verify_ssl=bool(raw.get('verify_ssl', True)))
@@ -91,19 +73,17 @@ class ProviderConfig:
         c.thinking=_choice(raw.get('thinking','auto'),THINKING_MODES,'auto'); c.reasoning_effort=_choice(raw.get('reasoning_effort','high'),REASONING_EFFORTS,'high')
         return c
     def to_dict(self,include_secret=True):
-        d=asdict(self); d.pop('provider_id',None); d.pop('web_search',None)
+        d=asdict(self); d.pop('provider_id',None)
         if not include_secret: d.pop('api_key',None); d.pop('vision_api_key',None)
         return d
 
 @dataclass
 class ChatSettings:
-    enabled: bool=True; active_provider: str='openai-main'; default_system_prompt: str='你是一只可爱的桌面宠物，请用自然、友善的中文和用户交流。'; history_message_limit: int=40; history_char_limit: int=24000; providers: dict[str,ProviderConfig]=field(default_factory=dict); web_search: WebSearchSettings=field(default_factory=WebSearchSettings)
+    # whale.8：本地 LLM 配置面（模型/提示词/联网搜索/记忆）整体摘除，只保留
+    # provider 骨架供视觉（本地例外）与 DSH 连接使用；人格与模型都在 DSH 侧。
+    enabled: bool=True; active_provider: str='openai-main'; history_message_limit: int=40; history_char_limit: int=24000; providers: dict[str,ProviderConfig]=field(default_factory=dict)
     # M2.3：DSH 原生后端连接面（enabled=True 时 ChatService 用 DshProvider，无本地回退）
     dsh: DshSettings=field(default_factory=DshSettings)
-    def __post_init__(self): self.attach_runtime()
-    def attach_runtime(self):
-        """把全局联网设置挂到每个 provider 上，调用点拿 active_config 即可带上。"""
-        for p in self.providers.values(): p.web_search=self.web_search
     @classmethod
     def defaults(cls):
         p=ProviderConfig('openai-main'); return cls(providers={p.provider_id:p})
@@ -112,17 +92,17 @@ class ChatSettings:
         raw=raw if isinstance(raw,dict) else {}; d=cls.defaults(); pr=raw.get('providers') if isinstance(raw.get('providers'),dict) else {}
         providers={str(k):ProviderConfig.from_dict(k,v) for k,v in pr.items() if isinstance(v,dict)} or d.providers
         active=str(raw.get('active_provider',next(iter(providers)))); active=active if active in providers else next(iter(providers))
-        return cls(bool(raw.get('enabled',True)),active,str(raw.get('default_system_prompt',d.default_system_prompt)),_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,WebSearchSettings.from_dict(raw.get('web_search')),DshSettings.from_dict(raw.get('dsh')))
+        return cls(bool(raw.get('enabled',True)),active,_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,DshSettings.from_dict(raw.get('dsh')))
     def to_dict(self,include_secrets=True):
-        return {'enabled':self.enabled,'active_provider':self.active_provider,'default_system_prompt':self.default_system_prompt,'history_message_limit':self.history_message_limit,'history_char_limit':self.history_char_limit,'providers':{k:v.to_dict(include_secrets) for k,v in self.providers.items()},'web_search':self.web_search.to_dict(include_secrets),'dsh':self.dsh.to_dict(include_secrets)}
+        return {'enabled':self.enabled,'active_provider':self.active_provider,'history_message_limit':self.history_message_limit,'history_char_limit':self.history_char_limit,'providers':{k:v.to_dict(include_secrets) for k,v in self.providers.items()},'dsh':self.dsh.to_dict(include_secrets)}
     @property
     def active_config(self):
-        p=self.providers[self.active_provider]; p.web_search=self.web_search; return p
+        return self.providers[self.active_provider]
 
 @dataclass
 class ChatMessage:
     role: str; content: str; created_at: str=field(default_factory=utc_now); message_id: str=field(default_factory=lambda:uuid.uuid4().hex)
-    # 仅供界面回显的思考过程 / 联网检索进度；不进模型上下文（PromptBuilder 只取 content）
+    # 仅供界面回显的思考过程 / 工具活动进度；不进模型上下文（PromptBuilder 只取 content）
     reasoning: str=''; activity: list[str]=field(default_factory=list)
     def to_dict(self):
         d=asdict(self)
@@ -235,4 +215,16 @@ class SecretStore:
             # 失败不能静默：界面会显示"已保存"，用户下次启动就发现 Key 没了
             logging.getLogger("dsh-pet-standalone").warning(
                 "保存凭据失败（%s）：%s", ref, type(exc).__name__)
+            return False
+
+    def delete(self,ref):
+        """删除一个凭据条目（用户把连接口令清空时要真的清掉，不能只清内存）。"""
+        if not self.available or not ref: return False
+        try: self._keyring.delete_password(self.service_name,ref); return True
+        except Exception as exc:
+            # 条目本来就不存在不算失败（各后端抛的异常类型不同，统一按名字判）
+            if type(exc).__name__ in ("PasswordDeleteError", "KeyringError"):
+                return True
+            logging.getLogger("dsh-pet-standalone").warning(
+                "删除凭据失败（%s）：%s", ref, type(exc).__name__)
             return False

@@ -621,7 +621,8 @@ class ProactiveScreenWatcher:
         provider.api_key = self.cfg.resolve_api_key(provider)
         if not eff.get("prefer_free_provider", True):
             provider.vision_same_as_chat = True
-        system_prompt = chat_settings.default_system_prompt
+        # whale.8：本地默认人格文案已摘除（人格由 DSH 注入），识屏请求不再带人设段。
+        system_prompt = ""
         return provider, system_prompt
 
     def _worker_request_vision(

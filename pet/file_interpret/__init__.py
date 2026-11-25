@@ -248,8 +248,6 @@ class FileInterpretController(QObject):
         # 本地 api_key 门不适用，provider 换 DshProvider（无本地回退，红线 7）。
         dsh_enabled = bool(getattr(getattr(settings, "dsh", None), "enabled", False))
         provider = copy.copy(settings.active_config)
-        # 文件内容已随消息给出，不走联网检索（省一次检索请求和等待）
-        provider.web_search = None
         provider.api_key = self._win.cfg.resolve_api_key(provider)
         if not dsh_enabled and not str(provider.api_key or "").strip():
             self._state = "idle"

@@ -459,9 +459,10 @@ class TurnCompletionTracker:
 def candidate_ports(port: Optional[int] = None) -> list[int]:
     """待探测的 DSH 端口候选（offline 判定的唯一来源）。
 
-    DSH 可能跑在 3080（web 真实默认）或 38080（桌宠 harness_launcher 启动
-    时的避让端口），也可能通过 DSH_PORT 环境变量指定——全部探测，任一在线
-    即视为 DSH 在线（兼容「用户自己开的 DSH」与「桌宠一键启动的 DSH」）。
+    DSH 以 3080 为主（`dsh web` 原生默认，也是桌宠 harness_launcher 的默认端口，
+    whale.8 起两者一致）；38080 只作存量兼容（旧版桌宠拉起的实例可能还在跑）。
+    也可能通过 DSH_PORT 环境变量指定——全部探测，任一在线即视为 DSH 在线
+    （兼容「用户自己开的 DSH」与「桌宠一键启动的 DSH」）。
     2026-11-24 统一 `dsh web` 后不再探测 DSH 桌面端的 19387（桌面端出局）。
     """
     ports: set[int] = {3080, 38080}

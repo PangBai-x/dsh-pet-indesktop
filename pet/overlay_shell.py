@@ -3244,7 +3244,8 @@ class OverlayShell(QObject):
         settings = self._config.chat_settings()
         provider = copy.copy(settings.active_config)
         provider.api_key = self._config.resolve_api_key(provider)
-        system_prompt = settings.default_system_prompt
+        # whale.8：本地默认人格文案已摘除（人格由 DSH 注入），视觉请求不再带人设段。
+        system_prompt = ""
         # 角色展示名按**发起者**的身份取（子宠可以有自己的角色）
         pet_name = self._config.character_display_name(str(
             self._sprite_config(self._look_sprite).get(

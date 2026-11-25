@@ -152,9 +152,6 @@ class _StubInstance(cap.CapInstance):
     def open_chat(self):
         self.calls.append(("open_chat",))
 
-    def open_chat_settings(self):
-        self.calls.append(("open_chat_settings",))
-
     def sync_look_to_chat(self, user_text, reply):
         self.calls.append(("sync_look_to_chat", user_text, reply))
 
@@ -196,7 +193,6 @@ def _reference_window(config, *, chat=True):
         setattr(win, key, list(pool))
     win.on_open_chat = (lambda: None) if chat else None
     win.chat_build_capable = bool(chat)
-    win.on_open_chat_settings = (lambda: None) if chat else None
     win.on_show_balance = (lambda parent=None: None) if chat else None
     win.on_show_weather = lambda parent=None: None
     win.on_look_screen = win.look_at_screen if chat else None

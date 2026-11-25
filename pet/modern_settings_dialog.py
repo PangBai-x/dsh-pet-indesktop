@@ -1966,31 +1966,6 @@ class ModernSettingsDialog(QDialog):
             )
             ai_sections = page_content(
                 [
-                    ("API 列表", claim("provider_list")),
-                    (
-                        "模型与连接",
-                        claim(
-                            "provider_name",
-                            "api_url",
-                            "model",
-                            "api_key",
-                            "system_prompt",
-                            "connection_test",
-                        ),
-                    ),
-                    ("场景扮演", claim("roleplay_enabled", "roleplay_scene")),
-                    (
-                        "深度思考与联网",
-                        claim(
-                            "thinking_mode",
-                            "reasoning_effort",
-                            "web_search_enabled",
-                            "web_search_engine",
-                            "web_search_key",
-                            "web_search_max_results",
-                            "web_search_fetch_pages",
-                        ),
-                    ),
                     # M2.3：DSH 原生后端连接区（dsh.enabled 时对话走 /pet/v1，无本地回退）
                     ("DSH 连接", claim("dsh_enabled", "dsh_base_url", "dsh_token")),
                     ("系统通知", claim("system_notifications_enabled")),
@@ -1999,20 +1974,7 @@ class ModernSettingsDialog(QDialog):
                       if _fa.is_active("voice") else []),
                     # 视觉能力组依赖手动视觉模块：模块停用时不挂出（行已被上面 claim）
                     *([("视觉能力", vision_rows)] if _fa.is_active("vision") else []),
-                    (
-                        "生成参数（高级）",
-                        claim(
-                            "timeout",
-                            "temperature",
-                            "max_tokens",
-                            "skip_ssl",
-                        ),
-                        True,
-                    ),
                     ("对话窗口", appearance_rows),
-                    # 「记忆」组（档 A 手动钉）：随 chat 模块挂出（域本身已按 chat 门控，
-                    # include_ai=False 时 ai_page 不存在、这里整段不构造）。
-                    ("记忆", claim("chat_memory_enabled", "chat_memory_auto_extract", "chat_memory_extract_interval", "chat_memory_manage")),
                     # 余额是灵动岛模块的子能力：岛未激活时不挂出（行已 claim 防
                     # 「待分类」），运行时查询链也已被 show_balance 挡住
                     *([("余额与服务状态", balance_rows)]

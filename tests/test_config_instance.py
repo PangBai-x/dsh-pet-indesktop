@@ -75,10 +75,10 @@ def test_save_returns_false_on_write_failure(tmp_path):
     assert config.save() is False
 
 
-def test_reload_preserves_memory_api_key_when_keyring_unavailable(tmp_path, monkeypatch):
+def test_reload_preserves_provider_api_key_when_keyring_unavailable(tmp_path, monkeypatch):
     """keyring 不可用时 key 只存内存：磁盘重载（config.reload()）不得冲掉内存 key。
 
-    回归背景：设置对话框保存前会调用 config.reload() 从磁盘重读以吸收外部改动，
+    回归背景：设置页保存前会调用 config.reload() 从磁盘重读以吸收外部改动，
     而 _redacted_data() 写盘时剔除了明文 api_key/vision_api_key —— 磁盘文件里没有
     key，reload() 于是把内存中的 key 覆盖成空，用户没重启就丢了 key。
     """
@@ -93,6 +93,9 @@ def test_reload_preserves_memory_api_key_when_keyring_unavailable(tmp_path, monk
             return ""
 
         def set(self, ref, value):
+            return False
+
+        def delete(self, ref):
             return False
 
     monkeypatch.setattr("pet.chat.models.SecretStore", _UnavailableStore)

@@ -1146,7 +1146,7 @@ def test_vision_group_unmounted_when_inactive(tmp_path, monkeypatch):
         labels = _domain_page_labels(dlg)
         assert "视觉能力" not in labels
         assert "待分类（开发期）" not in labels
-        assert _row_mounted(dlg, "provider_list")  # AI 域其余行不受影响
+        assert _row_mounted(dlg, "dsh_enabled")  # AI 域其余行不受影响
     finally:
         dlg.close()
         app.processEvents()

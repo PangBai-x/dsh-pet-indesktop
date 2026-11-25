@@ -135,8 +135,8 @@ def test_supports_no_open_disk_cache(monkeypatch, tmp_path):
     assert hl._supports_no_open(["dsh"]) is True
 
 
-def test_launch_harness_reuses_existing_instance_on_alt_port(monkeypatch):
-    """已有 dsh web 跑在官方默认 3080 时，直接复用打开，不再新起 38080。
+def test_launch_harness_reuses_existing_instance_on_default_port(monkeypatch):
+    """已有 dsh web 跑在官方默认 3080 时，直接复用打开，不再新起第二个实例。
 
     ``target="web"`` 显式给出：默认的 auto 已改为 service（只起服务、不开浏览器），
     本用例钉的是 web 目标「复用并打开」这条契约。
@@ -145,8 +145,8 @@ def test_launch_harness_reuses_existing_instance_on_alt_port(monkeypatch):
 
     opened = []
     monkeypatch.setattr(hl.webbrowser, "open", lambda url: opened.append(url))
-    # 38080 无监听，3080 有
-    monkeypatch.setattr(hl, "is_running", lambda port=None: int(port or 38080) == 3080)
+    # 兼容口 38080 无监听，默认口 3080 有
+    monkeypatch.setattr(hl, "is_running", lambda port=None: int(port or hl.DEFAULT_PORT) == 3080)
 
     def _no_spawn(command):  # 不应走到启动分支
         raise AssertionError("已有实例运行时不应再 spawn")
@@ -167,7 +167,7 @@ def test_launch_harness_prefers_configured_port(monkeypatch):
     monkeypatch.setattr(hl.webbrowser, "open", lambda url: opened.append(url))
 
     def _probe(port=None):
-        probed.append(int(port or 38080))
+        probed.append(int(port or hl.DEFAULT_PORT))
         return True  # 第一个候选（配置端口）即有监听
 
     monkeypatch.setattr(hl, "is_running", _probe)
@@ -416,7 +416,7 @@ def test_target_web_keeps_existing_web_command(monkeypatch):
     status, url = hl.launch_harness(target="web", open_browser=False)
     assert status == "started"
     assert spawned == [["dsh", "web", "--host", "127.0.0.1", "--port", str(hl.DEFAULT_PORT), "--no-open"]]
-    assert url == "http://127.0.0.1:38080"
+    assert url == f"http://127.0.0.1:{hl.DEFAULT_PORT}"
 
 
 def test_auto_resolves_to_service_without_probing_desktop():
@@ -463,7 +463,7 @@ def test_auto_launch_is_headless_service(monkeypatch):
     )
 
     status, url = hl.launch_harness(target="auto")
-    assert status == "started" and url == "http://127.0.0.1:38080"
+    assert status == "started" and url == f"http://127.0.0.1:{hl.DEFAULT_PORT}"
     assert spawned and spawned[0][1] == "web", "auto 必须照常把 dsh web 服务拉起来"
     assert opened == [], "auto（service）不得打开浏览器"
     assert threads == [], "auto（service）不得派生「等就绪再开页面」线程"
@@ -510,7 +510,7 @@ def test_service_target_does_not_open_browser_on_reused_instance(monkeypatch):
     )
 
     status, url = hl.launch_harness(target="service", open_browser=True)
-    assert status == "already" and url == "http://127.0.0.1:38080"
+    assert status == "already" and url == f"http://127.0.0.1:{hl.DEFAULT_PORT}"
     assert opened == [], "service 复用已有实例时同样不得打开浏览器"
 
 

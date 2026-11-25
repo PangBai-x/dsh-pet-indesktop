@@ -53,9 +53,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "chat_background_opacity",
         "chat_bg_crops",
         "chat_follow_pet",
-        "chat_memory_auto_extract",
-        "chat_memory_extract_interval",
-        "chat_memory_enabled",
         "chat_reply_voice_enabled",
         "chat_ui_style",
         "click_show_balance",
@@ -130,10 +127,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "quiet_also_on_fullscreen",
         "quiet_minutes_default",
         "bubble_text_scale",
-        # 2026-10-22 场景扮演 3 键（每宠键；默认关 / 场景与人物留空）
-        "roleplay_cast",
-        "roleplay_enabled",
-        "roleplay_scene",
         "rx",
         "ry",
         "scale",
@@ -241,6 +234,9 @@ SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "ch
 # 一次；共创者定稿的 token 成本闸），白名单 159。
 # 2026-10-22 加场景扮演 3 键（roleplay_enabled / roleplay_scene / roleplay_cast；
 # 每宠键，默认关/空），白名单 162。
+# 2026-11-26 whale.8 摘除本地记忆 3 键（chat_memory_enabled / chat_memory_auto_extract /
+# chat_memory_extract_interval）与场景扮演 3 键（roleplay_enabled / roleplay_scene /
+# roleplay_cast）：记忆与人格全部归 DSH 侧，桌宠不再持有这些配置面。
 DEFAULTS_SNAPSHOT = RELOAD_WHITELIST_SNAPSHOT | SPECIAL_CASED_KEYS
 
 

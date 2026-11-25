@@ -674,7 +674,6 @@ def test_modern_pet_context_menu_has_spawn_action_with_avatar_icon(monkeypatch):
 
     class FakePet:
         on_open_chat = None
-        on_open_chat_settings = None
         on_open_settings = None
         on_spawn_pet = None
         idles = []
@@ -751,7 +750,7 @@ def test_context_menu_has_no_template_switch_entry(tmp_path):
             return self.values.get(key, default)
 
     class Pet:
-        on_open_chat = on_open_chat_settings = None
+        on_open_chat = None
         on_open_modern_settings = None
         on_spawn_pet = None
         idles = turns = moves = clicks = acts = []
@@ -852,7 +851,6 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
         on_look_screen = lambda self: None
         on_show_balance = lambda self, parent=None: None
         on_check_update = lambda self, parent=None: None
-        on_open_chat_settings = lambda self: None
         on_open_modern_settings = lambda self: None
         on_spawn_pet = lambda self: None
         idles = ["待机"]
@@ -996,7 +994,6 @@ def test_pure_pet_context_menu_keeps_web_but_hides_harness():
     class FakePet:
         cfg = FakeConfig()
         on_open_chat = None
-        on_open_chat_settings = None
         on_open_modern_settings = None
         on_spawn_pet = None
         idles = turns = moves = clicks = acts = []
@@ -1044,7 +1041,7 @@ def test_context_menu_always_applies_the_modern_style():
             }.get(key, default)
 
     class Pet:
-        on_open_chat = on_open_chat_settings = None
+        on_open_chat = None
         on_open_modern_settings = None
         on_spawn_pet = None
         idles = turns = moves = clicks = acts = []
@@ -1398,7 +1395,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert {
         "应用启动", "窗口与系统", "动画与移动", "点击反馈", "自言自语",
         "显示", "菜单外观", "对话窗口", "已配置应用", "内容与布局",
-        "模型与连接", "视觉能力",
+        "DSH 连接", "视觉能力",
         # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）：语音报时 + 节日提醒。
         # 2026-10-14 起两页各自**自建卡片**交给本域（语音报时 = 基础设置/合成后端/
         # 语音/台词歌词，节日提醒 = 何时提醒/提醒哪些日子/怎么提醒/你的生日/少用项）：
@@ -1418,7 +1415,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
             "advancedSectionToggle",
         )
     ]
-    assert {"生成参数（高级）", "碰撞参数（高级）", "高级配色"}.issubset(
+    assert {"碰撞参数（高级）", "高级配色"}.issubset(
         set(advanced_titles)
     )
     assert {"浅色主题", "深色主题", "彩蛋入口"}.issubset(set(section_titles))
@@ -1467,7 +1464,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_self_talk_texts")) == 2
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_scale")) == 1
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_ui_style")) == sidebar_index("AI 与对话")
-    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_api_url")) == sidebar_index("AI 与对话")
+    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_dsh_base_url")) == sidebar_index("AI 与对话")
     if settings_mod.sys.platform != "win32":
         assert dialog.auto_hide_fullscreen_check is None
         assert dialog.stream_capture_check is None
@@ -1492,10 +1489,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     label = texts_row.findChild(settings_mod.QLabel, "settingLabel")
     hint = texts_row.findChild(settings_mod.QLabel, "settingHint")
     assert hint.y() - (label.y() + label.height()) <= 4
-    prompt_row = dialog.findChild(settings_mod.SettingRow, "settingRow_system_prompt")
-    prompt_label = prompt_row.findChild(settings_mod.QLabel, "settingLabel")
-    prompt_hint = prompt_row.findChild(settings_mod.QLabel, "settingHint")
-    assert prompt_hint.y() - (prompt_label.y() + prompt_label.height()) <= 4
     editor = dialog.quick_launch_editor
     assert editor.list.dragDropMode() == settings_mod.QAbstractItemView.DragDropMode.InternalMove
     assert editor.list.iconSize().width() >= 22
@@ -1507,8 +1500,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     dialog.bubble_style_select.setCurrentData("paper_left")
     dialog.self_talk_duration_spin.setValue(8.5)
     dialog.self_talk_image_dir_picker.setText(str(tmp_path.resolve()))
-    dialog.ai_page.url.setText("https://example.test/v1")
-    dialog.ai_page.model.setText("deepseek-test")
+    dialog.ai_page.vision_model.setText("vision-test")
     dialog._save()
     # #271：空身份设置会话按 slot0 分流——每宠键落 config-slot-0.json、全局键落
     # config.json；写盘经路由视图自己的对象，与本文件既有惯例同口径：读回用新视图。
@@ -1522,8 +1514,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert loaded.get("self_talk_bubble_style") == "paper_left"
     assert loaded.get("self_talk_duration_seconds") == 8.5
     assert loaded.get("self_talk_image_dir") == str(tmp_path.resolve())
-    assert global_config.chat_settings().active_config.base_url == "https://example.test/v1"
-    assert global_config.chat_settings().active_config.model == "deepseek-test"
+    assert global_config.chat_settings().active_config.vision_model == "vision-test"
     assert autostart_values == [True]
     app.processEvents()
 
@@ -2082,11 +2073,11 @@ def test_modern_settings_search_locates_rows_and_return_does_not_close(tmp_path,
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
     dialog.show()
     dialog.search_edit.setFocus()
-    dialog.search_edit.setText("API 地址")
+    dialog.search_edit.setText("DSH 地址")
     app.processEvents()
     assert dialog.sidebar.currentItem().text() == "AI 与对话"  # 稳定的能力域
     assert dialog.sidebar.currentRow() == 6  # 「功能」域（2026-10-21）在「桌面组件」之后
-    api_row = dialog.findChild(settings_mod.SettingRow, "settingRow_api_url")
+    api_row = dialog.findChild(settings_mod.SettingRow, "settingRow_dsh_base_url")
     assert api_row.property("searchMatch") is True
     QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
     app.processEvents()

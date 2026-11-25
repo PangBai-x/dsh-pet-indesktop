@@ -344,7 +344,7 @@ def build_island_network_rows(dialog) -> list[SettingRow]:
     **每行都建在宿主上（``parent=dialog``）**：行壳建出来时还没进卡片，而
     :func:`_install_visibility` 当场就要按依赖位 ``setVisible``——无父控件的
     ``setVisible(True)`` 会当场开出一个顶层窗口（Windows 上就是用户看到的无标题
-    小窗，见 ``pet/chat/settings_dialog.py`` 同款坑的注释）。
+    小窗，见 ``pet/chat/ai_settings_page.py::appearance_rows`` 同款坑的注释）。
     """
     create_network_controls(dialog)
     rows = [

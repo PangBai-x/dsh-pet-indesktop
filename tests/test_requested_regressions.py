@@ -223,8 +223,8 @@ def test_readme_ai_config_path_matches_the_real_ui():
     """README 的 AI 配置路径要能真的走通（用户第一步就撞墙的那条）。
 
     依据：右键菜单模板 `pet/menu_templates/modern-default-v1.json` 里**没有**
-    `ai_settings` 节点（只有 `chat`=AI 对话、`modern_settings`=桌宠设置）；「AI 设置」
-    只存在于**托盘**菜单（`pet/app.py` 的 `add_tray_action(menu, 'AI 设置', ...)`）。
+    `ai_settings` 节点（只有 `chat`=AI 对话、`modern_settings`=桌宠设置）；whale.8 起
+    托盘里的旧「AI 设置」入口也已删除，AI 配置只在设置窗「AI 与对话」页。
     设置窗里那一页叫「AI 与对话」，保存按钮是侧栏的「保存并退出」（AI 页没有存档
     按钮，`pet/settings_widgets.sidebar_save_button`）。
     """
@@ -1264,26 +1264,42 @@ def test_menu_autostart_persists_wanted_flag(tmp_path, monkeypatch):
         app.processEvents()
 
 
-def test_modern_provisional_config_falls_back_to_keyring(tmp_path, monkeypatch):
-    """测试连接未填 Key 时必须回退系统钥匙串，否则默认场景误报 401。"""
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
+def test_dsh_token_goes_to_keyring_and_is_redacted(tmp_path, monkeypatch):
+    """DSH 连接口令存系统钥匙串、写盘不落明文，读回优先钥匙串值（whale.8）。"""
+    import pet.chat.models as models_mod
+    from pet.chat.models import DSH_TOKEN_REF
     from pet.config import Config
 
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-
     class FakeStore:
-        def get(self, _ref):
-            return "keyring-secret"
+        shared: dict = {}
 
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    monkeypatch.setattr(dialog.ai_page, "_secret_store_type", FakeStore)
-    provisional = dialog.ai_page.provisional_config()
-    assert provisional.api_key == "keyring-secret"
-    dialog.close()
-    app.processEvents()
+        def get(self, ref):
+            return self.shared.get(ref, "")
+
+        def set(self, ref, value):
+            self.shared[ref] = value
+            return True
+
+        def delete(self, ref):
+            self.shared.pop(ref, None)
+            return True
+
+    FakeStore.shared = {}
+    monkeypatch.setattr(models_mod, "SecretStore", FakeStore)
+    cfg = Config(tmp_path)
+    settings = cfg.chat_settings()
+    settings.dsh.token = "tok-123"
+    cfg.set_chat_settings(settings)
+    assert FakeStore.shared[DSH_TOKEN_REF] == "tok-123"
+    assert cfg.save()
+    raw = cfg.path.read_text(encoding="utf-8")
+    assert "tok-123" not in raw, "连接口令不得明文落盘"
+    assert Config(tmp_path).chat_settings().dsh.token == "tok-123"
+    # 用户清空口令：钥匙串条目与读回值都要真的变空（不能只清内存）
+    settings.dsh.token = ""
+    cfg.set_chat_settings(settings)
+    assert DSH_TOKEN_REF not in FakeStore.shared
+    assert cfg.chat_settings().dsh.token == ""
 
 
 def _answer_save_failure(monkeypatch, seen: list, *, discard: bool = False) -> None:
@@ -1527,7 +1543,7 @@ def test_modern_settings_finished_refreshes_even_on_rejected(tmp_path, monkeypat
 
 
 def test_ai_page_warns_when_keyring_unavailable(tmp_path, monkeypatch):
-    """keyring 不可用时保存必须提示，且 key 仅保留内存（不落盘明文）。"""
+    """keyring 不可用时保存视觉凭据必须提示，且 key 仅保留内存（不落盘明文）。"""
     from PySide6.QtWidgets import QApplication
 
     import pet.modern_settings_dialog as settings_mod
@@ -1547,11 +1563,12 @@ def test_ai_page_warns_when_keyring_unavailable(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_mod.QMessageBox, "warning", lambda *a, **k: warnings.append(a))
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
     monkeypatch.setattr(dialog.ai_page, "_secret_store_type", FakeStore)
-    dialog.ai_page.key.setText("sk-new")
+    dialog.ai_page.vision_same.setChecked(False)
+    dialog.ai_page.vision_key.setText("sk-new")
     dialog.ai_page.save()
     assert len(warnings) == 1
     assert "系统安全存储" in str(warnings[0][2])
-    assert dialog.ai_page.settings.active_config.api_key == "sk-new"
+    assert dialog.ai_page.settings.active_config.vision_api_key == "sk-new"
     dialog.close()
     app.processEvents()
 

@@ -387,7 +387,6 @@ class _FakeApp:
         self.win = _FakeWin(visible)
         self.notifies: list[tuple] = []
         self.modern_settings_dialog = None
-        self.chat_settings_dialog = None
         self.panel_opens = 0
         self.channel = _Channel()
 
@@ -625,7 +624,6 @@ def test_petapp_settings_finish_applies_todo_prefs(tmp_path, monkeypatch):
     owner = PetInstance.__new__(PetInstance)
     owner.shell = AppShell.__new__(AppShell)
     owner.modern_settings_dialog = None
-    owner.chat_settings_dialog = None
     owner.win = None
     owner.config = Config(tmp_path)
     owner.shell.config = owner.config

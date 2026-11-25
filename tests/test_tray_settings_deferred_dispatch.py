@@ -132,7 +132,6 @@ def _close_tray(tray, *menus) -> None:
 
 def _legacy_tray(tmp_path, calls):
     shell = AppShell(app, Config(tmp_path), enable_chat=True)
-    shell.instance.open_chat_settings = lambda: calls.append("ai")
     shell.instance.open_modern_settings = lambda: calls.append("pet")
     win = _TrayWin(Config(tmp_path))
     tray = shell._build_tray(win)
@@ -141,9 +140,11 @@ def _legacy_tray(tmp_path, calls):
     return shell, tray, menu
 
 
-@pytest.mark.parametrize("label,expected", [("AI 设置", "ai"), ("桌宠设置", "pet")])
+@pytest.mark.parametrize("label,expected", [("桌宠设置", "pet")])
 def test_legacy_tray_settings_entry_waits_for_menu_close(tmp_path, label, expected):
-    """托盘这两个设置入口不得在菜单可见期内执行回调（macOS 首点被抑制）。"""
+    """托盘的设置入口不得在菜单可见期内执行回调（macOS 首点被抑制）。
+
+    whale.8：旧「AI 设置」托盘入口随本地 AI 配置面删除，只剩「桌宠设置」。"""
     calls: list = []
     _shell, tray, menu = _legacy_tray(tmp_path, calls)
     try:

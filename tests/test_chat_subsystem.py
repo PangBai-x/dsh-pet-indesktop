@@ -65,7 +65,6 @@ def test_prompt_priority_and_limits(tmp_path: Path):
         encoding="utf-8",
     )
     settings = ChatSettings(
-        default_system_prompt="global",
         history_message_limit=2,
         history_char_limit=20,
     )
@@ -146,7 +145,8 @@ def test_config_v4_migrates_legacy_chat_fields(tmp_path: Path, monkeypatch):
     }), encoding="utf-8")
     cfg = Config(root)
     settings = cfg.chat_settings()
-    assert settings.default_system_prompt == "legacy prompt"
+    # whale.8：本地默认提示词已摘除，旧 chat_system_prompt 不再迁入
+    assert not hasattr(settings, "default_system_prompt")
     assert settings.active_config.base_url == "https://deepseek.example/v1/"
     assert settings.active_config.model == "deepseek-chat"
     # 明文 key 已迁移进 keyring：内存 api_key 置空，经 keyring 优先序仍可解析
@@ -360,22 +360,17 @@ def test_streaming_scroll_only_follows_when_already_near_bottom(tmp_path: Path):
 
 
 def test_ai_settings_is_modeless_so_pet_can_still_move(tmp_path: Path):
-    from PySide6.QtCore import Qt
+    """旧「AI 设置」对话框已删除（whale.8）：入口收口到桌宠设置，不再有该属性/方法。"""
     from PySide6.QtWidgets import QApplication
+
     from pet.app import AppShell
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
     owner = AppShell(app, Config(tmp_path))
-    # 设置对话框/气泡为每窗状态，经 AppShell 路由到唯一的 PetInstance（批5.1）
-    owner.instance.open_chat_settings()
-    dialog = owner.instance.chat_settings_dialog
-    assert dialog is not None
-    assert dialog.isModal() is False
-    assert dialog.windowModality() == Qt.WindowModality.NonModal
-    dialog.reject()
-    app.processEvents()
-    assert owner.instance.chat_settings_dialog is None
+    assert not hasattr(owner.instance, "open_chat_settings")
+    assert not hasattr(owner.instance, "chat_settings_dialog")
+    assert not hasattr(owner, "chat_settings_dialog")
 
 
 def test_present_dialog_defers_until_popup_menu_closes(tmp_path: Path, monkeypatch):
@@ -746,7 +741,7 @@ def test_single_modern_menu_routes_to_selected_chat_dispatcher():
 
     class Pet:
         cfg = Config(character="shenshen", on_top=False)
-        on_open_chat_settings = on_open_modern_settings = None
+        on_open_modern_settings = None
         idles = turns = moves = clicks = acts = []
         playback_speed = scale = 1.0
         drag_physics = no_move = False
@@ -1055,13 +1050,11 @@ def test_modern_message_surface_and_toolbar_are_separate_and_pin_and_copy():
     assistant = MessageBubble("assistant", "hi", character_id="shenshen")
     assert user.findChild(object, "message-surface") is not None
     assert assistant.findChild(object, "message-surface") is not None
-    # 工具条与正文 surface 分离：钉为记忆（pin）+ 复制（copy）两个动作，顺序即视觉顺序
+    # 工具条与正文 surface 分离：只剩复制（copy）；「钉为记忆」随本地记忆功能删除
     assert [button.objectName() for button in user.tools.findChildren(QToolButton)] == [
-        "message-pin-button",
         "message-copy-button",
     ]
     assert [button.objectName() for button in assistant.tools.findChildren(QToolButton)] == [
-        "message-pin-button",
         "message-copy-button",
     ]
 
@@ -2344,7 +2337,7 @@ def test_stream_surfaces_certificate_hint(monkeypatch):
     with pytest.raises(ProviderError) as excinfo:
         list(provider.stream([{"role": "user", "content": "hi"}], ProviderConfig("t"), threading.Event()))
     assert "网络连接失败" in str(excinfo.value)
-    assert "跳过 SSL 证书验证" in str(excinfo.value)
+    assert "证书" in str(excinfo.value)
 
 
 def test_connection_test_reports_certificate_hint(monkeypatch):
@@ -2358,69 +2351,19 @@ def test_connection_test_reports_certificate_hint(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     ok, msg = test_connection(ProviderConfig("t"))
     assert ok is False
-    assert "跳过 SSL 证书验证" in msg
+    assert "证书" in msg
 
 
-def test_connection_test_reentrant_clicks_do_not_duplicate_requests(tmp_path, monkeypatch):
-    """多次点击测试连接：进行中重复调用被忽略，完成后可再次发起；不产生线程崩溃。"""
-    import time
+def test_ai_settings_page_warns_when_keyring_unavailable(tmp_path, monkeypatch):
+    """视觉 API Key 在 keyring 不可用时须提示，且 key 仅保留内存（不落盘明文）。
 
-    import pet.chat.settings_dialog as sd
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.settings_dialog import ChatSettingsDialog
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    dialog = ChatSettingsDialog(Config(tmp_path))
-    started = threading.Event()
-    release = threading.Event()
-    calls = []
-
-    def fake_test(cfg, timeout=10.0):
-        calls.append(1)
-        started.set()
-        release.wait(10)
-        return True, "连接成功（HTTP 200）"
-
-    monkeypatch.setattr(sd, "test_connection", fake_test)
-    try:
-        dialog._run_test()
-        assert started.wait(2), "第一次测试未启动"
-        dialog._run_test()
-        dialog._run_test()
-        release.set()
-        deadline = time.time() + 5
-        while dialog._test_thread is not None and dialog._test_thread.is_alive() and time.time() < deadline:
-            time.sleep(0.05)
-        assert len(calls) == 1, f"进行中重复点击不应发起新请求，实际 {len(calls)} 次"
-        app.processEvents()
-        assert dialog.test.isEnabled()
-        assert dialog.test.text() == "测试连接"
-        # 第二轮：全新阻塞事件，验证"完成后可再次发起 + 进行中重复点击仍被忽略"。
-        # 注意必须换新 release：上一轮的 release 已 set，旧事件会让新线程瞬间完成，
-        # 使 is_alive() 为 False 而误启动第三个线程（macOS 上时序更快，必然触发）。
-        release = threading.Event()
-        dialog._run_test()
-        assert started.wait(2), "第二轮测试未启动"
-        dialog._run_test()
-        dialog._run_test()
-        release.set()
-        deadline = time.time() + 5
-        while dialog._test_thread is not None and dialog._test_thread.is_alive() and time.time() < deadline:
-            time.sleep(0.05)
-        assert len(calls) == 2, f"第二轮进行中重复点击不应发起新请求，实际 {len(calls)} 次"
-        app.processEvents()
-    finally:
-        release.set()
-        dialog.close()
-        app.processEvents()
-
-
-def test_chat_settings_dialog_warns_when_keyring_unavailable(tmp_path, monkeypatch):
-    """AI 设置对话框在 keyring 不可用时须提示，且 key 仅保留内存（不落盘明文）。"""
+    whale.8 删除旧 AI 设置对话框后，这条纪律的落点是设置页的「视觉能力」组
+    （视觉是本地例外，唯一还会写本地凭据的地方）。
+    """
     from PySide6.QtWidgets import QApplication
 
-    import pet.chat.settings_dialog as sd
+    import pet.chat.ai_settings_page as page_mod
+    import pet.chat.models as models_mod
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
@@ -2433,14 +2376,19 @@ def test_chat_settings_dialog_warns_when_keyring_unavailable(tmp_path, monkeypat
         def set(self, _ref, _value):
             return False
 
-    monkeypatch.setattr(sd, "SecretStore", FakeStore)
-    monkeypatch.setattr(sd.QMessageBox, "warning", lambda *a, **k: warnings.append(a))
-    dialog = sd.ChatSettingsDialog(Config(tmp_path))
-    dialog.key.setText("sk-new")
-    dialog.save()
+        def delete(self, _ref):
+            return False
+
+    monkeypatch.setattr(models_mod, "SecretStore", FakeStore)
+    monkeypatch.setattr(page_mod.QMessageBox, "warning", lambda *a, **k: warnings.append(a))
+    cfg = Config(tmp_path)
+    page = page_mod._AiSettingsPage(cfg)
+    page.vision_same.setChecked(False)
+    page.vision_key.setText("sk-new")
+    page.save()
     assert len(warnings) == 1
     assert "系统安全存储" in str(warnings[0][2])
-    assert dialog.settings.active_config.api_key == "sk-new"
+    assert page.settings.active_config.vision_api_key == "sk-new"
     app.processEvents()
 
 
@@ -2524,65 +2472,26 @@ def test_system_notification_respects_disabled_setting(tmp_path):
         _app.processEvents()
 
 
-def test_chat_settings_dialog_persists_system_notification_toggle(tmp_path):
-    """AI 设置中的“系统通知”开关应能保存并重新读取。"""
+def test_ai_settings_page_persists_system_notification_toggle(tmp_path):
+    """AI 设置页的“系统通知”开关应能保存并重新读取（旧对话框删除后的落点）。"""
     from PySide6.QtWidgets import QApplication
 
-    from pet.chat.settings_dialog import ChatSettingsDialog
+    from pet.chat.ai_settings_page import _AiSettingsPage
     from pet.config import Config
 
     _app = QApplication.instance() or QApplication([])
     cfg = Config(tmp_path)
-    dlg = ChatSettingsDialog(cfg)
+    page = _AiSettingsPage(cfg)
     try:
-        assert dlg.system_notify_check.isChecked() is True
-        dlg.system_notify_check.setChecked(False)
-        dlg.save()
+        assert page.system_notify_check.isChecked() is True
+        page.system_notify_check.setChecked(False)
+        page.save()
+        # 页面只写内存（与设置窗一致），落盘由宿主的 _write_config 负责
+        cfg.save()
         assert Config(tmp_path).get("system_notifications_enabled") is False
     finally:
-        dlg.close()
+        page.deleteLater()
         _app.processEvents()
-
-
-def test_chat_settings_dialog_crop_entry_labels_classic_style(tmp_path):
-    """老聊天设置即存对话框只服务经典风格：裁切入口带风格名「肥鱼牌小手机」。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.settings_dialog import ChatSettingsDialog
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    cfg = Config(tmp_path)
-    cfg.set("chat_background", "builtin:whale")
-    cfg.save()
-    dlg = ChatSettingsDialog(Config(tmp_path))
-    try:
-        assert "肥鱼牌小手机" in dlg.crop_btn.text()
-        assert dlg.crop_btn.isHidden() is False
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
-def test_chat_settings_dialog_crop_entry_hidden_when_fill_not_cover(tmp_path):
-    """经典风格 fill=contain/stretch 时取景框被忽略，裁切入口隐藏；cover 时可见。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.settings_dialog import ChatSettingsDialog
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    for fill, hidden in (("contain", True), ("stretch", True), ("cover", False)):
-        cfg = Config(tmp_path)
-        cfg.set("chat_background", "builtin:whale")
-        cfg.set("chat_background_fill", fill)
-        cfg.save()
-        dlg = ChatSettingsDialog(Config(tmp_path))
-        try:
-            assert dlg.crop_btn.isHidden() is hidden, f"fill={fill}"
-        finally:
-            dlg.close()
-            app.processEvents()
 
 
 def test_delete_current_session_during_streaming_resets_typewriter(tmp_path: Path, monkeypatch):
@@ -3130,48 +3039,10 @@ def test_crop_editor_receives_style_view_aspect(tmp_path, monkeypatch):
     app.processEvents()
 
 
-def test_chat_settings_dialog_crop_uses_classic_aspect(tmp_path, monkeypatch):
-    """两个调用方之二：老聊天设置对话框固定服务经典窗，传经典纵横比。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.settings_dialog import ChatSettingsDialog
-    from pet.chat.themes import CHAT_UI_VIEW_ASPECT
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    cfg = Config(tmp_path)
-    cfg.set("chat_background", "builtin:whale")
-    cfg.save()
-    import pet.chat.crop_dialog as crop_mod
-
-    seen = []
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            seen.append((style_name, view_aspect))
-
-        def exec(self):
-            return False
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    dlg = ChatSettingsDialog(Config(tmp_path))
-    try:
-        dlg._crop_bg()
-    finally:
-        dlg.close()
-        app.processEvents()
-    assert len(seen) == 1
-    assert seen[0][0] == "肥鱼牌小手机"
-    assert seen[0][1] == pytest.approx(CHAT_UI_VIEW_ASPECT["classic"])
-
-
 def test_crop_entry_preserves_external_edits_when_untouched(tmp_path, monkeypatch):
     """用户没动裁切编辑器时，save() 不得把构造期快照写回覆盖外部改动。
 
-    老聊天设置对话框是即存语义：主设置窗打开期间它改了 chat_bg_crops，
+    外部即存（另一进程/窗口改了 chat_bg_crops）：主设置窗打开期间外部改了这个键，
     主设置窗保存时若无条件回写构造期快照，外部改动被静默回滚。
     """
     app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
@@ -3363,7 +3234,7 @@ def test_crop_merge_uses_disk_latest_via_host_reload(tmp_path, monkeypatch):
 def test_background_keys_merge_by_edited_style(tmp_path, monkeypatch):
     """两种对话风格的背景键按脏标记落盘：没编辑过的风格不得回写构造期快照。
 
-    老聊天设置对话框即存：主设置窗打开期间它改了另一风格的背景，
+    外部即存：主设置窗打开期间另一进程改了另一风格的背景，
     主设置窗保存时若整体回写快照，外部改动被静默回滚。
     """
     from PySide6.QtWidgets import QApplication
@@ -3414,7 +3285,7 @@ def test_crop_button_reenabled_after_background_fixed(tmp_path, monkeypatch):
 def test_system_notify_keeps_external_edit_when_untouched(tmp_path, monkeypatch):
     """未拨动系统通知开关时，save() 不得回写构造期快照覆盖外部即存改动。
 
-    老聊天设置对话框即存（pet/chat/settings_dialog.py:437）会写同一键：
+    外部即存会写同一键（例如设置页/另一进程改了系统通知开关）：
     主设置窗打开期间外部把它改成 False，主设置窗保存时若无条件回写
     构造期快照（True），外部改动被静默回滚。
     """

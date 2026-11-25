@@ -308,13 +308,12 @@ FEATURES: dict[str, FeatureSpec] = {
     # ============================================================ 第三批：智能
     # AI 对话 chat —— ENTRY-INVENTORY §AI 对话
     #   菜单：registry.py:303（chat）
-    #   配置：config.py:414-445（`chat` 整棵字典：provider/历史预算/联网搜索）
-    #         + config.py:1206-1216、1254-1256（聊天窗 UI 键）+ 1327（hotkey_open_chat）
+    #   配置：config.py 的 `chat` 字典（DSH 连接面 + 历史预算）+ 聊天窗 UI 键
     #   chat 不依赖 voice（SPEC §3：免打扰/音频是被别人消费的通道，不是它的前置）。
     "chat": FeatureSpec(
         id="chat",
         name="AI 对话",
-        desc="和桌宠聊天，支持多套模型服务与联网搜索。",
+        desc="和桌宠聊天；会话、人格、记忆、模型与工具都在 DSH 侧。",
         category=CATEGORY_INTELLIGENCE,
         search_aliases=("对话", "AI", "聊天", "模型", "API", "chat", "llm"),
         requires=(),

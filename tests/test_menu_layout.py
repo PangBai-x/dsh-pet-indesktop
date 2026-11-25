@@ -889,7 +889,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     assert owner("menu_theme") == "菜单"
     assert owner("quick_launch_apps") == "菜单"
     assert owner("dynamic_island_enabled") == "桌面组件"
-    assert owner("api_url") == "AI 与对话"
+    assert owner("dsh_base_url") == "AI 与对话"
     assert owner("voice_chime_enabled") == "语音"
     assert owner("file_interpret_enabled") == "文件识别"
     assert "待分类（开发期）" not in [
@@ -1569,7 +1569,9 @@ def test_setting_row_stacks_a_wide_control_before_copy_becomes_unreadable():
     app.processEvents()
 
 
-def test_compact_ai_provider_controls_stay_inside_their_setting_row(tmp_path, monkeypatch):
+def test_compact_dsh_controls_stay_inside_their_setting_row(tmp_path, monkeypatch):
+    """DSH 连接口令等紧凑控件（原 Provider 列表控件已随本地 AI 配置面删除）必须
+    留在自己的设置行内，放大字体后也不得溢出。"""
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication, QScrollArea
 
@@ -1582,27 +1584,21 @@ def test_compact_ai_provider_controls_stay_inside_their_setting_row(tmp_path, mo
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     dialog.resize(720, 760)
     dialog.sidebar.setCurrentRow(6)  # 「AI 与对话」域（「功能」域在其前）
-    for control in (
-        dialog.ai_page.provider_combo,
-        dialog.ai_page.add_provider_btn,
-        dialog.ai_page.delete_provider_btn,
-    ):
+    for control in (dialog.ai_page.dsh_base_url, dialog.ai_page.dsh_token):
         font = control.font()
         font.setPixelSize(17)
         control.setFont(font)
-    dialog.ai_page.add_provider_btn.setText("添加新的 Provider")
-    dialog.ai_page.delete_provider_btn.setText("删除当前 Provider")
     dialog.show()
     dialog.resize(721, 760)
     app.processEvents()
     dialog.resize(720, 760)
     app.processEvents()
 
-    row = dialog.findChild(SettingRow, "settingRow_provider_list")
-    provider_controls = dialog.ai_page.provider_combo.parentWidget()
-    left = provider_controls.mapTo(row, QPoint(0, 0)).x()
+    row = dialog.findChild(SettingRow, "settingRow_dsh_token")
+    token_control = dialog.ai_page.dsh_token
+    left = token_control.mapTo(row, QPoint(0, 0)).x()
     assert left >= 16
-    assert left + provider_controls.width() <= row.width() - 16
+    assert left + token_control.width() <= row.width() - 16
     scroll = row.parentWidget()
     while scroll is not None and not isinstance(scroll, QScrollArea):
         scroll = scroll.parentWidget()

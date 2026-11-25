@@ -43,10 +43,6 @@ DEFAULT_QUIET_MINUTES = 30
 DEFAULT_QUIET_ALSO_ON_FULLSCREEN = True
 # 免打扰暂存队列上限：溢出丢最旧（规格硬要求）。
 QUIET_QUEUE_LIMIT = 20
-# 场景卡字段上限（spec：场景描述 ≤500 字符、在场人物 ≤600 字符）。
-# 配置清洗与设置页编辑窗共用这一份，避免两处各写一个数字。
-ROLEPLAY_SCENE_MAX_CHARS = 500
-ROLEPLAY_CAST_MAX_CHARS = 600
 
 
 def normalize_quiet_minutes(value) -> int:
@@ -417,10 +413,11 @@ def _merge_file_interpret_data(raw: Any) -> dict:
 
 
 def _default_chat_data():
+    # whale.8：本地 LLM 配置面（提示词/联网搜索/记忆/场景扮演）已摘除。
+    # providers 骨架保留：视觉（本地例外）复用其 vision_* 字段与凭据。
     return {
         "enabled": True,
         "active_provider": "openai-main",
-        "default_system_prompt": "\u4f60\u662f\u4e00\u53ea\u53ef\u7231\u7684\u684c\u9762\u5ba0\u7269\uff0c\u8bf7\u7528\u81ea\u7136\u3001\u53cb\u5584\u7684\u4e2d\u6587\u548c\u7528\u6237\u4ea4\u6d41\u3002",
         "history_message_limit": 40,
         "history_char_limit": 24000,
         "providers": {
@@ -436,17 +433,6 @@ def _default_chat_data():
                 "max_tokens": 2048,
             }
         },
-        # 联网搜索全局默认值（与 pet/chat/models.py 的 WebSearchSettings 数据类保持一致；
-        # 默认值快照比对按这里的字面量走，不要再抄进 settings_default_marks）。
-        # 不写 api_key：保存路径会做密钥卫生（pop 掉 api_key），写了反而让
-        # 「重置→保存→重载」与出厂初始数据产生结构性差异。
-        "web_search": {
-            "enabled": False,
-            "engine": "baidu",
-            "api_key_ref": "websearch/api",
-            "max_results": 5,
-            "fetch_pages": True,
-        },
         # DSH 原生后端连接面（M2.3，与 pet/chat/models.py 的 DshSettings 保持一致；
         # 默认值快照/行默认标记按这里的字面量走）。不写 token：凭据字段，保存路径
         # include_secrets=False 时不落盘，写了反而让「重置→保存→重载」产生差异。
@@ -461,7 +447,9 @@ def _default_chat_data():
 def _merge_chat_data(raw):
     result = _default_chat_data()
     raw = raw if isinstance(raw, dict) else {}
-    result.update({k: v for k, v in raw.items() if k != "providers"})
+    # 已摘除的旧键（whale.8：本地提示词 / 联网搜索）读入即丢弃，保存时不再写回。
+    retired = {"default_system_prompt", "web_search", "providers"}
+    result.update({k: v for k, v in raw.items() if k not in retired})
     incoming = raw.get("providers")
     if isinstance(incoming, dict) and incoming:
         providers = {}
@@ -583,17 +571,6 @@ def _bool_or_default(value, default):
         if normalized in {"false", "0", "no", "off"}:
             return False
     return bool(default)
-
-
-def _clean_roleplay_text(value, maximum: int) -> str:
-    """场景卡文本：只收字符串、去首尾空白、按字段上限截断。
-
-    多行内容（在场人物每行一个）的**内部换行原样保留**——只裁掉整体首尾，
-    不在行级做任何归一，否则「原样透传」就无从谈起。
-    """
-    if not isinstance(value, str):
-        return ""
-    return value.strip()[:maximum]
 
 
 def _clean_self_talk_texts(value):
@@ -1044,11 +1021,6 @@ def _normalize_pet_profile_values(data: dict) -> None:
     data["click_sound_enabled"] = bool(data.get("click_sound_enabled", True))
     data["click_sound_pack"] = _clean_click_sound_pack(data.get("click_sound_pack"))
     data["click_sound_volume"] = _float_or_default(data.get("click_sound_volume"), 0.70, 0.0, 1.0)
-    data["roleplay_enabled"] = _bool_or_default(data.get("roleplay_enabled"), False)
-    data["roleplay_scene"] = _clean_roleplay_text(
-        data.get("roleplay_scene"), ROLEPLAY_SCENE_MAX_CHARS)
-    data["roleplay_cast"] = _clean_roleplay_text(
-        data.get("roleplay_cast"), ROLEPLAY_CAST_MAX_CHARS)
     data["throw_strength"] = physics_mod.normalize_throw_strength(str(data.get("throw_strength") or "standard"))
     data["drop_gravity"] = _bool_or_default(data.get("drop_gravity"), False)
     collision = _clean_collision_data(data)
@@ -1135,10 +1107,6 @@ class Config:
             "dialogue_mode": "legacy",
             "dialogue_phrases": dict(DEFAULT_DIALOGUE_PHRASES),
             "dialogue_last_scope": "",  # 台词编辑上次打开的层（""=全局；设置页专属文案入口记忆）
-            # 场景扮演（每宠键：角色级场景卡；默认关 = 行为与旧版逐位一致）
-            "roleplay_enabled": False,
-            "roleplay_scene": "",
-            "roleplay_cast": "",
             "mouse_through": False,
             "cursor_hidden_passthrough": True,
             "drag_physics": False,
@@ -1270,9 +1238,6 @@ class Config:
             "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空回退内置库）
             "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空回退内置库）
             "chat_reply_voice_enabled": False,  # 助手回复朗读（默认关：主动打扰型；复用报时服务的音频通道）
-            "chat_memory_enabled": True,  # 对话全局记忆注入总开关（档 A 手动钉；关 = system 不附「关于用户的记忆」段）
-            "chat_memory_auto_extract": True,  # 档 B：回复后静默自动提炼记忆（默认开：被动形成；关 = 只手动钉）
-            "chat_memory_extract_interval": 5,  # 提炼频率：每 N 轮回复提炼一次（1=每轮；共创者定稿 5）
             # 合成后端：edge（edge-tts，免 Key）/ mimo（小米 MiMo TTS，OpenAI 兼容接口，
             # API Key 存系统钥匙串）/ sapi（Windows 本地语音）/ doubao（豆包 2.0）；
             # 主后端失败时按 fallback 自动回退另一个。
@@ -1428,8 +1393,7 @@ class Config:
         legacy = {}
         if "chat_enabled" in raw:
             legacy["enabled"] = raw["chat_enabled"]
-        if "chat_system_prompt" in raw:
-            legacy["default_system_prompt"] = raw["chat_system_prompt"]
+        # chat_system_prompt 是已摘除的本地提示词（whale.8）：旧键不再迁入。
         legacy_provider = {}
         if raw.get("chat_api_url"):
             legacy_provider["base_url"] = raw["chat_api_url"]
@@ -1450,8 +1414,16 @@ class Config:
         # 这条 reload() 路径，一处修复全覆盖。
         previous_chat = self.data.get("chat")
         previous_providers = previous_chat.get("providers") if isinstance(previous_chat, dict) else None
+        previous_dsh = previous_chat.get("dsh") if isinstance(previous_chat, dict) else None
         merged_chat = _merge_chat_data(merged)
         self.data["chat"] = merged_chat
+        # DSH 连接口令同理：磁盘不落明文，钥匙串不可用时只在内存里；重载别冲掉它。
+        if isinstance(previous_dsh, dict) and previous_dsh.get("token"):
+            raw_dsh = merged.get("dsh")
+            raw_dsh = raw_dsh if isinstance(raw_dsh, dict) else {}
+            merged_dsh = merged_chat.get("dsh")
+            if isinstance(merged_dsh, dict) and "token" not in raw_dsh:
+                merged_dsh["token"] = previous_dsh["token"]
         if isinstance(previous_providers, dict):
             raw_providers = merged.get("providers")
             raw_providers = raw_providers if isinstance(raw_providers, dict) else {}
@@ -1502,9 +1474,6 @@ class Config:
             "dialogue_mode",
             "dialogue_phrases",
             "dialogue_last_scope",
-            "roleplay_enabled",
-            "roleplay_scene",
-            "roleplay_cast",
             "context_menu_layout",
             "lock_position",
             "shift_drag",
@@ -1560,9 +1529,6 @@ class Config:
             "todo_reminder_speak",
             "voice_chime_enabled",
             "chat_reply_voice_enabled",
-            "chat_memory_enabled",
-            "chat_memory_auto_extract",
-            "chat_memory_extract_interval",
             "voice_chime_schedule",
             "voice_chime_custom_times",
             "voice_chime_voice",
@@ -1654,6 +1620,7 @@ class Config:
         self._migrate_menu_template_config(raw)
         self.data["version"] = 4
         self._migrate_plaintext_keys_to_keyring()
+        self._migrate_dsh_token_to_keyring()
         self._save_baseline = copy.deepcopy(self.data)
         if legacy:
             self._save_baseline["chat"] = copy.deepcopy(chat)
@@ -1797,6 +1764,29 @@ class Config:
                     provider[ref_field] = ref
                 if store.get(ref) or store.set(ref, plaintext):
                     provider.pop(key_field, None)
+
+    def _migrate_dsh_token_to_keyring(self) -> None:
+        """加载时把磁盘遗留的明文 DSH 连接口令迁进钥匙串（whale.8）。
+
+        与 provider API Key 同一纪律：keyring 已有值不覆盖，迁移成功才丢弃内存明文；
+        set 失败（钥匙串不可用）保留明文在内存里维持可用，写盘剔除交给下次正常保存。
+        """
+        chat = self.data.get("chat")
+        dsh = chat.get("dsh") if isinstance(chat, dict) else None
+        if not isinstance(dsh, dict):
+            return
+        token = str(dsh.get("token") or "")
+        if not token.strip():
+            return
+        try:
+            from .chat.models import DSH_TOKEN_REF, SecretStore
+        except ModuleNotFoundError as exc:
+            if exc.name == "pet.chat" or str(exc.name or "").startswith("pet.chat."):
+                return
+            raise
+        store = SecretStore()
+        if store.get(DSH_TOKEN_REF) or store.set(DSH_TOKEN_REF, token):
+            dsh.pop("token", None)
 
     def _migrate_click_sound_config(self, raw: dict) -> None:
         """旧版 click_sound_path 迁移为 click_sound_pack。"""
@@ -2231,6 +2221,18 @@ class Config:
         return ChatSettings.from_dict(self.data.get("chat", {}))
 
     def set_chat_settings(self, settings):
+        # DSH 连接口令写系统钥匙串（whale.8）：ref 固定 dsh/token，明文不落盘
+        # （_redacted_data 会剔除 chat.dsh.token）。钥匙串不可用时口令只留在本次
+        # 运行的内存里，重载路径会从内存侧保留它。
+        from .chat.models import DSH_TOKEN_REF, SecretStore
+
+        token = str(getattr(getattr(settings, "dsh", None), "token", "") or "")
+        store = SecretStore()
+        if token:
+            store.set(DSH_TOKEN_REF, token)
+        else:
+            # 用户清空口令：钥匙串里那条也要真的删掉，否则下次读回又冒出来
+            store.delete(DSH_TOKEN_REF)
         self.data["chat"] = settings.to_dict(include_secrets=True)
 
     def resolve_api_key(self, provider):
@@ -2239,11 +2241,12 @@ class Config:
         return SecretStore().get(provider.api_key_ref) or provider.api_key
 
     def _redacted_data(self) -> dict:
-        """深拷贝待写盘数据，并剔除 chat.providers 下的明文 API Key。
+        """深拷贝待写盘数据，剔除所有明文凭据（provider API Key / DSH 连接口令）。
 
         keyring 不可用时（SecretStore.set 返回 False）设置对话框会把 key 放进
         provider.api_key / vision_api_key 供本次运行使用；写盘时必须剔除，
         避免明文落盘——key 只保留在内存（self.data），重启需重输。
+        DSH 连接口令同理：正式存储是系统钥匙串（ref=dsh/token），磁盘不留明文。
         """
         write_data = copy.deepcopy(self.data)
         chat = write_data.get("chat")
@@ -2254,9 +2257,9 @@ class Config:
                     if isinstance(provider, dict):
                         provider.pop("api_key", None)
                         provider.pop("vision_api_key", None)
-            web_search = chat.get("web_search")
-            if isinstance(web_search, dict):
-                web_search.pop("api_key", None)
+            dsh = chat.get("dsh")
+            if isinstance(dsh, dict):
+                dsh.pop("token", None)
         return write_data
 
     def _read_reset_generations(self) -> dict:

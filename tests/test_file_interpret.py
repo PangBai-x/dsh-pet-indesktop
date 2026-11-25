@@ -37,7 +37,6 @@ def _settings(api_key: str = "sk-x", *, dsh_enabled: bool = False) -> ChatSettin
     provider = ProviderConfig.from_dict("test", {"model": "test-model", "api_key": api_key})
     return ChatSettings(
         active_provider="test",
-        default_system_prompt="sys-prompt",
         providers={"test": provider},
         dsh=DshSettings(enabled=dsh_enabled),
     )
@@ -420,7 +419,8 @@ def test_confirm_creates_session_sends_and_writes_back(tmp_path):
     assert len(service.sent) == 1
     messages, config = service.sent[0]
     assert messages[0]["role"] == "system"
-    assert messages[0]["content"].startswith("sys-prompt\n\n【时间信息】")
+    # whale.8：本地默认人格文案已摘除，system 段只剩时间上下文
+    assert messages[0]["content"].startswith("【时间信息】")
     assert "文件正文ABC" in messages[-1]["content"]
     assert config.api_key == "sk-x"
 

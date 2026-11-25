@@ -14,7 +14,7 @@
 路由表（窗口侧方法面 → overlay 落点，逐项等价说明见各方法 docstring）：
 
     cfg/scale/change_scale/playback_speed/set_playback_speed  → 被点 sprite + 各自那份 config
-    on_open_chat / on_open_chat_settings                      → PetInstance.open_chat*
+    on_open_chat                                             → PetInstance.open_chat*
     on_open_modern_settings                                   → OverlayShell.open_settings_for
     on_show_balance / on_check_update / on_open_todo_panel /
     on_voice_chime_* / on_festival_*                          → AppShell（进程级服务）
@@ -321,13 +321,6 @@ class SpriteMenuFacade:
         if not self._chat_enabled():
             return None
         return _first_callable(self._hosts(), ("open_chat", "open_full_chat"))
-
-    @property
-    def on_open_chat_settings(self):
-        """「AI 设置」：``PetInstance.open_chat_settings``（同一聊天可用性门）。"""
-        if not self._chat_enabled():
-            return None
-        return _first_callable(self._hosts(), ("open_chat_settings",))
 
     @property
     def on_open_modern_settings(self):

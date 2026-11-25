@@ -30,6 +30,8 @@ from urllib import request as urlrequest
 from .models import DshSettings
 from .providers import StreamEvent
 
+from .. import __version__
+
 REQUEST_TIMEOUT = 30.0
 _TOOL_ARGS_PREVIEW_CHARS = 120
 _IMAGE_NAME_BY_MIME = {
@@ -220,6 +222,10 @@ class DshProvider:
     def _open(self, path: str, payload: dict[str, Any] | None = None, timeout: float = REQUEST_TIMEOUT):
         url = f"{self.settings.base_url}{path}"
         headers = {"accept": "text/event-stream" if payload is None and path.endswith("/health") is False else "*/*"}
+        # 客户端标识（whale.8）：插件用它记在线状态（/pet/v1/pet/status），
+        # 也用于区分桌宠与浏览器来源；每次请求都带，不依赖会话是否已解析。
+        headers["x-pet-client-id"] = "pet"
+        headers["x-pet-client-version"] = str(__version__)
         data = None
         if payload is not None:
             data = json.dumps(payload, ensure_ascii=False).encode("utf-8")

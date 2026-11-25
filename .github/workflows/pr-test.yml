@@ -217,7 +217,6 @@ jobs:
           tests/test_animation_menu_close_and_group.py
           tests/test_animation_prewarm_phase2.py
           tests/test_animation_thumbnail_cache.py
-          tests/test_api_provider_list.py
           tests/test_app_lazy_imports.py
           tests/test_app_startup_fallback.py
           tests/test_architecture.py

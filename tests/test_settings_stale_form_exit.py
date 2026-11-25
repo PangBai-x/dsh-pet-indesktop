@@ -1275,7 +1275,6 @@ def _exit_host(tmp_path, app, monkeypatch, *, keep_editing: bool):
     inst.legacy_chat_window = None
     inst.modern_chat_window = None
     inst.quick_chat = None
-    inst.chat_settings_dialog = None
     inst.chat_window = None
     inst.broker_facade = SimpleNamespace(shutdown=lambda: calls.append("broker_shutdown"))
     shell._instances.append(inst)

@@ -92,7 +92,6 @@ class _VisionConfig:
         return SimpleNamespace(
             active_config=ProviderConfig.from_dict(
                 "t", {"model": "deepseek-v4-flash", "api_key": "sk-x"}),
-            default_system_prompt="sys",
         )
 
     def resolve_api_key(self, _provider) -> str:
@@ -569,7 +568,8 @@ def test_first_turn_carries_the_image_and_later_turns_do_not(monkeypatch):
     conversation.ask("第三轮")
 
     first, third = sent[0], sent[-1]
-    assert first[0]["role"] == "system" and first[0]["content"] == "sys"
+    # whale.8：本地默认人格文案已摘除，视觉会话的 system 段为空
+    assert first[0]["role"] == "system" and first[0]["content"] == ""
     user_first = first[1]
     assert user_first["role"] == "user"
     assert [part["type"] for part in user_first["content"]] == ["text", "image_url"]

@@ -328,14 +328,14 @@ def test_domain_names_land_on_their_representative_rows(tmp_path, monkeypatch):
 
     侧栏域名是导航标签（``SETTINGS_DOMAIN_NAV``），不在行文案里，因此关键词路径
     永远 0 命中。落点选该域**最有代表性**的那一行（逐条理由写在别名表里）：
-    桌面组件 = 灵动岛主开关；AI 与对话 = 「API 列表」（域首行 = 模型与连接抬头）+
-    对话窗口（域名里「对话」那半边）；自动化与联动 = 主动识屏主开关；
+    桌面组件 = 灵动岛主开关；AI 与对话 = 「启用 DSH 原生后端」（域首行 = 对话能力
+    唯一连接入口）+ 对话窗口（域名里「对话」那半边）；自动化与联动 = 主动识屏主开关；
     文件识别 = 拖文件后询问解读（该域只有两行，它就是功能本体）。
     """
     expected = {
         "桌面组件": ["settingRow_dynamic_island_enabled"],
-        "AI 与对话": ["settingRow_provider_list", "settingRow_chat_ui_style"],
-        "ai 与对话": ["settingRow_provider_list", "settingRow_chat_ui_style"],
+        "AI 与对话": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
+        "ai 与对话": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
         # 「主动识屏」页只在 Windows 建（`sys.platform == "win32" and include_ai`
         # 闸门），macOS/Linux 上那一行不存在，只剩该域第一组的「待办提醒」。
         # 命中顺序按行序，而「待办提醒」组在域里排在前面，所以 Windows 上也先命中它。
@@ -378,11 +378,10 @@ def test_check_update_is_a_command_and_stays_out_of_the_index(tmp_path, monkeypa
 def test_new_aliases_keep_the_existing_first_hits(tmp_path, monkeypatch):
     """补别名**只能追加**候选：补之前已正确的首条命中逐条不变。
 
-    「密钥 → API Key」是最容易被新词挤掉的一条（「AI 与对话」也指向 AI 域），
+    「壁纸 → 自定义背景图片」是最容易被新词挤掉的一条（「AI 与对话」也指向 AI 域），
     所以这里把既有正例整表钉住，而不是抽一两条。
     """
     expected = {
-        "密钥": "settingRow_api_key",
         "跨屏": "settingRow_cross_screen",
         "显示器": "settingRow_cross_screen",
         "网速": "settingRow_island_network",

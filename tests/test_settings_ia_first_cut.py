@@ -474,11 +474,10 @@ def test_v4_search_expands_new_advanced_groups_and_reveals_the_row(tmp_path, mon
 
 
 def test_v4_search_expands_pre_existing_advanced_groups(tmp_path, monkeypatch):
-    """既有 3 个高级组（碰撞参数 / 生成参数 / 高级配色）同样接入自动展开。"""
+    """既有高级组（碰撞参数 / 高级配色）同样接入自动展开。"""
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
         for query, key in (("碰撞音量", "collision_sound_volume"),
-                           ("超时", "timeout"),
                            ("背景色", "light_background")):
             row = _search_until(dialog, query, key)
             section = _section_of(dialog, key)

@@ -386,7 +386,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self.on_switch_character = None  # 由 app 注入，用于运行时切换角色
         self.on_open_chat = None
         self.on_open_quick_chat = None
-        self.on_open_chat_settings = None
         self.on_show_balance = None
         self.on_show_weather = None
         self.on_check_update = None
@@ -3448,7 +3447,8 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         settings = self.cfg.chat_settings()
         provider = copy.copy(settings.active_config)
         provider.api_key = self.cfg.resolve_api_key(provider)
-        system_prompt = settings.default_system_prompt
+        # whale.8：本地默认人格文案已摘除（人格由 DSH 注入），视觉请求不再带人设段。
+        system_prompt = ""
         # 自我识别提示用的角色显示名（截图里的桌宠就是它自己）；别名优先
         pet_name = self.cfg.character_display_name(
             str(self.cfg.get('character', catalog.DEFAULT_CHARACTER))

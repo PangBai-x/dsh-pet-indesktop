@@ -59,8 +59,7 @@ class _FakeConfig:
         self.resolve_calls = 0
 
     def chat_settings(self):
-        return SimpleNamespace(active_config=self._provider,
-                               default_system_prompt="你是一只桌面宠物")
+        return SimpleNamespace(active_config=self._provider)
 
     def resolve_api_key(self, provider) -> str:
         self.resolve_calls += 1

@@ -464,7 +464,6 @@ class PetInstance:
         self.chat_window = None
         self.legacy_chat_window = None
         self.modern_chat_window = None
-        self.chat_settings_dialog = None
         self.modern_settings_dialog = None
         self.quick_chat = None
         self._pending_dialog_opens: set[str] = set()
@@ -568,7 +567,6 @@ class PetInstance:
         win.chat_build_capable = self.chat_build_capable
         win.on_open_chat = self._slot_wrap(self.open_chat) if self.enable_chat else None
         win.on_open_quick_chat = self._slot_wrap(self.open_quick_chat) if self.enable_chat else None
-        win.on_open_chat_settings = self._slot_wrap(self.open_chat_settings) if self.enable_chat else None
         win.on_show_balance = self._slot_wrap(self.shell.show_balance) if self.enable_chat else None
         # 天气：进程级服务（AppShell.show_weather），与聊天能力无关（独立外部数据源）
         win.on_show_weather = self._slot_wrap(self.shell.show_weather)
@@ -893,7 +891,7 @@ class PetInstance:
                 str(self.config.get('character', catalog.DEFAULT_CHARACTER)),
                 pet_window=host,
                 notifier=self.shell.system_notify,
-                auth_callback=self.open_chat_settings,
+                auth_callback=lambda: self.open_modern_settings("AI 与对话"),
             )
             self._own_chat_window(self.legacy_chat_window)
         else:
@@ -915,7 +913,7 @@ class PetInstance:
                 str(self.config.get('character', catalog.DEFAULT_CHARACTER)),
                 pet_window=host,
                 notifier=self.shell.system_notify,
-                auth_callback=self.open_chat_settings,
+                auth_callback=lambda: self.open_modern_settings("AI 与对话"),
             )
             self._own_chat_window(self.modern_chat_window)
         else:
@@ -997,39 +995,20 @@ class PetInstance:
         dialog.activateWindow()
 
     # ------------------------------------------------------------ 设置
-    def open_chat_settings(self) -> None:
-        """Open settings without blocking the desktop pet window.
-
-        QDialog.exec() makes the dialog application-modal, which prevents the
-        user from dragging or interacting with the pet while editing settings.
-        Keep one modeless dialog alive instead, and refresh the chat window
-        after the dialog reports an accepted save.
-        """
-        if not self.enable_chat:
-            return
-        from .chat.settings_dialog import ChatSettingsDialog
-        if self.chat_settings_dialog is None:
-            dialog = ChatSettingsDialog(self.config, self.chat_window)
-            dialog.setModal(False)
-            dialog.setWindowModality(Qt.WindowModality.NonModal)
-            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-            dialog.finished.connect(self._chat_settings_finished)
-            self.chat_settings_dialog = dialog
-        self._update_bubble_suppression_for_settings()
-        self._present_dialog(self.chat_settings_dialog)
-
-    def _chat_settings_finished(self, result: int) -> None:
-        dialog = self.chat_settings_dialog
-        self.chat_settings_dialog = None
-        self._update_bubble_suppression_for_settings()
-        if result:
-            self._refresh_chat_windows()
-
     def _refresh_chat_windows(self) -> None:
-        """Refresh both independently styled chat windows after shared settings change."""
+        """Refresh both independently styled chat windows after shared settings change.
+
+        whale.8：DSH 连接地址/口令/开关改完后要立刻生效——refresh_settings 里会
+        按新配置重建 provider（ChatService 本身只在开窗时构造一次）。
+        """
         for chat_window in (self.legacy_chat_window, self.modern_chat_window):
             if chat_window is not None:
                 chat_window.refresh_settings()
+        quick_chat = getattr(self, "quick_chat", None)
+        if quick_chat is not None:
+            refresh = getattr(quick_chat, "refresh_settings", None)
+            if callable(refresh):
+                refresh()
 
     def _update_bubble_suppression_for_settings(self) -> None:
         """任一设置窗口打开/独立设置进程存活时暂停桌宠气泡，避免气泡盖住设置界面。"""
@@ -1041,7 +1020,6 @@ class PetInstance:
         external_settings = bool(getattr(shell, "_settings_child_active", False)) if shell is not None else False
         any_open = (
             getattr(self, "modern_settings_dialog", None) is not None
-            or getattr(self, "chat_settings_dialog", None) is not None
             or external_settings
         )
         self.win.set_bubble_suppressed(any_open)
@@ -1219,7 +1197,7 @@ class PetInstance:
                 session = store.create(
                     character_id,
                     settings.active_provider,
-                    settings.default_system_prompt,
+                    "",
                 )
             msgs = [ChatMessage("user", str(user_text)), ChatMessage("assistant", str(reply))]
             synced, _absorbed = store.append_messages(session, msgs)
@@ -1635,12 +1613,6 @@ class AppShell:
         """转发主窗实例的设置对话框引用（TodoReminderService 气泡抑制判定用）。"""
         inst = getattr(self, 'instance', None)
         return getattr(inst, 'modern_settings_dialog', None) if inst is not None else None
-
-    @property
-    def chat_settings_dialog(self):
-        """转发主窗实例的对话设置引用（TodoReminderService 气泡抑制判定用）。"""
-        inst = getattr(self, 'instance', None)
-        return getattr(inst, 'chat_settings_dialog', None) if inst is not None else None
 
     # ------------------------------------------------------------ 功能门控（待办提醒）
     def _todo_wanted(self) -> bool:
@@ -3235,7 +3207,6 @@ class AppShell:
         # 退出标记（R2 第五缺口）：在途自动拉起 worker 凭它中止或补偿收口——
         # 否则「退出时登记表为空 → worker 随后 spawn 登记」会留下永远无人收的进程。
         self._quitting = True
-        self._flush_chat_memory_hits()
         # 窗级收口：逐窗保存位置、停本窗预热与 Agent、提交本窗会话
         for inst in self._instances:
             win = inst.win
@@ -3375,17 +3346,6 @@ class AppShell:
         # 设置页进程隔离：释放 config 目录 watcher 与两个定时器（无主 QTimer 的
         # timeout 连接会从 Qt C++ 侧强引用住本对象图，不停则阻碍回收）。
         self._teardown_config_watcher()
-
-    def _flush_chat_memory_hits(self) -> None:
-        """退出前冲刷对话记忆命中队列（L2）：带总超时，失败只记日志。"""
-        try:
-            from .chat.memory import flush_pending_hits
-        except ImportError:
-            return  # 纯桌宠构建没有 chat 模块
-        try:
-            flush_pending_hits(timeout=2.0)
-        except Exception:
-            logging.exception("退出时冲刷对话记忆命中失败")
 
     @classmethod
     def _shutdown_live_for_tests(cls) -> None:
@@ -4652,8 +4612,7 @@ class AppShell:
         才发现就晚了——那时位置已存、预热已停、Agent 已关、会话写盘 worker 已关，父窗随即
         销毁，草稿窗成孤儿跟着消失（那里也**没法**在中途安全退出：留下的是半死的宠物）。
 
-        只认 ``modern_settings_dialog``（有保存闸门的那一个）；ChatSettingsDialog 的
-        closeEvent 没有闸门，仍由 ``_close_instance_subwindows`` 收。
+        只认 ``modern_settings_dialog``（有保存闸门的那一个）。
         """
         dialog = getattr(instance, "modern_settings_dialog", None)
         if dialog is None:
@@ -4702,7 +4661,7 @@ class AppShell:
         （那条闸门只覆盖用户显式退出入口，不覆盖程序内直接调用本方法的老路径）。
         """
         for attr in ('legacy_chat_window', 'modern_chat_window', 'quick_chat',
-                     'chat_settings_dialog', 'modern_settings_dialog'):
+                     'modern_settings_dialog'):
             dialog = getattr(instance, attr, None)
             if dialog is None:
                 continue
@@ -5137,7 +5096,6 @@ class AppShell:
         if self.enable_chat:
             add_tray_action(menu, 'AI 对话', self.instance.open_chat)
             add_tray_action(menu, '快速对话（气泡）', self.instance.open_quick_chat)
-            add_tray_action(menu, 'AI 设置', self.instance.open_chat_settings)
         add_tray_action(menu, '桌宠设置', self.instance.open_modern_settings)
 
         m_char = track_menu(menu.addMenu('切换角色'))

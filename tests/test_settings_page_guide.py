@@ -757,10 +757,10 @@ def test_anchor_bar_holds_across_jump_resize_and_domain_navigation(tmp_path, mon
         # 开窗这一刀就是带内最坏点（视口还没长回来时判据会把自己显示回来）
         _assert_bar_matches_criterion(dialog, BAND_DOMAIN, note="开窗")
         # 互动 1：跳到收起的高级组（展开会改页高，滚动范围也跟着变）
-        _page_widget, bar = _select(dialog, "AI 与对话")
-        next(chip for chip in _chips(bar) if chip.text() == "生成参数（高级）").click()
+        _page_widget, bar = _select(dialog, "桌面组件")
+        next(chip for chip in _chips(bar) if chip.text() == "网络延迟检测（高级）").click()
         _settle(4)
-        _assert_bar_matches_criterion(dialog, "AI 与对话", note="跳转后")
+        _assert_bar_matches_criterion(dialog, "桌面组件", note="跳转后")
         # 互动 2：换页内标签（每页一组区，显隐门槛按该标签重算）
         _page_widget, bar = _select(dialog, "桌宠")
         tabs = _page(dialog, "桌宠").findChild(SettingsTabContainer, "settingsTaskTabs")
@@ -1026,13 +1026,13 @@ def test_clicking_a_chip_top_aligns_a_collapsed_group_in_one_click(tmp_path, mon
         dialog.resize(720, 500)
         dialog.show()
         app.processEvents()
-        _page_widget, bar = _select(dialog, "AI 与对话")
-        scroll = _page(dialog, "AI 与对话").findChild(QScrollArea, "settingsScroll")
-        target = _section(dialog, "AI 与对话", "生成参数（高级）")
+        _page_widget, bar = _select(dialog, "常规")
+        scroll = _page(dialog, "常规").findChild(QScrollArea, "settingsScroll")
+        target = _section(dialog, "常规", "启动项（高级）")
         assert target.card.isHidden() is True, "高级组默认收起"
         assert scroll.verticalScrollBar().maximum() > 0, "内容不够长，测不出滚动"
 
-        next(chip for chip in _chips(bar) if chip.text() == "生成参数（高级）").click()
+        next(chip for chip in _chips(bar) if chip.text() == "启动项（高级）").click()
         app.processEvents()
         expected = target.mapTo(scroll.widget(), QPoint(0, 0)).y() - 8
         assert scroll.verticalScrollBar().value() == max(0, expected)
@@ -1281,8 +1281,8 @@ def test_advanced_group_shows_its_description_while_collapsed(tmp_path, monkeypa
         dialog.resize(900, 700)
         dialog.show()
         app.processEvents()
-        _select(dialog, "AI 与对话")
-        advanced = _section(dialog, "AI 与对话", "生成参数（高级）")
+        _select(dialog, "桌面组件")
+        advanced = _section(dialog, "桌面组件", "网络延迟检测（高级）")
         assert advanced.advanced is True
         assert advanced.card.isHidden() is True
         assert advanced.description_label.isVisibleTo(advanced) is True

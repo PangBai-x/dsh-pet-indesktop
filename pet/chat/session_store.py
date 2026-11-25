@@ -559,8 +559,8 @@ class SessionStore:
         if folder.is_dir():
             for path in folder.glob('*.json'):
                 if path.name == 'memory.json':
-                    # 对话全局记忆（pet/chat/memory.py）与会话文件同目录但不是会话：
-                    # 放进来会被 load() 当损坏会话改名（.corrupt-<ts>），记忆文件就没了。
+                    # 旧版对话记忆文件（whale.8 已删除记忆功能）可能残留在会话目录：
+                    # 放进来会被 load() 当损坏会话改名（.corrupt-<ts>），用户数据就没了。
                     continue
                 result[path.stem] = path
         for path, payload in pending.items():

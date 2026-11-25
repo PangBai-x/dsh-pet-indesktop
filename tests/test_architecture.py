@@ -307,7 +307,9 @@ WINDOW_PY_LINE_BUDGET = 4671
 # 按文件约定只随实测校准，不为达标压行（拆分仍是待办）。
 # 2026-10-22 上调到 2722：AI 域新增「场景扮演」组的一行 claim（roleplay_enabled /
 # roleplay_scene），行本体在 _AiSettingsPage。实测 2722。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2722  # 2026-10-22：场景扮演组 claim 一行
+# 2026-11-26 下调到 2636：whale.8 摘除本地 AI 配置面后，AI 域只剩 DSH 连接 / 系统通知 /
+# 朗读 / 视觉 / 对话窗口 / 余额六组，设置页接线随之净减。实测 2636。
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2636  # 2026-11-26：whale.8 摘除本地 AI 配置面后实测
 
 
 def _read(name: str) -> str:

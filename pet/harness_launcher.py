@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""一键启动 DeepSeek Harness（统一 `dsh web`，默认端口 38080）。
+"""一键启动 DeepSeek Harness（统一 `dsh web`，默认端口 3080）。
 
 单目标（2026-11-24 最终口径）：桌宠系统只认 `dsh web`；**DSH 桌面端不纳入**
 （即使机器上装了桌面版，也不探测、不拉起、不终止、不向它装插件）。``target``
@@ -43,9 +43,10 @@ from .node_runtime import global_node_modules_roots
 from .node_runtime import static_node_modules_roots
 from .node_runtime import which as _which
 
-# 3080 会落入 Windows winnat/Hyper-V 动态保留段（EACCES），默认改用 38080；
-# 与环境变量 DSH_PORT 保持一致（dsh-launcher 三件套也读它）。
-DEFAULT_PORT = int(os.environ.get("DSH_PORT") or 38080)
+# 3080 是 `dsh web` 的原生默认端口（与 chat.models.DEFAULT_DSH_BASE_URL 一致）：
+# 桌宠一键拉起的实例就落在连接地址上，不再"拉一个 38080、连一个 3080"。
+# 如遇 EACCES（Windows winnat/Hyper-V 动态保留段），用 DSH_PORT 环境变量覆盖。
+DEFAULT_PORT = int(os.environ.get("DSH_PORT") or 3080)
 # npx 首次拉取 @deepseek-ai/dsh 可能较慢，预留 90 秒就绪窗口
 _READY_TIMEOUT_SECONDS = 90.0
 
@@ -61,9 +62,8 @@ def is_running(port: int = DEFAULT_PORT) -> bool:
 def _candidate_ports(port: int = DEFAULT_PORT) -> list[int]:
     """复用已有实例的候选端口：配置端口优先，其次官方默认 3080。
 
-    用户可能已自行跑着一个 dsh web（比如官方默认 3080——3080 只是
-    Windows 上不宜**绑定**，作为客户端去连接没有问题）。先复用再新起，
-    避免用户机器上同时跑两个 dsh web 互相不认识。"""
+    用户可能已自行跑着一个 dsh web（官方默认 3080；若用 DSH_PORT 起在别的端口，
+    那一项也会被探测）。先复用再新起，避免用户机器上同时跑两个 dsh web 互相不认识。"""
     ports: list[int] = []
     for p in (int(port), 3080):
         if p not in ports:
