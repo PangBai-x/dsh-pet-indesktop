@@ -940,7 +940,7 @@ def test_windows_settings_has_no_orphan_macos_dock_toggle(tmp_path, monkeypatch)
 
 
 # Linux 回归：Windows 专属开关不得在非 Windows 平台创建后游离到设置窗左上角。
-def test_linux_settings_has_no_orphan_windows_cursor_passthrough_toggle(tmp_path, monkeypatch):
+def test_linux_settings_has_no_orphan_windows_privacy_toggle(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
     import pet.modern_settings_dialog as settings_mod
@@ -951,7 +951,8 @@ def test_linux_settings_has_no_orphan_windows_cursor_passthrough_toggle(tmp_path
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
 
-    assert dialog.cursor_hidden_passthrough_check is None
+    assert dialog.fullscreen_passthrough_check is None
+    assert dialog.hide_from_capture_check is None
     assert not any(
         isinstance(child, settings_mod.ToggleSwitch)
         for child in dialog.children()

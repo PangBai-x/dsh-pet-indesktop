@@ -2078,7 +2078,7 @@ def test_non_windows_settings_does_not_create_orphan_windows_control(tmp_path, m
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    assert dialog.cursor_hidden_passthrough_check is None
+    assert dialog.fullscreen_passthrough_check is None
     dialog.reject()
     app.processEvents()
 

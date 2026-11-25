@@ -545,12 +545,6 @@ class ModernSettingsDialog(QDialog):
                     SettingRow("hide_from_capture", "不出现在截屏/录屏",
                                settings_pet_controls.HIDE_FROM_CAPTURE_HINT + settings_pet_controls.HIDE_FROM_CAPTURE_STREAM_CONFLICT,
                                self.hide_from_capture_check),
-                    SettingRow(
-                        "cursor_hidden_passthrough",
-                        "光标隐藏时自动穿透",
-                        "Windows 光标隐藏后，桌宠自动穿透点击；光标出现立即恢复。适用于游戏，也可能影响自动隐藏光标的视频播放器。",
-                        self.cursor_hidden_passthrough_check,
-                    ),
                     # 直播捕获模块未激活：行不出现（拓扑判定按未开启，见
                     # overlay_settings_command；既有捕获用户经迁移基线继承不受影响）
                     *([SettingRow("stream_capture", "直播捕获兼容", settings_pet_controls.stream_capture_hint(), self.stream_capture_check)]
@@ -1840,10 +1834,10 @@ class ModernSettingsDialog(QDialog):
         general = page_content(
             [
                 ("应用启动", claim("autostart")),
-                # 「光标隐藏时自动穿透」回主组：它也是窗口旗标类偏好（与置顶/全屏隐藏同族），
-                # 用户找它会先看这一组；原先跟「直播捕获」一起塞进"Windows 兼容"是埋掉了它。
+                # 窗口旗标类偏好（置顶 / 全屏隐藏 / 全屏穿透 / 截屏排除）都在主组：
+                # 用户找它们会先看这一组。whale.10 起「光标隐藏时自动穿透」已退役（D50）。
                 ("窗口与系统", claim("dock_icon", "on_top", "auto_hide_fullscreen", "fullscreen_passthrough",
-                                     "hide_from_capture", "cursor_hidden_passthrough", "cross_screen")),
+                                     "hide_from_capture", "cross_screen")),
                 # 「直播捕获兼容」单独进一层折叠：行说明有四段（重启级切换、OBS 捕获方式、
                 # 平台限制、作用域），平铺在首屏就是逼用户读完。组描述只写一句"这一项做什么"，
                 # 重启/平台限制/作用域全部留在行内（展开即见全文），搜索照旧可达。
@@ -2430,8 +2424,6 @@ class ModernSettingsDialog(QDialog):
             self.config.set("allow_cross_screen", self.cross_screen_check.isChecked())
         # 「单进程多开」键不落盘控件值：开关已隐藏（拓扑收口 Phase A），
         # 配置字典里加载的原值随 config.save() 原样回写（兼容保留）。
-        if self.cursor_hidden_passthrough_check is not None:
-            self.config.set("cursor_hidden_passthrough", self.cursor_hidden_passthrough_check.isChecked())
         if self.stream_capture_check is not None and _fa.is_active("stream_capture"):
             self.config.set("stream_capture_mode", self.stream_capture_check.isChecked())
         self.config.set("playback_speed", float(self.speed_select.currentData()))

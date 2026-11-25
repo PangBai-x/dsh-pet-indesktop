@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""隐藏期不轮询（O2）：overlay 隐藏后停穿透轮询与光标可见性探测，显示即恢复。
+"""隐藏期不轮询（O2）：overlay 隐藏后停穿透轮询，显示即恢复。
 
-背景（审计 O2）：隐藏的 overlay 不接收任何输入，两条探测链路却照常空转——
-``WindowsPerPixelInputController`` 10/50ms 轮询（QCursor.pos + GetWindowLongW）、
-``FullscreenCursorWatcher`` 光标可见性 50ms 探测。全屏探测 1Hz 表**不**停：
+背景（审计 O2）：隐藏的 overlay 不接收任何输入，``WindowsPerPixelInputController``
+10/50ms 轮询（QCursor.pos + GetWindowLongW）却照常空转。全屏探测 1Hz 表**不**停：
 它是全屏避让后恢复显示的唯一路径，停掉就再也回不来。
+
+whale.10：光标可见性 50ms 探测随「光标隐藏自动穿透」整体退役，相关用例删除；
+``visible_overlay_count`` 等可见性闸门 API 也一并移除（它只服务那张光标表）。
 
 三条隐藏路径（全屏避让 / 托盘隐藏 / 屏迁移重建）都必须 hide/show 成对，
 显示侧立即刷新一次穿透态（显示后不能有一段时间吞点击）。
@@ -28,8 +30,6 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
 from pet import platform_win
-from pet import overlay_peripherals
-from pet.overlay_peripherals import FullscreenCursorWatcher
 from pet.overlay_window import OverlayWindow
 from tests.test_overlay_window_capabilities import _make_shell
 
@@ -73,19 +73,6 @@ def _overlay() -> OverlayWindow:
     return overlay
 
 
-
-@pytest.fixture(autouse=True)
-def _isolate_visibility_gate():
-    """可见性登记是进程级的：同进程先跑的用例若残留未关的可见 overlay，
-    会让本文件"隐藏后光标表必须停"的断言被别人的窗口顶住。每例从空登记起步，
-    结束后还原——只隔离测试间的残留，不改产品语义。"""
-    gate = overlay_peripherals._overlay_visibility
-    saved = list(gate._visible)
-    gate._visible.clear()
-    yield
-    gate._visible.clear()
-    for widget in saved:
-        gate._visible.add(widget)
 
 # ---------------------------------------------------------------- 穿透轮询表
 # 逐像素穿透控制器由 showEvent 按平台创建（Windows → platform_win 的
@@ -143,85 +130,41 @@ def test_show_refreshes_through_state_immediately(monkeypatch):
         overlay.close()
 
 
-# ---------------------------------------------------------------- 光标可见性探测
-def test_cursor_visibility_probe_stops_while_overlay_hidden():
-    probes: list = []
-    watcher = FullscreenCursorWatcher(
-        fullscreen_probe=lambda: False,
-        cursor_probe=lambda: probes.append(1) or "UNKNOWN")
-    try:
-        watcher.set_cursor_enabled(True)
-        overlay = _overlay()
-        try:
-            _pump(400)
-            assert probes, "前提：可见期光标探测在跑"
-            seen = len(probes)
-            overlay.hide()
-            _pump(400)
-            assert len(probes) == seen, "隐藏期不得再探测光标可见性"
-            overlay.show()
-            _pump(400)
-            assert len(probes) > seen, "显示后光标探测必须恢复"
-        finally:
-            overlay.close()
-    finally:
-        watcher.stop()
-
-
+# ---------------------------------------------------------------- 全屏探测表
 def test_fullscreen_probe_timer_keeps_running_while_hidden(tmp_path):
     """全屏探测 1Hz 表不停：隐藏后它是恢复显示的唯一路径。"""
     shell = _make_shell(tmp_path, {"auto_hide_fullscreen": True})
     try:
         shell.overlay.show()
-        assert shell._watcher._cursor_timer.isActive()
+        assert shell._watcher._fs_timer.isActive()
         shell._on_fullscreen_changed(True)
         assert not shell.overlay.isVisible()
         assert shell._watcher._fs_timer.isActive(), "隐藏期全屏探测必须继续跑"
-        assert not shell._watcher._cursor_timer.isActive()
         shell._on_fullscreen_changed(False)
         assert shell.overlay.isVisible()
-        assert shell._watcher._cursor_timer.isActive()
     finally:
         shell.overlay.close()
         shell._delete_runtime_marker()
 
 
 # ---------------------------------------------------------------- 三条隐藏路径成对
-def test_visible_overlay_gate_counts_real_widget_visibility():
-    # 计数是进程级登记：同进程先跑的用例可能残留可见 overlay，只断言本例增量
-    base = overlay_peripherals.visible_overlay_count()
-    overlay = _overlay()
-    try:
-        assert overlay_peripherals.visible_overlay_count() == base + 1
-        overlay.hide()
-        assert overlay_peripherals.visible_overlay_count() == base
-        overlay.show()
-        assert overlay_peripherals.visible_overlay_count() == base + 1
-    finally:
-        overlay.close()
-
-
 def test_tray_hide_and_screen_migration_stay_paired(tmp_path):
-    """托盘隐藏 + 换家：闸门计数与轮询表在每一步都成对（单窗不重建窗口）。"""
-    base = overlay_peripherals.visible_overlay_count()
+    """托盘隐藏 + 换家：轮询表在每一步都成对（单窗不重建窗口）。"""
     shell = _make_shell(tmp_path)
     shell.start()
     try:
-        assert overlay_peripherals.visible_overlay_count() == base + 1
+        assert shell.overlay._input_controller is not None
+        assert shell.overlay._input_controller._timer.isActive()
         shell.set_pet_visible(False)
-        assert overlay_peripherals.visible_overlay_count() == base
-        assert not shell._watcher._cursor_timer.isActive()
+        assert not shell.overlay.isVisible()
         shell.set_pet_visible(True)
-        assert overlay_peripherals.visible_overlay_count() == base + 1
-        assert shell._watcher._cursor_timer.isActive()
+        assert shell.overlay.isVisible()
+        assert shell.overlay._input_controller._timer.isActive()
 
         old = shell.overlay
         old_ctl = old._input_controller          # 换家前捕获：这张窗自己的控制器
         shell._migrate_to_screen(QGuiApplication.primaryScreen())
         assert shell.overlay is old, "前提：单窗拓扑下换家不重建窗口"
-        assert overlay_peripherals.visible_overlay_count() == base + 1, (
-            "窗口没变，闸门计数不变")
-        assert shell._watcher._cursor_timer.isActive()
         # 逐像素穿透轮询由 showEvent 按平台创建（见文件头注释），两个平台都要钉：
         # 换家不重建窗口 ⇒ 控制器还是同一个、仍在轮询（不产生新的空转/重复表）。
         ctl = shell.overlay._input_controller

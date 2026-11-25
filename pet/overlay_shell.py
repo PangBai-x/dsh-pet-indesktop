@@ -114,7 +114,7 @@ from .config import (
     DEFAULT_SELF_TALK_MIN_INTERVAL,
 )
 from .fun_image_popup import oijingjing_image_path, resolve_fun_asset
-from .overlay_peripherals import FullscreenCursorWatcher
+from .overlay_peripherals import FullscreenWatcher
 from .overlay_window import OverlayWindow
 from .pet_sprite import INTERACTION_DRAG, INTERACTION_THROWN, PetSprite
 from .screen_host import ScreenHost
@@ -1295,19 +1295,16 @@ class OverlayShell(QObject):
         # 那一步就会走宿主换屏（`_migrate_to_screen`），而换屏里要重下发窗口能力。
         self._auto_hidden = False
         self._user_mouse_through = bool(self._config.get("mouse_through", False))
-        self._auto_cursor_hidden = False
-        # D48（2026-11-26）：全屏穿透优先于全屏隐藏；捕获排除逐窗下发
+        # D48/D50（2026-11-26）：全屏穿透仅在隐藏档关闭时生效（隐藏优先）；捕获排除逐窗下发
         self._fullscreen_passthrough = bool(self._config.get("fullscreen_passthrough", False))
+        self._auto_hide_fullscreen = bool(self._config.get("auto_hide_fullscreen", True))
         self._hide_from_capture = bool(self._config.get("hide_from_capture", False))
         self._auto_fullscreen_passthrough = False
         # 运行期开关：探测只在翻转时发信号，若此刻已处于全屏，按 watcher 的最后
         # 一次结果立即收敛（否则要等用户退出再进全屏才生效）。
-        if self._fullscreen_passthrough and getattr(self._watcher, "_fs_last", False):
+        if (self._fullscreen_passthrough and not self._auto_hide_fullscreen
+                and getattr(self._watcher, "_fs_last", False)):
             self._auto_fullscreen_passthrough = True
-        self._cursor_restore_pending = False
-        # 收敛请求的待办：被 grab 闸挡住的收敛不许丢弃，由 grab 收尾补做
-        # （见 _converge_auto_cursor_hidden / _on_grab_finished）。
-        self._converge_pending = False
         from . import pet_profiles
 
         config_dir = self._spawn_config_dir()
@@ -1338,10 +1335,8 @@ class OverlayShell(QObject):
         # 主宿主的投喂控制器在 ``_create_host`` 时就挂上了（那时还没有主宠，落点
         # 兜底对象是 None）；宠复活/生成之后再挂一次，把"落点退回主宠"这一路补上。
         self._bind_feeding(self._main_host)
-        self._watcher = FullscreenCursorWatcher(self)
+        self._watcher = FullscreenWatcher(self)
         self._watcher.fullscreen_changed.connect(self._on_fullscreen_changed)
-        self._watcher.cursor_visibility_changed.connect(
-            self._on_cursor_visibility_changed)
         if self.sprite is not None:
             self._bind_position_listener(self.sprite)
         self._last_marker_write = 0.0
@@ -1501,10 +1496,6 @@ class OverlayShell(QObject):
         # 真拖拽升级（过 DRAG_THRESHOLD）：窗口先取消探头会话，再把这只的钳制域
         # 放宽到整张窗——两件事都在壳层做，因为放宽/恢复要碰宿主的活动区。
         overlay._drag_committed_cb = self._on_drag_committed
-        # 穿透态收敛的两个时机（见 _converge_auto_cursor_hidden）：显示/恢复
-        # 与真到达窗口的鼠标输入，同一入口、同一语义
-        overlay._shown_cb = self._converge_auto_cursor_hidden
-        overlay._user_input_cb = self._converge_auto_cursor_hidden
         # sprite-removed 三条注销监听（退出任意一只宠都要注销行为/探头/彩蛋状态）
         self._wire_sprite_removed_hooks(overlay, host)
 
@@ -4546,8 +4537,6 @@ class OverlayShell(QObject):
         self._watcher.set_fullscreen_enabled(
             bool(self._config.get("auto_hide_fullscreen", True))
             or bool(self._config.get("fullscreen_passthrough", False)))
-        self._watcher.set_cursor_enabled(
-            bool(self._config.get("cursor_hidden_passthrough", True)))
         # 预测预热提前量（config predict_prewarm_lead_ms，范围 200-600，0=关）
         try:
             lead_ms = int(self._config.get("predict_prewarm_lead_ms", 350) or 350)
@@ -4569,7 +4558,7 @@ class OverlayShell(QObject):
         overlay = host.overlay
         self.set_on_top(bool(self._config.get("on_top", True)), persist=False)
         overlay.mouse_through = bool(
-            self._user_mouse_through or self._auto_cursor_hidden
+            self._user_mouse_through
             or getattr(self, "_auto_fullscreen_passthrough", False))
         # D48：捕获排除逐窗下发（HWND 属性，窗口重建后由 showEvent 重放）
         overlay.hide_from_capture = self._hide_from_capture
@@ -4804,7 +4793,7 @@ class OverlayShell(QObject):
         逐宿主下发：穿透/避让都是"整组桌宠"的状态，只给主屏窗口设会让副屏那张
         overlay 一直吞点击（用户看到的是"副屏的宠盖住了我的桌面"）。
         """
-        through = bool(self._user_mouse_through or self._auto_cursor_hidden
+        through = bool(self._user_mouse_through
                        or getattr(self, "_auto_fullscreen_passthrough", False))
         for host in self._hosts:
             host.overlay.mouse_through = through
@@ -4843,8 +4832,9 @@ class OverlayShell(QObject):
 
         if hit:
             quiet_mode.note_fullscreen(True)
-            if getattr(self, "_fullscreen_passthrough", False):
-                # D48：穿透优先——不隐藏，只把整窗设为点不到（看得见、不挡点击）
+            # 2026-11-26 用户口径：隐藏优先——两项都开时按隐藏处理
+            if getattr(self, "_fullscreen_passthrough", False) and not getattr(self, "_auto_hide_fullscreen", True):
+                # D48/D50：走穿透档——不隐藏，只把整窗设为点不到（看得见、不挡点击）
                 if self._auto_hidden:
                     self._auto_hidden = False
                     self._show_all_hosts()
@@ -4881,80 +4871,6 @@ class OverlayShell(QObject):
         # 等效状态必须落下，否则全屏标志永远停在 True）。此刻 overlay 若已恢复
         # 显示，结束汇报才交付出得去。
         quiet_mode.note_fullscreen(False)
-
-    def _cursor_transition_blocked(self) -> bool:
-        """有 grab 在途（含 click-only：锁定位 / 未按 SHIFT 的按住也持有
-        ``_mouse_grab``）——此刻不许改穿透态（window._cursor_transition_blocked
-        只看拖拽态，本壳的判据是任意 grab）。任一屏的窗口持有 grab 都算。"""
-        return any(getattr(host.overlay, "_mouse_grab", None) is not None
-                   for host in self._hosts)
-
-    def _converge_auto_cursor_hidden(self) -> None:
-        """自动穿透态收敛（幂等）：无 grab 在途即解除光标隐藏态。
-
-        触发面（壳层在 ``OverlayShell.__init__`` 挂到 overlay 上，两处都直接
-        挂本函数）：``_shown_cb``（每次 overlay 显示/恢复）与
-        ``_user_input_cb``（``OverlayWindow._note_user_input``：真到达窗口的
-        鼠标输入）。
-
-        语义 = 「无 grab 阻挡即清，真实 HIDDEN 由 watcher 下一拍重建」。收敛
-        时机本身就是证据，不查"最后一次探测说了什么"（曾有过一道 HIDDEN 闸，
-        2026-10-15 撤销——见下）。
-
-        为什么不能只靠 SHOWING：解除这件事原本挂在"收到 SHOWING 且无 grab"
-        上，而滞留状态只有 ``_on_grab_finished`` 会冲刷——grab 一旦卡死
-        （丢 release）就再没有收尾事件，窗口会永久停在"看得见点不到"。
-
-        两道闸（按序）：
-
-        1. ``_auto_cursor_hidden`` 为假 = 没有待解除的自动穿透（幂等）；
-        2. grab 在途（``_cursor_transition_blocked()``）= 此刻不许动穿透态，
-           但**不能丢弃这次收敛请求**：记 ``_converge_pending``，由
-           ``_on_grab_finished`` 在 grab 收尾后补做。丢掉它就会出现"隐藏后
-           重新显示、探针报 UNKNOWN 不产生回调"这条链上的永久卡死（show 的
-           收敛被 grab 挡掉、看门狗随后清掉 grab，而 grab 收尾只处理
-           ``_cursor_restore_pending``，再没人认这笔账）。
-
-        为什么撤掉 HIDDEN 闸（它曾用来挡屏迁移后 ≤50ms 的误拦截）：屏迁移先
-        显示新 overlay 再关旧的，可见性计数 1→2→1 不翻转 → 闸门不补探测，
-        没有闸就会在这一刻清掉真实穿透、下一拍 50ms 轮询前错误拦截点击。但
-        那道闸制造的新风险是永久卡死——生产上 ``_auto_cursor_hidden`` 必由
-        HIDDEN 回调置位（最后见过的必是 HIDDEN），探针转 UNKNOWN 后再无回调、
-        待办补做被闸门永远拦住，窗口永久"看得见点不到"。两害相权：误拦截是
-        ≤1 拍的自愈窗口（探针恢复报 HIDDEN 即重建穿透），卡死不会自愈。故
-        去掉闸门，把这一拍的误拦截当成**刻意接受的代价**。
-
-        定位：显示/恢复与输入两道**都不是通用自愈**。正常穿透开着时点击到不了
-        窗口，输入这条只在窗口重建 / 屏迁移把原生样式与标记弄脱同步时接得上；
-        真正解开"grab 卡死"的是看门狗（``OverlayWindow._check_stale_press``）。
-        """
-        if not self._auto_cursor_hidden:
-            return
-        if self._cursor_transition_blocked():
-            self._converge_pending = True
-            return
-        self._cursor_restore_pending = False
-        self._converge_pending = False
-        self._auto_cursor_hidden = False
-        self._apply_effective_mouse_through()
-
-    def _on_cursor_visibility_changed(self, visibility: str) -> None:
-        """光标隐藏（watcher 已做 0.2s 去抖）→ 自动穿透；恢复 → 解除。
-
-        watcher 每拍（20Hz）都会重报当前状态，故这里也是"真实 HIDDEN 重建
-        穿透"的来源（收敛清掉后 ≤1 拍内被置回）。
-        """
-        if visibility == "HIDDEN":
-            if not self._cursor_transition_blocked():
-                self._auto_cursor_hidden = True
-                self._apply_effective_mouse_through()
-        elif visibility == "SHOWING":
-            if self._cursor_transition_blocked():
-                self._cursor_restore_pending = True
-            else:
-                self._cursor_restore_pending = False
-                self._auto_cursor_hidden = False
-                self._apply_effective_mouse_through()
 
     def _on_drag_committed(self, sprite) -> None:
         """真拖拽升级（``overlay._drag_committed_cb``）：取消探头 + 放宽钳制域。
@@ -5210,24 +5126,15 @@ class OverlayShell(QObject):
         return True
 
     def _on_grab_finished(self) -> None:
-        """拖拽收尾（overlay._finish_grab 钩子）：收放宽域 + 冲刷光标恢复滞留。
+        """拖拽收尾（overlay._finish_grab 钩子）：把跨屏拖拽期间放宽的钳制域收回。
 
         第一段把跨屏拖拽期间放宽到整窗的钳制域收回多矩形活动区，并把落脚点钳
         回真正有显示器的屏（松手点可能正落在屏间空洞）。
 
-        尾段补做被 grab 闸住的收敛请求（``_converge_pending``）：此刻 grab 已
-        清，补做直接生效（收敛函数只看这两道闸）。
         跨屏拖拽把一块屏上的最后一只宠带走时，那块屏的窗口在**这次 grab 结束
         之后**才拆（拖拽期间拆掉正在接受输入的窗口，会话就再也收不了尾）。
         """
         self._restore_drag_domain()
-        if self._cursor_restore_pending:
-            self._cursor_restore_pending = False
-            self._auto_cursor_hidden = False
-            self._apply_effective_mouse_through()
-        if self._converge_pending:
-            self._converge_pending = False
-            self._converge_auto_cursor_hidden()
 
     # ---------------------------------------------------------------- 4.2a 位置持久化
     def _pos_from_ratios(self, rx: float, ry: float, sprite=None,
@@ -7550,8 +7457,7 @@ class OverlayShell(QObject):
         收尾一律走窗口既有的 ``_finish_grab`` 协议，本方法只提供"按当前位置
         松手"的位置这一个输入。自己清字段（旧实现）漏掉三件事：click-only /
         拖拽提交旗标留在窗上、穿透轮询的拖拽降频（``set_drag_active``）没复位、
-        壳层的收尾通知收不到事件——最后一笔最致命，壳层被 grab 闸住的穿透收敛
-        （``_converge_pending``）就此永久滞留。
+        壳层收不到收尾事件（跨屏钳制域就收不回来）。
 
         ``host`` 只为既有调用点保留（单窗下恒为唯一宿主）。
         """

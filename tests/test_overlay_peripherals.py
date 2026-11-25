@@ -10,16 +10,16 @@
 - IslandWindowBridge：静态成员注册/注销/几何更新（假岛喂几何）、
   撞岛事件（pair 含 ISLAND_MEMBER_ID 且超阈值 → bump；未超不触发；音效由
   世界监听侧单入口派发，桥内不再重复调用）、
-  真实 DynamicIsland 构造接线；
-- 可见性闸门 OverlayVisibilityGate（O2）：光标探测表只在有可见 overlay 时跑，
-  全屏探测表不受影响（隐藏后它是恢复显示的唯一路径）。
+  真实 DynamicIsland 构造接线。
+
+whale.10：可见性闸门 ``OverlayVisibilityGate`` 随「光标隐藏自动穿透」一并退役
+（它只服务 20Hz 光标探测表），本文件的 O2 用例同批删除。
 
 纪律：同步直调 _on_tick(dt=...) / 事件处理器，不启动真实 QTimer、不固定
 sleep 赌时序（AGENTS.md 时序测试纪律）。
 """
 from __future__ import annotations
 
-import gc
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -29,11 +29,9 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
 from pet import collision as collision_mod
-from pet import overlay_peripherals
 from pet.config import Config
 from pet.island.dynamic_island import DynamicIsland
 from pet.island.bridge import IslandWindowBridge
-from pet.overlay_peripherals import FullscreenCursorWatcher, OverlayVisibilityGate
 from pet.overlay_window import OverlayWindow
 from pet.sprite_bubble import SpriteBubbleFollower, sprite_anchor_rect_global
 from pet.sprite_collision import CollisionEvent, SpriteCollisionWorld
@@ -289,88 +287,3 @@ def test_real_dynamic_island_registers_in_collision_world(tmp_path):
         bridge.close()
         island.close()
     assert collision_mod.ISLAND_MEMBER_ID not in world._static_members
-
-
-# ---------------------------------------------------------------- 可见性闸门（O2）
-def _watcher(gate, probes: list) -> FullscreenCursorWatcher:
-    return FullscreenCursorWatcher(
-        fullscreen_probe=lambda: False,
-        cursor_probe=lambda: probes.append(1) or "UNKNOWN",
-        overlay_visibility=gate)
-
-
-def test_cursor_timer_follows_overlay_visibility():
-    """没有可见 overlay 就不跑光标探测；有则跑；全屏表始终不受影响。"""
-    gate = OverlayVisibilityGate()
-    probes: list = []
-    w = _watcher(gate, probes)
-    widget = QWidget()
-    try:
-        w.set_fullscreen_enabled(True)
-        w.set_cursor_enabled(True)
-        assert not w._cursor_timer.isActive(), "无可见 overlay：不空转"
-        assert w._fs_timer.isActive()
-
-        gate.note(widget, True)
-        assert w._cursor_timer.isActive()
-        probes.clear()
-        gate.note(widget, False)
-        assert not w._cursor_timer.isActive()
-        assert probes == [], "隐藏后不得再探测光标"
-        assert w._fs_timer.isActive(), "全屏探测表不受显隐影响"
-
-        gate.note(widget, True)
-        assert w._cursor_timer.isActive()
-        assert probes, "恢复显示必须立即补一次探测（停表对去抖状态机透明）"
-    finally:
-        w.stop()
-        widget.close()
-
-
-def test_cursor_gate_off_wins_over_visibility():
-    """配置门关：即使有可见 overlay 也不跑；再开时按当前可见性决定。"""
-    gate = OverlayVisibilityGate()
-    probes: list = []
-    w = _watcher(gate, probes)
-    widget = QWidget()
-    w.set_cursor_enabled(True)
-    try:
-        gate.note(widget, True)
-        assert w._cursor_timer.isActive()
-        w.set_cursor_enabled(False)
-        assert not w._cursor_timer.isActive()
-        gate.note(widget, False)
-        w.set_cursor_enabled(True)
-        assert not w._cursor_timer.isActive(), "门开了但窗口仍隐藏：不跑"
-        gate.note(widget, True)
-        assert w._cursor_timer.isActive()
-    finally:
-        w.stop()
-        widget.close()
-
-
-def test_gate_drops_destroyed_widgets():
-    """弱引用登记：窗口被回收即自动摘除，不会把闸门永久顶开。"""
-    gate = OverlayVisibilityGate()
-    widget = QWidget()
-    gate.note(widget, True)
-    assert gate.any_visible() is True
-    assert gate.count() == 1
-    widget.close()
-    del widget
-    gc.collect()
-    assert gate.any_visible() is False
-
-
-def test_module_gate_reports_real_overlay_visibility():
-    """真 OverlayWindow 的 show/hide 走模块级闸门（生产路径）。"""
-    overlay = OverlayWindow()
-    base = overlay_peripherals.visible_overlay_count()
-    try:
-        overlay.show()
-        assert overlay_peripherals.visible_overlay_count() == base + 1
-        overlay.hide()
-        assert overlay_peripherals.visible_overlay_count() == base
-    finally:
-        overlay.close()
-    assert overlay_peripherals.visible_overlay_count() == base

@@ -1,4 +1,7 @@
-"""Fullscreen watcher / cursor-passthrough helpers (host-based).
+"""Fullscreen watcher helpers (host-based).
+
+whale.10（2026-11-26 用户裁定）：**「光标隐藏时自动穿透」整体退役**——这里只剩
+全屏探测（隐藏 / 全屏穿透两条分支）。
 
 PetWindow retains thin compatibility methods passing itself as host; the
 watcher thread boundary stays on the window side through the delegating
@@ -46,53 +49,22 @@ def stop_fs_watch(host) -> None:
 
 
 def fs_watch_loop(host, *, monotonic=None) -> None:
-    """后台轮询光标与前台窗口，分别使用 20Hz 与 1Hz 节拍。
+    """后台 1Hz 轮询前台窗口是否全屏。
 
     ``monotonic`` 是兼容 seam：PetWindow 委托注入 pet.window.time.monotonic
     （测试 patch 该命名空间的时钟），缺省回退本模块标准库时钟。
     """
     clock = monotonic if monotonic is not None else _fs_monotonic
     stop = host._fs_stop
-    # Phase 1：避免纯桌宠启动即加载 PIL；该线程真正需要检测光标时才导入。
-    from . import vision as vision_mod
     polls = 0
-    consecutive_errors = 0
     next_fullscreen = clock() + 1.0
-    while not stop.wait(0.05):
+    while not stop.wait(0.2):
         # destroyed 连接使用的是同一个纯 Python Event；在访问 QObject
         # 包装器前再次检查，覆盖 wait 返回与 Qt 销毁之间的竞态窗口。
         if stop.is_set():
             return
         if shiboken6.isValid(host) is False:
             return
-        if host._cursor_hidden_passthrough_enabled():
-            try:
-                visibility = vision_mod.get_cursor_visibility()
-                if shiboken6.isValid(host) is False:
-                    return
-                host.cursor_visibility_changed.emit(visibility)
-                consecutive_errors = 0
-            except (RuntimeError, AttributeError) as exc:
-                if shiboken6.isValid(host) is False:
-                    return
-                consecutive_errors += 1
-                backoff = 1.0 if consecutive_errors == 1 else (2.0 if consecutive_errors == 2 else 5.0)
-                logging.debug("光标状态检测瞬时异常 (%s), 退避 %ss 后重试", exc, backoff)
-                if stop.wait(backoff):
-                    return
-            except Exception:
-                try:
-                    if shiboken6.isValid(host) is False:
-                        return
-                    host.cursor_visibility_changed.emit('UNKNOWN')
-                except (RuntimeError, AttributeError) as exc:
-                    if shiboken6.isValid(host) is False:
-                        return
-                    consecutive_errors += 1
-                    backoff = 1.0 if consecutive_errors == 1 else (2.0 if consecutive_errors == 2 else 5.0)
-                    logging.debug("光标状态降级发射瞬时异常 (%s), 退避 %ss 后重试", exc, backoff)
-                    if stop.wait(backoff):
-                        return
         now = clock()
         if not host.auto_hide_fullscreen or now < next_fullscreen:
             continue
@@ -113,10 +85,6 @@ def fs_watch_loop(host, *, monotonic=None) -> None:
             logging.info("全屏检测心跳 hit=%s %s", hit, detail)
 
 
-def cursor_hidden_passthrough_enabled(host) -> bool:
-    return host._cursor_hidden_passthrough
-
-
 def watch_required(host) -> bool:
     # Offscreen Qt has no native foreground/fullscreen surface.  Avoid
     # starting a Windows watcher against a headless QObject, where native
@@ -126,40 +94,7 @@ def watch_required(host) -> bool:
     return os.name == 'nt' and (
         host.auto_hide_fullscreen
         or bool(getattr(host, 'fullscreen_passthrough', False))
-        or host._cursor_hidden_passthrough_enabled()
     )
-
-
-def cursor_transition_blocked(host) -> bool:
-    return (host._press_global is not None or host._dragging or
-            host._interaction_state in ('DRAGGING', 'SLINGSHOT_AIMING', 'PRESS_CANDIDATE'))
-
-
-def on_cursor_visibility_changed(host, visibility: str, *, monotonic=None) -> None:
-    """光标可见性状态迁移（兼容 seam：``monotonic`` 由 PetWindow 委托注入
-    pet.window.time.monotonic，缺省回退标准库时钟）。"""
-    if not host._cursor_hidden_passthrough_enabled():
-        return
-    clock = monotonic if monotonic is not None else time.monotonic
-    now = clock()
-    host._cursor_visibility = visibility
-    if visibility == 'HIDDEN':
-        if host._cursor_hidden_since is None:
-            host._cursor_hidden_since = now
-        if now - host._cursor_hidden_since >= 0.2 and not host._cursor_transition_blocked():
-            host._auto_cursor_hidden = True
-            host._apply_effective_mouse_through()
-    elif visibility == 'SHOWING':
-        host._cursor_hidden_since = None
-        if host._cursor_transition_blocked():
-            host._cursor_restore_pending = True
-        else:
-            host._cursor_restore_pending = False
-            host._auto_cursor_hidden = False
-            host._apply_effective_mouse_through()
-    elif visibility == 'SUPPRESSED':
-        host._cursor_hidden_since = None
-        logging.debug('系统光标被触摸/笔输入抑制，保持当前自动穿透状态')
 
 
 def on_fullscreen_changed(host, hit: bool) -> None:
@@ -173,8 +108,10 @@ def on_fullscreen_changed(host, hit: bool) -> None:
                  hit, host._auto_hidden,
                  bool(getattr(host, 'fullscreen_passthrough', False)), host.isVisible())
     if hit:
-        if getattr(host, 'fullscreen_passthrough', False):
-            # 穿透优先：先解除上一次的全屏隐藏，再置穿透标志
+        # 2026-11-26 用户口径：**隐藏优先于穿透**——两项都开时按隐藏处理；
+        # 只有关掉「全屏时自动隐藏」时，穿透才生效。
+        if getattr(host, 'fullscreen_passthrough', False) and not host.auto_hide_fullscreen:
+            # 走穿透档：先解除上一次的全屏隐藏，再置穿透标志
             if host._auto_hidden:
                 host._auto_hidden = False
                 host.show()
@@ -203,7 +140,8 @@ def set_fullscreen_passthrough(host, on: bool) -> None:
     if not on:
         host._auto_fullscreen_passthrough = False
         host._apply_effective_mouse_through()
-    elif getattr(host, "_fs_last", False) and not host._auto_fullscreen_passthrough:
+    elif (not host.auto_hide_fullscreen and getattr(host, "_fs_last", False)
+          and not host._auto_fullscreen_passthrough):
         # 打开开关时已处于全屏：按最后一次探测结果立即生效（探测只在翻转时发信号）
         host._auto_fullscreen_passthrough = True
         host._apply_effective_mouse_through()
@@ -248,23 +186,6 @@ def set_auto_hide_fullscreen(host, on: bool) -> None:
     if not host.auto_hide_fullscreen and host._auto_hidden:
         host._auto_hidden = False
         host.show()
-
-
-def set_cursor_hidden_passthrough(host, on: bool) -> None:
-    """切换光标自动穿透，不改变用户手动穿透意图。"""
-    on = bool(on)
-    host._cursor_hidden_passthrough = on
-    host.cfg.set('cursor_hidden_passthrough', on)
-    host.cfg.save()
-    host._cursor_hidden_since = None
-    host._cursor_restore_pending = False
-    if not on:
-        host._auto_cursor_hidden = False
-        host._apply_effective_mouse_through()
-    if host._watch_required():
-        host._start_fs_watch()
-    elif not host._auto_hidden:
-        host._stop_fs_watch()
 
 
 def set_stream_capture_mode(host, on: bool) -> None:

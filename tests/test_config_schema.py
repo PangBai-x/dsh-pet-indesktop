@@ -71,7 +71,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "collision_sound_volume",
         "context_menu_appearance",
         "context_menu_layout",
-        "cursor_hidden_passthrough",
         "dialogue_last_scope",
         "dialogue_mode",
         "dialogue_phrases",

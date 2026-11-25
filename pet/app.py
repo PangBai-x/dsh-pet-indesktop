@@ -1109,7 +1109,6 @@ class PetInstance:
         ):
             self._hint_dock_hidden_recovery()
 
-
     def _dock_hidden_recovery_message(self) -> str:
         return (
             "已隐藏 Dock 图标，桌宠仍会常驻。需要恢复时：点菜单栏托盘图标 → "
@@ -3038,7 +3037,6 @@ class AppShell:
         except Exception:
             logging.exception("置位会话结束闸门失败")
 
-
     def _create_ui_with_character_fallback(self, character_id: str) -> None:
         """启动路径创建主窗；配置记住的角色素材目录已被删/搬走（如 DLC 卸载）
         时回退默认角色重试一次，而不是直接弹错退出。默认角色也缺素材则照常
@@ -3466,8 +3464,7 @@ class AppShell:
             if win is None or not shiboken6.isValid(win):
                 continue
             # 复审 P1-2：全屏广播按每窗配置过滤——关掉「全屏自动隐藏」的窗
-            # 不得被无关广播隐藏/恢复（光标路径的每窗 gate 在窗内已有，
-            # 该窗的 _on_cursor_visibility_changed 首行自过滤，无需重复）。
+            # 不得被无关广播隐藏/恢复。
             if not getattr(win, "auto_hide_fullscreen", False):
                 continue
             try:
@@ -3477,25 +3474,12 @@ class AppShell:
         if not hit:
             quiet_mode.note_fullscreen(False)
 
-    def _on_shared_cursor(self, visibility: str) -> None:
-        """批5.2a：共享光标可见性广播 → 扇出到各窗的 _on_cursor_visibility_changed。"""
-        if getattr(self, "_shared", None) is None:
-            return
-        for inst in self._instances:
-            win = inst.win
-            if win is None or not shiboken6.isValid(win):
-                continue
-            try:
-                win.cursor_visibility_changed.emit(visibility)
-            except (AttributeError, RuntimeError):
-                logging.exception("扇出光标状态到窗口失败")
-
     def _wire_shared_subsystems(self) -> None:
         """批5.2a：把新窗接入进程级共享子系统（agent_link 联动动作链分发）。
 
         共享 manager 在 AppShell.__init__ 已创建（此刻尚无窗，set_link_next_provider
         落入空集），新窗出现后经 proxy 重新分发；proactive 经构造参数引用同一份；
-        全屏 watcher 经 _on_shared_fullscreen/_on_shared_cursor 动态遍历，无需单独连。
+        全屏 watcher 经 _on_shared_fullscreen 动态遍历，无需单独连。
         """
         shared = self._shared
         if shared is None:

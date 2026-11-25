@@ -29,7 +29,6 @@ from PySide6.QtCore import QObject, Signal
 from . import feature_activation
 from . import platform_win
 from . import quiet_mode
-from . import vision as vision_mod
 from . import window_alerts
 from .agent_link import AgentLinkManager
 from .feature_activation import is_active
@@ -415,20 +414,20 @@ class SharedProactiveWatcher(ProactiveScreenWatcher):
 
 
 class SharedFullscreenWatcher(QObject):
-    """进程级共享的全屏/光标 watcher：一份探测线程 → 广播到各窗。
+    """进程级共享的全屏 watcher：一份探测线程 → 广播到各窗。
 
-    Windows 下启动单个后台线程，以 1Hz 探测前台窗口全屏、20Hz 轮询系统光标
-    可见性；通过 Qt 信号（queued→GUI 线程）扇出到全部注册窗。任一窗的
-    ``_on_fullscreen_changed`` / ``_on_cursor_visibility_changed`` 照常处理。
-    仅当「任一窗需要」时才真正探测（``_any_wants`` 自省），否则线程空转。
+    Windows 下启动单个后台线程，以 1Hz 探测前台窗口全屏；通过 Qt 信号
+    （queued→GUI 线程）扇出到全部注册窗，任一窗的 ``_on_fullscreen_changed``
+    照常处理。仅当「任一窗需要」时才真正探测（``_any_wants`` 自省），否则线程空转。
+
+    whale.10（2026-11-26）：「光标隐藏时自动穿透」退役，光标广播一并删除。
 
     线程由 ``SharedSubsystems.start()`` 起，**overlay 拓扑不起**（sprite 世界的
-    壳自持 ``FullscreenCursorWatcher``，且不暴露本类自省所需的面 → 本线程只会
+    壳自持 ``FullscreenWatcher``，且不暴露本类自省所需的面 → 本线程只会
     空转）；legacy 拓扑下各窗 ``_watch_required`` 自省决定是否真探测。
     """
 
     fullscreen_changed = Signal(bool)
-    cursor_visibility_changed = Signal(str)
 
     def __init__(self, shell) -> None:
         super().__init__()
@@ -451,16 +450,15 @@ class SharedFullscreenWatcher(QObject):
 
     def _windows(self) -> list:
         # overlay 拓扑下返回 sprite 世界的壳（presentation_targets 的注释）；
-        # 该壳**刻意不暴露** ``auto_hide_fullscreen`` / ``_watch_required`` /
-        # ``_cursor_hidden_passthrough_enabled``——overlay 壳自持一个
-        # ``FullscreenCursorWatcher``（4.1b），共享 watcher 若同时探测就是
+        # 该壳**刻意不暴露** ``auto_hide_fullscreen`` / ``_watch_required``——
+        # overlay 壳自持一个 ``FullscreenWatcher``（4.1b），共享 watcher 若同时探测就是
         # 双倍轮询（硬指标③回退）。三个 getattr 缺省为假 → ``_any_wants()``
         # 恒 False → 探测线程保持 1s 空转，与 overlay 壳构造前（instances
         # 为空）逐位等价。
         return presentation_targets(self._shell)
 
     def _any_wants(self) -> bool:
-        # 任一窗需要全屏自动隐藏或光标穿透（_watch_required 已含 Windows 平台判定）
+        # 任一窗需要全屏自动隐藏/全屏穿透（_watch_required 已含 Windows 平台判定）
         return any(
             getattr(w, "_watch_required", lambda: False)()
             for w in self._windows())
@@ -468,11 +466,6 @@ class SharedFullscreenWatcher(QObject):
     def _any_fullscreen_wants(self) -> bool:
         return any(
             getattr(w, "auto_hide_fullscreen", False) for w in self._windows())
-
-    def _any_cursor_wants(self) -> bool:
-        return any(
-            getattr(w, "_cursor_hidden_passthrough_enabled", lambda: False)()
-            for w in self._windows())
 
     def _probe_fullscreen(self) -> bool:
         try:
@@ -489,28 +482,13 @@ class SharedFullscreenWatcher(QObject):
             log.exception("共享全屏检测异常")
             return False
 
-    def _poll_cursor(self) -> None:
-        try:
-            visibility = vision_mod.get_cursor_visibility()
-            self.cursor_visibility_changed.emit(visibility)
-        except (RuntimeError, AttributeError) as exc:
-            log.debug("共享光标状态检测瞬时异常 (%s)", exc)
-        except Exception:
-            try:
-                self.cursor_visibility_changed.emit('UNKNOWN')
-            except (RuntimeError, AttributeError) as exc:
-                log.debug("共享光标状态降级发射瞬时异常 (%s)", exc)
-
     def _loop(self) -> None:
         next_fullscreen = time.monotonic() + 1.0
         while not self._stop.wait(0.05):
             if not self._any_wants():
-                # 无人需要则低频空转（1s 一醒），避免 20Hz 空转
+                # 无人需要则低频空转（1s 一醒）
                 self._stop.wait(1.0)
                 continue
-            # 光标可见性：20Hz（每循环一次）
-            if self._any_cursor_wants():
-                self._poll_cursor()
             # 全屏探测：1Hz 节拍
             now = time.monotonic()
             if now < next_fullscreen:
@@ -552,7 +530,6 @@ class SharedSubsystems:
         )
         self.fs = SharedFullscreenWatcher(shell)
         self.fs.fullscreen_changed.connect(shell._on_shared_fullscreen)
-        self.fs.cursor_visibility_changed.connect(shell._on_shared_cursor)
         # 免打扰（issue #208）：进程级一份轮询表，只在免打扰生效期间跑；结束时
         # 经共享 proxy 把"攒了几条提醒"汇报到首个可见窗（多窗只报一处）。
         self.quiet = quiet_mode.QuietTicker(
@@ -589,8 +566,8 @@ class SharedSubsystems:
 
     def start(self) -> None:
         # overlay 拓扑不启共享全屏 watcher：sprite 世界的壳自持
-        # ``FullscreenCursorWatcher``（4.1b），且刻意不暴露 ``_watch_required``
-        # / ``_cursor_hidden_passthrough_enabled`` / ``auto_hide_fullscreen``
+        # ``FullscreenWatcher``（4.1b），且刻意不暴露 ``_watch_required``
+        # / ``auto_hide_fullscreen``
         # → 本线程的 ``_any_wants()`` 恒 False，只会 1s 一醒地空转到进程退出；
         # 广播目标 ``instances[].win`` 在 overlay 下也恒为 None（扇出无接收方）。
         # legacy 拓扑逐位不变（各窗 ``_watch_required`` 自省决定是否真探测）。

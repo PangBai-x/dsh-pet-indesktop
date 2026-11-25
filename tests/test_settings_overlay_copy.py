@@ -43,7 +43,7 @@ WINDOW_SCOPE_IDS = (
     "pet_opacity",
     "lock_position",
     "shift_drag",
-    "cursor_hidden_passthrough",
+    "fullscreen_passthrough",
     "auto_hide_fullscreen",
 )
 
@@ -55,7 +55,7 @@ def _dialog(tmp_path, monkeypatch, *, topology: str = "overlay", instance_id: st
             standalone: bool = False):
     """按拓扑/身份构建设置页（照 test_stream_capture_copy 的既有构造方式）。
 
-    平台固定 win32：T3 的 ``cursor_hidden_passthrough`` / ``auto_hide_fullscreen``
+    平台固定 win32：T3 的 ``fullscreen_passthrough`` / ``auto_hide_fullscreen``
     与 T2 的 ``stream_capture`` 都只在 Windows 建控件。
     """
     import pet.modern_settings_dialog as settings_mod

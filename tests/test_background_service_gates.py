@@ -8,8 +8,8 @@
    DSH 联动管线——DSH 联动没开时它读的桥接插件根本没装，纯空转。
    门 = ``agent_link.dsh``（``AgentLinkManager.apply_config`` 按它启停监视器）。
 2. overlay 拓扑下进程级共享全屏 watcher 的扇出目标是 sprite 世界的壳，而该壳
-   **刻意不暴露** ``_watch_required`` / ``_cursor_hidden_passthrough_enabled``
-   / ``auto_hide_fullscreen``（overlay 自持 ``FullscreenCursorWatcher``）——
+   **刻意不暴露** ``_watch_required`` / ``auto_hide_fullscreen``
+   （overlay 自持 ``FullscreenWatcher``）——
    ``_any_wants()`` 恒 False → 常驻线程每秒空醒。overlay 拓扑不启该线程。
 
 装配口径：真 AppShell + 真 Config + 真共享子系统/跟踪器，真 ``AppShell.start()``；
@@ -44,9 +44,6 @@ class _StubWin:
 
     def _watch_required(self):
         return self._watch
-
-    def _cursor_hidden_passthrough_enabled(self):
-        return False
 
     def isVisible(self):
         return True

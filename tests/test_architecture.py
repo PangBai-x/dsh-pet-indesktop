@@ -312,7 +312,7 @@ WINDOW_PY_LINE_BUDGET = 4671
 # 2026-11-26 上调到 2647：D48 在「窗口与系统」组加两行（全屏时鼠标穿透 /
 # 不出现在截屏录屏）+ 两行写回 + claim 表换行。控件与文案都在
 # settings_pet_controls（无预算），本文件只加装配行。实测 2647。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2647  # 2026-11-26：D48 两个窗口开关实测
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2639  # 2026-11-26：光标隐藏穿透退役后实测（D48 两行 − 旧光标行）
 
 
 def _read(name: str) -> str:

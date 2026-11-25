@@ -160,7 +160,7 @@ HARNESS_TARGET_HINT = (
 )
 
 #: overlay 单合成窗下物理上只能整窗生效的窗口级键（一窗多宠）：一套窗旗标
-#: （置顶 / 鼠标穿透 / 光标隐藏穿透 / 全屏隐藏）、一个窗口透明度、一份锁位与
+#: （置顶 / 鼠标穿透 / 全屏隐藏 / 全屏穿透 / 截屏排除）、一个窗口透明度、一份锁位与
 #: 拖拽修饰钳制。
 OVERLAY_WINDOW_SCOPE_IDS = (
     "on_top",
@@ -168,7 +168,6 @@ OVERLAY_WINDOW_SCOPE_IDS = (
     "pet_opacity",
     "lock_position",
     "shift_drag",
-    "cursor_hidden_passthrough",
     "auto_hide_fullscreen",
     "fullscreen_passthrough",
     "hide_from_capture",
@@ -304,11 +303,6 @@ def build_pet_controls(host) -> None:
     host.no_move_check.setChecked(bool(host.config.get("no_move", False)))
     host.mouse_through_check = ToggleSwitch(host)
     host.mouse_through_check.setChecked(bool(host.config.get("mouse_through", False)))
-    # Windows 专属的光标隐藏穿透仅在 Windows 创建，避免非 Windows 未入布局时游离到窗口左上角。
-    host.cursor_hidden_passthrough_check = None
-    if sys.platform == "win32":
-        host.cursor_hidden_passthrough_check = ToggleSwitch(host)
-        host.cursor_hidden_passthrough_check.setChecked(bool(host.config.get("cursor_hidden_passthrough", True)))
     host.drag_physics_check = ToggleSwitch(host)
     host.drag_physics_check.setChecked(bool(host.config.get("drag_physics", False)))
     # 静止放手下落（#219）：低速松手零初速受重力落地。独立于「拖动物理」——

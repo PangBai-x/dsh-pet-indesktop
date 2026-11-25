@@ -100,29 +100,28 @@ def _optional_row(dialog, key: str) -> SettingRow | None:
     return dialog.findChild(SettingRow, f"settingRow_{key}")
 
 
-def test_cursor_passthrough_is_back_in_the_window_group(tmp_path, monkeypatch):
-    """「光标隐藏时自动穿透」回到「窗口与系统」主组，不再被折叠埋着。
+def test_fullscreen_privacy_rows_are_back_in_the_window_group(tmp_path, monkeypatch):
+    """「全屏穿透 / 截屏录屏排除」在「窗口与系统」主组，不再被折叠埋着。
 
-    **这一行是 Windows 专属**（``settings_pet_controls`` 里 ``sys.platform == "win32"``
+    **这两行是 Windows 专属**（``settings_pet_controls`` 里 ``sys.platform == "win32"``
     才建控件与行），非 Windows 上按实际构造结果跳过——但**不是静默跳过**：Windows 上少了
     这一行就红（平台闸门只在非 Windows 关），且行在、组却不对同样红。
     """
     dialog = _dialog(tmp_path, monkeypatch)
     try:
-        row = _optional_row(dialog, "cursor_hidden_passthrough")
+        row = _optional_row(dialog, "fullscreen_passthrough")
         if row is None:
             assert sys.platform != "win32", (
-                "Windows 上必须有「光标隐藏时自动穿透」这一行：平台闸门只在非 Windows 关")
-            pytest.skip("本平台不构造 Windows 专属的光标隐藏穿透行（平台闸门另有专用用例）")
+                "Windows 上必须有「全屏时鼠标穿透」这一行：平台闸门只在非 Windows 关")
+            pytest.skip("本平台不构造 Windows 专属的全屏隐私行（平台闸门另有专用用例）")
         section = _section_of(row)
-        # D48（2026-11-26）：全屏穿透 / 截屏录屏排除两行插在光标穿透之前
-        # （末两行仍是 cursor_hidden_passthrough / cross_screen，见行序用例）
+        # D48（2026-11-26）：全屏穿透 / 截屏录屏排除两行插在光标穿透行原来的位置
+        # （whale.10 光标隐藏穿透退役后，末两行 = hide_from_capture / cross_screen）
         assert [r.objectName() for r in section.rows] == [
             "settingRow_on_top",
             "settingRow_auto_hide_fullscreen",
             "settingRow_fullscreen_passthrough",
             "settingRow_hide_from_capture",
-            "settingRow_cursor_hidden_passthrough",
             "settingRow_cross_screen",
         ]
         assert section.advanced is False, "窗口旗标类偏好不该进高级折叠"

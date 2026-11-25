@@ -342,7 +342,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
 
     look_done = Signal(str, str, bool)
     fullscreen_changed = Signal(bool)  # 全屏 watcher 线程 → 主线程（隐藏/恢复桌宠）
-    cursor_visibility_changed = Signal(str)
     # 首帧就绪（一次性）：v4.2.1 起 GUI 线程不再同步解码首帧（da8f291），窗口刚
     # show() 时 icon_pixmap() 还是空图——托盘图标需要这个信号在上线后补画。
     frame_ready = Signal()
@@ -435,11 +434,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self.playback_speed: float = float(config.get('playback_speed', 1.0))
         self._ffmpeg_recycle_minutes = self._recycle_minutes_from(config)
         self._user_mouse_through = bool(config.get('mouse_through', False))
-        self._auto_cursor_hidden = False
-        self._cursor_visibility = 'UNKNOWN'
-        self._cursor_hidden_since: float | None = None
-        self._cursor_restore_pending = False
-        self._cursor_hidden_passthrough = bool(config.get('cursor_hidden_passthrough', True))
         self.mouse_through: bool = self._user_mouse_through
         self.drag_physics: bool = bool(config.get('drag_physics', False))
         self.lock_position: bool = bool(config.get('lock_position', False))
@@ -521,7 +515,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         # 后台线程轮询 + 信号回主线程：QTimer 轮询在实测中多起「启动数秒后
         # 静默停发 timeout」的疑难，线程通道不受其影响；检测为纯 win32 调用。
         self.auto_hide_fullscreen: bool = bool(config.get('auto_hide_fullscreen', True))
-        # D48（2026-11-26）：全屏时穿透优先于隐藏；捕获排除是 HWND 属性，
+        # D48/D50（2026-11-26）：全屏穿透仅在隐藏档关闭时生效（隐藏优先）；捕获排除是 HWND 属性，
         # 每次 showEvent 重放（见 _apply_capture_exclusion）。
         self.fullscreen_passthrough: bool = bool(config.get('fullscreen_passthrough', False))
         self.hide_from_capture: bool = bool(config.get('hide_from_capture', False))
@@ -536,7 +530,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         _fs_stop = self._fs_stop
         self.destroyed.connect(lambda *_args, stop=_fs_stop: stop.set())
         self.fullscreen_changed.connect(self._on_fullscreen_changed)
-        self.cursor_visibility_changed.connect(self._on_cursor_visibility_changed)
 
         # ---- 窗口属性：无边框 + 透明 + 不进任务栏；置顶可配置 ----
         # 直播捕获兼容模式（stream_capture_mode）：Tool → 普通顶层窗口 + 标题，
@@ -1412,30 +1405,16 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         """Compatibility delegation (window_screen.stop_fs_watch)."""
         return window_screen.stop_fs_watch(self, *args, **kwargs)
 
-
     def _fs_watch_loop(self, *args, **kwargs):
         """Compatibility delegation (window_screen.fs_watch_loop); injects the
         patchable pet.window.time.monotonic clock seam."""
         kwargs.setdefault("monotonic", time.monotonic)
         return window_screen.fs_watch_loop(self, *args, **kwargs)
 
-    def _cursor_hidden_passthrough_enabled(self, *args, **kwargs):
-        """Compatibility delegation (window_screen.cursor_hidden_passthrough_enabled)."""
-        return window_screen.cursor_hidden_passthrough_enabled(self, *args, **kwargs)
-
     def _watch_required(self, *args, **kwargs):
         """Compatibility delegation (window_screen.watch_required)."""
         return window_screen.watch_required(self, *args, **kwargs)
 
-    def _cursor_transition_blocked(self, *args, **kwargs):
-        """Compatibility delegation (window_screen.cursor_transition_blocked)."""
-        return window_screen.cursor_transition_blocked(self, *args, **kwargs)
-
-    def _on_cursor_visibility_changed(self, *args, **kwargs):
-        """Compatibility delegation (window_screen.on_cursor_visibility_changed);
-        injects the patchable pet.window.time.monotonic clock seam."""
-        kwargs.setdefault("monotonic", time.monotonic)
-        return window_screen.on_cursor_visibility_changed(self, *args, **kwargs)
 
     def _on_fullscreen_changed(self, *args, **kwargs):
         """Compatibility delegation (window_screen.on_fullscreen_changed)."""
@@ -1453,17 +1432,12 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         """Compatibility delegation (window_screen.set_hide_from_capture, D48)."""
         return window_screen.set_hide_from_capture(self, *args, **kwargs)
 
-    def set_cursor_hidden_passthrough(self, *args, **kwargs):
-        """Compatibility delegation (window_screen.set_cursor_hidden_passthrough)."""
-        return window_screen.set_cursor_hidden_passthrough(self, *args, **kwargs)
-
     def set_stream_capture_mode(self, *args, **kwargs):
         """Compatibility delegation (window_screen.set_stream_capture_mode)."""
         return window_screen.set_stream_capture_mode(self, *args, **kwargs)
     def set_quick_chat_capture_widget(self, widget) -> None:
         """Compatibility delegation (window_screen.set_quick_chat_capture_widget)."""
         return window_screen.set_quick_chat_capture_widget(self, widget)
-
 
     def _arm_dock_reactivate_restore(self) -> None:
         """macOS：隐藏后点击 Dock 图标激活应用时自动恢复桌宠（一次性监听）。
@@ -3321,9 +3295,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self._lock_press_active = False
         self._grab_offset = None
         self._sync_drag_polling(False)
-        if self._cursor_restore_pending or self._cursor_visibility == 'SHOWING':
-            self._cursor_restore_pending = False
-            self._auto_cursor_hidden = False
         self._apply_effective_mouse_through()
         # 松手后重算让路闸门：左键已释放，若点击动画仍在播放则继续保持持有
         self._update_interaction_hold()
@@ -3843,9 +3814,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         desired_mouse_through = bool(self.cfg.get('mouse_through', False))
         if desired_mouse_through != self._user_mouse_through:
             self.set_mouse_through(desired_mouse_through)
-        desired_cursor_passthrough = bool(self.cfg.get('cursor_hidden_passthrough', True))
-        if desired_cursor_passthrough != self._cursor_hidden_passthrough:
-            self.set_cursor_hidden_passthrough(desired_cursor_passthrough)
         desired_auto_hide = bool(self.cfg.get('auto_hide_fullscreen', True))
         if desired_auto_hide != self.auto_hide_fullscreen:
             self.set_auto_hide_fullscreen(desired_auto_hide)
@@ -3945,7 +3913,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             pet_scale=self.scale,
         )
 
-
     def _toggle_proactive_enabled(self, on: bool) -> None:
         """右键菜单切换主动识屏总开关。"""
         pro_data = dict(self.cfg.get('proactive_screen', {}))
@@ -4016,7 +3983,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
     def toggle_agent_link(self, agent_key: str, on: bool, action=None) -> None:
         """公开转发：切换 Agent 状态联动子项（等价 _toggle_agent_link）。"""
         self._toggle_agent_link(agent_key, on, action)
-
 
     def _rename_character(self) -> None:
         """自定义当前角色的显示名（空输入 = 恢复默认目录名）。"""
@@ -4105,8 +4071,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             return False
 
     def _apply_effective_mouse_through(self, enabled: bool | None = None) -> None:
-        effective = (bool(self._user_mouse_through or self._auto_cursor_hidden
-                          or self._auto_fullscreen_passthrough)
+        effective = (bool(self._user_mouse_through or self._auto_fullscreen_passthrough)
                      if enabled is None else bool(enabled))
         if effective == self.mouse_through:
             return

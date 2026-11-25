@@ -1390,9 +1390,8 @@ def test_screen_removed_without_any_fallback_screen_finishes_the_grab(
     """拔屏且**没有**兜底屏可迁：在途会话仍要走完 grab 收尾协议。
 
     ``_fallback_screen`` 返回 None（这是唯一的活动屏）时换家是空操作——这条路径
-    **没有**随后的 show() 收敛兜底（穿透修复报告 §三 记的正是它），grab 收尾的壳层
-    通知因此是冲刷穿透待办的唯一时机：漏掉就 ``_converge_pending`` 与
-    ``_auto_cursor_hidden`` 一起永久滞留（看得见点不到）。
+    **没有**随后的 show() 兜底，grab 收尾的壳层通知因此是唯一时机：漏掉就残留
+    click-only 旗标，下一次点击被误判成「拖拽中」。
     """
     a = FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040), name="only")
     _install_screens(monkeypatch, a)            # 只有这一块屏：拔了就没兜底
@@ -1401,12 +1400,8 @@ def test_screen_removed_without_any_fallback_screen_finishes_the_grab(
         overlay = shell.overlay
         released: list = []
         shell.sprite.on_release = released.append
-        shell._on_cursor_visibility_changed("HIDDEN")     # 自动穿透（生产置位路径）
-        assert overlay.mouse_through is True
         overlay._mouse_grab = shell.sprite
         overlay._press_click_only = True
-        shell._converge_auto_cursor_hidden()              # 收敛撞上 grab → 记待办
-        assert shell._converge_pending is True
 
         shell.handle_screen_removed(a)
 
@@ -1414,9 +1409,6 @@ def test_screen_removed_without_any_fallback_screen_finishes_the_grab(
         assert released == [QPointF(shell.sprite.pos)]    # 会话只松一次手
         assert overlay._mouse_grab is None
         assert overlay._press_click_only is False
-        assert shell._converge_pending is False           # 待办被补做
-        assert shell._auto_cursor_hidden is False
-        assert overlay.mouse_through is False
     finally:
         _cleanup(shell)
 

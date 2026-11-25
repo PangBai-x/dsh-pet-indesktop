@@ -46,7 +46,6 @@ from PySide6.QtGui import QCursor, QPainter, QRegion, QScreen
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import catalog
-from . import overlay_peripherals
 from .platform_mac import (
     _keep_macos_tool_window_visible,
     _mac_no_window_shadow_flag,
@@ -215,20 +214,10 @@ class OverlayWindow(QWidget):
 
     # ---------------------------------------------------------------- M-1 闲置降档（挂点）
     def _note_user_input(self) -> None:
-        """真实按键输入：交给 driver 做挂起自愈（丢了解锁消息也能点醒）。
-
-        壳层另挂 ``_user_input_cb``：输入真到达窗口时收敛穿透态。这是**兜底**
-        而非通用自愈——穿透真开着时点击根本到不了窗口，本条只在原生穿透样式
-        与窗口标记脱同步（窗口重建 / 样式被复位）时接得上；解开"grab 卡死"
-        的另有看门狗与显示/恢复两道（见
-        overlay_shell._converge_auto_cursor_hidden）。
-        """
+        """真实按键输入：交给 driver 做挂起自愈（丢了解锁消息也能点醒）。"""
         note = getattr(self._driver, "note_user_input", None)
         if callable(note):
             note()
-        cb = getattr(self, "_user_input_cb", None)
-        if callable(cb):
-            cb()
 
     def _note_kinetic(self) -> None:
         """运动/输入信号（M-1：升档同步立即，不等下一个 tick）。
@@ -263,17 +252,6 @@ class OverlayWindow(QWidget):
         self._feed_dpr()               # V-11：DPR 由 overlay 统一喂
         self._arm_dpr_change_watch()   # D2/P1：屏 DPR 变化 → 重喂 + 重建
         self._note_kinetic()           # M-1：可见即回 T0（从 T3 唤醒）
-        # 穿透态收敛（壳层挂的 ``_shown_cb``）：显示/恢复侧无条件解除上一个
-        # 会话的自动穿透（光标隐藏）——那条状态下整窗点不到。光标真还藏着时
-        # 探测表随即补拍，同一拍（或最迟下一拍 50ms）重报 HIDDEN 把穿透重建；
-        # 曾经用来挡这一拍的 HIDDEN 闸因"制造永久卡死"已被撤销，见
-        # overlay_shell._converge_auto_cursor_hidden 的裁决段。
-        # 排在可见性上报**之前**：先收敛再补拍，探测表那一拍给出的才是最新真值。
-        shown_cb = getattr(self, "_shown_cb", None)
-        if callable(shown_cb):
-            shown_cb()
-        # O2：可见性上报（隐藏期停掉的光标探测在这里恢复，且立即补一次探测）
-        overlay_peripherals.note_overlay_visibility(self, True)
         if sys.platform == "win32":
             if self._input_controller is None:
                 # 逐像素穿透：未命中任何 sprite 的屏幕区域点击直达下层应用——
@@ -317,7 +295,6 @@ class OverlayWindow(QWidget):
         super().hideEvent(event)
         if self._input_controller is not None:
             self._input_controller.stop()
-        overlay_peripherals.note_overlay_visibility(self, False)
 
     def closeEvent(self, event) -> None:
         # V-12：关窗即停 tick（M-2：从驱动器摘除本 overlay；最后一个摘除时
@@ -904,9 +881,8 @@ class OverlayWindow(QWidget):
         target = self.sprite_at(event.position())
         if target is None:
             # 遗留 grab（上一次按下丢过 release / click-only 卡住）在这里被清。
-            # 清之前先看有没有 grab，有就走壳层收尾通知：壳层的收尾钩子同时
-            # 补做被 grab 闸住的穿透收敛（``_converge_pending``），漏通知会让
-            # 那笔待办永久滞留（窗口整窗穿透退不出去）。
+            # 清之前先看有没有 grab，有就走壳层收尾通知：壳层据此收回收宽后的
+            # 跨屏钳制域，漏通知会让钳制域一直停在放宽态。
             # 本分支的既有语义逐位保留：**不**转发 on_release、不做位置同步、
             # 不动 ``_press_global``/``_drag_committed``，故只取通知这一份，
             # 不复用 ``_finish_grab`` 本体（它对遗留真拖拽 grab 会转发
@@ -1099,10 +1075,8 @@ class OverlayWindow(QWidget):
     def _notify_grab_finished(self) -> None:
         """grab 收尾的壳层通知（所有把 ``_mouse_grab`` 清空的出口共用）。
 
-        4.1b：壳层 ``_on_grab_finished`` 在此冲刷光标恢复滞留，并补做被 grab
-        闸住的穿透收敛（``_converge_pending``）。**任何**清 grab 的出口都必须
-        走到这里，否则壳层收不到收尾事件、那笔待办永远没人认账
-        （``_auto_cursor_hidden`` 与待办一起滞留 = 窗口永久整窗穿透）。
+        4.1b：壳层 ``_on_grab_finished`` 在此收回收宽后的跨屏钳制域。**任何**
+        清 grab 的出口都必须走到这里，否则壳层收不到收尾事件。
         """
         cb = getattr(self, "_grab_finished_cb", None)
         if callable(cb):
@@ -1115,9 +1089,8 @@ class OverlayWindow(QWidget):
 
         click-only 按下（锁定位 / 未按 SHIFT）不记 ``_press_global``（见
         mousePressEvent），但同样持有 ``_mouse_grab``：丢一次 release 就永久
-        卡住 grab，壳层据它判定的 ``_cursor_transition_blocked()`` 恒真 →
-        光标隐藏态触发的整窗穿透再也退不出去（窗口可见却点不到，点击又被
-        穿透吃掉）。故这一支与拖拽分支同判据（左键已不在按下态即收尾）。
+        卡住 grab（逐像素判定里"有 grab"= 不穿透，窗口会一直吞点击）。故这一
+        支与拖拽分支同判据（左键已不在按下态即收尾）。
 
         瞄准会话照收：丢掉 release 的会话若还开着瞄准，sprite 会停在 DRAG、
         右键菜单被 ``_context_menu_blocked()`` 一直拦。进入判据已在输入链路收紧

@@ -147,21 +147,30 @@ class _FakeCfg:
         self.saves += 1
 
 
-def test_fullscreen_passthrough_wins_over_hide():
-    """全屏穿透开：不隐藏、不弹气泡，改为整窗穿透。"""
+def test_hide_wins_over_fullscreen_passthrough():
+    """2026-11-26 用户口径：隐藏优先——两项都开时按隐藏处理，不置穿透。"""
     host = _FakeHost(auto_hide=True, passthrough=True)
     window_screen.on_fullscreen_changed(host, True)
 
-    assert host.hidden_calls == 0, "穿透优先：不得隐藏"
+    assert host.hidden_calls == 1, "隐藏优先"
+    assert host._auto_hidden is True
+    assert host._auto_fullscreen_passthrough is False
+    assert host.mouse_through is False
+
+
+def test_fullscreen_passthrough_applies_when_hide_is_off():
+    """关掉「全屏时自动隐藏」后，全屏穿透才生效：不隐藏、整窗穿透。"""
+    host = _FakeHost(auto_hide=False, passthrough=True)
+    window_screen.on_fullscreen_changed(host, True)
+
+    assert host.hidden_calls == 0
     assert host._auto_hidden is False
     assert host._auto_fullscreen_passthrough is True
-    assert host.through_applied >= 1, "必须重算有效穿透"
     assert host.mouse_through is True
-    assert host._speech_bubble.hidden == 0
 
 
 def test_fullscreen_passthrough_clears_on_exit():
-    host = _FakeHost(auto_hide=True, passthrough=True)
+    host = _FakeHost(auto_hide=False, passthrough=True)
     window_screen.on_fullscreen_changed(host, True)
     window_screen.on_fullscreen_changed(host, False)
 
@@ -179,20 +188,18 @@ def test_fullscreen_hide_still_works_when_passthrough_off():
     assert host._auto_hidden is False and host.shown_calls == 1
 
 
-def test_passthrough_on_while_already_fullscreen_hidden_shows_again():
-    """先按隐藏处理、用户再打开穿透：立即放出来并切到穿透。"""
-    host = _FakeHost(auto_hide=True, passthrough=True)
-    window_screen.set_fullscreen_passthrough(host, False)
-    window_screen.on_fullscreen_changed(host, True)
-    assert host._auto_hidden is True
-
+def test_passthrough_armed_immediately_when_already_fullscreen():
+    """运行期打开穿透且已处于全屏：按最后一次探测结果立即生效（隐藏已关）。"""
+    host = _FakeHost(auto_hide=False, passthrough=False)
+    host._fs_last = True
     window_screen.set_fullscreen_passthrough(host, True)
     assert host.cfg.values["fullscreen_passthrough"] is True
-    assert host.watch_started >= 1
+    assert host._auto_fullscreen_passthrough is True
+    assert host.mouse_through is True
 
 
 def test_set_fullscreen_passthrough_persists_and_clears_flag():
-    host = _FakeHost(auto_hide=True, passthrough=True)
+    host = _FakeHost(auto_hide=False, passthrough=True)
     host._auto_fullscreen_passthrough = True
 
     window_screen.set_fullscreen_passthrough(host, False)
