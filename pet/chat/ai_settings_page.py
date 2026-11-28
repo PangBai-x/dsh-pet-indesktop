@@ -9,6 +9,7 @@ whale.8：本地 LLM 配置面（API 列表 / 模型与连接 / 深度思考与�
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QSizePolicy,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..context_menus.icons import vector_widget_icon
 from ..settings_widgets import (
     ModernSelect,
     _line_edit,
@@ -52,6 +54,19 @@ class _AiSettingsPage(QWidget):
         self.dsh_token = _line_edit(password=True)
         self.dsh_token.setPlaceholderText("与 DSH 插件设置 localToken 一致；空 = 同机开放")
         self.dsh_token.setText(self.settings.dsh.token)
+        # 口令行尾的「眼睛」：口令打错时没法自查，点一下切明文（再点回密文）。
+        # 用 QLineEdit 自带的尾部 action 而不是并排按钮——行控制仍是那一个输入框，
+        # 落盘 / 脏标记 / 搜索都不受影响。
+        self._token_revealed = False
+        self._token_reveal_action = self.dsh_token.addAction(
+            vector_widget_icon(self.dsh_token, "eye", 16),
+            QLineEdit.ActionPosition.TrailingPosition,
+        )
+        self._token_reveal_action.setCheckable(True)
+        # QAction 没有 accessibleName；读屏靠 tooltip/文本说话，这里两个都写。
+        self._token_reveal_action.setText("显示明文")
+        self._token_reveal_action.setToolTip("显示明文")
+        self._token_reveal_action.triggered.connect(self._toggle_token_visibility)
         # 助手回复朗读（全局，默认关）：复用语音报时那条音频通道，只念对话不念歌词。
         self.chat_reply_voice = ToggleSwitch()
         self.chat_reply_voice.setChecked(bool(config.get("chat_reply_voice_enabled", False)))
@@ -155,8 +170,9 @@ class _AiSettingsPage(QWidget):
         root.addWidget(SettingsSection("助手回复朗读", [
             SettingRow(
                 "chat_reply_voice_enabled", "念出回复",
-                "AI 回复到达后按句念出来（含识图提问的回答）。与语音报时共用同一条"
-                "音频通道，因此不会叠音；只念对话内容，不念歌词与代码。默认关闭。",
+                "所有 AI 回复都按句念出来：AI 对话、文件解读、截图提问、看看屏幕。"
+                "关闭后不朗读，也不会发起语音合成请求。与语音报时共用同一条音频通道，"
+                "因此不会叠音；只念对话内容，不念歌词与代码。默认关闭。",
                 self.chat_reply_voice,
             ),
         ], self))
@@ -271,6 +287,18 @@ class _AiSettingsPage(QWidget):
         card = self._vision_override_rows[0].parentWidget() if self._vision_override_rows else None
         if isinstance(card, SettingsCard):
             card.refresh_separators()
+
+    def _toggle_token_visibility(self, checked: bool = False) -> None:
+        """连接口令明文/密文切换（眼睛按钮）。"""
+        self._token_revealed = bool(checked)
+        self.dsh_token.setEchoMode(
+            QLineEdit.EchoMode.Normal if self._token_revealed
+            else QLineEdit.EchoMode.Password
+        )
+        self._token_reveal_action.setIcon(
+            vector_widget_icon(self.dsh_token, "eye_off" if self._token_revealed else "eye", 16)
+        )
+        self._token_reveal_action.setToolTip("隐藏口令" if self._token_revealed else "显示明文")
 
     def _background_style_label(self) -> str:
         """当前对话窗口风格的展示名（裁切行标签、编辑器标题共用）。"""

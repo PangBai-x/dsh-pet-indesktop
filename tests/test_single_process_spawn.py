@@ -173,42 +173,9 @@ def test_spawn_in_process_creates_isolated_second_window(tmp_path, app, monkeypa
 
 
 
-def test_spawn_refreshes_island_wall_hooks(tmp_path, app, monkeypatch):
-    """生小肥鱼后必须刷新灵动岛硬墙钩子——否则新鱼直接穿过岛（回归）。
 
-    硬墙 hook 只在碰撞体 start() 挂过一轮（那一刻已存在的窗口），本进程新窗
-    不在列表里；spawn 路径必须补挂（island_collision.refresh_hooks）。
-    """
-    shell, config, primary_handle = _make_primary_with_slot(tmp_path)
-
-    def fake_build_window(self, character_id, lib=None, build_tray=True):
-        win = _FakeWindow()
-        win.cfg = self.config
-        self.win = win
-        return win
-
-    monkeypatch.setattr(app_mod.PetInstance, "_build_window", fake_build_window)
-    monkeypatch.setattr(app_mod.PetInstance, "_apply_spawn_offset", lambda self: None)
-    monkeypatch.setattr(app_mod.PetInstance, "_check_autostart_wanted", lambda self: None)
-
-    class _RecordingBody:
-        def __init__(self):
-            self.calls = 0
-
-        def refresh_hooks(self):
-            self.calls += 1
-
-    body = _RecordingBody()
-    shell.island_collision = body
-    second = shell.spawn_in_process_window(1)
-    assert body.calls == 1, "spawn 后未刷新硬墙钩子——新鱼会穿过灵动岛"
-
-    _stop_sessions(second)
-    second.win.close()
-
-
-def test_spawn_pet_always_creates_in_process_window(tmp_path, app, monkeypatch):
-    """4.4a：`spawn_pet` 不再拉起独立桌宠进程——统一走进程内新窗。"""
+def test_spawn_pet_restores_slot0_only(tmp_path, app, monkeypatch):
+    """D51 单宠化：`spawn_pet` 只恢复主宠（slot0），不再生成任何子肥鱼窗口。"""
     config = Config(tmp_path)
     config.save()
     shell = AppShell(QApplication.instance(), config, enable_chat=True)
@@ -218,7 +185,7 @@ def test_spawn_pet_always_creates_in_process_window(tmp_path, app, monkeypatch):
                         lambda index=1: launched.append(index))
     shell.spawn_pet()
     shell.spawn_pet()
-    assert launched == [1, 2]
+    assert launched == [], "spawn_pet 不得再创建子肥鱼窗口"
     assert len(shell.instances) == 1
 
 
@@ -826,27 +793,23 @@ def test_seed_slot_config_follows_main_settings(tmp_path):
         assert k not in seeded, f"每窗状态键 {k} 不得继承"
 
 
-def test_seed_slot_config_applies_spawn_inherit_logic(tmp_path):
-    """批 C：落种遵循 spawn_inherit_size / spawn_scale / spawn_inherit_dynamic_island。"""
+def test_seed_slot_config_follows_main_settings_without_spawn_policy(tmp_path):
+    """D51：落种不再有子肥鱼尺寸/灵动岛策略——槽配置与主配置一致，仅自启归零。"""
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()
     (config_dir / "config.json").write_text(json.dumps({
         "scale": 1.0,
-        "spawn_inherit_size": False,
-        "spawn_scale": 0.5,
-        "spawn_inherit_dynamic_island": True,
-        "dynamic_island": {"enabled": True},
+        "autostart_wanted": True,
+        "context_menu_appearance": {"theme": "dark"},
     }), encoding="utf-8")
 
     assert slot_manager_mod.seed_slot_config_from_main(config_dir, 7) is True
     seeded = json.loads(
         (config_dir / "config-slot-7.json").read_text(encoding="utf-8"))
-    # 关闭继承大小 → 用主配置为小肥鱼选定的 spawn_scale；继承灵动岛 → enabled=True
-    assert seeded["scale"] == 0.5
-    assert seeded["spawn_inherit_size"] is False
-    assert seeded["spawn_scale"] == 0.5
-    assert seeded["spawn_inherit_dynamic_island"] is True
-    assert seeded["dynamic_island"]["enabled"] is True
+    assert seeded["scale"] == 1.0, "槽配置与主配置一致（无 spawn_scale 覆盖）"
+    assert seeded["context_menu_appearance"]["theme"] == "dark"
+    assert seeded["autostart_wanted"] is False, "副槽不继承自启"
+    assert "spawn_inherit_size" not in seeded
     assert seeded.get("user_customized") is False
 
 
@@ -905,24 +868,22 @@ def test_seed_slot_config_refresh_preserves_slot_position(tmp_path):
 
 
 def test_multi_process_start_seed_then_config_roundtrip(tmp_path):
-    """批 C：多进程启动路径（main 先 seed 再构造 Config）落种含 spawn 逻辑，Config 可读回。"""
+    """批 C：多进程启动路径（main 先 seed 再构造 Config）落种，Config 可读回。
+
+    D51 起落种不再套子肥鱼尺寸/灵动岛策略：槽配置与主配置一致。
+    """
     config_dir = tmp_path / APP_DIR_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "config.json").write_text(json.dumps({
         "scale": 1.0,
-        "spawn_inherit_size": False,
-        "spawn_scale": 0.5,
-        "spawn_inherit_dynamic_island": True,
-        "dynamic_island": {"enabled": True},
+        "context_menu_appearance": {"theme": "dark"},
     }), encoding="utf-8")
 
     # 与 main() 的 seed → Config(instance_id) 次序一致。
     assert slot_manager_mod.seed_slot_config_from_main(config_dir, 2) is True
     cfg = Config(base=tmp_path, instance_id="slot-2")
-    assert cfg.get("scale") == 0.5
-    assert cfg.get("spawn_inherit_size") is False
-    assert cfg.get("spawn_scale") == 0.5
-    assert cfg.get("dynamic_island", {}).get("enabled") is True
+    assert cfg.get("scale") == 1.0
+    assert cfg.get("context_menu_appearance", {}).get("theme") == "dark"
     assert cfg.get("user_customized") is False
 
 
@@ -1205,60 +1166,6 @@ def test_clear_spawned_pets_defers_heavy_teardown_to_reaper_thread(
 
 
 
-def test_settings_dialog_clear_button_routes_through_shell_chain(
-        tmp_path, app, monkeypatch):
-    """批 E：设置界面「一键退出」经 win.on_clear_spawned_pets（真实接线 =
-    shell.clear_spawned_pets）走到进程内子窗链式关闭——单进程模式子肥鱼清得掉。
-    批 I：全程无确认框无结果框。"""
-    from PySide6.QtWidgets import QMessageBox, QWidget
-
-    from pet.modern_settings_dialog import ModernSettingsDialog
-
-    shell, config, primary_handle = _make_primary_with_slot(tmp_path)
-    child, child_win = _add_child_instance(shell, tmp_path, config, 1, monkeypatch)
-
-    questions = []
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *a, **kw: (questions.append(a),
-                          QMessageBox.StandardButton.Yes)[1])
-    monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: None)
-
-    # 对话框父窗 = 已接线 on_clear_spawned_pets 的 PetWindow（app.py:361 形态）。
-    pet_win = QWidget()
-    pet_win.on_clear_spawned_pets = shell.clear_spawned_pets
-    dialog = ModernSettingsDialog(config, pet_win, include_ai=False)
-    try:
-        dialog.clear_spawned_pets_btn.click()
-        assert questions == [], "批 I：无确认框"
-        # 关闭被 singleShot(0) 延后：点击后同步阶段尚未触碰子窗。
-        assert child_win.calls == []
-        _pump(0.5)
-        assert child_win.calls == ["save", "marker_del", "close"]
-        assert child not in shell.instances
-        assert shell.instance is shell.instances[0]
-    finally:
-        dialog.close()
-        pet_win.close()
-        app.processEvents()
-
-
-
-def test_clear_spawned_entry_wired_only_on_primary(tmp_path, app, monkeypatch):
-    """批 G：「退出子肥鱼」入口只挂给主肥鱼（instance_id 为空）；子肥鱼窗
-    该回调为 None——否则子鱼进程里 pid==os.getpid() 只跳过自己，会把主鱼
-    当子鱼 taskkill 掉（实机事故）。"""
-    shell, config, primary_handle = _make_primary_with_slot(tmp_path)
-    main_win = _FakeWindow()
-    main_win.cfg = config
-    shell.instance._wire_window(main_win)
-    assert callable(main_win.on_clear_spawned_pets), "主肥鱼必须有入口"
-
-    inst, _win = _add_child_instance(shell, tmp_path, config, 1, monkeypatch)
-    child_win = _FakeWindow()
-    child_win.cfg = inst.config
-    inst._wire_window(child_win)
-    assert child_win.on_clear_spawned_pets is None, "子肥鱼不得有入口"
 
 
 def test_runtime_marker_written_on_first_show(tmp_path, app):
@@ -1285,12 +1192,11 @@ def test_runtime_marker_written_on_first_show(tmp_path, app):
 
 def test_open_quick_chat_routes_to_overlay_shell_when_win_none(tmp_path, app, monkeypatch):
     """overlay 拓扑（``win`` 恒 None、不建 PetWindow）：快速对话必须改走 overlay
-    壳的 sprite 锚定路径——锚到隐藏/不存在的 PetWindow 等于点了没反应（岛卡片
-    「聊天」与托盘「快速对话（气泡）」共用本缝，2026-10-08 实机发现的回归）。"""
+    壳的 sprite 锚定路径——锚到隐藏/不存在的 PetWindow 等于点了没反应（托盘
+    「快速对话（气泡）」等入口共用本缝，2026-10-08 实机发现的回归）。"""
     shell, config, _handle = _make_primary_with_slot(tmp_path)
     inst = PetInstance(shell, config, enable_chat=True, slot_id=None)
     inst.win = None  # overlay 拓扑恒为 None（不建 PetWindow）
-    monkeypatch.setattr(shell, "_aggregate_pet_visible", lambda: True)
 
     calls = []
 
@@ -1313,7 +1219,6 @@ def test_open_quick_chat_win_none_without_overlay_is_quiet_noop(tmp_path, app, m
     shell, config, _handle = _make_primary_with_slot(tmp_path)
     inst = PetInstance(shell, config, enable_chat=True, slot_id=None)
     inst.win = None
-    monkeypatch.setattr(shell, "_aggregate_pet_visible", lambda: True)
     shell._overlay_shell = None
     inst.open_quick_chat()  # 不抛即过
     QApplication.processEvents()

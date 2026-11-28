@@ -21,7 +21,7 @@
 
 `config_keys` 用点号表示嵌套路径（`"agent_link.dsh"` 即 `config.json` 里的
 `{"agent_link": {"dsh": ...}}`）；把一整棵字典当一档登记的（`chat`、
-`dynamic_island`）在旁注里指到 ENTRY-INVENTORY 的逐键小节——那种字典的子键有
+`agent_link`）在旁注里指到 ENTRY-INVENTORY 的逐键小节——那种字典的子键有
 二十余个，逐个抄进本文件只会制造两份会漂移的真相。
 """
 from __future__ import annotations
@@ -47,7 +47,7 @@ CATEGORY_ORDER: tuple[str, ...] = (
 )
 
 #: 批次（SPEC §3 的分批就是实施与评审顺序）：1=天气/抽签/待办/节日，
-#: 2=语音/音乐，3=AI/文件解读/手动视觉/主动识屏/Agent/灵动岛，4=快捷启动/系统工具。
+#: 2=语音/音乐，3=AI/文件解读/手动视觉/主动识屏/Agent，4=系统工具。
 BATCH_FIRST = 1
 BATCH_SECOND = 2
 BATCH_THIRD = 3
@@ -71,9 +71,10 @@ class FeatureSpec:
       （可选增强，缺了只是少一块能力，**不**影响激活——见 `resolve_dependencies`）。
     - 门控落点：`menu_action_ids`（`pet/context_menus/registry.py` 的动作 id）/
       `config_keys`（该模块拥有的配置键）。
-    - 构建与平台约束：`needs_network`（运行期会发网络请求）/ `needs_paid`
-      （主路径要用户自备付费凭据）/ `needs_external_process`（会拉起子进程或
-      外部程序）/ `batch`（分批实施的编号）。
+    - 构建与平台约束：`needs_network`（运行期会发网络请求）/ `needs_brain`
+      （能力依赖桌宠大脑 = DSH；桌宠自己完成不了，功能页徽标显示「对接」而不是
+      「联网」）/ `needs_paid`（主路径要用户自备付费凭据）/
+      `needs_external_process`（会拉起子进程或外部程序）/ `batch`（分批实施的编号）。
     """
 
     id: str
@@ -92,6 +93,9 @@ class FeatureSpec:
     #: 用户能在右键菜单/设置里认出来的入口名（功能页卡片「对应：」行）——
     #: 告诉用户关掉这张卡后具体哪些东西会消失。没有显性入口的模块为空。
     entry_names: tuple[str, ...] = ()
+    #: 是否依赖桌宠大脑（DSH）。True 时功能页徽标写「对接」——它不是普通联网，
+    #: 而是把请求交给 DSH（会话/人格/模型/记忆/STT/TTS 都在那边）。
+    needs_brain: bool = False
 
 
 #: 没有右键菜单动作的模块（`menu_action_ids` 刻意为空，不是抄漏）。
@@ -105,8 +109,6 @@ class FeatureSpec:
 #: 门控会静默失效（菜单编辑器里也点不到），比空着更危险。
 MENU_LESS_FEATURES = frozenset({
     "file_interpret",
-    "stream_capture",
-    "cross_screen",
     # 语音输入（M3.3，D17）：唯一触发面是三热键（F9 录音 / F10 发送 / F11 截图
     # 并发送，可改键）——不进右键菜单，菜单动作 id 无从登记。
     "voice_input",
@@ -139,6 +141,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "weather_city_codes",
         ),
         needs_network=True,  # 中国天气网检索/实况 + open-meteo 兜底（pet/weather.py:75-83）
+        needs_brain=False,  # 本地联网即可，不经过 DSH
         needs_paid=False,
         needs_external_process=False,
         batch=BATCH_FIRST,
@@ -240,7 +243,7 @@ FEATURES: dict[str, FeatureSpec] = {
     "voice": FeatureSpec(
         id="voice",
         name="语音",
-        desc="语音报时与台词朗读，可切换多种语音引擎。",
+        desc="语音报时与台词朗读：优先用插件合成（音色在插件里配），本地引擎只留 edge 与 Windows 自带。",
         category=CATEGORY_VOICE,
         search_aliases=("语音", "报时", "朗读", "朗读台词", "音色", "TTS", "voice", "speech"),
         requires=(),
@@ -260,21 +263,18 @@ FEATURES: dict[str, FeatureSpec] = {
             "voice_chime_voice",
             "voice_chime_rate",
             "voice_chime_pitch",
-            "voice_chime_mimo_model",
-            "voice_chime_mimo_voice",
-            "voice_chime_mimo_style",
             "voice_chime_sapi_voice",
             "voice_chime_sapi_rate",
-            "voice_chime_doubao_speaker",
-            "voice_chime_doubao_pitch",
+            "voice_chime_use_plugin_tts",
             "self_talk_speak_enabled",
             "click_show_self_talk",
             "self_talk_voice_precache_enabled",
             "self_talk_texts",
         ),
-        needs_network=True,  # edge / MiMo / 豆包三个后端都在合成线程里联网
+        needs_network=True,  # edge 在合成线程里联网；插件合成走 DSH（needs_brain）
+        needs_brain=True,
         needs_paid=False,
-        needs_external_process=True,  # 豆包本地变调拉 ffmpeg（pet/tts/doubao.py:199-216）
+        needs_external_process=False,
         batch=BATCH_SECOND,
         entry_names=("「语音报时」「点击台词朗读」「助手回复朗读」",),
     ),
@@ -300,6 +300,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "hotkey_voice_capture",
         ),
         needs_network=True,  # 音频上传 DSH 插件侧（识别供应商在 core 配置）
+        needs_brain=True,
         needs_paid=False,  # 计费在 DSH 侧供应商（core 的 STT 链），桌宠侧不碰凭据
         needs_external_process=False,
         batch=BATCH_THIRD,
@@ -336,6 +337,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "hotkey_open_chat",
         ),
         needs_network=True,
+        needs_brain=True,
         needs_paid=True,  # 主路径必须自备模型服务凭据
         needs_external_process=False,
         batch=BATCH_THIRD,
@@ -360,6 +362,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "file_interpret.progress_interval_seconds",
         ),
         needs_network=True,
+        needs_brain=True,
         needs_paid=True,  # 复用 chat 的 provider
         needs_external_process=False,
         batch=BATCH_THIRD,
@@ -393,6 +396,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "hotkey_screen_capture",
         ),
         needs_network=True,
+        needs_brain=True,
         needs_paid=True,  # 复用 chat 的 provider（视觉模型按 provider 配置）
         needs_external_process=True,  # OCR 子进程 python -m pet.screen_capture.ocr_worker
         batch=BATCH_THIRD,
@@ -427,6 +431,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "proactive_screen.pre_cue",
         ),
         needs_network=True,
+        needs_brain=True,
         needs_paid=True,  # 视觉请求走 chat provider
         needs_external_process=False,
         batch=BATCH_THIRD,
@@ -434,13 +439,10 @@ FEATURES: dict[str, FeatureSpec] = {
     ),
     # ============================================================ 第三批：联动
     # Agent 联动 agent_link —— ENTRY-INVENTORY §agent_link
-    #   菜单：registry.py:363（agent_link）；消费统计 agent_cost 按清单归属本模块
-    #         （registry.py:326，恒可用），位置在「桌宠控制」子菜单。
+    #   菜单：registry.py:363（agent_link）。
     #   配置：config.py:253-272（`agent_link` 字典，14 个子键）
-    #         + config.py:1185（agent_cost_enabled）+ config.py:1204（pnpm_bin，与
-    #         系统工具的 Harness 共用）
-    #   needs_network：监视器本身只读本地，但消费统计线程会直接拉余额
-    #   （agent_link.py:5547-5579），所以记 True。
+    #         + config.py:1204（pnpm_bin，与系统工具的 Harness 共用）
+    #   needs_network：联动本身只读本地，但桥接安装/状态探测会走网络，所以记 True。
     "agent_link": FeatureSpec(
         id="agent_link",
         name="Agent 联动",
@@ -449,7 +451,7 @@ FEATURES: dict[str, FeatureSpec] = {
         search_aliases=("Agent", "联动", "DSH", "Claude", "Cursor", "OpenCode", "harness"),
         requires=(),
         optional_deps=(),
-        menu_action_ids=("agent_link", "agent_cost"),
+        menu_action_ids=("agent_link",),
         config_keys=(
             "agent_link.dsh",
             "agent_link.claude",
@@ -465,125 +467,22 @@ FEATURES: dict[str, FeatureSpec] = {
             "agent_link.sound_start_enabled",
             "agent_link.sound_done_enabled",
             "agent_link.sound_error_enabled",
-            "agent_cost_enabled",
             "pnpm_bin",
         ),
         needs_network=True,
+        needs_brain=True,
         needs_paid=False,
         needs_external_process=True,  # 装桥走 pnpm 子进程（agent_link.py:2622-2711）
         batch=BATCH_THIRD,
-        entry_names=("「Agent 联动」与状态气泡、「消费统计」",),
-    ),
-    # 灵动岛 dynamic_island（含 FPS、余额两个子能力）—— ENTRY-INVENTORY §dynamic_island
-    #   菜单：registry.py:357（balance）、406-411（network_info）。岛本身是进程级窗口，
-    #         不是菜单动作；这两条是它暴露在菜单上的两个入口。
-    #         ⚠️ network_info 在清单里被标为「相邻项，待裁决」（与岛指标同一实现
-    #         settings_network，但落在「菜单」域）——暂按岛的入口登记，裁决后再动。
-    #   配置：config.py:608-632（`dynamic_island` 整棵字典，20+ 子键，逐键见清单）
-    #         + island_metrics / network_probe_interval_seconds /
-    #         spawn_inherit_dynamic_island / click_show_balance（唯一 per-slot 键）
-    #         + FPS 两键（game_fps_target_mode / game_fps_process）
-    #         + 余额五键（balance_refresh_minutes / balance_tier_*）
-    #   `island_network_enabled` 已废弃为写入来源（只在归一化时单向迁进 island_metrics），
-    #   不作为模块键登记。`dynamic_island.enabled` 两处缺省值不一致（config.py:611=True
-    #   vs 设置页 .get(...,False)），门控不得用它判「模块是否激活」。
-    #   类别归「联动」：岛的读数是系统指标，但它存在的价值是把 AI/Agent/余额状态
-    #   聚合到桌面，与 agent_link 同组；FPS/余额是它的子能力，不单独成模块。
-    "dynamic_island": FeatureSpec(
-        id="dynamic_island",
-        name="灵动岛",
-        desc="桌面胶囊，显示时间、网速、CPU/内存/显卡、游戏帧率和服务余额。",
-        category=CATEGORY_LINK,
-        search_aliases=("灵动岛", "胶囊", "桌面组件", "网速", "帧率", "余额", "island", "FPS", "balance"),
-        requires=(),
-        optional_deps=("chat", "agent_link"),
-        menu_action_ids=("balance", "network_info"),
-        config_keys=(
-            "dynamic_island",
-            "island_metrics",
-            "network_probe_interval_seconds",
-            "network_info_menu_enabled",
-            "spawn_inherit_dynamic_island",
-            "click_show_balance",
-            "game_fps_target_mode",
-            "game_fps_process",
-            "balance_refresh_minutes",
-            "balance_tier_labels_mode",
-            "balance_tier_label_peak",
-            "balance_tier_label_idle",
-            "balance_tier_color_enabled",
-        ),
-        needs_network=True,  # UDP 延迟探测 + 余额查询
-        needs_paid=False,
-        needs_external_process=True,  # PresentMon 子进程 + 帧率授权 PowerShell
-        batch=BATCH_THIRD,
-        entry_names=("桌面胶囊（灵动岛）、「DeepSeek 余额」「网络信息」",),
-    ),
-    # ============================================================ 第四批：工具
-    # 快捷启动 quick_launch —— ENTRY-INVENTORY §快捷启动
-    #   菜单：registry.py:352-356（quick_launch）
-    #   配置：config.py:1137（quick_launch_apps，单键，上限 20 条）
-    "quick_launch": FeatureSpec(
-        id="quick_launch",
-        name="快捷启动",
-        desc="在右键菜单里一键打开常用程序。",
-        category=CATEGORY_SYSTEM,
-        search_aliases=("快捷启动", "启动器", "打开程序", "launcher", "quick launch"),
-        requires=(),
-        optional_deps=(),
-        menu_action_ids=("quick_launch",),
-        config_keys=("quick_launch_apps",),
-        needs_network=False,
-        needs_paid=False,
-        needs_external_process=True,  # os.startfile / QProcess.startDetached
-        batch=BATCH_TOOLS,
-        entry_names=("「快捷启动」子菜单",),
-    ),
-    # 直播捕获 stream_capture —— 重启级渲染拓扑开关（legacy 单窗供 OBS 捕获）。
-    #   不是服务，关闭无后台成本；模块化藏的是设置行与切换入口（设置页 clutter 治理）。
-    #   现有捕获模式用户经迁移基线继承本模块，行为不变；停用后拓扑判定按未开启处理。
-    "stream_capture": FeatureSpec(
-        id="stream_capture",
-        name="直播捕获",
-        desc="让 OBS 等直播软件能单独捕获桌宠窗口（兼容模式，重启后生效）。",
-        category=CATEGORY_SYSTEM,
-        search_aliases=("直播", "捕获", "OBS", "推流", "capture", "stream"),
-        requires=(),
-        optional_deps=(),
-        menu_action_ids=(),
-        config_keys=("stream_capture_mode",),
-        needs_network=False,
-        needs_paid=False,
-        needs_external_process=False,
-        batch=BATCH_TOOLS,
-        entry_names=("常规页「直播捕获（高级）」与捕获兼容模式",),
-    ),
-    # 多屏跨屏 cross_screen —— 多显示器活动区开关（默认关、重启级、进程快照）。
-    #   同样无后台成本；藏的是设置行。既有跨屏用户经迁移基线继承，行为不变。
-    "cross_screen": FeatureSpec(
-        id="cross_screen",
-        name="多屏跨屏",
-        desc="允许桌宠被拖到其他显示器、在多个屏幕之间活动（重启后生效）。",
-        category=CATEGORY_SYSTEM,
-        search_aliases=("跨屏", "多屏", "副屏", "显示器", "多显示器", "cross screen"),
-        requires=(),
-        optional_deps=(),
-        menu_action_ids=(),
-        config_keys=("allow_cross_screen",),
-        needs_network=False,
-        needs_paid=False,
-        needs_external_process=False,
-        batch=BATCH_TOOLS,
-        entry_names=("常规页「允许桌宠跨屏」",),
+        entry_names=("「Agent 联动」与状态气泡",),
     ),
     # 系统工具 system_tools —— ENTRY-INVENTORY §系统工具（D1 回收内存 + D2 Harness）
     #   菜单：registry.py:346（memory_trim，非 Windows 整条不出现）、
     #         358（harness）。⚠️ harness 的可用性今天绑在 on_open_chat 上
     #         （registry.py:358）——chat 一停连带 harness 消失，这是现存耦合，
     #         模块化时要显式解绑（SPEC §6 期 4 的验收项）。
-    #   配置：config.py:1192-1193（mem_*，无设置行，只存在于 config.json）
-    #         + config.py:1195/1200（harness_autostart / harness_launch_target）
-    #         + config.py:1204（pnpm_bin，与 agent_link 共用）
+    #   配置：config.py（mem_*，无设置行，只存在于 config.json）
+    #         + config.py（pnpm_bin，与 agent_link 共用）
     "system_tools": FeatureSpec(
         id="system_tools",
         name="系统工具",
@@ -596,8 +495,6 @@ FEATURES: dict[str, FeatureSpec] = {
         config_keys=(
             "mem_skip_foreground",
             "mem_min_size_mb",
-            "harness_autostart",
-            "harness_launch_target",
         ),  # pnpm_bin 唯一归 agent_link（归属守卫：一键一主）
         needs_network=False,
         needs_paid=False,
@@ -630,13 +527,6 @@ MIGRATION_BASELINE: tuple[str, ...] = (
     "vision",
     "proactive",
     "agent_link",
-    "dynamic_island",
-    "quick_launch",
-    # 直播捕获/跨屏是**既有**设置项不是新功能：升级用户必须继承（开着捕获
-    # 模式/跨屏的老用户被静默关掉就是事故）；「新增模块默认关」只适用于
-    # 老版本里不存在的能力。
-    "stream_capture",
-    "cross_screen",
     "system_tools",
 )
 

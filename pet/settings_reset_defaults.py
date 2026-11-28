@@ -1,24 +1,11 @@
 # -*- coding: utf-8 -*-
-"""重置入口（设置页侧栏按钮 → 二次确认 → 整体重置）。
+"""侧栏命令按钮：重置设置（D57 合一）+ 配置导出/导入（D57 新增）。
 
-只做**整体重置**这一个粒度，但有两个**作用域**，各自一个动作、各自一份确认文案：
-「本宠恢复默认」只重置这只桌宠的每宠偏好（保位置/身份/active/历史）；「全局恢复默认」
-只重置所有桌宠共用的全局设置（保每宠档案/位置/active/凭据）。两个动作同时出现时
-（slot 页）**按钮标签自带作用域**（「重置本宠设置…」/「重置全局设置…」）——破坏性操作
-不该让人点开确认框或读 tooltip 才知道自己点的是哪一个。按分页重置在没有"用户
-到底改坏了哪一页"的信息时帮不上小白用户（issue #220 的原声场景），也把交互压到
-按钮 + 一次确认。
-
-作用域**不由实例名推断**：判据是"这次重置落在哪个配置面上"——本宠动作落在
-``SlotRoutedConfig``（闸在 slot 文件），全局动作落在 ``global_config_of(config)``
-（显式全局身份，``config.json``）。slot0 从 G1 起有显式身份，按"实例名非空 = 子宠"
-猜会把主宠页的全局动作接错面（2026-10-10 终审 A04：产品入口全部变成 slot-N，
-全局 reset 一度无 UI 可达）。
-
-唯一保留项是 chat 域的密钥类字段（含非默认 provider 的"只装凭据"容器），清单与理由见
-``pet/config.py`` 的 ``CHAT_SECRET_FIELDS``；全局动作的确认文案必须逐项写明保留了什么
-（用户按"不可撤销"决策时看到的就是这段文字）。本宠动作的保留面大得多、也更简单：除了
-那只宠自己的独立设置，别的都不动。
+D57 用户口径：原来「重置本宠设置…」「重置全局设置…」两个带作用域的按钮**删掉**，
+改成一个「重置设置…」——它把**两个配置面一起重置**（slot 面的每宠偏好 + 全局面
+的全局设置；非 slot 路由的宿主只有全局面，自然只重置那一份）。位置不再保留：
+全局面重置按既有 G1b 契约回默认落位（确认文案如实写明）。保留面取两支保留集的
+并集：AI 对话密钥（keyring 引用不删）、每宠档案/身份/活跃状态、会话历史。
 
 重置完成后**关窗**而不是原地刷新：本对话框的控件是一次性从配置构造的（没有"按配置
 重建全部控件"的路径），重置后窗口里全是旧值，而关闭路径会把全部控件整表写回
@@ -29,12 +16,16 @@ config watcher → ``reload()`` + ``_apply_external_config_change()`` 链应用�
 落盘之外还有两件"只落盘做不到"的收尾（缺一即确认文案里的承诺不成立）：
 
 - **系统登录项按新值收敛**（:func:`sync_system_autostart`）：开机自启是 OS 侧状态，
-  配置回默认不会自己关掉注册表/LaunchAgent 里的条目；与对话框既有的
-  ``_apply_autostart`` 同一条通道，只是在设置进程里按新值调一次。**只有全局作用域**
-  才碰它——本宠作用域一个全局键都没有重置，去写 OS 就是把用户没改的登录项改掉。
-- **运行态对齐**（:func:`_request_runtime_alignment`）：**两个作用域两条语义**（G1b）。
-  全局请求刷新服务，本宠请求CMD_PROFILE_RESET同步偏好/角色并保身体锚。
-  运行消费者使用同一档案和generation，关闭目标只更新会话角色而不复活。
+  配置回默认不会自己关掉注册表/LaunchAgent 里的条目；重置与导入共用同一条通道。
+- **运行态对齐**（:func:`_request_runtime_alignment`）：全局面 = 刷新服务
+  （``CMD_APPLY_SETTINGS_RESET``，含回默认落位）；slot 面 = 同步偏好/角色
+  （``CMD_PROFILE_RESET``）。合一重置两个都发，与"两个面都重置了"一致。
+
+**配置导出/导入**（D57）：导出 = 主配置（``config.json``）整份 JSON 落到用户选的
+文件（就是 ``Config.data`` 的形状，可直接再导入）；导入 = 选一个 JSON 文件，
+只接受**已知键**（与出厂默认键集取交集，未知键忽略以防外来版本/垃圾键写坏配置），
+``version`` 永不导入（迁移判定归属进程自身），覆盖同名项后走与重置相同的收尾
+（autostart 收敛 + 运行态对齐 + 闸门关窗）。导入前二次确认（覆盖不可撤销）。
 
 实现拆出 ``modern_settings_dialog.py`` 的原因与 settings_file_interpret
 同规：主对话框只留一行接线（该文件有行数预算）。
@@ -42,9 +33,17 @@ config watcher → ``reload()`` + ``_apply_external_config_change()`` 链应用�
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 
-from PySide6.QtWidgets import QMessageBox, QPushButton
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QMessageBox,
+    QPushButton,
+    QWidget,
+)
 
 from . import autostart as autostart_mod
 from .context_menus.icons import vector_widget_icon
@@ -58,63 +57,65 @@ __all__ = [
     "confirm_reset",
     "reset_scope_is_slot",
     "resolve_reset_scope",
-    "reset_config_for",
     "sync_system_autostart",
     "reload_runtime_config",
+    "export_config_to_file",
+    "import_config_from_file",
 ]
 
 #: 两个作用域的规范名（与 ``SlotRoutedConfig`` 的闸、与文案一一对应）。
 RESET_SCOPE_SLOT = "slot"
 RESET_SCOPE_GLOBAL = "global"
 
-#: 全局页（只有一个动作、没有每宠划分）的按钮文案。
-RESET_BUTTON_TEXT = "恢复默认设置…"
-#: slot 页上的**本宠**动作：这一页有两个重置动作，主按钮必须自己说清作用域
-#: （只写「恢复默认设置…」时，两个按钮看起来一个管本宠一个管全局，用户得靠 tooltip
-#: 猜）。措辞与同一支确认框的标题（``RESET_SLOT_HEADLINE``「将重置这只桌宠的独立设置
-#: 为默认值」）同族：动作叫「重置…设置」，确认框接着说「将重置…为默认值」。
-RESET_SLOT_BUTTON_TEXT = "重置本宠设置…"
-RESET_TOOLTIP = "恢复影响所有桌宠的全局设置；保留每宠档案、位置、活跃状态与 AI 密钥。"
-#: slot 页上的第二个动作：全局 reset 在这里也要可达（否则从产品 UI 根本走不到它）。
-#: 与主按钮成对（``RESET_SLOT_BUTTON_TEXT``），作用域只差两个字。
-RESET_GLOBAL_BUTTON_TEXT = "重置全局设置…"
-RESET_TITLE = "恢复默认设置"
-RESET_HEADLINE = "将重置全局设置为默认值。"
+#: D57：所有页面一个「重置设置…」（两个配置面一起重置，见模块 docstring）。
+RESET_BUTTON_TEXT = "重置设置…"
+RESET_TOOLTIP = (
+    "把桌宠设置恢复为默认值（每宠偏好与全局设置一起）；"
+    "保留 AI 密钥、桌宠档案、会话历史；位置回默认落位。"
+)
+RESET_TITLE = "重置设置"
+RESET_HEADLINE = "将重置设置为默认值（不可撤销）。"
 RESET_KEPT = (
-    "保留：AI 对话密钥——各服务商的 API Key 与视觉模型 Key；每个自定义服务商只保留"
-    "密钥本身，地址、模型等其它设置会恢复默认。系统钥匙串里的条目不会删除。"
+    "保留：AI 对话密钥——各服务商的 API Key 与视觉模型 Key（系统钥匙串里的条目不会"
+    "删除，每个自定义服务商只保留密钥本身）；每个桌宠的档案、活跃状态与会话历史。"
 )
 RESET_BODY = (
-    "全局功能开关、聊天连接与显示设置恢复出厂默认；开机自启按默认关闭。\n"
-    "保留所有桌宠的档案、角色、尺寸、位置、活跃状态及会话历史。\n"
-    "设置窗口将随即关闭。"
-)
-# 子宠页（slot 实例）专属文案（R08）：那边重置的只有这只宠自己的档案。
-# 主宠页那套"形象 / 系统提示词 / 自定义台词与角色别名 / 外观与功能开关统统恢复出厂"
-# 的承诺在这里**不成立**——那些键都写在主配置、一个都不会被重置；反过来，"AI 密钥
-# 保留"那条在这里也不用说（压根没碰主配置）。两支的措辞结构对齐（保留项 + 其余项），
-# 用户看到的两段话读起来是同一种话术，只有作用域不同。
-#
-# G1b：本宠 reset **保留位置**（"回到默认落位"是独立操作，见规范 §五），文案必须跟着
-# 改——旧文案写的"位置立即回默认落位"是把一段不成立的承诺交到用户手里，正是 R08 的
-# 同一种错（承诺 ≠ 事实）。
-RESET_SLOT_TOOLTIP = (
-    "把这只桌宠的独立设置（尺寸、速度、音效、气泡与角色）恢复为默认值；位置保持不变。"
-)
-RESET_SLOT_HEADLINE = "将重置这只桌宠的独立设置为默认值（不可撤销）。"
-RESET_SLOT_KEPT = (
-    "保留：当前所在位置，以及语音报时、灵动岛、AI 对话等全局设置，还有其它桌宠的全部设置。"
-)
-RESET_SLOT_BODY = (
-    "只重置这只桌宠自己的那份设置：尺寸、速度、音效、气泡与角色。\n"
-    "当前所在位置不变；需要它回默认落位时，用右键菜单/托盘的「回到右下角」。\n"
-    "形象与素材类设置需重启后生效。\n"
+    "这只桌宠的独立设置（尺寸、速度、音效、气泡、角色）与全局设置（功能开关、聊天"
+    "连接、显示设置）一起恢复出厂默认；开机自启按默认关闭。\n"
+    "屏幕位置回到默认落位（需要别的位置时拖回去即可）。\n"
     "设置窗口将随即关闭。"
 )
 # 按钮文案自写而不用 StandardButton.Yes：产品没装 Qt 中文翻译（仓库内无
 # QTranslator），标准按钮在中文界面上仍显示 "Yes"，破坏性操作不该让人猜。
-RESET_CONFIRM_LABEL = "恢复默认设置"
+RESET_CONFIRM_LABEL = "重置设置"
 RESET_CANCEL_LABEL = "取消"
+
+# ---- 配置导出 / 导入（D57）-------------------------------------------------
+
+# 并排一行（D57 用户口径）：两枚半宽按钮必须装进 200px 侧栏的内容区（175px），
+# 「配置导出…」+图标 的提示宽是 111px（并排 228px，会把侧栏撑到 253px，
+# 720 紧凑窗下「功能」页 416px 的表单必被裁切——实测）。去掉图标与省略号后
+# 提示宽 78px（并排 162px，有 13px 余量）；打开对话框的语义由 tooltip 承担。
+EXPORT_BUTTON_TEXT = "配置导出"
+EXPORT_TOOLTIP = "把当前全部设置导出为 JSON 文件（可直接再导入；不含各桌宠的屏幕位置档案）。"
+EXPORT_DIALOG_TITLE = "导出配置"
+EXPORT_FAILED_TITLE = "导出配置失败"
+EXPORT_DEFAULT_NAME = "dsh-pet-config.json"
+IMPORT_BUTTON_TEXT = "配置导入"
+IMPORT_TOOLTIP = "从 JSON 文件导入设置，覆盖同名项（只接受本应用认识的配置键）。"
+IMPORT_DIALOG_TITLE = "导入配置"
+IMPORT_FAILED_TITLE = "导入配置失败"
+IMPORT_CONFIRM_TITLE = "导入配置"
+#: 确认文案里的占位符 = 可识别键数。
+IMPORT_CONFIRM_HEADLINE = "将导入 {count} 项设置并覆盖当前同名项（不可撤销）。"
+IMPORT_CONFIRM_BODY = (
+    "只导入本应用认识的配置键，未知键忽略；version 永不导入。\n"
+    "导入后设置窗口将随即关闭，运行中的桌宠自动应用新值。"
+)
+IMPORT_CONFIRM_LABEL = "导入"
+IMPORT_NO_KEYS_WARNING = "文件里没有可识别的配置项，未做任何修改。"
+#: 导入永不触碰的键：迁移判定归属进程自身，外来 version 会把迁移状态打乱。
+IMPORT_EXCLUDED_KEYS = frozenset({"version"})
 
 
 def reset_scope_is_slot(host) -> bool:
@@ -146,79 +147,68 @@ def resolve_reset_scope(host, scope=None) -> str:
     return RESET_SCOPE_SLOT if reset_scope_is_slot(host) else RESET_SCOPE_GLOBAL
 
 
-def reset_config_for(host, scope=None):
-    """该作用域实际被重置的配置面；拿不到时 ``None``。
-
-    本宠 → 宿主手上的路由视图（写它自己的 slot 文件）；全局 → 路由视图背后的那份
-    全局配置（``config.json``，显式全局身份）。**不新建第三个 Config 实例**：全局面
-    必须就是设置窗正在显示的那一份，否则两份内存视图会在落盘时互相盖回去。
-    """
-    config = getattr(host, "config", None)
-    if config is None:
-        return None
-    if resolve_reset_scope(host, scope) == RESET_SCOPE_SLOT:
-        return config
-    from .settings_slot_config import global_config_of
-
-    return global_config_of(config)
-
-
 def create_reset_button(host, layout) -> QPushButton:
-    """在设置窗侧栏底部创建重置入口（slot 页上是**两个**带作用域的动作）。
+    """在设置窗侧栏底部创建命令按钮组（D57）：重置设置 + 配置导出 + 配置导入。
 
-    放侧栏而不是设置页行：它是命令不是偏好项（docs/SETTINGS-CHANGE-GATES.md
-    的准入清单明确排除命令类），与同侧的「保存并退出」同属应用级操作。
-    按钮文案与提示文案都按作用域分：**slot 页有两个动作，两个按钮各自把作用域写在
-    标签上**（「重置本宠设置…」/「重置全局设置…」，靠 tooltip 区分等于让人猜）；全局
-    页只有一个动作，它就是"这个应用的设置"，沿用原按钮文案「恢复默认设置…」，不
-    自称"本宠"（那里既没有多宠概念，"本宠"会指向一个不存在的作用域划分）。
-
-    **slot 页必须同时给出全局动作**（2026-10-10 终审 A04）：设置页所有产品入口都带
-    ``--instance slot-N``（含 slot0），只留一个本宠按钮时全局 reset 在 UI 上**完全不可达**
-    ——它已经在实现里活着，用户却只能靠手工命令行 ``--settings`` 才够得着。两个动作复用
-    两个既有实现、两份既有文案，不新增设置项、不改版式（同区两个命令按钮，与侧栏其余
-    按钮同风格）。
+    D57 用户口径：原「重置本宠设置…」「重置全局设置…」两个带作用域的按钮删掉，
+    改成一个「重置设置…」——两个配置面一起重置（见模块 docstring），破坏性语义
+    全部写进同一支确认框。下方「配置导出」「配置导入」两个命令按钮**并排一行**
+    （备份 / 迁移配置用，导入前二次确认（覆盖同名项不可撤销））。放侧栏而不是设置页
+    行：三者都是命令不是偏好项（docs/SETTINGS-CHANGE-GATES.md 的准入清单明确
+    排除命令类），与同侧的「保存并退出」同属应用级操作。
     """
-    slot_page = reset_scope_is_slot(host)
-    button = QPushButton(RESET_SLOT_BUTTON_TEXT if slot_page else RESET_BUTTON_TEXT, host)
+    button = QPushButton(RESET_BUTTON_TEXT, host)
     button.setObjectName("resetDefaults")
     button.setIcon(vector_widget_icon(button, "retry", 16))
-    button.setToolTip(RESET_SLOT_TOOLTIP if slot_page else RESET_TOOLTIP)
+    button.setToolTip(RESET_TOOLTIP)
     button.setAutoDefault(False)
     button.setDefault(False)
     button.clicked.connect(lambda: on_reset_clicked(host))
     host.reset_defaults_btn = button
     layout.addWidget(button)
-    if slot_page:
-        # 与主按钮成对：作用域写在标签上，两个按钮一眼分得清谁管哪一面。
-        glob = QPushButton(RESET_GLOBAL_BUTTON_TEXT, host)
-        glob.setObjectName("resetGlobalDefaults")
-        glob.setIcon(vector_widget_icon(glob, "retry", 16))
-        glob.setToolTip(RESET_TOOLTIP)
-        glob.setAutoDefault(False)
-        glob.setDefault(False)
-        glob.clicked.connect(
-            lambda: on_reset_clicked(host, scope=RESET_SCOPE_GLOBAL))
-        host.reset_global_defaults_btn = glob
-        layout.addWidget(glob)
+
+    export_btn = QPushButton(EXPORT_BUTTON_TEXT, host)
+    export_btn.setObjectName("exportConfig")
+    export_btn.setToolTip(EXPORT_TOOLTIP)
+    export_btn.setAutoDefault(False)
+    export_btn.setDefault(False)
+    export_btn.clicked.connect(lambda: export_config_to_file(host))
+    host.export_config_btn = export_btn
+
+    import_btn = QPushButton(IMPORT_BUTTON_TEXT, host)
+    import_btn.setObjectName("importConfig")
+    import_btn.setToolTip(IMPORT_TOOLTIP)
+    import_btn.setAutoDefault(False)
+    import_btn.setDefault(False)
+    import_btn.clicked.connect(lambda: import_config_from_file(host))
+    host.import_config_btn = import_btn
+
+    # D57 用户口径：导出/导入是同一件事的两半（备份/恢复），并排一行而不是各占一行。
+    # 包一层容器而不是直接 addLayout：侧栏宽度跟踪（settings_widgets.sidebar_content_width）
+    # 只认 itemAt().widget()，嵌套布局会被跳过——容器把自己的 sizeHint（= 两枚按钮
+    # 提示宽之和）交给宽度跟踪，放大字体下侧栏才会为这一行变宽。
+    pair_row = QWidget(host)
+    pair_layout = QHBoxLayout(pair_row)
+    pair_layout.setContentsMargins(0, 0, 0, 0)
+    pair_layout.setSpacing(6)
+    pair_layout.addWidget(export_btn, 1)
+    pair_layout.addWidget(import_btn, 1)
+    layout.addWidget(pair_row)
+    host.export_import_row = pair_row
     return button
 
 
-def build_reset_confirm_box(parent, scope=None) -> tuple[QMessageBox, QPushButton]:
+def build_reset_confirm_box(parent) -> tuple[QMessageBox, QPushButton]:
     """构造二次确认框（不 exec，便于断言文案与按钮语义）。
 
-    文案按**作用域**分两支（见 :func:`resolve_reset_scope`）：全局 = 全部设置
-    （原样不变），本宠 = 只这只宠的独立设置。两支的按钮语义完全相同。
+    D57：两个配置面一起重置，确认文案是两支旧文案保留集的**并集**（密钥 +
+    档案/活跃/历史），位置如实写"回默认落位"（全局面对齐的既有契约）。
     """
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle(RESET_TITLE)
-    if resolve_reset_scope(parent, scope) == RESET_SCOPE_SLOT:
-        box.setText(RESET_SLOT_HEADLINE)
-        box.setInformativeText(f"{RESET_SLOT_KEPT}\n\n{RESET_SLOT_BODY}")
-    else:
-        box.setText(RESET_HEADLINE)
-        box.setInformativeText(f"{RESET_KEPT}\n\n{RESET_BODY}")
+    box.setText(RESET_HEADLINE)
+    box.setInformativeText(f"{RESET_KEPT}\n\n{RESET_BODY}")
     confirm = box.addButton(RESET_CONFIRM_LABEL, QMessageBox.ButtonRole.DestructiveRole)
     cancel = box.addButton(RESET_CANCEL_LABEL, QMessageBox.ButtonRole.RejectRole)
     # 破坏性操作：默认按钮与 Esc 都落在取消上，回车不会误触重置。
@@ -227,9 +217,9 @@ def build_reset_confirm_box(parent, scope=None) -> tuple[QMessageBox, QPushButto
     return box, confirm
 
 
-def confirm_reset(parent, scope=None) -> bool:
+def confirm_reset(parent) -> bool:
     """弹确认框并返回用户是否选择重置（取消/关框一律 False）。"""
-    box, confirm = build_reset_confirm_box(parent, scope)
+    box, confirm = build_reset_confirm_box(parent)
     box.exec()
     return box.clickedButton() is confirm
 
@@ -338,29 +328,164 @@ def _request_runtime_alignment(host, scope=None) -> None:
             "恢复默认设置：运行态同步指令写盘失败，这只桌宠要等下次刷新才会用上新默认值")
 
 
-def on_reset_clicked(host, scope=None) -> bool:
-    """按钮处理：确认 → 重置并落盘 → 运行态对齐 → 关窗。返回是否真的重置成功。
+def on_reset_clicked(host) -> bool:
+    """按钮处理（D57 合一口径）：确认 → **两个配置面**重置落盘 → 运行态对齐 → 关窗。
 
-    ``scope`` 由侧栏的两个动作各自绑定（本宠 / 全局）；缺省按宿主配置面判（兼容既有
-    调用面与测试）。取消或落盘失败都返回 False 且对磁盘零副作用（调用方据此决定关不关窗）。
+    slot 路由的宿主重置 slot 面（每宠偏好）+ 全局面（``config.json``）；
+    非 slot 路由（legacy 整表身份 / 诊断身份）只有全局面，自然只重置那一份。
+    取消或任一面落盘失败都返回 False 且对磁盘零副作用（调用方据此决定关不关窗）。
     """
-    resolved = resolve_reset_scope(host, scope)
-    if not confirm_reset(host, resolved):
+    if not confirm_reset(host):
         return False
-    target = reset_config_for(host, resolved)
-    if target is None or not target.reset_to_defaults():
+    config = getattr(host, "config", None)
+    slot_config = config if reset_scope_is_slot(host) else None
+    global_config = None
+    if config is not None:
+        from .settings_slot_config import global_config_of
+
+        global_config = global_config_of(config)
+    targets = [target for target in (slot_config, global_config) if target is not None]
+    if not targets:
         QMessageBox.warning(
             host,
-            "恢复默认设置失败",
-            "配置未能写入磁盘，设置未重置。\n\n配置路径：" + str(
-                getattr(target, "path", getattr(getattr(host, "config", None), "path", "未知"))),
+            RESET_TITLE + "失败",
+            "没有可重置的配置面。\n\n配置路径："
+            + str(getattr(config, "path", "未知")),
         )
         return False
-    logging.info("设置已恢复默认（%s）：%s", resolved, target.path)
-    if resolved == RESET_SCOPE_GLOBAL:
-        sync_system_autostart(host, config=target)
-    _request_runtime_alignment(host, resolved)
+    for target in targets:
+        if not target.reset_to_defaults():
+            QMessageBox.warning(
+                host,
+                RESET_TITLE + "失败",
+                "配置未能写入磁盘，设置未重置。\n\n配置路径：" + str(target.path),
+            )
+            return False
+    logging.info("设置已恢复默认（重置面数=%s）：%s", len(targets),
+                 ", ".join(str(target.path) for target in targets))
+    sync_system_autostart(host, config=global_config)
+    # 运行态对齐只发**全局**一条（CMD_APPLY_SETTINGS_RESET，target=None）：
+    # 指令文件是单槽位、后写覆盖先写——若再补一条 slot 的 PROFILE_RESET 会把
+    # 重定位指令顶掉（全局 reset 的回默认落位就静默失效）。slot 文件的偏好变化
+    # 由既有的 config watcher → reload 链应用。
+    _request_runtime_alignment(host, RESET_SCOPE_GLOBAL)
     # 关窗但闸住整表写回（控件里是重置前的旧值，见模块 docstring）；
     # flag 语义由对话框自己拥有。
+    host._close_after_external_write()
+    return True
+
+
+def export_config_to_file(host) -> bool:
+    """「配置导出」：主配置（``config.json``）整份 JSON 落到用户选的文件。
+
+    导出内容就是 ``Config.data`` 的形状——导入端可以直接吃回来。用户取消选择
+    文件 = 静默返回（没有操作发生，不需要提示）；写盘失败显式告警（红线 7）。
+    """
+    config = getattr(host, "config", None)
+    if config is None:
+        QMessageBox.warning(host, EXPORT_FAILED_TITLE, "没有可导出的配置面。")
+        return False
+    from .settings_slot_config import global_config_of
+
+    global_config = global_config_of(config)
+    path, _ = QFileDialog.getSaveFileName(
+        host, EXPORT_DIALOG_TITLE, EXPORT_DEFAULT_NAME, "JSON (*.json);;所有文件 (*)")
+    if not path:
+        return False
+    try:
+        Path(path).write_text(
+            json.dumps(global_config.data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        logging.warning("配置导出失败：%s", path, exc_info=True)
+        QMessageBox.warning(
+            host,
+            EXPORT_FAILED_TITLE,
+            "配置未能写入所选文件。\n\n" + str(path),
+        )
+        return False
+    logging.info("配置已导出：%s", path)
+    return True
+
+
+def _applicable_import_keys(data: dict) -> dict:
+    """导入数据里本应用认识且允许导入的键（未知键与 ``version`` 除外）。"""
+    from .config import Config
+
+    known = set(Config._initial_data())
+    return {
+        key: value for key, value in data.items()
+        if key in known and key not in IMPORT_EXCLUDED_KEYS
+    }
+
+
+def _import_confirm(host, count: int) -> bool:
+    """导入前的二次确认框（覆盖同名项不可撤销；独立函数便于测试打桩）。"""
+    box = QMessageBox(host)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(IMPORT_CONFIRM_TITLE)
+    box.setText(IMPORT_CONFIRM_HEADLINE.format(count=count))
+    box.setInformativeText(IMPORT_CONFIRM_BODY)
+    confirm = box.addButton(IMPORT_CONFIRM_LABEL, QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton(RESET_CANCEL_LABEL, QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    return box.clickedButton() is confirm
+
+
+def import_config_from_file(host) -> bool:
+    """「配置导入」：JSON 文件 → 覆盖同名已知键 → 与重置相同的收尾。
+
+    只接受已知键（与出厂默认键集取交集；``version`` 永不导入），外来版本/垃圾键
+    不会写坏配置；导入前二次确认（覆盖同名项不可撤销）。成功后与重置同一条收尾：
+    autostart 收敛 + 运行态对齐 + 闸门关窗（控件值已陈旧，同 reset 的理由）。
+    """
+    config = getattr(host, "config", None)
+    if config is None:
+        QMessageBox.warning(host, IMPORT_FAILED_TITLE, "没有可导入的配置面。")
+        return False
+    path, _ = QFileDialog.getOpenFileName(
+        host, IMPORT_DIALOG_TITLE, "", "JSON (*.json);;所有文件 (*)")
+    if not path:
+        return False
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        logging.warning("配置导入失败（文件不是有效 JSON）：%s", path, exc_info=True)
+        QMessageBox.warning(
+            host,
+            IMPORT_FAILED_TITLE,
+            "所选文件不是有效的 JSON 配置。\n\n" + str(path),
+        )
+        return False
+    if not isinstance(raw, dict):
+        QMessageBox.warning(
+            host,
+            IMPORT_FAILED_TITLE,
+            "所选文件的顶层不是键值结构，不是本应用的配置文件。\n\n" + str(path),
+        )
+        return False
+    applicable = _applicable_import_keys(raw)
+    if not applicable:
+        QMessageBox.warning(host, IMPORT_FAILED_TITLE, IMPORT_NO_KEYS_WARNING)
+        return False
+    if not _import_confirm(host, len(applicable)):
+        return False
+    for key, value in applicable.items():
+        config.set(key, value)
+    if not config.save():
+        QMessageBox.warning(
+            host,
+            IMPORT_FAILED_TITLE,
+            "配置未能写入磁盘，导入未生效。\n\n配置路径：" + str(config.path),
+        )
+        return False
+    logging.info("配置已导入（%s 项）：%s", len(applicable), path)
+    from .settings_slot_config import global_config_of
+
+    sync_system_autostart(host, config=global_config_of(config))
+    _request_runtime_alignment(host, RESET_SCOPE_GLOBAL)
     host._close_after_external_write()
     return True

@@ -41,6 +41,9 @@ def _make_dsh_monitor(tmp_path, monkeypatch, online=True):
     bridge_dir = tmp_path / "dsh-pet-bridge"
     bridge_dir.mkdir(parents=True)
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: online)
+    # D58 探活第二腿（桌面端进程旁路）钉「不在」：online=True 靠 is_running 单腿决定；
+    # online=False 时两腿全 false = 真离线，不随实机桌面端开没开漂移。
+    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
     mon = DshMonitor("dsh", config_dir)
     assert mon.events_dir == bridge_dir
     mon._tailer._initial_backfill_done = True  # 跳过 backfill 防护，立即读已写入内容
@@ -123,9 +126,10 @@ def test_dsh_state_module_is_pure_logic():
         if isinstance(node, _ast.ClassDef):
             bases = {_ast.unparse(b) for b in node.bases}
             assert not any("QObject" in b for b in bases), "dsh_state.py 不得再有 QObject 子类"
-    # 端口候选钉住（offline 判定的唯一来源）：只有 web 的 3080/38080
-    assert "ports: set[int] = {3080, 38080}" in (REPO_ROOT / "pet" / "agent_link" / "dsh_state.py").read_text(encoding="utf-8"), \
-        "2026-11-24 统一 dsh web 后探测候选必须只剩 web 端口"
+    # 端口候选钉住（offline 判定的唯一来源）：D58 恢复上游语义——桌面端 19387 +
+    # web 的 3080/38080（默认联动电脑版，没有电脑版才探测 web）
+    assert "ports: set[int] = {19387, 3080, 38080}" in (REPO_ROOT / "pet" / "agent_link" / "dsh_state.py").read_text(encoding="utf-8"), \
+        "D58 后探测候选必须含桌面端 19387 与 web 两端口"
 
 
 def test_dsh_monitor_has_single_tailer_no_extra_timers(tmp_path, monkeypatch):

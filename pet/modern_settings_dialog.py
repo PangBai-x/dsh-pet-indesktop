@@ -75,7 +75,6 @@ from .click_sound import warm_click_sound_effects
 from .config import (
     DEFAULT_CONTEXT_MENU_APPEARANCE,
     DEFAULT_MENU_EASTER_EGG,
-    DEFAULT_QUICK_LAUNCH_APPS,
     DEFAULT_SELF_TALK_BUBBLE_STYLE,
     DEFAULT_SELF_TALK_DURATION_SECONDS,
     DEFAULT_SELF_TALK_MAX_INTERVAL,
@@ -88,7 +87,6 @@ from .context_menus.icons import (
     custom_icon_file_error,
     vector_widget_icon,
 )
-from .context_menus.quick_launch import fitted_application_icon
 from .context_menus.registry import CUSTOM_ICON_CHOICES, MENU_ACTIONS
 from .fun_image_popup import oijingjing_image_path, resolve_fun_asset, store_fun_asset
 from .menu_layout import (
@@ -161,8 +159,6 @@ from .settings_widgets import (
     SettingsTabContainer,
     _SettingsPageShell,
     _line_edit,
-    QuickLaunchItemRow,
-    QuickLaunchEditor,
     _system_dark,
 )
 from .settings_theme_qss import _settings_stylesheet
@@ -215,8 +211,6 @@ DIALOGUE_LABELS = {
     "failure.retry": "重试后失败",
     "failure.tool": "工具执行失败",
     "failure.generic": "执行失败",
-    "balance.loading": "查询余额中",
-    "balance.result": "余额结果",
 }
 
 DIALOGUE_PARAMS = {
@@ -251,9 +245,7 @@ DIALOGUE_KEY_PARAMS = dict(PARAMETERS)
 
 # 搜索命中「被前置开关藏起来」的行时，指向必须先去打开的那一项（依赖不满足绝不
 # 自动改配置）。只登记会成为搜索目标的隐藏行；新加依赖时按需补一行。
-_SEARCH_HIDDEN_PREREQUISITES = {
-    "network_probe_interval": "island_network",
-}
+_SEARCH_HIDDEN_PREREQUISITES: dict[str, str] = {}
 
 
 def dialogue_params_hint(key: str) -> str:
@@ -373,119 +365,6 @@ class ModernSettingsDialog(QDialog):
         self._build_pet_controls()
         # 「文件识别」域控件在本模块构建（行数预算原因），见 settings_file_interpret。
         self._build_file_interpret_controls()
-        # 「随桌宠启动 dsh 服务」开关（origin/main #80 合入带回）：构建留在
-        # 对话框本体（upstream 代码所在宿主），供下方 launch_rows 引用。
-        self.harness_autostart_check = ToggleSwitch(self)
-        self._harness_autostart_initial = bool(self.config.get("harness_autostart", False))
-        self.harness_autostart_check.setChecked(self._harness_autostart_initial)
-        # 自启目标下拉（2026-11-24 统一 `dsh web` 定案）：auto 与 service 都是
-        # 「只拉起 dsh 服务」（不开浏览器、不开界面），web 才是显式要界面；
-        # 只作用于「随桌宠启动」，菜单的启动入口是显式选择（不受本项影响）。
-        # DSH 桌面端已出局，桌面端目标项删除；存量配置里的 desktop 在归一化
-        # （Config._normalize_pet_settings）与显示两处都回落 auto（即 service）。
-        self.harness_launch_target_select = ModernSelect(self, width=190)
-        self.harness_launch_target_select.addItem("自动（仅服务，不开界面）", "auto")
-        self.harness_launch_target_select.addItem("仅 dsh 服务（不开界面）", "service")
-        self.harness_launch_target_select.addItem("dsh web 界面", "web")
-        # 自绘文本区不带省略号：控件宽度按**最长项文案**算，不写死固定值
-        # （「仅 dsh 服务（不开界面）」在默认字体下要 216px，写死 190 会把尾部裁掉）。
-        self.harness_launch_target_select.setFixedWidth(
-            max(190, self.harness_launch_target_select.suggestedWidth())
-        )
-        target = str(self.config.get("harness_launch_target", "auto") or "auto")
-        if target == "desktop":
-            target = "auto"
-        idx = self.harness_launch_target_select.findData(target)
-        self.harness_launch_target_select.setCurrentIndex(max(0, idx))
-        # 子宠页曾经在这里置灰（"仅主桌宠可设置"）：当时子宠页保存写的是
-        # config-slot-N.json，而这两个键运行期只读主配置，改了等于没改。
-        # 独立设置进程现在按 key 分流（非 per-slot 键直写主配置，见
-        # pet/settings_slot_config.py），子宠页改的这两个键真生效，置灰随之摘除。
-
-        # 灵动岛控件构建保留在对话框本体，便于上游直接修改后上传。
-        island_cfg = self.config.get("dynamic_island", {})
-        if not isinstance(island_cfg, dict):
-            island_cfg = {}
-        self.island_enabled_check = ToggleSwitch(self)
-        self.island_enabled_check.setChecked(bool(island_cfg.get("enabled", False)))
-        self.island_icon_check = ToggleSwitch(self)
-        self.island_icon_check.setChecked(bool(island_cfg.get("show_icon", True)))
-        self.island_name_check = ToggleSwitch(self)
-        self.island_name_check.setChecked(bool(island_cfg.get("show_name", True)))
-        self.island_info_check = ToggleSwitch(self)
-        self.island_info_check.setChecked(bool(island_cfg.get("show_info", True)))
-        self.island_status_check = ToggleSwitch(self)
-        self.island_status_check.setChecked(bool(island_cfg.get("show_status", True)))
-        self.island_info_mode_select = ModernSelect(self, width=160)
-        for label, value in (
-            ("当前时间", "time"),
-            ("余额峰谷", "balance_tier"),
-            ("余额数值", "balance"),
-            ("自定义短文本", "custom"),
-        ):
-            self.island_info_mode_select.addItem(label, value)
-        self.island_info_mode_select.setCurrentData(str(island_cfg.get("info_mode") or "time"))
-        self.island_style_select = ModernSelect(self, width=160)
-        for label, value in (
-            ("黑色", "dark"),
-            ("白色", "light"),
-            ("玻璃质感", "glass"),
-        ):
-            self.island_style_select.addItem(label, value)
-        self.island_style_select.setCurrentData(str(island_cfg.get("style") or "dark"))
-        self.island_opacity_spin = BrowserDoubleSpinBox(self)
-        self.island_opacity_spin.setRange(0.4, 1.0)
-        self.island_opacity_spin.setSingleStep(0.05)
-        self.island_opacity_spin.setDecimals(2)
-        try:
-            _island_opacity = float(island_cfg.get("opacity", 1.0))
-        except (TypeError, ValueError):
-            _island_opacity = 1.0
-        self.island_opacity_spin.setValue(max(0.4, min(1.0, _island_opacity)))
-        self.island_accent_select = ModernSelect(self, width=160)
-        for label, value in (
-            ("海洋蓝", "blue"),
-            ("草绿", "green"),
-            ("葡萄紫", "purple"),
-            ("樱花粉", "pink"),
-            ("落日橙", "orange"),
-        ):
-            self.island_accent_select.addItem(label, value)
-        self.island_accent_select.setCurrentData(str(island_cfg.get("accent") or "blue"))
-        self.island_icon_select = ModernSelect(self, width=160)
-        # 标签用中文而不是 emoji 字符：下拉框自己也会渲染 emoji，一样要付
-        # DirectWrite 彩色字体栈的一次性税额（约 33MB），data 才是存的图标值
-        self.island_icon_select.addItem("鱼本体头像（推荐）", "auto")
-        for label, emoji in (
-            ("鲸鱼", "🐳"),
-            ("小鱼", "🐟"),
-            ("章鱼", "🐙"),
-            ("海豹", "🦭"),
-            ("企鹅", "🐧"),
-            ("小猫", "🐱"),
-            ("小狗", "🐶"),
-            ("星星", "🌟"),
-            ("闪电", "⚡"),
-            ("爱心", "❤️"),
-        ):
-            self.island_icon_select.addItem(label, emoji)
-        self.island_icon_select.setCurrentData(str(island_cfg.get("icon") or "auto"))
-        self.island_custom_text_edit = _line_edit(str(island_cfg.get("custom_text") or ""), width=220)
-        self.island_click_action_select = ModernSelect(self, width=160)
-        for label, value in (
-            ("展开快捷卡片", "expand"),
-            ("切换桌宠显隐", "toggle_pet"),
-        ):
-            self.island_click_action_select.addItem(label, value)
-        self.island_click_action_select.setCurrentData(str(island_cfg.get("click_action") or "expand"))
-        self.island_event_effects_check = ToggleSwitch(self)
-        self.island_event_effects_check.setChecked(bool(island_cfg.get("event_effects", True)))
-        self.island_hidden_chat_check = ToggleSwitch(self)
-        self.island_hidden_chat_check.setChecked(bool(island_cfg.get("hidden_chat", True)))
-        self.island_edge_dock_check = ToggleSwitch(self)
-        self.island_edge_dock_check.setChecked(bool(island_cfg.get("edge_dock", True)))
-        self.island_collision_check = ToggleSwitch(self)
-        self.island_collision_check.setChecked(bool(island_cfg.get("collision_enabled", True)))
 
         if include_ai:
             # 延迟 import：no-chat 打包变体 excludes=['pet.chat']，顶层导入会在
@@ -498,30 +377,22 @@ class ModernSettingsDialog(QDialog):
         general_layout = QVBoxLayout(general_content)
         general_layout.setContentsMargins(0, 0, 0, 0)
         general_layout.setSpacing(18)
-        # 「自启目标」的说明逐字文案落在 settings_pet_controls.harness_target_hint
-        # （同行数预算约定）；2026-11-24 统一 `dsh web` 后不再按平台分流。
-        # 「开机自启」的范围声明同理：由 settings_pet_controls 的作用域 pass 拆成行内标注
+        # 「开机自启」的范围声明由 settings_pet_controls 的作用域 pass 拆成行内标注
         # （挂在标签那一行，不占额外一行），说明与拆分机制同一处（GLOBAL_SCOPE_ROWS）。
-        harness_target_hint = settings_pet_controls.harness_target_hint()
         launch_rows = [
             SettingRow("autostart", "开机自启", "登录系统后自动启动桌宠。", self.autostart_check),
-            SettingRow(
-                "harness_autostart",
-                "随桌宠启动 dsh 服务",
-                "桌宠启动后自动拉起下面「自启目标」：auto/仅服务在后台静默起服务（不开浏览器、不弹窗口），dsh web 界面时打开页面。"
-                "本项要同时开着 DSH 联动才会自启——联动关着时 dsh web 没有消费者，拉起只是白占一个进程。"
-                "关闭本项后不再自动拉起；已经跑起来的 dsh web 不因此退出，例外是刚在拉起探测期间关掉本项——"
-                "那一次刚拉起的实例会被立刻收掉。稳态下要等桌宠退出或关闭 DSH 联动时才收口。"
-                "此设置影响所有桌宠。",
-                self.harness_autostart_check,
-            ),
-            SettingRow(
-                "harness_launch_target",
-                "自启目标",
-                harness_target_hint,
-                self.harness_launch_target_select,
-            ),
         ]
+        if sys.platform == "win32" and self.run_elevated_check is not None:
+            # D56：防误杀开关（提权运行，默认关；重启生效——提权无法在运行中的
+            # 进程上生效，只能重启时经 UAC 分流，见 pet/elevation.py）。
+            launch_rows.append(
+                SettingRow(
+                    "run_elevated",
+                    "以管理员权限运行",
+                    settings_pet_controls.RUN_ELEVATED_HINT,
+                    self.run_elevated_check,
+                )
+            )
         if sys.platform == "darwin":
             launch_rows.append(
                 SettingRow(
@@ -545,121 +416,22 @@ class ModernSettingsDialog(QDialog):
                     SettingRow("hide_from_capture", "不出现在截屏/录屏",
                                settings_pet_controls.HIDE_FROM_CAPTURE_HINT + settings_pet_controls.HIDE_FROM_CAPTURE_STREAM_CONFLICT,
                                self.hide_from_capture_check),
-                    # 直播捕获模块未激活：行不出现（拓扑判定按未开启，见
-                    # overlay_settings_command；既有捕获用户经迁移基线继承不受影响）
-                    *([SettingRow("stream_capture", "直播捕获兼容", settings_pet_controls.stream_capture_hint(), self.stream_capture_check)]
-                      if _fa.is_active("stream_capture") else []),
+                    SettingRow("stream_capture", "直播捕获兼容", settings_pet_controls.stream_capture_hint(), self.stream_capture_check),
                 ]
             )
         # 「允许桌宠跨屏」不分平台（三端都有多显示器），排在窗口旗标类之后：前面几条
         # 讲"窗口怎么摆"，它讲"桌宠能不能到别的显示器去"（行序见常规域装配的 claim 表）。
-        # 跨屏模块未激活：行不出现（配置不丢，跨屏判定按未开启，见 overlay_shell）。
-        if _fa.is_active("cross_screen"):
-            window_rows.append(
-                SettingRow(
-                    "cross_screen",
-                    "允许桌宠跨屏",
-                    settings_pet_controls.CROSS_SCREEN_HINT,
-                    self.cross_screen_check,
-                )
-            )
-        general_layout.addWidget(SettingsSection("窗口与系统", window_rows, general_content))
-        # 拓扑收口：「单进程多开」实验开关已从设置页移除，4.4b 起配置键
-        # `experimental_single_process_spawn` 本身也随多进程多宠退役层删除
-        # （进程内多窗是唯一多宠形态，不再是可切换的实验开关）。
-        if self.balance_refresh_spin is not None:
-            general_layout.addWidget(
-                SettingsSection(
-                    "后台服务",
-                    [
-                        SettingRow("balance_refresh", "余额自动刷新", "设置后台刷新间隔；0 分钟表示关闭。", self.balance_refresh_spin),
-                        SettingRow("balance_tier_mode", "高峰 / 空闲时段提示", "选择 DeepSeek 高峰/空闲提示的显示风格。", self.balance_tier_mode_select),
-                        SettingRow(
-                            "balance_tier_peak", "高峰自定义文本", "仅“自定义”模式生效；留空回退默认“高峰”。", self.balance_tier_peak_edit, stacked=True
-                        ),
-                        SettingRow(
-                            "balance_tier_idle", "空闲自定义文本", "仅“自定义”模式生效；留空回退默认“空闲”。", self.balance_tier_idle_edit, stacked=True
-                        ),
-                        SettingRow(
-                            "balance_tier_color",
-                            "峰谷提示颜色",
-                            "开启后高峰显示红色、低谷显示绿色；关闭则使用普通气泡文字颜色。",
-                            self.balance_tier_color_check,
-                        ),
-                    ],
-                    general_content,
-                )
-            )
-        general_layout.addStretch(1)
-        self._add_page("常规", "settings", self._page_shell("常规", general_content))
-
-        island_content = QWidget()
-        island_layout = QVBoxLayout(island_content)
-        island_layout.setContentsMargins(0, 0, 0, 0)
-        island_layout.setSpacing(18)
-        island_layout.addWidget(
-            SettingsSection(
-                "灵动岛",
-                [
-                    SettingRow("dynamic_island_enabled", "启用灵动岛", "显示独立胶囊小窗；桌宠隐藏后仍可常驻。", self.island_enabled_check),
-                    SettingRow("dynamic_island_icon", "显示图标", "在胶囊左侧显示角色图标。", self.island_icon_check),
-                    SettingRow("dynamic_island_name", "显示名称", "显示当前角色名称。", self.island_name_check),
-                    SettingRow("dynamic_island_info", "显示中间信息栏", "显示时间/余额/自定义短文本等信息。", self.island_info_check),
-                    SettingRow("dynamic_island_status", "显示状态灯", "显示右侧状态圆点。", self.island_status_check),
-                    SettingRow("dynamic_island_info_mode", "信息栏显示什么", "选择信息栏显示的内容；自定义文本在下方填写。", self.island_info_mode_select),
-                    SettingRow(
-                        "dynamic_island_style",
-                        "背景风格",
-                        "黑色 / 白色 / 苹果式玻璃质感；配合下方不透明度可调出半透明质感（纯自绘，低占用）。",
-                        self.island_style_select,
-                    ),
-                    SettingRow("dynamic_island_opacity", "背景不透明度", "越低越透（0.4~1.0）；配合深色底在低占用下做出半透明质感。", self.island_opacity_spin),
-                    SettingRow("dynamic_island_accent", "主题色", "图标底圈、事件闪光、停靠描边共用的点缀色。", self.island_accent_select),
-                    SettingRow("dynamic_island_icon_value", "图标", "默认显示鱼本体头像；可选 emoji 图标，首次绘制会多占约 30MB 内存。", self.island_icon_select),
-                    SettingRow(
-                        "dynamic_island_custom_text", "自定义短文本", "信息栏选择“自定义短文本”时显示的内容。", self.island_custom_text_edit, stacked=True
-                    ),
-                    SettingRow(
-                        "dynamic_island_click_action",
-                        "单击行为",
-                        "单击胶囊：展开快捷卡片（余额/最近消息/快捷按钮）或直接切换桌宠显隐。",
-                        self.island_click_action_select,
-                    ),
-                    *([SettingRow(
-                        "dynamic_island_hidden_chat",
-                        "隐藏时对话气泡",
-                        "桌宠隐藏后岛变成对话入口：单击灵动岛弹出对话气泡，AI 回复到达时也会在岛上弹出预览（不抢焦点，超时自动收回）。",
-                        self.island_hidden_chat_check,
-                    )] if _chat_feature_available() and _fa.is_active("chat") else []),
-                    # 纯桌宠版（无 pet.chat 打包变体）或 chat 模块停用时不展示该开关：
-                    # 开了也没有气泡可弹——运行时岛侧已由 chat_available 回退展开卡片
-                    SettingRow(
-                        "dynamic_island_event_effects",
-                        "事件动效",
-                        "AI 回复到达、余额刷新、峰谷切换时果冻弹跳提示；dsh 工作时状态灯变蓝。静止时零额外开销。",
-                        self.island_event_effects_check,
-                    ),
-                    SettingRow(
-                        "dynamic_island_edge_dock",
-                        "靠边半隐藏",
-                        "拖到屏幕任意边缘（上下左右）收成细条，鼠标靠近自动滑出；顶部被占时可停靠侧边。",
-                        self.island_edge_dock_check,
-                    ),
-                    SettingRow(
-                        "dynamic_island_collision",
-                        "果冻墙（参与碰撞）",
-                        "岛注册为静态碰撞体：肥鱼被甩到岛上会弹开，岛原地果冻摆动。岛的位置不会被撞动。",
-                        self.island_collision_check,
-                    ),
-                ],
-                island_content,
+        window_rows.append(
+            SettingRow(
+                "cross_screen",
+                "允许桌宠跨屏",
+                settings_pet_controls.CROSS_SCREEN_HINT,
+                self.cross_screen_check,
             )
         )
-        # 灵动岛指标（issue #172 + P1 Slice C）：控件/行/保存在 settings_network（行数预算原因）。
-        island_layout.addWidget(SettingsSection(
-            "桌面组件", settings_network.build_island_network_rows(self), island_content))
-        island_layout.addStretch(1)
-        self._add_page("灵动岛", "island", self._page_shell("灵动岛", island_content))
+        general_layout.addWidget(SettingsSection("窗口与系统", window_rows, general_content))
+        general_layout.addStretch(1)
+        self._add_page("常规", "settings", self._page_shell("常规", general_content))
 
         behavior_content = QWidget()
         behavior_layout = QVBoxLayout(behavior_content)
@@ -705,24 +477,6 @@ class ModernSettingsDialog(QDialog):
                 [
                     SettingRow(
                         "edge_probe", "边缘探头", "拖到屏幕左/右边缘后自动以 45° 探头姿态窥视；点击真实角色会拉直约 5 秒后自动退回。", self.edge_probe_check
-                    ),
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsSection(
-                "生小肥鱼",
-                [
-                    SettingRow(
-                        "spawn_inherit_size",
-                        "生小肥鱼继承大小",
-                        "开启后生成的小肥鱼与主肥鱼大小一致；关闭后使用下方为小肥鱼单独选择的大小。",
-                        self.spawn_inherit_size_check,
-                    ),
-                    SettingRow("spawn_scale", "小肥鱼大小", "关闭“继承大小”时，新生成小肥鱼使用的桌面尺寸。", self.spawn_scale_combo, stacked=True),
-                    SettingRow(
-                        "clear_spawned_pets", "一键退出子肥鱼", "关闭所有已生成的小肥鱼。它们的档案、设置、会话与待办数据全部保留，随时可以再生成。", self.clear_spawned_pets_btn
                     ),
                 ],
                 behavior_content,
@@ -921,11 +675,9 @@ class ModernSettingsDialog(QDialog):
         if sys.platform != "win32":
             menu_available_actions.discard("proactive_screen")
         if not self.include_ai:
-            menu_available_actions.difference_update({"chat", "look_screen", "balance", "proactive_screen"})
+            menu_available_actions.difference_update({"chat", "look_screen", "proactive_screen"})
         self.menu_available_actions = frozenset(menu_available_actions)
         menu_enabled_actions = set(menu_available_actions)
-        if not self.config.get("quick_launch_apps", DEFAULT_QUICK_LAUNCH_APPS):
-            menu_enabled_actions.discard("quick_launch")
         if not self.config.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG).get("enabled", True):
             menu_enabled_actions.discard("ojingjing")
         self.menu_layout_editor = MenuLayoutEditor(
@@ -945,32 +697,6 @@ class ModernSettingsDialog(QDialog):
         )
         menu_page_layout.addStretch(1)
         self._add_page("菜单", "application", self._page_shell("菜单", menu_content))
-
-        launcher_content = QWidget()
-        launcher_layout = QVBoxLayout(launcher_content)
-        launcher_layout.setContentsMargins(0, 0, 0, 0)
-        launcher_layout.setSpacing(18)
-        self.quick_launch_editor = QuickLaunchEditor(
-            self.config.get("quick_launch_apps", DEFAULT_QUICK_LAUNCH_APPS),
-            launcher_content,
-        )
-        launcher_layout.addWidget(
-            SettingsSection(
-                "已配置应用",
-                [
-                    SettingRow(
-                        "quick_launch_apps",
-                        "应用快捷启动",
-                        "这些应用将按图标和名称显示在新版右键菜单的“快捷启动”子菜单中。",
-                        self.quick_launch_editor,
-                        stacked=True,
-                    ),
-                ],
-                launcher_content,
-            )
-        )
-        launcher_layout.addStretch(1)
-        self._add_page("快捷启动", "application", self._page_shell("快捷启动", launcher_content))
 
         if sys.platform == "win32" and self.include_ai:
             self._add_page("主动识屏", "screen", self._page_shell("主动识屏", self._proactive_page_content()))
@@ -1023,35 +749,25 @@ class ModernSettingsDialog(QDialog):
 
         self.self_talk_check.toggled.connect(self._update_self_talk_controls)
         self.menu_translucent_check.toggled.connect(self._update_translucency_controls)
-        self.island_enabled_check.toggled.connect(self._update_island_controls)
-        self.island_icon_check.toggled.connect(self._update_island_icon_controls)
-        self.island_info_check.toggled.connect(self._update_island_info_controls)
-        self.island_info_mode_select.currentIndexChanged.connect(self._update_island_custom_text)
         self.egg_enabled_check.toggled.connect(self._update_egg_controls)
         self.egg_enabled_check.toggled.connect(self._sync_menu_action_states)
         self.network_info_menu_check.toggled.connect(self._sync_menu_action_states)
-        self.quick_launch_editor.changed.connect(self._sync_menu_action_states)
         self.collision_enabled_check.toggled.connect(self._update_collision_controls)
         self.collision_sound_check.toggled.connect(self._update_collision_sound_controls)
         if hasattr(self, "pro_enabled_check"):
             self.pro_enabled_check.toggled.connect(self._update_proactive_controls)
             self.pro_idle_check.toggled.connect(self._update_proactive_idle_controls)
-        self.spawn_inherit_size_check.toggled.connect(self._update_spawn_size_controls)
-        self.golden_spin_click_check.toggled.connect(self._update_golden_spin_controls)
         self.click_self_talk_check.toggled.connect(self._update_click_self_talk_controls)
         self._update_self_talk_controls(self.self_talk_check.isChecked())
         self._update_click_self_talk_controls(self.click_self_talk_check.isChecked())
         self._update_translucency_controls(self.menu_translucent_check.isChecked())
-        self._update_island_controls(self.island_enabled_check.isChecked())
         self._update_egg_controls(self.egg_enabled_check.isChecked())
         self._sync_menu_action_states()
         self._update_collision_controls(self.collision_enabled_check.isChecked())
         if hasattr(self, "pro_enabled_check"):
             self._update_proactive_controls(self.pro_enabled_check.isChecked())
-        self._update_spawn_size_controls(self.spawn_inherit_size_check.isChecked())
         # 初始同步须在全部 SettingRow 构建完成后执行，否则 findChild 找不到行
         self._update_click_sound_controls(self.click_sound_check.isChecked())
-        self._update_golden_spin_controls(self.golden_spin_click_check.isChecked())
         self._update_agent_sound_controls(self.agent_sound_check.isChecked())
         self._update_agent_sound_subcontrols()
 
@@ -1073,8 +789,6 @@ class ModernSettingsDialog(QDialog):
 
     def _sync_menu_action_states(self, *_args) -> None:
         enabled = set(self.menu_available_actions)
-        if not self.quick_launch_editor.apps():
-            enabled.discard("quick_launch")
         if not self.egg_enabled_check.isChecked():
             enabled.discard("ojingjing")
         if not self.network_info_menu_check.isChecked():
@@ -1389,18 +1103,6 @@ class ModernSettingsDialog(QDialog):
         self._set_setting_rows_visible(keys, enabled, dependency="click_self_talk")
         self._update_self_talk_content_controls(self.self_talk_check.isChecked())
 
-    def _update_island_controls(self, enabled: bool) -> None:
-        settings_pet_controls._update_island_controls(self, enabled)
-
-    def _update_island_icon_controls(self, enabled: bool) -> None:
-        settings_pet_controls._update_island_icon_controls(self, enabled)
-
-    def _update_island_info_controls(self, enabled: bool) -> None:
-        settings_pet_controls._update_island_info_controls(self, enabled)
-
-    def _update_island_custom_text(self, _index: int | None = None) -> None:
-        settings_pet_controls._update_island_custom_text(self, _index)
-
     def _update_egg_controls(self, enabled: bool) -> None:
         self._set_setting_rows_visible(
             ("egg_title", "egg_hint", "egg_avatar", "egg_image_dir"),
@@ -1585,15 +1287,6 @@ class ModernSettingsDialog(QDialog):
                 if isinstance(card, SettingsCard):
                     card.refresh_separators()
 
-    def _update_golden_spin_controls(self, enabled: bool) -> None:
-        """“点击触发黄金回旋”总开关控制“跳过动画”子开关可见性。"""
-        row = self.findChild(SettingRow, "settingRow_golden_spin_direct")
-        if row is not None:
-            row.setVisible(bool(enabled))
-            card = row.parentWidget()
-            if isinstance(card, SettingsCard):
-                card.refresh_separators()
-
     def _update_agent_sound_controls(self, enabled: bool) -> None:
         """Agent 音效总开关联动控制整组子项可见性/可用性。"""
         for row_key in ("agent_sound_start", "agent_sound_done", "agent_sound_error", "agent_sound_volume", "agent_sound_cooldown"):
@@ -1619,51 +1312,6 @@ class ModernSettingsDialog(QDialog):
 
     def _update_translucency_controls(self, enabled: bool) -> None:
         self._set_setting_rows_visible(("menu_opacity",), enabled)
-
-    def _update_spawn_size_controls(self, inherit_size: bool) -> None:
-        """“生小肥鱼继承大小”关闭时才显示独立小肥鱼大小选择。"""
-        self._set_setting_rows_visible(
-            ("spawn_scale",),
-            not bool(inherit_size),
-            dependency="spawn_inherit_size",
-        )
-
-    def _on_clear_spawned_pets(self) -> None:
-        """一键静默退出所有小肥鱼（slot-N）；它们的设置与数据保留。
-
-        优先走 PetWindow 上已接线的 ``on_clear_spawned_pets``（= AppShell 路径，
-        含进程内子窗前置于关闭）；拿不到回调（独立设置进程：本进程既无桌宠壳也
-        无 sprite 世界）时统一走 **D12 指令通道**：写指令文件，由主进程
-        （OverlayShell / AppShell）经 config 目录 watcher + 轮询消费。
-
-        **这是全局动作，target 由"身份是不是主宠"决定，不由身份字符串真值决定**（判据与
-        ``settings_slot_config.is_main_identity`` 同源 = slot 号，不是字符串）：主身份 →
-        ``target=None``（= 退全部子肥鱼，两个消费者的"No target"分支），子宠身份 → 该子槽。
-        旧写法回填 ``slot_from_instance_id(instance_id)``，而 slot0 从 G1 起有显式
-        ``slot-0`` 身份 ⇒ 主宠页写出 ``target=0``，消费者把它当**子槽**去 ``_spawned`` 里找
-        （主 sprite 不在其中）→ 静默 no-op。
-
-        4.4a：legacy 的跨进程 taskkill 回退（child_pet_cleanup / runtime 标记 / slot 锁）
-        随多进程多宠退役层停用——两个拓扑现在共用同一条指令通道，不再有拓扑分叉。
-
-        批 I：无确认框无结果框（操作不删数据可重新生成，子肥鱼消失即反馈）。
-        """
-        callback = getattr(self.parentWidget(), "on_clear_spawned_pets", None)
-        if callable(callback):
-            callback()
-            return
-        from .overlay_settings_command import (
-            CMD_EXIT_SPAWNED_PETS,
-            slot_from_instance_id,
-            write_command,
-        )
-        from .settings_slot_config import is_main_identity
-        target = (None if is_main_identity(self.config.instance_id)
-                  else slot_from_instance_id(self.config.instance_id))
-        if write_command(self.config.dir, CMD_EXIT_SPAWNED_PETS, target=target):
-            logging.info("退出子肥鱼：已写下指令（target=%s，主进程消费）", target)
-        else:
-            logging.warning("退出子肥鱼：写指令文件失败，本次未执行")
 
     def _apply_agent_sound_enabled_now(self, checked: bool) -> None:
         """音效总开关即时生效，不等对话框关闭（合并写回，不动其他 agent_link 键）。
@@ -1833,7 +1481,8 @@ class ModernSettingsDialog(QDialog):
 
         general = page_content(
             [
-                ("应用启动", claim("autostart")),
+                # D56：提权开关随「应用启动」同组（启动语义相近；win32 才有行）
+                ("应用启动", claim("autostart", "run_elevated")),
                 # 窗口旗标类偏好（置顶 / 全屏隐藏 / 全屏穿透 / 截屏排除）都在主组：
                 # 用户找它们会先看这一组。whale.10 起「光标隐藏时自动穿透」已退役（D50）。
                 ("窗口与系统", claim("dock_icon", "on_top", "auto_hide_fullscreen", "fullscreen_passthrough",
@@ -1841,12 +1490,7 @@ class ModernSettingsDialog(QDialog):
                 # 「直播捕获兼容」单独进一层折叠：行说明有四段（重启级切换、OBS 捕获方式、
                 # 平台限制、作用域），平铺在首屏就是逼用户读完。组描述只写一句"这一项做什么"，
                 # 重启/平台限制/作用域全部留在行内（展开即见全文），搜索照旧可达。
-                # 直播捕获模块未激活：整组折叠不出现（行未构造时 claim 为空，不挂空组）。
-                *([("直播捕获（高级）", claim("stream_capture"), True)]
-                  if _fa.is_active("stream_capture") else []),
-                # 首屏只回答"第一天会问的问题"：凡答案涉及 harness/dsh 的（自启服务、
-                # 自启目标）都是第 N 天才用的，进折叠——不是藏功能，是按"第几天用到"分层。
-                ("启动项（高级）", claim("harness_autostart", "harness_launch_target"), True),
+                ("直播捕获（高级）", claim("stream_capture"), True),
                 # 「多开」分组已随拓扑收口 Phase A 隐藏（见上方注释）
             ]
         )
@@ -1883,7 +1527,6 @@ class ModernSettingsDialog(QDialog):
                     ("动画与移动", claim("playback_speed", "animation_gap", "idle_low_fps", "no_move")),
                     ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
                     ("边缘探头", claim("edge_probe")),
-                    ("生小肥鱼", claim("spawn_inherit_size", "spawn_scale", "clear_spawned_pets")),
                     ("多开碰撞", collision_primary),
                     ("碰撞参数（高级）", collision_advanced, True),
                 ]
@@ -1898,7 +1541,7 @@ class ModernSettingsDialog(QDialog):
         # 行数预算原因），页内用任务标签分成「点击与音效 / 自言自语」两个同级任务；
         # 行不进 all_rows 快照，因此不需要 claim，也不会掉进「待分类（开发期）」。
         interaction = settings_interaction.build_interaction_domain(self)
-        # 点击音效 4 行与 click_self_talk / click_balance / click_talk_bindings
+        # 点击音效 4 行与 click_self_talk / click_talk_bindings
         # 同享 click_ 前缀，按 2026-09-17 定稿口径整组留在 interaction 域。
         menu = SettingsTabContainer(self)
         menu.addTab(
@@ -1910,9 +1553,6 @@ class ModernSettingsDialog(QDialog):
                 ]
             ),
         )
-        quick_launch_rows = claim("quick_launch_apps")  # 模块未激活也走这里：claim 防「待分类」
-        if _fa.is_active("quick_launch"):
-            menu.addTab("launcher", "快捷启动", page_content([("已配置应用", quick_launch_rows)]))
         menu.addTab(
             "appearance",
             "外观",
@@ -1936,28 +1576,8 @@ class ModernSettingsDialog(QDialog):
             ),
         )
         menu.setProperty("contentMaxWidth", 1240)
-        island_rows = settings_page_guide.rows_in_layout_order(old_pages.get("灵动岛", QWidget()))  # 布局顺序，不是创建顺序
-        claimed.update(island_rows)
-        # 网络延迟检测（高级）只能在**最终域装配处**拆：旧岛页整节会被摊平进同一个
-        # 「桌面胶囊（灵动岛）」卡片（R2 §一-2）。只拆探测间隔行，其余岛行不动。
-        interval_rows = [row for row in island_rows
-                         if row.objectName() == "settingRow_network_probe_interval"]
-        island_rows = [row for row in island_rows if row not in interval_rows]
-        # 灵动岛模块未激活：整域只有岛内容 → 域本身消失（同语音域空域机制）。
-        desktop_components = page_content(
-            [
-                ("桌面胶囊（灵动岛）", island_rows),
-                ("网络延迟检测（高级）", interval_rows, True),
-            ]
-        ) if _fa.is_active("dynamic_island") else None
-        # 全行被前置开关藏起来的组不留在页面上（高级组尤其：空了就是误导标题）。
-        for section in (desktop_components.findChildren(SettingsSection) if desktop_components else ()):
-            if section.rows and all(row.isHidden() for row in section.rows):
-                section.setVisible(False)
-
         ai_sections = None
         if self.ai_page is not None:
-            balance_rows = claim_prefix("balance_")
             # 照常 claim（防掉「待分类」并保有控件），挂载与否由语音模块决定
             chat_reply_voice_rows = claim("chat_reply_voice_enabled")
             # 视觉能力组同理：claim 照做，挂载与否由手动视觉模块决定
@@ -1976,10 +1596,6 @@ class ModernSettingsDialog(QDialog):
                     # 视觉能力组依赖手动视觉模块：模块停用时不挂出（行已被上面 claim）
                     *([("视觉能力", vision_rows)] if _fa.is_active("vision") else []),
                     ("对话窗口", appearance_rows),
-                    # 余额是灵动岛模块的子能力：岛未激活时不挂出（行已 claim 防
-                    # 「待分类」），运行时查询链也已被 show_balance 挡住
-                    *([("余额与服务状态", balance_rows)]
-                      if _fa.is_active("dynamic_island") else []),
                 ]
             )
             ai_sections.setObjectName("settingsDomain_ai")
@@ -2027,17 +1643,10 @@ class ModernSettingsDialog(QDialog):
             phrases_box.add_group("事件气泡文案", phrase_rows)
         phrases_box.set_expanded(False)
         self.dialogue_phrases_box = phrases_box
-        # 「Agent 联动」折叠框只装「提示音效」子组（默认折叠）；「消费统计」已独立成
-        # 一级分组留在框外（见本域 sections 表）。用现成的 CollapsibleGroup.add_group。
+        # 「Agent 联动」折叠框只装「提示音效」子组（默认折叠）。
         agent_box = CollapsibleGroup("Agent 联动", self)
-        agent_cost_rows = [
-            SettingRow("agent_cost", "显示本轮消费",
-                       "Agent 每轮结束时查询一次余额，与开始时的余额相减得出本轮消费。"
-                       "仅 DeepSeek 提供余额接口；余额精度为分，不足 ¥0.01 的消耗测不出。",
-                       self.agent_cost_check),
-        ]
         agent_box.add_group("提示音效", claim_prefix("agent_sound_"))
-        # 默认折叠：6 行提示音效不该首屏铺开；消费统计是独立一级分组，留在框外。
+        # 默认折叠：6 行提示音效不该首屏铺开。
         agent_box.set_expanded(False)
         self.agent_link_box = agent_box
         if not _fa.is_active("agent_link"):
@@ -2045,7 +1654,6 @@ class ModernSettingsDialog(QDialog):
             # Agent 按钮」）——未挂载时必须显式隐藏
             agent_box.setVisible(False)
         # 这些行已被上面的折叠框认领，必须登记，否则会再落进「待分类」。
-        claimed.update(agent_cost_rows)
         claimed.update(claim_prefix("agent_sound_"))
         # dialogue_* 里的全局风格控件（表达风格、专属文案对象、弹窗文案模板 JSON）
         # 不是某个事件的气泡文案，已被 claim_prefix("dialogue_") 认领（不再进
@@ -2054,14 +1662,13 @@ class ModernSettingsDialog(QDialog):
         # 待办模块未激活：行照常被 claim（防掉「待分类」并保有控件），但不挂进
         # 域页、不写回配置——重新激活后原样回来。
         todo_rows = claim("todo_reminder_enabled", "todo_reminder_lead_minutes", "todo_reminder_speak")
-        # Agent 联动模块未激活：折叠框与「消费统计」两处同样只 claim 不挂出。
+        # Agent 联动模块未激活：折叠框只 claim 不挂出。
         automation = page_content(
             [
                 *([("待办提醒", todo_rows)] if _fa.is_active("todo") else []),
                 # 「免打扰」两行在本模块构建（settings_quiet，行数预算原因）。
                 ("免打扰", settings_quiet.build_quiet_rows(self)),
                 *proactive_sections,
-                *([("消费统计", agent_cost_rows)] if _fa.is_active("agent_link") else []),
                 *([agent_box] if _fa.is_active("agent_link") else []),
                 ("文案风格与模板", ungated_dialogue_rows),
                 phrases_box,
@@ -2121,7 +1728,6 @@ class ModernSettingsDialog(QDialog):
             "桌宠": pet,
             "互动": interaction,
             "菜单": menu,
-            "桌面组件": desktop_components,
             "功能": self._features_page,
             "AI 与对话": ai_sections,
             "自动化与联动": automation,
@@ -2325,8 +1931,6 @@ class ModernSettingsDialog(QDialog):
         maximum = max(self.min_spin.value(), self.max_spin.value())
         texts = [line.strip()[:120] for line in self.texts_edit.toPlainText().splitlines() if line.strip()]
         self.config.set("scale", float(self.scale_combo.currentData()))
-        self.config.set("spawn_inherit_size", self.spawn_inherit_size_check.isChecked())
-        self.config.set("spawn_scale", float(self.spawn_scale_combo.currentData()))
         self.config.set("on_top", self.on_top_check.isChecked())
         if self.dock_icon_check is not None:
             self.config.set("show_dock_icon", self.dock_icon_check.isChecked())
@@ -2362,69 +1966,24 @@ class ModernSettingsDialog(QDialog):
                 click_sound_pack,
                 data_dir=self.config.dir,
             )
-        existing_island = self.config.get("dynamic_island", {})
-        if not isinstance(existing_island, dict):
-            existing_island = {}
-        # 灵动岛模块未激活：岛行未挂出，其键不写回——判活必须先于任何控件
-        # 读取（旧页 deleteLater 会连坐销毁未搬走的行控件，先求值 dict 就是
-        # RuntimeError；astra 盲审 P1-1）。agent_cfg 同理（2517 行同型）。
-        if _fa.is_active("dynamic_island"):
-            self.config.set("dynamic_island", {
-            "enabled": self.island_enabled_check.isChecked(),
-            "show_icon": self.island_icon_check.isChecked(),
-            "show_name": self.island_name_check.isChecked(),
-            "show_info": self.island_info_check.isChecked(),
-            "info_mode": str(self.island_info_mode_select.currentData() or "time"),
-            "custom_text": self.island_custom_text_edit.text().strip(),
-            "show_status": self.island_status_check.isChecked(),
-            "style": str(self.island_style_select.currentData() or "dark"),
-            "opacity": float(self.island_opacity_spin.value()),
-            "accent": str(self.island_accent_select.currentData() or "blue"),
-            "icon": str(self.island_icon_select.currentData() or "auto"),
-            "click_action": str(self.island_click_action_select.currentData() or "expand"),
-            "hidden_chat": self.island_hidden_chat_check.isChecked(),
-            "event_effects": self.island_event_effects_check.isChecked(),
-            "edge_dock": self.island_edge_dock_check.isChecked(),
-            "collision_enabled": self.island_collision_check.isChecked(),
-            # 拖拽落点写入的停靠边与位置：设置页不回写，原样保留。
-                "dock_edge": existing_island.get("dock_edge", "none"),
-                "x": existing_island.get("x"),
-                "y": existing_island.get("y"),
-            })
-        if self.click_balance_check is not None and _fa.is_active("dynamic_island"):
-            self.config.set("click_show_balance", self.click_balance_check.isChecked())
         self.config.set("click_show_self_talk", self.click_self_talk_check.isChecked())
         if _fa.is_active("voice"):
             # 「读出来」两键是语音模块的增强：模块未激活时不写回（行未挂出）
             self.config.set("self_talk_speak_enabled", self.click_self_talk_speak_check.isChecked())
             self.config.set("self_talk_voice_precache_enabled",
                             self.self_talk_voice_precache_check.isChecked())
-        # 消费统计归 Agent 联动模块：未激活时该行未挂出（控件随旧页销毁），键不写回
-        if _fa.is_active("agent_link") and getattr(self, "agent_cost_check", None) is not None:
-            self.config.set("agent_cost_enabled", self.agent_cost_check.isChecked())
-        self.config.set("golden_spin_on_click", self.golden_spin_click_check.isChecked())
-        self.config.set("golden_spin_direct", self.golden_spin_direct_check.isChecked())
         self.config.set("edge_probe_enabled", self.edge_probe_check.isChecked())
-        if self.balance_refresh_spin is not None and _fa.is_active("dynamic_island"):
-            self.config.set("balance_refresh_minutes", int(self.balance_refresh_spin.value()))
-            self.config.set(
-                "balance_tier_labels_mode",
-                str(self.balance_tier_mode_select.currentData() or "default"),
-            )
-            self.config.set("balance_tier_label_peak", self.balance_tier_peak_edit.text().strip())
-            self.config.set("balance_tier_label_idle", self.balance_tier_idle_edit.text().strip())
-            self.config.set("balance_tier_color_enabled", self.balance_tier_color_check.isChecked())
         if self.auto_hide_fullscreen_check is not None:
             self.config.set("auto_hide_fullscreen", self.auto_hide_fullscreen_check.isChecked())
         if getattr(self, "fullscreen_passthrough_check", None) is not None:
             self.config.set("fullscreen_passthrough", self.fullscreen_passthrough_check.isChecked())
         if getattr(self, "hide_from_capture_check", None) is not None:
             self.config.set("hide_from_capture", self.hide_from_capture_check.isChecked())
-        if getattr(self, "cross_screen_check", None) is not None and _fa.is_active("cross_screen"):
+        if getattr(self, "cross_screen_check", None) is not None:
             self.config.set("allow_cross_screen", self.cross_screen_check.isChecked())
         # 「单进程多开」键不落盘控件值：开关已隐藏（拓扑收口 Phase A），
         # 配置字典里加载的原值随 config.save() 原样回写（兼容保留）。
-        if self.stream_capture_check is not None and _fa.is_active("stream_capture"):
+        if self.stream_capture_check is not None:
             self.config.set("stream_capture_mode", self.stream_capture_check.isChecked())
         self.config.set("playback_speed", float(self.speed_select.currentData()))
         self.config.set("animation_gap_seconds", self.gap_spin.value())
@@ -2462,7 +2021,7 @@ class ModernSettingsDialog(QDialog):
         self.config.set("dialogue_last_scope", str(getattr(self, "_dialogue_scope", "") or ""))
         # Agent 联动音效写回：模块未激活时折叠框未挂出——判活先于任何控件
         # 读取（旧页 deleteLater 会连坐销毁未搬走的行控件，先读就是
-        # RuntimeError；与 dynamic_island 同型），整个字典不写回。
+        # RuntimeError），整个字典不写回。
         if _fa.is_active("agent_link"):
             agent_cfg = dict(self.config.get("agent_link", {}))
             agent_cfg["sound_enabled"] = self.agent_sound_check.isChecked()
@@ -2520,9 +2079,6 @@ class ModernSettingsDialog(QDialog):
                 "image_dir": store_fun_asset(self.egg_image_dir_picker.text(), oijingjing_image_path().parent),
             },
         )
-        # 快捷启动模块未激活：「快捷启动」标签未挂出，编辑器值不写回
-        if _fa.is_active("quick_launch"):
-            self.config.set("quick_launch_apps", self.quick_launch_editor.apps())
         if self.ai_page is not None:
             self.ai_page.save()
         settings_file_interpret.save_file_interpret_settings(self)
@@ -2569,13 +2125,10 @@ class ModernSettingsDialog(QDialog):
             )
             self.config.set("proactive_screen", pro_data)
         self.config.set("autostart_wanted", self.autostart_check.isChecked())
-        self.config.set("harness_autostart", self.harness_autostart_check.isChecked())
-        # 最后一道门：下拉已无 desktop 项，但存量配置/程序化设置仍可能带着它
-        # 走到这里——绝不把已删除的目标落盘。
-        harness_target = str(self.harness_launch_target_select.currentData() or "auto")
-        if harness_target == "desktop":
-            harness_target = "auto"
-        self.config.set("harness_launch_target", harness_target)
+        # D56：提权开关（全局键，重启生效——本进程无法原地提权，下次启动时
+        # pet/__main__ 在任何锁之前分流，见 pet/elevation.py）。
+        if self.run_elevated_check is not None:
+            self.config.set("run_elevated", self.run_elevated_check.isChecked())
         # 批 C：落种占位语义——仅当用户在该子肥鱼自己的设置界面保存过才置真；
         # 位置自动保存等一切后台写盘不得置位。主配置（slot 0/主肥鱼）保存不置位。
         if self.config.instance_id:

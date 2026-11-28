@@ -43,8 +43,9 @@ NOTICES = REPO / "THIRD_PARTY_NOTICES.md"
 
 #: 随包分发的两份声明（仓根）：项目自身的 MIT 许可 + 第三方素材/组件声明。
 BUNDLED_NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
-#: 收费 TTS 后端（自带 API Key 字段）——它们的存在就是「keyring 必须随每个变体」的理由。
-PAID_PROVIDERS = ("doubao", "mimo")
+#: D54（2026-11-27 用户口径）后内置 TTS 引擎只剩 edge / sapi，**全部免凭据**；
+#: keyring 仍随每个变体走（构建断言不变），理由改为「凭据机制本身（``pet/tts_secrets``、
+#: 第三方 provider 即插即拔）+ `chat.dsh.token` 钥匙串」，不再依赖收费后端的存在。
 MIT_GRANT = "Permission is hereby granted, free of charge"
 METEORNOX_COPYRIGHT = "Copyright (c) 2025 MeteorNOX"
 
@@ -63,20 +64,20 @@ def _pyinstaller_command(text: str) -> str:
 # ==================================================== 一、keyring 必须随每个变体走
 
 
-def test_every_variant_offers_paid_backends_that_need_the_keyring():
-    """前提：收费后端与它们的凭据字段对所有变体都可见（所以 keyring 不能挑变体给）。
+def test_builtin_tts_engines_need_no_credentials_but_keyring_stays():
+    """前提更新（D54）：内置引擎全部免凭据，keyring 仍无条件随每个变体。
 
-    这条断言是上面那两条构建断言的**理由**：一旦收费后端变成 chat-only，本文件
-    第 1 节就该跟着改；反过来只要它们还在产品里，keyring 就一个变体都不能少。
+    旧前提「收费 TTS 后端的凭据字段对每个变体可见」已随 doubao/mimo 退役不成立；
+    构建断言（collect-all keyring）保留的理由：``pet/tts_secrets`` 的凭据机制本身
+    （第三方 provider 即插即拔）与 ``chat.dsh.token`` 钥匙串仍在，且按变体分叉
+    收集参数带来的维护成本大于收益。
     """
     from pet import tts
 
-    for provider_id in PAID_PROVIDERS:
-        provider = tts.get(provider_id)
-        assert provider is not None, f"注册表里没有 {provider_id}"
-        secrets = tts.secret_fields(provider)
-        assert secrets, f"{provider_id} 必须仍然带 API Key 字段（keyring 的用武之地）"
-        assert all(spec.secret_ref for spec in secrets), f"{provider_id} 的凭据缺少 secret_ref"
+    for provider in tts.settings_providers():
+        assert not tts.secret_fields(provider), (
+            f"{provider.id} 免凭据是 D54 口径的前提，出现凭据字段要回来改本文件的叙事"
+        )
 
     page = (REPO / "pet" / "voice" / "chime_settings.py").read_text(encoding="utf-8")
     assert "pet.chat" not in page and "from .chat" not in page, (

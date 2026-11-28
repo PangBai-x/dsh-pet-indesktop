@@ -902,7 +902,7 @@ def test_main_save_false_rolls_back_config_and_runtime(tmp_path, monkeypatch):
 # 点击余额路径早就用 ``_sprite_host(target)`` 收口了，菜单这条路漏了。
 
 def test_service_callbacks_hand_the_initiating_sprite_presenter(tmp_path):
-    """两个手动服务回调都要带**发起 sprite** 的代次呈现器，而不是整个壳。"""
+    """手动服务回调（天气）要带**发起 sprite** 的代次呈现器，而不是整个壳。"""
     from tests import test_overlay_collision_toggle as toggle
 
     shell, cfg = toggle._make_slot_shell(tmp_path)
@@ -912,11 +912,9 @@ def test_service_callbacks_hand_the_initiating_sprite_presenter(tmp_path):
         child = shell._spawned[0]
         seen: list = []
         shell.show_weather = lambda host=None, **kw: seen.append(host)
-        shell.show_balance = lambda host=None, **kw: seen.append(host)
 
         SpriteMenuFacade(shell, child).on_show_weather()
-        SpriteMenuFacade(shell, child).on_show_balance()
-        assert len(seen) == 2
+        assert len(seen) == 1
         for host in seen:
             assert host is not shell, "手动结果落点必须带发起宠身份，不能是壳本身"
             assert host.presentation_available() is True

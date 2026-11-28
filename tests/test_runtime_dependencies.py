@@ -4,7 +4,8 @@
 背景（PR #134 的教训）：曾有模块新引入 `import psutil` 做可选判断但没写进
 requirements.txt——缺失时那段判断按设计放行，修复在打包版里等于没生效，而 CI 里
 "碰巧装了 psutil"（PyInstaller/环境带进来的传递依赖），所以整套测试全绿、谁也看不出问题。
-如今 psutil 由 pet/net_monitor.py / pet/sys_monitor.py 消费（系统信息段），仍属运行时依赖。
+psutil 本尊后来也离开了运行时依赖：系统信息段（net_monitor/sys_monitor）随 D52
+灵动岛退役删除，pet/ 已无 importer（tools/ 探针属开发工具，不在打包面）。
 
 这道守卫把「运行时 import 了却没人声明」变成红灯：扫 `pet/` 下所有第三方顶层 import，
 逐个解析它属于哪个发行包，再核对 requirements.txt。
@@ -122,15 +123,3 @@ def test_pet_third_party_imports_are_declared():
         "所以这种缺失在测试里看不出来。请加进 requirements.txt，"
         "并在需要时给构建脚本加 --collect-all：\n  " + "\n  ".join(undeclared)
     )
-
-
-def test_psutil_is_declared_for_sysinfo_monitors():
-    """psutil 专项保险：系统信息段（网络槽/CPU/内存采样）的运行时依赖。"""
-    assert "psutil" in _declared_requirement_names(), (
-        "psutil 必须留在 requirements.txt：pet/net_monitor.py 读 net_io_counters、"
-        "pet/sys_monitor.py 做 CPU/内存快照；缺失时相关槽降级为空读数（不崩溃），"
-        "但打包版拿不到它功能就静默残废。"
-    )
-    import psutil  # noqa: F401  当前环境可导入即视为平台适用
-
-    assert "psutil" in REQUIREMENTS.read_text(encoding="utf-8")

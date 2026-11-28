@@ -6,7 +6,7 @@ seam 是真实的 ``ModernSettingsDialog`` + 真实 ``Config``（tmp_path 落盘
 
 覆盖（对应 docs/SETTINGS-CHANGE-GATES.md 准出）：
 
-- 页面装配：16 张功能卡、按 features 分组的 5 个分组、侧栏「功能」在「桌面组件」之后；
+- 页面装配：16 张功能卡、按 features 分组的 5 个分组、侧栏「功能」在「菜单」之后；
 - staged 语义：开关只改内存 pending 集，**不落盘**；
 - ``write_to_config``：有改动才 ``config.set``、未改动不碰配置（不触发无谓写盘）；
 - 「全部关闭」→ 保存后盘上 ``enabled=[]``（合法空集，不回退成全激活）；
@@ -68,7 +68,7 @@ def dialog(tmp_path, monkeypatch):
 def test_page_builds_all_feature_cards_grouped_by_category(dialog):
     page = _page(dialog)
     specs = all_features()
-    assert len(specs) == 16, "清单变了（本用例按 16 模块钉住，变了请同步；music 已随 fork D27 摘除，voice_input 随 M3.3/D17 加入）"
+    assert len(specs) == 12, "清单变了（本用例按 12 模块钉住，变了请同步；music 已随 D27、灵动岛/直播捕获/跨屏/快捷启动已随 D51 摘除）"
     for spec in specs:
         card = page.findChild(settings_mod.QFrame, f"featureCard_{spec.id}")
         assert card is not None, f"缺卡片：{spec.id}"
@@ -91,9 +91,9 @@ def _grouped_specs() -> dict[str, list]:
     return grouped
 
 
-def test_features_domain_sits_after_desktop_components_in_sidebar(dialog):
+def test_features_domain_sits_after_the_menu_domain_in_sidebar(dialog):
     labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-    assert labels.index("功能") == labels.index("桌面组件") + 1
+    assert labels.index("功能") == labels.index("菜单") + 1
     assert dialog.select_page("功能") is True
     assert dialog.sidebar.currentItem().text() == "功能"
 
@@ -102,17 +102,21 @@ def test_badges_follow_build_constraints(dialog):
     page = _page(dialog)
     chat = page._cards["chat"]
     badges = [lb.text() for lb in chat.findChildren(settings_mod.QLabel, "settingHint")]
-    assert any("联网" in text for text in badges)
+    # 对话要过 DSH，徽标是「对接」而不是泛泛的「联网」
+    assert any("对接" in text for text in badges)
+    assert not any("联网" in text for text in badges)
     assert any("可能要花钱/凭据" in text for text in badges)
     weather = page._cards["weather"]
     weather_text = " ".join(
         lb.text() for lb in weather.findChildren(settings_mod.QLabel, "settingHint"))
+    # 抽签/查天气这类本地联网即可的功能保持「联网」
     assert "联网" in weather_text
+    assert "对接" not in weather_text
     assert "会拉起外部程序" not in weather_text
-    quick = page._cards["quick_launch"]
-    quick_text = " ".join(
-        lb.text() for lb in quick.findChildren(settings_mod.QLabel, "settingHint"))
-    assert "会拉起外部程序" in quick_text
+    system = page._cards["system_tools"]
+    system_text = " ".join(
+        lb.text() for lb in system.findChildren(settings_mod.QLabel, "settingHint"))
+    assert "会拉起外部程序" in system_text
 
 
 def test_info_bar_states_restart_semantics(dialog):
@@ -263,3 +267,17 @@ def test_card_shows_entry_names_and_core_note(tmp_path, monkeypatch):
     finally:
         dlg.close()
         app.processEvents()
+
+
+def test_card_marks_pending_restart_only_after_change(dialog):
+    """拨动开关立刻点亮「待重启生效」，拨回原状就熄灭（用户能看见改动没生效）。"""
+    page = _page(dialog)
+    card = page._cards["voice_input"]
+    before = card.toggle.isChecked()
+    # 页面本身没 show，用 isHidden 判显隐标记（isVisible 会连带父级）
+    assert card.pending_mark.isHidden()
+    card.toggle.setChecked(not before)
+    assert not card.pending_mark.isHidden()
+    assert "待重启生效" in card.pending_mark.text()
+    card.toggle.setChecked(before)
+    assert card.pending_mark.isHidden()

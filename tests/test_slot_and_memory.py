@@ -129,37 +129,25 @@ def test_normal_reopen_keeps_existing_slot_config(tmp_path, monkeypatch):
     assert reopened.get("character") == "dundun"
 
 
-def test_spawn_seed_respects_inherit_size_switch(tmp_path):
-    """生小肥鱼落种遵循 ``spawn_inherit_size`` / ``spawn_scale``（G1 口径）。
+def test_spawn_seed_follows_slot0_without_spawn_policy(tmp_path):
+    """D51：落种不再有 ``spawn_inherit_size`` / ``spawn_scale`` 策略。
 
-    落种源是 **slot0 的档案**（不是"主配置整表"）：开启继承 → 新槽拿到的 scale 跟
-    slot0 一样；关闭继承 → 用主配置里给"小肥鱼"单独选的 ``spawn_scale``。
+    新槽的档案与运行态都跟随 slot0（单宠化后没有"子肥鱼尺寸"这回事）。
     """
     import tests.test_overlay_spawn as osp
     from pet import pet_profiles
 
-    def _spawned_scale(base, values):
-        shell, _made = osp._make_persistent_shell(base, values)
-        try:
-            shell.spawn_pet()
-            child = shell._spawned[0]
-            slot = shell._spawned_slots[child]
-            profile = pet_profiles.read_slot_profile(shell._spawn_config_dir(), slot)
-            return child.scale, float(profile.data["scale"])
-        finally:
-            shell._delete_runtime_marker()
-
-    # 开启继承：slot0 档案 1.0，新鱼也应为 1.0（档案与运行态一致）
-    child_scale, profile_scale = _spawned_scale(tmp_path / "inherit", {
-        "scale": 1.0, "spawn_inherit_size": True, "spawn_scale": 0.5})
-    assert profile_scale == 1.0
-    assert child_scale == 1.0
-
-    # 关闭继承：slot0 仍是 1.0，但新鱼按 spawn_scale=0.5 落种
-    child_scale, profile_scale = _spawned_scale(tmp_path / "custom", {
-        "scale": 1.0, "spawn_inherit_size": False, "spawn_scale": 0.5})
-    assert profile_scale == 0.5
-    assert child_scale == 0.5
+    shell, _made = osp._make_persistent_shell(tmp_path / "inherit", {"scale": 1.0})
+    try:
+        shell.spawn_pet()
+        child = shell._spawned[0]
+        slot = shell._spawned_slots[child]
+        profile = pet_profiles.read_slot_profile(shell._spawn_config_dir(), slot)
+        assert float(profile.data["scale"]) == 1.0
+        assert child.scale == 1.0
+        assert "spawn_inherit_size" not in profile.data
+    finally:
+        shell._delete_runtime_marker()
 
 
 def test_corrupt_config_backup_unique_timestamp(tmp_path):

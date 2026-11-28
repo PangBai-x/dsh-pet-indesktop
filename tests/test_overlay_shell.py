@@ -547,7 +547,6 @@ def _stub_shell_start(shell, monkeypatch):
     """把 start() 里分支点之外的进程级副作用全部换成 no-op 记录器。"""
     # DSH 读方（共享 manager 的 DshMonitor）不得真起 worker/探活线程
     monkeypatch.setattr(shell._shared.agent_link.monitors["dsh"], "start", lambda: False)
-    monkeypatch.setattr(AppShell, "_sync_dynamic_island", lambda self: None)
 
 
 def test_app_start_default_path_does_not_touch_overlay_shell(tmp_path, monkeypatch):
@@ -697,27 +696,10 @@ def test_shell_wires_slingshot_config():
     assert shell.overlay.slingshot.config is shell._config
 
 
-def test_shell_attach_island_bridge():
-    """岛桥接线：attach_island 幂等可重复调；桥挂进程级 collision 世界；
-    None 摘桥；stop() 收口。"""
-    from tests.test_island_bridge import StubIsland
-    shell, _, _ = _make_shell()
-    island = StubIsland()
-    shell.attach_island(island)
-    bridge = shell.island_bridge
-    assert bridge is not None and bridge.attached
-    shell.attach_island(island)  # 重复调：旧桥收口换新桥，不叠加
-    assert shell.island_bridge is not bridge
-    shell.attach_island(None)
-    assert shell.island_bridge is None
-    shell.attach_island(island)
-    shell._on_about_to_quit()  # 退出收口（stop 只服务已 start 的壳）
-    assert shell.island_bridge is None
-
 
 # ---------------------------------------------------------------- 角色切换：聊天面同步（B07）
 class _ChatSyncInstance(FakeInstance):
-    """记录聊天面角色同步的假实例（完整聊天窗 + 岛对话气泡由它统一转发）。"""
+    """记录聊天面角色同步的假实例（完整聊天窗由它统一转发）。"""
 
     def __init__(self, config=None):
         super().__init__(config)

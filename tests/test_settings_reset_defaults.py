@@ -291,19 +291,17 @@ def test_reset_button_confirm_applies_defaults_and_skips_stale_writeback(
         qapp, tmp_path: Path, monkeypatch):
     """确认后：默认值落盘 + 关窗；关闭路径不得把旧控件值整表写回。
 
-    #271：空身份设置会话 = slot0 页，侧栏主按钮是**本宠**重置，全局语义由同页副按钮
-    承载 —— 本用例测的是全局默认值落盘/陈旧写回闸门，故走显式的
-    ``reset_global_defaults_btn``（本宠按钮的"只动这份档案"由本文件底部的
-    ``_slot_page_dialog`` 两条守着）。关窗闸门 ``_saved_via_button`` 与作用域无关。
+    D57 合一口径：侧栏只有一个「重置设置…」（宿主是普通 Config = 只有全局面，
+    重置的就是它）。关窗闸门 ``_saved_via_button`` 与配置面无关。
     """
     cfg = _dirty_config(tmp_path / "appdata")
     fresh = _fresh_config(tmp_path / "fresh")
-    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent, _scope=None: True)
+    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent: True)
 
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     assert getattr(dialog, "_saved_via_button", False) is False
 
-    dialog.reset_global_defaults_btn.click()
+    dialog.reset_defaults_btn.click()
 
     assert dialog.result() == QDialog.DialogCode.Accepted, "重置后应关窗（用户看到操作生效）"
 
@@ -325,7 +323,7 @@ def test_reset_button_cancel_has_zero_side_effect(qapp, tmp_path: Path, monkeypa
     before_disk = cfg.path.read_text(encoding="utf-8")
     calls = _spy_atomic_replace(monkeypatch)
     calls.clear()
-    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent, _scope=None: False)
+    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent: False)
 
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
@@ -345,16 +343,13 @@ def test_reset_button_reports_write_failure_instead_of_closing(
         qapp, tmp_path: Path, monkeypatch):
     """落盘失败：如实告警、不关窗、内存与磁盘都不变（不许假装重置成功）。
 
-    #271：空身份设置会话 = slot0 页，全局语义由副按钮承载，故点击
-    ``reset_global_defaults_btn``。"内存与磁盘都不变"要断言在**真正被重置的那份
-    配置面**上（``reset_config_for(..., RESET_SCOPE_GLOBAL)`` = 路由视图背后的全局
-    配置）：#271 起传入的设置窗对象不再是落点，只断言它会把这条契约测成空转。
+    D57：侧栏一个按钮，普通 Config 宿主的重置面就是它自己（全局面）。
     失败注入点（``config_mod.atomic_replace_with_retry``）与失败语义逐条不变。
     """
     from PySide6.QtWidgets import QMessageBox
 
     cfg = _dirty_config(tmp_path / "appdata")
-    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent, _scope=None: True)
+    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent: True)
 
     def fail(*_args, **_kwargs):
         raise OSError("disk full")
@@ -364,12 +359,11 @@ def test_reset_button_reports_write_failure_instead_of_closing(
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warnings.append(a))
 
     dialog = ModernSettingsDialog(cfg, include_ai=False)
-    target = settings_reset_defaults.reset_config_for(
-        dialog, settings_reset_defaults.RESET_SCOPE_GLOBAL)
+    target = cfg
     before_memory = copy.deepcopy(target.data)
     before_disk = Path(target.path).read_text(encoding="utf-8")
     try:
-        dialog.reset_global_defaults_btn.click()
+        dialog.reset_defaults_btn.click()
 
         assert len(warnings) == 1, "落盘失败必须告警"
         assert dialog.result() != QDialog.DialogCode.Accepted, "未生效不得关窗"
@@ -382,124 +376,89 @@ def test_reset_button_reports_write_failure_instead_of_closing(
 
 
 def test_reset_confirm_box_copy_states_kept_items_and_irreversibility(qapp, tmp_path: Path):
-    """二次确认文案：写清"重置全部"、保留项、不可撤销，且默认按钮是取消。"""
+    """二次确认文案（D57 合一）：写清重置范围、保留项、位置落位、不可撤销，默认取消。"""
     box, confirm = settings_reset_defaults.build_reset_confirm_box(None)
     try:
         text = box.text() + "\n" + box.informativeText()
-        assert "将重置全局设置为默认值" in text
-        assert "活跃状态及会话历史" in text
+        assert "将重置设置为默认值" in text
         assert "API Key" in text, "保留项必须逐项写明"
         assert "钥匙串" in text, "保留的 keyring 引用要说清楚"
-        # 2026-10-07 第一刀：「只装密钥的条目」拗口句改顺，语义不变——
-        # 各服务商的密钥仍保留，自定义服务商只保留密钥本身（地址/模型回默认）。
         assert "每个自定义服务商只保留密钥本身" in text, "各服务商密钥仍保留，其余设置回默认"
-        assert "地址、模型等其它设置会恢复默认" in text
-        assert "角色、尺寸、位置" in text
+        assert "每个桌宠的档案、活跃状态与会话历史" in text
         assert "开机自启按默认关闭" in text
-        assert confirm.text() == "恢复默认设置"
+        assert "位置回到默认落位" in text, "D57 合一重置含全局面，位置如实写明"
+        assert confirm.text() == "重置设置"
         assert box.defaultButton() is not confirm, "破坏性操作的默认按钮不得是确认"
     finally:
         box.deleteLater()
         qapp.processEvents()
 
 
-# ---------------------------------------------------------------- 作用域文案（R08）
-def test_main_page_reset_confirm_copy_is_unchanged(qapp, tmp_path: Path):
-    """主宠页上的**全局**动作确认文案逐字等于原口径：这条钉住"全局文案一字不动"。
-
-    #271 契约变更：空身份设置会话按 slot0 分流 → 主宠页 = slot0 页，侧栏主按钮是
-    「本宠」重置（slot0 档案），全局那套文案的落点转到同页的副按钮
-    （``reset_global_defaults_btn`` → 显式 ``RESET_SCOPE_GLOBAL``，见
-    ``pet/settings_reset_defaults.create_reset_button`` 的 A04 说明）。文案本身
-    仍是产品的有效承诺，故这里按显式全局作用域取同一份确认框核对，不放松任何一条。
-    """
-    dialog = ModernSettingsDialog(_fresh_config(tmp_path / "appdata"), include_ai=False)
-    try:
-        assert dialog.reset_global_defaults_btn.objectName() == "resetGlobalDefaults", (
-            "前提：主宠页（slot0 页）必须给出显式的全局动作入口"
-        )
-        box, _confirm = settings_reset_defaults.build_reset_confirm_box(
-            dialog, settings_reset_defaults.RESET_SCOPE_GLOBAL)
-        text = box.text() + "\n" + box.informativeText()
-        assert box.text() == settings_reset_defaults.RESET_HEADLINE
-        assert settings_reset_defaults.RESET_KEPT in text
-        assert settings_reset_defaults.RESET_BODY in text
-        assert "这只桌宠" not in text
-    finally:
-        box.deleteLater()
-        dialog.deleteLater()
-        qapp.processEvents()
-
-
-def test_slot_page_reset_confirm_copy_states_its_scope(qapp, tmp_path: Path):
-    """子宠页确认文案必须与**实际被重置的范围**一致（R08）。
-
-    子宠页的重置被闸在它自己的 slot 文件上（主配置一个键都不碰），文案若还照抄主宠页
-    那套"形象 / 系统提示词 / 自定义台词与角色别名 / 外观与功能开关统统恢复出厂"，用户
-    就是照着一段不成立的话在做不可撤销的决策。
-    """
-    cfg = Config(base=tmp_path / "appdata", instance_id="slot-1")
-    dialog = ModernSettingsDialog(cfg, include_ai=False)
-    try:
-        assert settings_reset_defaults.reset_scope_is_slot(dialog) is True, (
-            "前提：子宠页的配置面是 SlotRoutedConfig（重置被闸在 slot 文件上）"
-        )
-        box, confirm = settings_reset_defaults.build_reset_confirm_box(dialog)
-        text = box.text() + "\n" + box.informativeText()
-        try:
-            assert "这只桌宠的独立设置" in box.text(), "标题就要说清作用域"
-            assert "只重置这只桌宠自己的那份设置" in text
-            assert "尺寸、速度、音效、气泡与角色" in text, "写明重置哪些面"
-            assert "当前所在位置不变" in text, "位置保留是本宠 reset 的口径（G1b）"
-            assert "语音报时、灵动岛、AI 对话等全局设置" in text, "写明哪些全局设置不受影响"
-            assert "其它桌宠" in text, "别的桌宠不受影响同样要说"
-            # 主宠页的承诺一个字都不许出现在这里：
-            assert "将重置全部设置" not in text
-            assert "系统提示词" not in text, "主页面承诺不得照抄"
-            assert "自定义台词与角色别名" not in text
-            assert "外观与功能开关" not in text
-            assert "开机自启按默认关闭" not in text, "子宠页不碰系统登录项"
-            assert "API Key" not in text, "主配置压根没被碰，不必说密钥保留"
-            # 生效时机：形象类要重启；位置**不**在此重置（不得再写"立即回默认落位"）
-            assert "立即回默认落位" not in text, "本宠 reset 保留位置，旧承诺已作废"
-            assert "重启后生效" in text
-            assert confirm.text() == "恢复默认设置"
-            assert box.defaultButton() is not confirm, "默认按钮仍必须是取消"
-        finally:
-            box.deleteLater()
-    finally:
-        dialog.deleteLater()
-        qapp.processEvents()
-
-
-def test_slot_page_reset_button_tooltip_matches_scope(qapp, tmp_path: Path):
-    """侧栏按钮的提示文案同域：slot 页（含主宠页）的主按钮不是"把全部设置恢复为出厂默认值"。
-
-    #271 契约变更：空身份主宠页 = slot0 页，主按钮 = 本宠重置 → 本宠 tooltip；
-    全局 tooltip 的落点是同页副按钮 ``reset_global_defaults_btn``。
-    """
+# ---------------------------------------------------------------- D57 合一口径
+def test_merged_reset_copy_is_the_same_on_every_page(qapp, tmp_path: Path):
+    """D57：所有页面同一支确认文案（两个配置面一起重置，不再分作用域文案）。"""
     main_dialog = ModernSettingsDialog(_fresh_config(tmp_path / "main"), include_ai=False)
-    slot_cfg = Config(base=tmp_path / "appdata", instance_id="slot-1")
-    slot_dialog = ModernSettingsDialog(slot_cfg, include_ai=False)
+    slot_dialog = ModernSettingsDialog(
+        Config(base=tmp_path / "appdata", instance_id="slot-1"), include_ai=False)
     try:
+        assert getattr(main_dialog, "reset_global_defaults_btn", None) is None, (
+            "D57：双按钮退役，任何页面都不再有副按钮"
+        )
         for page in (main_dialog, slot_dialog):
-            assert page.reset_defaults_btn.toolTip() == (
-                settings_reset_defaults.RESET_SLOT_TOOLTIP)
-            assert "独立设置" in page.reset_defaults_btn.toolTip()
-            assert page.reset_global_defaults_btn.toolTip() == (
-                settings_reset_defaults.RESET_TOOLTIP), "全局动作的提示必须说清全局范围"
+            box, _confirm = settings_reset_defaults.build_reset_confirm_box(page)
+            try:
+                assert box.text() == settings_reset_defaults.RESET_HEADLINE
+                assert settings_reset_defaults.RESET_KEPT in box.informativeText()
+                assert settings_reset_defaults.RESET_BODY in box.informativeText()
+            finally:
+                box.deleteLater()
     finally:
         main_dialog.deleteLater()
         slot_dialog.deleteLater()
         qapp.processEvents()
 
 
-def test_legacy_slot_process_keeps_full_scope_copy(qapp, tmp_path: Path, monkeypatch):
-    """legacy 拓扑下的 ``--slot N`` 进程：实例名同样是 slot-N，但重置动的是**整份**配置。
+def test_merged_reset_on_slot_page_resets_both_faces(qapp, tmp_path: Path, monkeypatch):
+    """slot0 页的重置 = slot 面（每宠偏好）+ 全局面**一起**重置（D57 合一口径）。"""
+    from pet import pet_profiles
 
-    ``route_settings_config`` 在那个拓扑下原样返回配置（不分流），所以文案必须仍按
-    "全部设置"说——按实例名判作用域会把子宠页文案挂到这个进程上，恰好重演 R08。
-    """
+    dialog, main = _slot_page_dialog(tmp_path)
+    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent: True)
+    try:
+        dialog.reset_defaults_btn.click()
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    reloaded = Config(base=tmp_path / "appdata")
+    assert reloaded.get("pet_opacity") == 100, "全局面必须回出厂默认"
+    assert reloaded.get("autostart_wanted") is False
+    assert reloaded.get("self_talk_texts") != ["全局台词"]
+    assert reloaded.data["chat"]["providers"]["relay"]["api_key"] == "", (
+        "保留集：内存里的明文凭据不落盘，但凭据容器（名字 + ref）必须还在")
+    profile = pet_profiles.read_slot_profile(main.dir, 0)
+    assert profile.value("scale") != 0.8, "slot 面的每宠偏好也要回默认（合一重置）"
+    assert profile.value("playback_speed") != 1.5
+
+
+def test_slot_page_reset_button_tooltip_matches_scope(qapp, tmp_path: Path):
+    """侧栏按钮的提示文案同域：所有页面同一个「重置设置…」tooltip（D57 合一）。"""
+    main_dialog = ModernSettingsDialog(_fresh_config(tmp_path / "main"), include_ai=False)
+    slot_cfg = Config(base=tmp_path / "appdata", instance_id="slot-1")
+    slot_dialog = ModernSettingsDialog(slot_cfg, include_ai=False)
+    try:
+        for page in (main_dialog, slot_dialog):
+            assert page.reset_defaults_btn.toolTip() == (
+                settings_reset_defaults.RESET_TOOLTIP)
+    finally:
+        main_dialog.deleteLater()
+        slot_dialog.deleteLater()
+        qapp.processEvents()
+
+
+def test_legacy_topology_uses_the_same_merged_copy(qapp, tmp_path: Path, monkeypatch):
+    """legacy 拓扑下的 ``--slot N`` 进程：同一支合一文案（不分作用域）。"""
     monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")
     cfg = Config(base=tmp_path / "appdata", instance_id="slot-1")
     dialog = ModernSettingsDialog(cfg, include_ai=False)
@@ -508,8 +467,8 @@ def test_legacy_slot_process_keeps_full_scope_copy(qapp, tmp_path: Path, monkeyp
         assert settings_reset_defaults.reset_scope_is_slot(dialog) is True
         box, _confirm = settings_reset_defaults.build_reset_confirm_box(dialog)
         try:
-            assert box.text() == settings_reset_defaults.RESET_SLOT_HEADLINE
-            assert settings_reset_defaults.RESET_SLOT_BODY in box.informativeText()
+            assert box.text() == settings_reset_defaults.RESET_HEADLINE
+            assert settings_reset_defaults.RESET_BODY in box.informativeText()
         finally:
             box.deleteLater()
     finally:
@@ -528,7 +487,7 @@ def test_reset_button_is_reachable_and_unclipped_at_minimum_window_size(qapp, tm
 
         button = dialog.reset_defaults_btn
         assert button.isVisible(), "侧栏底部的重置入口必须在最小尺寸下可达"
-        assert button.text() == settings_reset_defaults.RESET_SLOT_BUTTON_TEXT
+        assert button.text() == settings_reset_defaults.RESET_BUTTON_TEXT == "重置设置…"
         assert button.width() >= button.sizeHint().width(), "按钮被压到文案裁切"
         assert button.toolTip(), "破坏性操作必须有不裁切的说明（tooltip）"
         assert button.focusPolicy() != Qt.FocusPolicy.NoFocus, "键盘（Tab）必须够得着"
@@ -538,39 +497,36 @@ def test_reset_button_is_reachable_and_unclipped_at_minimum_window_size(qapp, tm
         qapp.processEvents()
 
 
-def test_reset_buttons_name_their_scope_on_a_slot_page(qapp, tmp_path: Path):
-    """侧栏有两个重置动作时，**作用域写在按钮标签上**（不许靠 tooltip 告诉用户谁管哪面）。
-
-    #271 起主宠页也是 slot0 页，两个动作是常态：一个只重置这只桌宠的档案，另一个重置
-    所有桌宠共用的全局设置。旧文案（「恢复默认设置…」/「恢复全局默认…」）里主按钮不带
-    作用域，用户要么点开确认框、要么读 tooltip 才知道自己刚才点的是哪一个——破坏性操作
-    不该让人猜。
-    """
-    slot_dialog = ModernSettingsDialog(
-        Config(base=tmp_path / "appdata", instance_id="slot-1"), include_ai=False)
+def test_sidebar_has_config_export_and_import_buttons(qapp, tmp_path: Path):
+    """D57：重置按钮下方有「配置导出」「配置导入」并排一行，命名与 tooltip 齐备。"""
+    dialog = ModernSettingsDialog(Config(base=tmp_path / "appdata"), include_ai=False)
     try:
-        own = slot_dialog.reset_defaults_btn
-        glob = slot_dialog.reset_global_defaults_btn
-        assert own.text() == settings_reset_defaults.RESET_SLOT_BUTTON_TEXT == "重置本宠设置…"
-        assert glob.text() == settings_reset_defaults.RESET_GLOBAL_BUTTON_TEXT == "重置全局设置…"
-        assert "本宠" in own.text() and "全局" in glob.text()
-        assert own.text() != glob.text(), "两个动作的标签必须能区分"
-        # 作用域标注不改变动作本身：回调、确认框与保留项一个字都没动（逐条见本文件其余用例）。
-        assert "这只桌宠" in own.toolTip()
-        assert "所有桌宠" in glob.toolTip()
+        export_btn = dialog.export_config_btn
+        import_btn = dialog.import_config_btn
+        assert export_btn.text() == settings_reset_defaults.EXPORT_BUTTON_TEXT == "配置导出"
+        assert import_btn.text() == settings_reset_defaults.IMPORT_BUTTON_TEXT == "配置导入"
+        assert export_btn.objectName() == "exportConfig"
+        assert import_btn.objectName() == "importConfig"
+        assert export_btn.toolTip() == settings_reset_defaults.EXPORT_TOOLTIP
+        assert import_btn.toolTip() == settings_reset_defaults.IMPORT_TOOLTIP
+        assert export_btn.focusPolicy() != Qt.FocusPolicy.NoFocus
+        assert import_btn.focusPolicy() != Qt.FocusPolicy.NoFocus
+        # 并排一行（D57 用户口径）：两枚按钮共用同一个行容器（HBox），不再各占一行。
+        from PySide6.QtWidgets import QHBoxLayout
+
+        row = export_btn.parentWidget()
+        assert row is import_btn.parentWidget()
+        assert row is getattr(dialog, "export_import_row", None)
+        row_layout = row.layout()
+        assert isinstance(row_layout, QHBoxLayout)
+        assert row_layout.indexOf(export_btn) >= 0 and row_layout.indexOf(import_btn) >= 0
     finally:
-        slot_dialog.deleteLater()
+        dialog.deleteLater()
         qapp.processEvents()
 
 
 def test_global_only_page_does_not_call_itself_this_pet(qapp, tmp_path: Path):
-    """没有每宠划分的那一面（全局页）不自称"本宠"：单动作按钮沿用原文案。
-
-    那一面没有"每宠档案 / 全局"的区分，按钮写成"本宠"会指向一个不存在的划分——用户会
-    以为"本宠之外的设置没被重置"。产品入口（``--instance slot-N`` 与空身份会话）都按
-    slot0 分流、给的是两个带作用域的按钮；这一支是 legacy 整表身份/诊断身份才会走到的
-    路径，判据仍是 ``reset_scope_is_slot``（配置面，不是实例名）。
-    """
+    """按钮文案不自称"本宠"：合一重置管的不是某一只宠（D57）。"""
 
     class _Host(QWidget):
         def __init__(self, config):
@@ -584,7 +540,7 @@ def test_global_only_page_does_not_call_itself_this_pet(qapp, tmp_path: Path):
         assert host.reset_defaults_btn.text() == settings_reset_defaults.RESET_BUTTON_TEXT
         assert "本宠" not in host.reset_defaults_btn.text()
         assert getattr(host, "reset_global_defaults_btn", None) is None, (
-            "全局页只有一个作用域，不该多出一个全局按钮")
+            "D57：双按钮退役")
     finally:
         host.deleteLater()
         qapp.processEvents()
@@ -751,17 +707,19 @@ def test_reset_writes_alignment_command_without_parent_window(tmp_path: Path, mo
     assert command["target"] is None, "全局刷新无逐宠搬家目标"
 
 
-def test_slot_scope_reset_writes_profile_reset_not_a_reposition_command(
+def test_merged_reset_on_slot_page_writes_a_single_reposition_command(
         tmp_path: Path, monkeypatch):
-    """**子宠页（slot 作用域）**：reset 保留位置 ⇒ 写 ``CMD_PROFILE_RESET``，不写重定位指令。
+    """D57 合一：slot 页的重置发**一条**全局对齐指令（重定位 + 刷新）。
 
-    旧行为给子宠页也写 ``CMD_APPLY_SETTINGS_RESET``，而那个指令的语义就是"位置回默认
-    落位"——与"本宠 reset 保留位置"（规范 §五）直接冲突。这里两端一起钉住：档案里的位置
-    原样保留，发出的指令是新的 ``profile_reset``。
+    旧双按钮时代子宠页写 ``CMD_PROFILE_RESET``（保位置）；合一重置含全局面，
+    位置契约改为回默认落位 ⇒ 指令必须是 ``CMD_APPLY_SETTINGS_RESET``。指令文件
+    是单槽位（后写覆盖先写），所以绝不能再补一条 slot 指令把重定位顶掉；slot 文件
+    的偏好变化走既有 watcher → reload 链。档案里的几何**不删**（重定位是运行态动作，
+    档案保留是重置保留集的一部分）。
     """
     from pet import pet_profiles, settings_slot_config
 
-    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent, _scope=None: True)
+    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent: True)
     monkeypatch.setenv(cmd_mod.ENV_TOPOLOGY, "overlay")
     cmd_mod.reset_topology_snapshot()
     base = tmp_path / "appdata"
@@ -780,13 +738,13 @@ def test_slot_scope_reset_writes_profile_reset_not_a_reposition_command(
 
     command = cmd_mod.read_command(cfg.dir)
     assert command is not None
-    assert command["command"] == cmd_mod.CMD_PROFILE_RESET, (
-        "子宠页不得再发会重定位的 apply_settings_reset")
-    assert command["command"] != cmd_mod.CMD_APPLY_SETTINGS_RESET
-    assert command["target"] == 2
+    assert command["command"] == cmd_mod.CMD_APPLY_SETTINGS_RESET, (
+        "合一重置含全局面：对齐指令必须是回默认落位的那条")
+    assert command["target"] is None
     profile = pet_profiles.read_slot_profile(cfg.dir, 2)
-    assert (profile.data["rx"], profile.data["ry"]) == (0.3, 0.35), "位置必须保留"
-    assert profile.data["screen_name"] == "primary"
+    assert profile.value("scale") != 1.5, "slot 面的偏好要回默认"
+    assert (profile.value("rx"), profile.value("ry")) == (0.3, 0.35), (
+        "档案几何不删（重定位是运行态动作，档案保留是保留集的一部分）")
 
 
 def test_profile_reset_command_does_not_reposition_on_the_current_consumer(tmp_path: Path):
@@ -938,8 +896,9 @@ def test_global_reset_from_a_slot_page_syncs_system_autostart(tmp_path: Path, mo
     main.set("autostart_wanted", True)
     assert main.save() is True
     routed = route_settings_config(Config(base=tmp_path / "appdata", instance_id="slot-2"))
-    global_config = settings_reset_defaults.reset_config_for(
-        _Host(routed), settings_reset_defaults.RESET_SCOPE_GLOBAL)
+    from pet.settings_slot_config import global_config_of
+
+    global_config = global_config_of(routed)
     assert global_config is not None and global_config.path == main.path
     assert global_config.reset_to_defaults() is True
 
@@ -1043,10 +1002,9 @@ def test_overlay_reset_command_reloads_runtime_config_before_alignment(tmp_path:
             shell.tray.hide()
 
 
-# ------------------------------------- 5. 两个作用域两个动作（终审 A04-a）
-# 设置页的所有产品入口都带 `--instance slot-N`（含 slot0）。只留一个"本宠"按钮时，
-# 已经在实现里活着的**全局** reset 在产品 UI 上完全不可达——用户只能手工命令行
-# `--settings` 才够得着。两个动作复用两个既有实现与两份既有文案，不新增设置项。
+# ------------------------------------- 5. 合一重置的边界（D57，接替终审 A04-a）
+# D57：侧栏只有一个「重置设置…」（slot 面 + 全局面一起重置）。这一节钉它的边界：
+# 全局面回默认、本宠 slot 面回默认、别的宠与活跃集合一个字节不动。
 
 def _slot_page_dialog(tmp_path: Path):
     """真设置窗：slot0 页（路由视图），全局侧带脏值。"""
@@ -1069,56 +1027,9 @@ def _slot_page_dialog(tmp_path: Path):
     return ModernSettingsDialog(routed, include_ai=False), main
 
 
-def test_slot_page_exposes_both_reset_scopes_and_global_reaches_global_keys(
+def test_merged_reset_keeps_other_pets_and_the_active_set(
         qapp, tmp_path: Path, monkeypatch):
-    """slot0 页给得出「本宠」与「全局」两个动作，且全局那个真的重置全局面。"""
-    from pet import pet_profiles, settings_slot_config
-
-    dialog, main = _slot_page_dialog(tmp_path)
-    seen: list = []
-
-    def answer_yes(host, scope=None):
-        box, confirm = settings_reset_defaults.build_reset_confirm_box(host, scope)
-        try:
-            seen.append((scope, box.text()))
-            assert box.defaultButton() is not confirm, "破坏性操作的默认钮仍必须是取消"
-        finally:
-            box.deleteLater()
-        return True
-
-    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", answer_yes)
-    try:
-        assert dialog.reset_defaults_btn.toolTip() == settings_reset_defaults.RESET_SLOT_TOOLTIP
-        global_btn = dialog.reset_global_defaults_btn
-        assert global_btn.toolTip() == settings_reset_defaults.RESET_TOOLTIP
-        assert global_btn.isEnabled() is True
-
-        global_btn.click()
-    finally:
-        dialog.deleteLater()
-        qapp.processEvents()
-
-    assert seen == [(settings_reset_defaults.RESET_SCOPE_GLOBAL,
-                     settings_reset_defaults.RESET_HEADLINE)], (
-        "全局动作必须用全局作用域的确认文案（不能借本宠那套）")
-
-    reloaded = Config(base=tmp_path / "appdata")
-    assert reloaded.get("pet_opacity") == 100, "全局 reset 必须回出厂默认"
-    assert reloaded.get("autostart_wanted") is False
-    assert reloaded.get("self_talk_texts") != ["全局台词"]
-    assert reloaded.data["chat"]["providers"]["relay"]["api_key"] == "", (
-        "保留集：内存里的明文凭据不落盘，但凭据容器（名字 + ref）必须还在")
-    assert "relay" in reloaded.data["chat"]["providers"]
-
-    profile = pet_profiles.read_slot_profile(main.dir, 0)
-    assert profile.value("scale") == 0.8, "全局 reset 不动任何每宠偏好"
-    assert profile.value("playback_speed") == 1.5
-    assert settings_slot_config.is_main_identity("slot-0") is True
-
-
-def test_global_reset_from_a_slot_page_keeps_other_pets_and_the_active_set(
-        qapp, tmp_path: Path, monkeypatch):
-    """全局 reset 的作用域边界：别的宠档案、活跃集合、本宠位置都原样。"""
+    """合一重置的边界：别的宠档案、活跃集合原样；本宠（slot-1）的偏好回默认。"""
     from pet import pet_profiles
 
     base = tmp_path / "appdata"
@@ -1128,8 +1039,11 @@ def test_global_reset_from_a_slot_page_keeps_other_pets_and_the_active_set(
         main.dir, 1, {"character": "nova", "scale": 1.4}).status == "ok"
     assert pet_profiles.write_profile_geometry(
         main.dir, 1, {"rx": 0.5, "ry": 0.6, "screen_name": "primary"}).status == "ok"
-    assert pet_profiles.save_active_set(main.dir, [0, 1]).status == "ok"
-    before_profile = pet_profiles.slot_profile_path(main.dir, 1).read_bytes()
+    # 别的宠：slot-2 的档案必须一个字节不动（重置的是本宠 slot-1 + 全局面）。
+    assert pet_profiles.write_profile_settings(
+        main.dir, 2, {"character": "kuro", "scale": 2.0}).status == "ok"
+    assert pet_profiles.save_active_set(main.dir, [0, 1, 2]).status == "ok"
+    before_other = pet_profiles.slot_profile_path(main.dir, 2).read_bytes()
     before_active = pet_profiles.active_set_path(main.dir).read_bytes()
 
     from pet.settings_slot_config import route_settings_config
@@ -1137,29 +1051,135 @@ def test_global_reset_from_a_slot_page_keeps_other_pets_and_the_active_set(
     dialog = ModernSettingsDialog(
         route_settings_config(Config(base=base, instance_id="slot-1")), include_ai=False)
     monkeypatch.setattr(settings_reset_defaults, "confirm_reset",
-                        lambda _parent, _scope=None: True)
-    try:
-        dialog.reset_global_defaults_btn.click()
-    finally:
-        dialog.deleteLater()
-        qapp.processEvents()
-
-    assert pet_profiles.slot_profile_path(main.dir, 1).read_bytes() == before_profile, (
-        "别的宠（含本宠）档案一个字节都不许动")
-    assert pet_profiles.active_set_path(main.dir).read_bytes() == before_active
-
-
-def test_slot_page_per_pet_action_still_touches_only_this_pet(
-        qapp, tmp_path: Path, monkeypatch):
-    """对照：同一个窗口里的「本宠」动作不吃全局面（两个动作各管各的）。"""
-    dialog, main = _slot_page_dialog(tmp_path)
-    before_main = main.path.read_text(encoding="utf-8")
-    monkeypatch.setattr(settings_reset_defaults, "confirm_reset",
-                        lambda _parent, _scope=None: True)
+                        lambda _parent: True)
     try:
         dialog.reset_defaults_btn.click()
     finally:
         dialog.deleteLater()
         qapp.processEvents()
 
-    assert main.path.read_text(encoding="utf-8") == before_main, "本宠 reset 不碰全局配置"
+    assert pet_profiles.slot_profile_path(main.dir, 2).read_bytes() == before_other, (
+        "别的宠档案一个字节都不许动")
+    assert pet_profiles.active_set_path(main.dir).read_bytes() == before_active
+    own = pet_profiles.read_slot_profile(main.dir, 1)
+    assert own.value("scale") != 1.4, "本宠（slot-1）的偏好回默认（合一重置含 slot 面）"
+
+# ------------------------------------- 6. 配置导出 / 导入（D57）
+# 注意：空身份会话的对话框会按 slot0 分流（#271），每宠键（如 playback_speed）在
+# 构造期迁去 slot 档案——导出/导入的断言一律用**全局键**（pet_opacity / chat），
+# 读写走 dialog.config（设置窗正在编辑的那一面），不拿传入对象当真值。
+
+def test_export_writes_full_config_json(qapp, tmp_path: Path, monkeypatch):
+    """导出 = 主配置整份 JSON 落盘（Config.data 形状，可直接再导入）。"""
+    from PySide6.QtWidgets import QFileDialog
+
+    cfg = _dirty_config(tmp_path / "appdata")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    target = tmp_path / "backup.json"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName",
+        lambda *a, **k: (str(target), "JSON (*.json)"))
+    try:
+        assert settings_reset_defaults.export_config_to_file(dialog) is True
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert data["pet_opacity"] == 40, "导出的就是当前配置值（全局键）"
+    # 明文密钥在设置窗内存里会被摘走（凭据进钥匙串，配置只留引用）——导出如实导引用。
+    assert data["chat"]["providers"]["openai-main"]["api_key_ref"] == "provider/legacy-main"
+    assert "openai-main" in data["chat"]["providers"]
+    assert data["mouse_through"] is True
+
+
+def test_export_cancelled_is_silent_no_file(qapp, tmp_path: Path, monkeypatch):
+    """用户取消保存对话框 = 静默返回，零副作用。"""
+    from PySide6.QtWidgets import QFileDialog
+
+    cfg = _dirty_config(tmp_path / "appdata")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+    try:
+        assert settings_reset_defaults.export_config_to_file(dialog) is False
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+    assert not (tmp_path / "backup.json").exists()
+
+
+def test_import_applies_known_keys_and_ignores_unknown_and_version(
+        qapp, tmp_path: Path, monkeypatch):
+    """导入：已知键覆盖、未知键忽略、version 永不导入；收尾与重置同一条链。"""
+    from PySide6.QtWidgets import QFileDialog
+
+    cfg = _dirty_config(tmp_path / "appdata")
+    incoming = tmp_path / "incoming.json"
+    incoming.write_text(json.dumps({
+        "pet_opacity": 88,
+        "mouse_through": True,
+        "totally_unknown_key": {"junk": True},
+        "version": "0.0.1-foreign",
+    }, ensure_ascii=False), encoding="utf-8")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    seen_close = []
+
+    def fake_confirm(_parent, _count):
+        seen_close.append(True)
+        return True
+
+    monkeypatch.setattr(settings_reset_defaults, "_import_confirm", fake_confirm)
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName",
+        lambda *a, **k: (str(incoming), "JSON (*.json)"))
+    try:
+        assert settings_reset_defaults.import_config_from_file(dialog) is True
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()
+
+    reloaded = Config(base=tmp_path / "appdata")
+    assert reloaded.get("pet_opacity") == 88, "导入键落到主配置并持久化"
+    assert reloaded.get("mouse_through") is True
+    assert "totally_unknown_key" not in reloaded.data, "未知键不许写进配置"
+    assert reloaded.data.get("version") != "0.0.1-foreign", "version 永不导入"
+    assert seen_close == [True]
+    assert getattr(dialog, "_saved_via_button", False) is True, "导入后同样闸住陈旧写回"
+
+
+def test_import_invalid_json_is_rejected_without_side_effect(
+        qapp, tmp_path: Path, monkeypatch):
+    """坏 JSON / 非键值顶层 / 零可识别键 = 拒绝且零副作用。"""
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    cfg = _dirty_config(tmp_path / "appdata")
+    before = cfg.path.read_text(encoding="utf-8")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    warnings: list[tuple] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warnings.append(a))
+    cases = [
+        tmp_path / "bad.json",
+        tmp_path / "array.json",
+        tmp_path / "empty-known.json",
+    ]
+    cases[0].write_text("{broken", encoding="utf-8")
+    cases[1].write_text("[1, 2, 3]", encoding="utf-8")
+    cases[2].write_text(json.dumps({"unknown_only": 1}), encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName",
+        lambda *a, **k: (str(cases[0]), ""))
+    try:
+        assert settings_reset_defaults.import_config_from_file(dialog) is False
+        monkeypatch.setattr(
+            QFileDialog, "getOpenFileName",
+            lambda *a, **k: (str(cases[1]), ""))
+        assert settings_reset_defaults.import_config_from_file(dialog) is False
+        monkeypatch.setattr(
+            QFileDialog, "getOpenFileName",
+            lambda *a, **k: (str(cases[2]), ""))
+        assert settings_reset_defaults.import_config_from_file(dialog) is False
+        assert len(warnings) == 3, "三种失败都要显式告警（红线 7）"
+        assert cfg.path.read_text(encoding="utf-8") == before, "失败导入零副作用"
+    finally:
+        dialog.deleteLater()
+        qapp.processEvents()

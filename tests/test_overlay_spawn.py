@@ -179,15 +179,6 @@ def test_spawn_pet_clips_are_per_sprite_owned(tmp_path):
         shell._delete_runtime_marker()
 
 
-def test_menu_has_spawn_entries(tmp_path):
-    shell, _ = fac._make_shell(tmp_path)
-    try:
-        menu = build_sprite_full_menu(shell)
-        labels = _recursive_labels(menu)
-        assert "生小肥鱼" in labels
-        assert "退出子肥鱼" in labels
-    finally:
-        shell._delete_runtime_marker()
 
 
 # ---------------------------------------------------------------- 4.2b 身份/活跃清单

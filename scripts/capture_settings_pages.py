@@ -87,9 +87,6 @@ def _expand_toggle_dependencies(dialog: ModernSettingsDialog) -> None:
     for toggle in (
         dialog.self_talk_check,
         dialog.menu_translucent_check,
-        dialog.island_enabled_check,
-        dialog.island_icon_check,
-        dialog.island_info_check,
         dialog.egg_enabled_check,
         dialog.collision_enabled_check,
         dialog.collision_sound_check,
@@ -97,7 +94,6 @@ def _expand_toggle_dependencies(dialog: ModernSettingsDialog) -> None:
         dialog.agent_sound_check,
     ):
         toggle.setChecked(True)
-    dialog.island_info_mode_select.setCurrentData("custom")
 
 
 def capture(args: argparse.Namespace) -> None:
@@ -181,8 +177,6 @@ def capture(args: argparse.Namespace) -> None:
                 if not dialog.grab().save(str(target)):
                     raise RuntimeError(f"failed to save screenshot: {target}")
             dialog.egg_enabled_check.setChecked(False)
-            dialog.quick_launch_editor.list.clear()
-            dialog.quick_launch_editor._sync_content_height()
             tabs.setCurrentKey("layout")
             app.processEvents()
             target = destination / "04-菜单-停用状态.png"
@@ -203,7 +197,6 @@ def capture(args: argparse.Namespace) -> None:
                 (dialog.menu_layout_editor.order_button, dialog.menu_layout_editor.order_menu, "04-菜单-排序下拉.png"),
                 (dialog.menu_layout_editor.move_button, dialog.menu_layout_editor.move_menu, "04-菜单-移动下拉.png"),
                 (dialog.menu_layout_editor.customize_button, dialog.menu_layout_editor.customize_menu, "04-菜单-自定义下拉.png"),
-                (dialog.quick_launch_editor.add_button, dialog.quick_launch_editor.add_menu, "04-菜单-快捷启动下拉.png"),
             ):
                 button.showPopup()
                 app.processEvents()

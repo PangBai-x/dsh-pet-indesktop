@@ -183,7 +183,6 @@ def _real_shell(tmp_path, monkeypatch, *, dsh_link: bool, autostart: bool = True
     cfg.save()
     shell = app_mod.AppShell(_qapp(), cfg, enable_chat=enable_chat)
     # 与本用例无关的进程级服务同步/启停全部置空（只测 harness 门控与收口）
-    shell._apply_balance_timer = lambda: None
     shell._sync_dynamic_island = lambda: None
     shell._sync_todo_service = lambda: None
     shell._sync_chime_service = lambda: None
@@ -192,44 +191,6 @@ def _real_shell(tmp_path, monkeypatch, *, dsh_link: bool, autostart: bool = True
 
 
 # ---------------------------------------------------------------- K1：门控
-def test_autostart_gated_off_when_dsh_link_disabled(tmp_path, spawn_probe):
-    """联动（agent_link.dsh）没开：不自动拉起——那个服务没有任何消费者。"""
-    shell = _gate_shell(tmp_path, dsh_link=False)
-    shell._maybe_autostart_harness()
-    assert spawn_probe == [], "联动关闭时不得拉起 dsh web（白烧一个常驻 node）"
-
-
-def test_autostart_still_gated_by_master_toggles(tmp_path, spawn_probe):
-    """旧口径不退化：system_tools 模块未激活 / harness_autostart 任一关着都不拉。
-
-    2026-10-21：第一门从 enable_chat 的历史误绑改为 system_tools 模块激活
-    （harness 与 AI 对话无关，模块显隐归功能投影）。冻结快照判负后必须复位，
-    否则线程级拉起会漏进后续用例的 probe（实测）。
-    """
-    from pet import feature_activation as fa
-    from pet.features import MIGRATION_BASELINE
-
-    try:
-        fa.freeze_snapshot_for_tests(
-            [fid for fid in MIGRATION_BASELINE if fid != "system_tools"])
-        app_mod.AppShell._maybe_autostart_harness(
-            _gate_shell(tmp_path, dsh_link=True))
-    finally:
-        fa.reset_snapshot_for_tests()
-    app_mod.AppShell._maybe_autostart_harness(
-        _gate_shell(tmp_path, autostart=False, dsh_link=True))
-    assert spawn_probe == []
-
-
-def test_autostart_launches_and_registers_pid_when_dsh_link_enabled(tmp_path, spawn_probe):
-    """联动 + 开关都开：照常静默拉起，并把自拉起的 pid 记进登记表（退出收口的依据）。"""
-    shell = _gate_shell(tmp_path, dsh_link=True)
-    shell._maybe_autostart_harness()
-    assert _wait_for(lambda: hl._SELF_LAUNCHED_PIDS == [4242]), "联动开启时必须照常自动拉起"
-    assert len(spawn_probe) == 1
-    assert "web" in spawn_probe[0] and "--no-open" in spawn_probe[0]
-
-
 def test_manual_menu_start_ignores_the_link_gate(tmp_path, monkeypatch, spawn_probe):
     """手动「启动 dsh web 界面」不受门控影响：用户明示要开就开。"""
     calls: list[dict] = []
@@ -330,17 +291,6 @@ def test_normal_exit_terminates_the_harness_we_launched(tmp_path, monkeypatch):
     assert killed == [4242]
 
 
-def test_autostart_then_normal_exit_stops_what_was_spawned(tmp_path, monkeypatch, spawn_probe):
-    """端到端：自动拉起 → 正常退出 → 终止的就是自动拉起的那个 pid。"""
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
-    shell._maybe_autostart_harness()
-    assert _wait_for(lambda: hl._SELF_LAUNCHED_PIDS == [4242]), "用例前置：自启已落地"
-    killed = _stub_ownership(monkeypatch, alive_pid=4242)
-    shell._on_about_to_quit()
-    assert len(spawn_probe) == 1
-    assert killed == [4242]
-
-
 def test_exit_never_touches_a_harness_we_did_not_launch(tmp_path, monkeypatch):
     """用户手动起的实例（端口在监听、命令行也像 dsh web）：退出时绝不能被自动杀。"""
     shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
@@ -364,26 +314,12 @@ def test_session_end_exit_leaves_harness_alone(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------- K2：联动运行期关闭
-def test_disabling_dsh_link_stops_the_harness_we_launched(tmp_path, monkeypatch):
-    """联动被关掉 → 立刻收掉自拉起的实例（它唯一的消费者就是这条管线）。"""
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
-    hl._SELF_LAUNCHED_PIDS.append(4242)
-    _register_live_child(4242)
-    killed = _stub_ownership(monkeypatch, alive_pid=4242)
-    agent_cfg = dict(shell.config.get("agent_link") or {})
-    agent_cfg["dsh"] = False
-    shell.config.set("agent_link", agent_cfg)
-    shell._apply_external_config_change()
-    assert _wait_for(lambda: killed == [4242]), "联动关闭后自拉起实例必须被收口（可在线程内完成）"
-
-
 def test_keeping_dsh_link_on_does_not_stop_the_harness(tmp_path, monkeypatch):
     """联动还开着：配置变更链不许把服务停掉（否则每次保存设置都断一次）。"""
     shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
     hl._SELF_LAUNCHED_PIDS.append(4242)
     killed = _stub_ownership(monkeypatch, alive_pid=4242)
     shell._apply_external_config_change()
-    import threading
     assert _wait_for(lambda: not any(
         t.name == "pet-harness-stop" and t.is_alive() for t in threading.enumerate()),
         timeout=5.0), "收口线程收尾后再断言（不赌时序）"
@@ -402,7 +338,6 @@ def test_disabling_link_never_touches_user_started_instance(tmp_path, monkeypatc
     agent_cfg["dsh"] = False
     shell.config.set("agent_link", agent_cfg)
     shell._apply_external_config_change()
-    import threading
     assert _wait_for(lambda: not any(
         t.name == "pet-harness-stop" and t.is_alive() for t in threading.enumerate()),
         timeout=5.0), "收口线程收尾后再断言（不赌时序；R2 曾把等待加错到相邻用例）"
@@ -445,69 +380,6 @@ def test_stop_self_launched_never_kills_pid_after_child_exited(monkeypatch):
     assert hl._SELF_LAUNCHED_PIDS == [], "身份不可考：销登记（不残留不追踪）"
 
 
-def test_autostart_rechecks_gate_before_launch(tmp_path, monkeypatch, spawn_probe):
-    """G4a：慢探测期间联动被关 → 不得再拉起（拉起窗口期的竞态回归）。"""
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
-
-    def _flip_gate(*args, **kwargs):
-        # is_running 探测（慢路径）之后、launch 之前：联动被关掉
-        agent_cfg = dict(shell.config.get("agent_link") or {})
-        agent_cfg["dsh"] = False
-        shell.config.set("agent_link", agent_cfg)
-        return False
-
-    monkeypatch.setattr(hl, "is_running", _flip_gate)
-    shell._maybe_autostart_harness()
-    import threading
-    assert _wait_for(lambda: not any(
-        t.name == "pet-harness-autostart" and t.is_alive() for t in threading.enumerate()),
-        timeout=5.0), "自动拉起线程必须收尾后再断言（不赌时序）"
-    assert spawn_probe == [], "探测完成后联动已关：绝不拉起"
-
-
-def test_autostart_stops_immediately_if_gate_flips_after_launch(tmp_path, monkeypatch):
-    """G4b：拉起刚完成联动就被关 → 立刻收口，不留「关了还在跑」的窗口。"""
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
-    monkeypatch.setattr(hl, "is_running", lambda port=None: False)
-    monkeypatch.setattr(hl, "_find_launch_command", lambda port=None: ["dsh", "web"])
-    monkeypatch.setattr(hl.subprocess, "Popen", lambda command, **kw: _FakeProc(4242))
-    stops: list[int] = []
-    monkeypatch.setattr(hl, "stop_self_launched_harness",
-                        lambda: stops.append(1) or [])
-
-    real_launch = hl.launch_harness
-
-    def _launch_then_flip(*args, **kwargs):
-        result = real_launch(*args, **kwargs)
-        agent_cfg = dict(shell.config.get("agent_link") or {})
-        agent_cfg["dsh"] = False
-        shell.config.set("agent_link", agent_cfg)
-        return result
-
-    monkeypatch.setattr(hl, "launch_harness", _launch_then_flip)
-    shell._maybe_autostart_harness()
-    assert _wait_for(lambda: stops == [1]), "拉起后联动已关：必须立刻触发一次自拉起收口"
-
-
-def test_config_change_stop_harness_runs_off_caller_thread(tmp_path, monkeypatch):
-    """G2：联动关闭触发的 harness 收口不得在调用线程（GUI 线程）同步执行进程操作。
-
-    回归：进程反查（PowerShell ~10s 超时）+ taskkill（~15s 超时）原先在配置去抖
-    回调里同步执行——外部改配置关联动会卡死所有桌宠共用的 GUI 线程。
-    """
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=False)
-    seen: dict = {}
-    monkeypatch.setattr(
-        hl, "stop_self_launched_harness",
-        lambda: seen.setdefault("thread", __import__("threading").current_thread()) or [],
-    )
-    shell._apply_external_config_change()
-    assert _wait_for(lambda: "thread" in seen), "联动关闭必须触发一次收口"
-    import threading
-    assert seen["thread"] is not threading.current_thread(), \
-        "进程查询/终止必须离开调用线程（GUI 线程不许被秒级阻塞）"
-
-
 def test_ownership_registry_writes_are_serialized(monkeypatch):
     """G2 并发补丁（gemini R2 发现）：登记表/子进程列表的读写必须过互斥锁。
 
@@ -515,7 +387,6 @@ def test_ownership_registry_writes_are_serialized(monkeypatch):
     可能被「收口线程 / 自动拉起 worker / 退出主线程」三方并发读写——无锁即竞态。
     测试：主线程持锁时，另一个线程的写登记必须阻塞到锁释放。
     """
-    import threading
     entered = threading.Event()
     release = threading.Event()
     done: list[bool] = []
@@ -554,69 +425,6 @@ def test_stop_self_launched_keeps_pid_when_target_survives_terminate(monkeypatch
     assert terminated == [4242]
     assert out == [], "目标仍存活不得计入 terminated"
     assert hl._SELF_LAUNCHED_PIDS == [4242], "目标仍存活必须保留登记（下次收口再试）"
-
-
-def test_async_stop_aborts_when_link_reenabled(tmp_path, monkeypatch):
-    """G2 反向竞态（ds/sol R2 发现）：异步收口执行前联动已重开 → 本次收口作废。"""
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=False)
-    calls: list[int] = []
-    monkeypatch.setattr(hl, "stop_self_launched_harness", lambda: calls.append(1) or [])
-    # 线程入口复核时联动已是「开」：直接调命名方法（确定性，不赌线程时序）
-    monkeypatch.setattr(shell, "_dsh_tracker_wanted", lambda: True)
-    shell._stop_harness_if_still_unwanted()
-    assert calls == [], "联动已重开时，过期的异步收口必须作废"
-    monkeypatch.setattr(shell, "_dsh_tracker_wanted", lambda: False)
-    shell._stop_harness_if_still_unwanted()
-    assert calls == [1], "联动仍关着时，收口必须照常执行"
-
-
-def test_in_flight_autostart_is_reaped_when_quitting(tmp_path, monkeypatch):
-    """R2 第五缺口：拉起窗口期内进程进入退出 → 立刻补偿收口，不留无人收的进程。"""
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
-    monkeypatch.setattr(hl, "is_running", lambda port=None: False)
-    monkeypatch.setattr(hl, "_find_launch_command", lambda port=None: ["dsh", "web"])
-    monkeypatch.setattr(
-        hl.subprocess, "Popen",
-        lambda command, **kw: _FakeProc(4242))
-    stops: list[int] = []
-    monkeypatch.setattr(hl, "stop_self_launched_harness", lambda: stops.append(1) or [])
-
-    real_launch = hl.launch_harness
-
-    def _launch_then_mark_quitting(*args, **kwargs):
-        result = real_launch(*args, **kwargs)
-        shell._quitting = True  # launch 返回前进程进入退出（aboutToQuit 已置标记）
-        return result
-
-    monkeypatch.setattr(hl, "launch_harness", _launch_then_mark_quitting)
-    shell._maybe_autostart_harness()
-    assert _wait_for(lambda: stops == [1]), "退出标记置位后，在途拉起必须立刻补偿收口"
-
-
-def test_autostart_never_launches_when_already_quitting(tmp_path, monkeypatch, spawn_probe):
-    """R2 第五缺口（前置分支）：退出标记已置位 → 自动拉起整段不启动。"""
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
-    shell._quitting = True
-    shell._maybe_autostart_harness()
-    import threading
-    assert _wait_for(lambda: not any(
-        t.name == "pet-harness-autostart" and t.is_alive() for t in threading.enumerate()),
-        timeout=5.0), "worker 收尾后再断言（不赌时序）"
-    assert spawn_probe == [], "退出标记置位后绝不再拉起"
-
-
-def test_session_end_gate_also_marks_quitting(tmp_path, monkeypatch, spawn_probe):
-    """R3-gemini P1：会话结束闸门（_mark_session_ending）与退出标记同源。
-
-    只走 aboutToQuit 置位会漏掉「会话结束观察路径直接调 _mark_session_ending」
-    的分支——在途 autostart worker 会无视退出继续拉起。修复后：闸门落 = 退出标记落。
-    """
-    shell = _real_shell(tmp_path, monkeypatch, dsh_link=True)
-    shell._mark_session_ending()
-    assert getattr(shell, "_quitting", False) is True, \
-        "_mark_session_ending 必须同步置 _quitting（否则会话结束路径漏防第五缺口）"
-    shell._maybe_autostart_harness()
-    assert spawn_probe == [], "会话结束闸门落下后绝不再拉起"
 
 
 def test_poll_based_confirm_distinguishable_from_pid_probe(monkeypatch):
@@ -705,7 +513,6 @@ def test_terminate_binds_to_child_identity_before_signaling(monkeypatch):
 
 def test_stop_self_launched_single_flight(monkeypatch):
     """终审修复（单飞）：一条收口进行中时，第二条直接返回空表、不查杀。"""
-    import threading
     hl._SELF_LAUNCHED_PIDS.append(4242)
     _register_live_child(4242)
     gate = threading.Event()
@@ -736,35 +543,3 @@ def test_stop_self_launched_single_flight(monkeypatch):
 
 
 # ---------------------------------------------------------------- 自启路径
-def test_autostart_delegates_existing_instance_check_to_launcher(tmp_path, monkeypatch):
-    """已有 web 实例在线时，自启也必须把判定交给 launcher——不能在 app 层提前 return。
-
-    「是否已有实例」的端口候选（3080/38080/DSH_PORT）归 ``launch_harness`` 一处
-    维护；app 层再写一份就成两处判定。本用例钉「判定下沉、一次都不 spawn」。
-    """
-    shell = _gate_shell(tmp_path, dsh_link=True)
-    launched: list[dict] = []
-    monkeypatch.setattr(hl, "is_running", lambda port=None: True)  # 38080 已有实例
-    monkeypatch.setattr(
-        hl, "launch_harness",
-        lambda **kw: launched.append(kw) or ("already", "http://127.0.0.1:38080"),
-    )
-    shell._maybe_autostart_harness()
-    assert _wait_for(lambda: bool(launched)), "已有实例的判定必须交给 launch_harness"
-    assert launched[0].get("target") == "auto", "自启必须带上配置里的目标"
-
-
-def test_autostart_default_target_starts_service_without_browser(
-        tmp_path, monkeypatch, spawn_probe):
-    """默认目标（auto）只拉 dsh web 服务，不开浏览器。
-
-    2026-11-24 统一 `dsh web`：桌面端分支已整体删除，本用例保留的是「自启只
-    负责把服务拉起来」这条产品口径。
-    """
-    shell = _gate_shell(tmp_path, dsh_link=True)  # 目标取配置默认 auto
-    opened: list[str] = []
-    monkeypatch.setattr(hl.webbrowser, "open", lambda url: opened.append(url))
-
-    shell._maybe_autostart_harness()
-    assert _wait_for(lambda: bool(spawn_probe)), "auto 必须照常把 dsh 服务拉起来"
-    assert opened == [], "自启不得打开浏览器"

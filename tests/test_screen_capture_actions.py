@@ -237,28 +237,10 @@ class _RecordingPresenter:
         return self._panel
 
 
-class _FakeIsland(QWidget):
-    def __init__(self) -> None:
-        super().__init__()
-        self.messages: list[str] = []
-        self.events: list[str] = []
-        self.setVisible(True)
-
-    def set_last_message(self, text: str) -> None:
-        self.messages.append(str(text))
-
-    def notify_event(self, kind: str = "generic") -> None:
-        self.events.append(str(kind))
-
-
 class _FakeHost:
-    def __init__(self, *, island=None, watcher=None) -> None:
-        self._island = island
+    def __init__(self, *, watcher=None) -> None:
         self.proactive_watcher = watcher
         self.bubbles: list[str] = []
-
-    def screen_capture_island(self):
-        return self._island
 
     def show_bubble(self, text, duration_ms: int = 3200, **_ignored) -> bool:
         self.bubbles.append(str(text))
@@ -692,7 +674,7 @@ def test_the_continue_button_on_the_real_panel_reaches_the_ask_dialog():
     """
     dialog = _FakeAskDialog()
     action = ScreenCaptureActions(
-        _FakeHost(island=_FakeIsland()),
+        _FakeHost(),
         controller=_FakeController(action=ACTION_OCR),
         ocr=lambda _img: "识别到的文字", ask_dialog=dialog, run_inline=True)
 
@@ -1109,72 +1091,36 @@ def test_actions_tuple_is_the_dispatch_closed_set():
 # ------------------------------------------------------------------ 展示落点
 
 
-def test_presenter_drives_the_real_dynamic_island(tmp_path):
-    """真实灵动岛（offscreen）：状态与短结果确实进了岛的「最近消息」面。
-
-    岛没有公开的消息读取入口——``_last_message`` 就是卡片那一行渲染的那一份，
-    所以这里读它（不是断言私有调用顺序，而是断言用户看得见的那段文案）。
-    """
-    from pet.config import Config
-    from pet.island.dynamic_island import DynamicIsland
-
-    cfg = Config(tmp_path)
-    data = dict(cfg.get("dynamic_island", {}) or {})
-    data.update({"style": "dark", "show_info": True})
-    cfg.set("dynamic_island", data)
-    island = DynamicIsland(cfg)
-    island.show()   # 离屏：只让"可见"判据成立，屏幕上不会出现任何东西
-    presenter = ScreenCapturePresenter(island=island, panel_factory=ScreenResultPanel)
-
-    presenter.status("正在本地识别文字…")
-    assert island._last_message == "正在本地识别文字…"
-
-    panel = presenter.show(ScreenResult(title="截图提取文字", primary="字" * 80))
-    assert isinstance(panel, ScreenResultPanel)
-    assert island._last_message.endswith("…")
-
-    panel.close_panel()
-    island.close()
-    island.deleteLater()
-
-
-def test_presenter_routes_status_and_short_results_to_the_island():
-    island = _FakeIsland()
-    presenter = ScreenCapturePresenter(island=island, bubble=None,
+def test_presenter_status_and_short_results_go_to_the_pet_bubble():
+    """状态与短结果走桌宠气泡（灵动岛已随 D52 退役，气泡是唯一短文案落点）。"""
+    host = _FakeHost()
+    presenter = ScreenCapturePresenter(bubble=host.show_bubble,
                                        panel_factory=ScreenResultPanel)
 
     presenter.status("正在识别…")
-    assert island.messages[-1] == "正在识别…"
-    assert island.events[-1] == "generic"
+    assert host.bubbles[-1] == "正在识别…"
 
     panel = presenter.show(ScreenResult(title="截图提取文字", primary="确定"))
     assert panel is None                        # 短结果不上面板
-    assert island.messages[-1] == "确定"
-    assert island.events[-1] == "reply"
+    assert host.bubbles[-1] == "确定"
 
 
-def test_presenter_sends_long_results_to_the_panel_beside_the_island():
-    island = _FakeIsland()
-    presenter = ScreenCapturePresenter(island=island, panel_factory=ScreenResultPanel)
+def test_presenter_sends_long_results_to_the_panel():
+    presenter = ScreenCapturePresenter(panel_factory=ScreenResultPanel)
 
     panel = presenter.show(ScreenResult(title="截图提取文字", primary="字" * 120))
     assert isinstance(panel, ScreenResultPanel)
     assert panel.isVisible() is True
     assert panel.primary_text() == "字" * 120
-    # 岛的短文案是限长摘要，不是全文
-    assert island.messages[-1].endswith("…")
-    assert len(island.messages[-1]) <= actions_mod.SHORT_RESULT_LIMIT + 1
     panel.close_panel()
 
 
-def test_presenter_boundary_at_the_island_line_limit():
-    """边界值：正好等于上限的短结果不上岛外，超一个字就必须开面板。"""
-    island = _FakeIsland()
-    presenter = ScreenCapturePresenter(island=island, panel_factory=ScreenResultPanel)
+def test_presenter_boundary_at_the_short_result_limit():
+    """边界值：正好等于上限的短结果不进面板，超一个字就必须开面板。"""
+    presenter = ScreenCapturePresenter(panel_factory=ScreenResultPanel)
 
     at_limit = "字" * actions_mod.SHORT_RESULT_LIMIT
     assert presenter.show(ScreenResult(title="截图提取文字", primary=at_limit)) is None
-    assert island.messages[-1] == at_limit
 
     over_limit = "字" * (actions_mod.SHORT_RESULT_LIMIT + 1)
     panel = presenter.show(ScreenResult(title="截图提取文字", primary=over_limit))
@@ -1183,29 +1129,27 @@ def test_presenter_boundary_at_the_island_line_limit():
     panel.close_panel()
 
 
-def test_presenter_falls_back_to_the_pet_bubble_without_an_island():
-    host = _FakeHost(island=None)
-    presenter = ScreenCapturePresenter(island=None, bubble=host.show_bubble,
-                                       panel_factory=ScreenResultPanel)
+def test_presenter_without_a_bubble_still_shows_the_panel():
+    """没有气泡落点时短结果静默、长结果照常上面板（不抛异常）。"""
+    presenter = ScreenCapturePresenter(panel_factory=ScreenResultPanel)
 
     presenter.status("正在识别…")
-    assert host.bubbles[-1] == "正在识别…"
+    assert presenter.show(ScreenResult(title="截图提取文字", primary="短")) is None
 
     panel = presenter.show(ScreenResult(title="截图问答", primary="答" * 100))
     assert isinstance(panel, ScreenResultPanel)
-    assert host.bubbles[-1].startswith("答")
     panel.close_panel()
 
 
 # ---------------------------- 展示归属的唯一权威在落点（跨截图返修 P2 二轮）
 
 
-def test_a_stale_round_cannot_overwrite_the_island_or_the_bubble_with_a_short_result():
-    """短结果不上面板，照样覆写岛/气泡——归属必须先于**任何**通知判。
+def test_a_stale_round_cannot_overwrite_the_bubble_with_a_short_result():
+    """短结果不上面板，照样覆写气泡——归属必须先于**任何**通知判。
 
     旧实现的两条毛病：① 判据设在面板里，短结果根本到不了那里（没人挡）；② 判在
-    ``_notify`` **之后**，旧终态的岛/气泡文案照旧刷掉新一轮的。这条只用短结果（面板
-    一次都不该被造出来）：岛与气泡两条回落链路各钉一遍。
+    ``_notify`` **之后**，旧终态的气泡文案照旧刷掉新一轮的。这条只用短结果（面板
+    一次都不该被造出来）。
     """
     made: list = []
 
@@ -1213,30 +1157,18 @@ def test_a_stale_round_cannot_overwrite_the_island_or_the_bubble_with_a_short_re
         made.append(1)
         return ScreenResultPanel(parent, **kwargs)
 
-    island = _FakeIsland()
     bubbles: list[str] = []
-    presenter = ScreenCapturePresenter(island=island, bubble=bubbles.append,
-                                       panel_factory=factory)
+    presenter = ScreenCapturePresenter(bubble=lambda t, **_kw: bubbles.append(t), panel_factory=factory)
 
     presenter.show(ScreenResult(title="截图提取文字", primary="A 的字"), round_key=1)
-    assert island.messages[-1] == "A 的字"
+    assert bubbles[-1] == "A 的字"
     presenter.show(ScreenResult(title="截图提取文字", primary="B 的字"), round_key=2)
-    assert island.messages[-1] == "B 的字"
-    spoke = (len(island.messages), len(island.events))
+    assert bubbles[-1] == "B 的字"
     assert made == [], "短结果不该造结果面板"
 
     presenter.show(ScreenResult(title="截图提取文字", primary="A 的旧终态"), round_key=1)
-    assert (len(island.messages), len(island.events)) == spoke, "旧轮次又发了一条通知"
-    assert island.messages[-1] == "B 的字", "旧轮次的短结果覆写了岛上的文案"
-    assert bubbles == [], "岛可达时不该走气泡"
-
-    # 岛不可达时的回落链路不是归属判据的盲区
-    host = _FakeHost(island=None)
-    fallback = ScreenCapturePresenter(island=None, bubble=host.show_bubble,
-                                      panel_factory=factory)
-    fallback.show(ScreenResult(title="截图提取文字", primary="B 的字"), round_key=2)
-    fallback.show(ScreenResult(title="截图提取文字", primary="A 的旧终态"), round_key=1)
-    assert host.bubbles == ["B 的字"], f"气泡被旧轮次覆写了：{host.bubbles}"
+    assert len(bubbles) == 2, "旧轮次又发了一条通知"
+    assert bubbles[-1] == "B 的字", "旧轮次的短结果覆写了气泡上的文案"
 
 
 def test_a_stale_round_arriving_while_the_newer_one_is_running_changes_nothing():
@@ -1246,38 +1178,34 @@ def test_a_stale_round_arriving_while_the_newer_one_is_running_changes_nothing()
     卡是谁的"可以由「继续提问」实收的那份 ``(图, 正文)`` 直接判定——旧实现里 A 的旧终态
     会在 B 的过程态卡片上摆出 A 的图文，并把 B 还在跑的动画收掉。
     """
-    island = _FakeIsland()
     bubbles: list[str] = []
     handed: list[tuple] = []
     presenter = ScreenCapturePresenter(
-        island=island, bubble=bubbles.append, panel_factory=ScreenResultPanel,
+        bubble=lambda t, **_kw: bubbles.append(t), panel_factory=ScreenResultPanel,
         continue_ask=lambda image, text, below: handed.append((image, text, below)))
 
     image_a, image_b = _image(), _second_image()
     panel = presenter.show(ScreenResult(title="截图提取文字", primary="A" * 60,
                                         image=image_a), round_key=1)
     assert panel is not None and panel.primary_text() == "A" * 60
-    assert island.messages[-1] == "A" * actions_mod.SHORT_RESULT_LIMIT + "…"
+    assert bubbles[-1] == "A" * actions_mod.SHORT_RESULT_LIMIT + "…"
 
-    # B 接棒：过程态卡片在屏上跑（同一次操作的第二张卡片，同身份）。过程态不往岛推
-    # （它没有内容可推），所以岛上还停着 A 那一行——正是"旧终态不许再发一条通知"的可判面
+    # B 接棒：过程态卡片在屏上跑（同一次操作的第二张卡片，同身份）。过程态不往气泡推
+    # （它没有内容可推），所以气泡里还停着 A 那一行——正是"旧终态不许再发一条通知"的可判面
     assert presenter.show(ScreenResult(title="截图翻译", primary="B" * 60,
                                        force_panel=True, loading=True,
                                        image=image_b), round_key=2) is panel
     animation = panel.findChild(QWidget, "screen-result-loading")
     assert animation.isVisible() is True and animation._timer.isActive() is True
-    assert len(island.messages) == 1, "过程态卡片不该往岛上推（它没有内容可推）"
-    assert island.messages[-1] == "A" * actions_mod.SHORT_RESULT_LIMIT + "…"
+    assert len(bubbles) == 1, "过程态卡片不该往气泡推（它没有内容可推）"
+    assert bubbles[-1] == "A" * actions_mod.SHORT_RESULT_LIMIT + "…"
 
-    island_before = list(island.messages)
-    events_before = len(island.events)
+    bubbles_before = list(bubbles)
     stale = ScreenResult(title="截图提取文字", primary="A" * 60, secondary="A 译文",
                          status="已翻译 · 3 字", image=image_a, language_selector=True)
 
     assert presenter.show(stale, below=_SELECTION, round_key=1) is None, "旧终态没有被判掉"
-    assert island.messages == island_before, "旧终态又往岛上推了一条通知"
-    assert len(island.events) == events_before, "旧终态又戳了一次岛的动效"
-    assert bubbles == [], "旧终态走了气泡"
+    assert bubbles == bubbles_before, "旧终态又往气泡推了一条通知"
     assert panel.primary_text() == "B" * 60, "旧终态覆写了接棒卡片的正文"
     assert panel.secondary_text() == "" and panel.has_secondary() is False, "旧终态摆出了译文"
     assert panel.status_text() == "" and panel.title_text() == "截图翻译", "旧终态改了标题栏"
@@ -1285,36 +1213,22 @@ def test_a_stale_round_arriving_while_the_newer_one_is_running_changes_nothing()
     assert animation._timer.isActive() is True, "旧终态停了接棒卡片还在跑的表"
     assert panel.continue_button().isVisible() is False, "旧终态把 B 的加载态改成了终态"
 
-    # B 自己的终态：岛上是 B 的摘要，正文/「继续提问」交出来的也都是 B 那份（不是 A 的）
+    # B 自己的终态：气泡里是 B 的摘要，正文/「继续提问」交出来的也都是 B 那份（不是 A 的）
     assert presenter.show(ScreenResult(title="截图翻译", primary="B" * 60, image=image_b,
                                        force_panel=True), below=_SELECTION_B,
                           round_key=2) is panel
     assert panel.primary_text() == "B" * 60
-    assert island.messages[-1] == "B" * actions_mod.SHORT_RESULT_LIMIT + "…"
+    assert bubbles[-1] == "B" * actions_mod.SHORT_RESULT_LIMIT + "…"
     assert panel.continue_button().isVisible() is True
     panel.continue_button().click()
     assert handed == [(image_b, "B" * 60, _SELECTION_B)], f"接棒的卡片交错了上下文：{handed}"
     panel.close_panel()
 
 
-def test_a_stale_round_arriving_after_the_newer_one_finished_changes_nothing(tmp_path):
-    """旧终态**更晚**到、接棒的已经收口：真灵动岛上的那一行与面板上的那张卡都不许变。
-
-    岛用**真件**（``DynamicIsland``，离屏 show 只为让"可见"判据成立）：断言读的是它真在
-    渲染的那份 ``_last_message``，不是替身记的调用序列。
-    """
-    from pet.config import Config
-    from pet.island.dynamic_island import DynamicIsland
-
-    cfg = Config(tmp_path)
-    data = dict(cfg.get("dynamic_island", {}) or {})
-    data.update({"style": "dark", "show_info": True})
-    cfg.set("dynamic_island", data)
-    island = DynamicIsland(cfg)
-    island.show()
-
+def test_a_stale_round_arriving_after_the_newer_one_finished_changes_nothing():
+    """旧终态**更晚**到、接棒的已经收口：气泡与面板上的那张卡都不许变。"""
     bubbles: list[str] = []
-    presenter = ScreenCapturePresenter(island=island, bubble=bubbles.append,
+    presenter = ScreenCapturePresenter(bubble=lambda t, **_kw: bubbles.append(t),
                                        panel_factory=ScreenResultPanel)
     image_a, image_b = _image(), _second_image()
 
@@ -1322,22 +1236,19 @@ def test_a_stale_round_arriving_after_the_newer_one_finished_changes_nothing(tmp
                    round_key=1)
     panel = presenter.show(ScreenResult(title="截图提取文字", primary="B" * 60,
                                         image=image_b), round_key=2)
-    assert island._last_message == "B" * actions_mod.SHORT_RESULT_LIMIT + "…"
+    assert bubbles[-1] == "B" * actions_mod.SHORT_RESULT_LIMIT + "…"
     assert panel.primary_text() == "B" * 60
-    landed = island._last_message
+    landed = list(bubbles)
 
     assert presenter.show(ScreenResult(title="截图提取文字", primary="A 的旧终态",
                                        secondary="A 译文", status="已翻译 · 3 字",
                                        image=image_a), round_key=1) is None
-    assert island._last_message == landed, "旧终态刷掉了岛上已经收口的那一行"
-    assert bubbles == []
+    assert bubbles == landed, "旧终态刷掉了已经收口的那一条通知"
     assert panel.primary_text() == "B" * 60, "旧终态覆写了已经收口的卡片"
     assert panel.secondary_text() == "" and panel.has_secondary() is False
     assert panel.findChild(QWidget, "screen-result-loading").isVisible() is False
 
     panel.close_panel()
-    island.close()
-    island.deleteLater()
 
 
 def test_the_ownership_state_stays_bounded_across_100k_operations():
@@ -1349,13 +1260,14 @@ def test_the_ownership_state_stays_bounded_across_100k_operations():
     轮之后仍然被判成旧轮次（LRU 一淘汰，被忘掉的旧身份就重新"看起来最新"，旧回调复活
     来覆写屏上的新卡片）。
     """
-    island = _FakeIsland()
-    presenter = ScreenCapturePresenter(island=island, bubble=None, panel_factory=None)
+    spoke_messages: list[str] = []
+    presenter = ScreenCapturePresenter(bubble=lambda t, **_kw: spoke_messages.append(t),
+                                       panel_factory=None)
     rounds = 100_000
 
     for key in range(1, rounds + 1):
         presenter.show(ScreenResult(title="截图提取文字", primary="短"), round_key=key)
-    assert island.messages[-1] == "短"
+    assert spoke_messages[-1] == "短"
 
     growing = sorted(name for name, value in vars(presenter).items()
                      if isinstance(value, (dict, list, set, tuple)))
@@ -1365,17 +1277,17 @@ def test_the_ownership_state_stays_bounded_across_100k_operations():
         "归属状态随轮次数变大了（应当是定长 int）"
     assert sys.getsizeof(rounds) <= 32, "定长 int 的内存上界"
 
-    spoke = (len(island.messages), len(island.events))
+    spoke = list(spoke_messages)
     assert presenter.show(ScreenResult(title="截图提取文字", primary="旧轮次"),
                           round_key=1) is None
-    assert (len(island.messages), len(island.events)) == spoke, "首轮的旧终态复活了"
-    assert island.messages[-1] == "短"
+    assert spoke_messages == spoke, "首轮的旧终态复活了"
+    assert spoke_messages[-1] == "短"
 
     presenter.show(ScreenResult(title="截图提取文字", primary="下一轮"), round_key=rounds + 1)
-    assert island.messages[-1] == "下一轮", "水位挡错了方向（新一轮被当成旧轮次）"
+    assert spoke_messages[-1] == "下一轮", "水位挡错了方向（新一轮被当成旧轮次）"
 
     presenter.show(ScreenResult(title="截图提取文字", primary="匿名"))   # round_key=None
-    assert island.messages[-1] == "匿名", "匿名（None）身份不参与归属，应当照常展示"
+    assert spoke_messages[-1] == "匿名", "匿名（None）身份不参与归属，应当照常展示"
 
 
 # ------------------------------------------------- 结果浮层主题（交叉审查 m2）
@@ -1389,7 +1301,7 @@ def test_presenter_hands_an_explicit_theme_to_the_panel_factory():
         seen.update(kwargs)
         return None      # 造不出来也不影响这条断言：本用例只看"传了什么"
 
-    presenter = ScreenCapturePresenter(island=None, panel_factory=factory, style="light")
+    presenter = ScreenCapturePresenter(panel_factory=factory, style="light")
     presenter.show(ScreenResult(title="截图提取文字", primary="字" * 80, force_panel=True))
 
     assert seen == {"style": "light"}
@@ -1403,7 +1315,7 @@ def test_presenter_leaves_the_theme_to_the_panel_when_the_host_has_none():
         seen.append(kwargs)
         return None
 
-    presenter = ScreenCapturePresenter(island=None, panel_factory=factory, style=None)
+    presenter = ScreenCapturePresenter(panel_factory=factory, style=None)
     presenter.show(ScreenResult(title="截图提取文字", primary="字" * 80, force_panel=True))
 
     assert seen == [{}]

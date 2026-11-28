@@ -26,14 +26,9 @@
         {"type": "action", "id": "autostart", "visible": true},
         {"type": "action", "id": "return_corner", "visible": true},
         {"type": "action", "id": "hide_pet", "visible": true},
-        {"type": "action", "id": "spawn_pet", "visible": true},
-        {"type": "action", "id": "clear_spawned_pets", "visible": true},
-        {"type": "action", "id": "agent_cost", "visible": true},
-        {"type": "action", "id": "golden_spin", "visible": true},
         {"type": "action", "id": "edge_probe", "visible": true}
       ]
     },
-    {"type": "action", "id": "quick_launch", "visible": true, "section": "pet"},
     {"type": "separator", "id": "default.separator-pet", "visible": true},
     {
       "type": "submenu",
@@ -42,7 +37,6 @@
       "visible": true,
       "section": "tools",
       "children": [
-        {"type": "action", "id": "balance", "visible": true},
         {"type": "action", "id": "harness", "visible": true},
         {"type": "action", "id": "deepseek_web", "visible": true},
         {"type": "action", "id": "check_update", "visible": true},

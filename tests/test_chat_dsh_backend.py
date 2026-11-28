@@ -31,6 +31,35 @@ from pet.chat.providers import StreamEvent
 PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 
+@pytest.fixture(autouse=True)
+def _isolated_secret_store(monkeypatch):
+    """凭据存储进程内隔离：真实钥匙串里可能留着本机（或上次运行）的 DSH 口令。
+
+    ``DshSettings.from_dict`` 优先读系统钥匙串，不隔离的话「默认口令为空」这类
+    断言在装过凭据的机器上会红——那是环境污染，不是产品行为。
+    """
+    from pet.chat import models as models_mod
+
+    store: dict[str, str] = {}
+
+    class _MemoryStore:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get(self, ref):
+            return store.get(ref, "")
+
+        def set(self, ref, value):
+            store[ref] = str(value)
+            return True
+
+        def delete(self, ref):
+            store.pop(ref, None)
+            return True
+
+    monkeypatch.setattr(models_mod, "SecretStore", _MemoryStore)
+
+
 # ── SseFrameParser：增量帧解析 ──────────────────────────────────────────────
 
 def test_sse_parser_single_chunk():

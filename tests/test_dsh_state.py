@@ -339,12 +339,18 @@ def test_approval_latch_timeout_releases_to_working():
     assert conv.current_state is DshState.WORKING
 
 
-def test_candidate_ports_exclude_retired_desktop_host():
-    """端口候选只有 web 的 3080/38080；桌面端 19387 随桌面端出局一并删除。"""
+def test_candidate_ports_include_desktop_host_first():
+    """D58 恢复上游语义：联动默认联动电脑版 DSH（19387），web（3080/38080）兜底。
+
+    D41 的「桌面端出局」只限 DSH 连接侧；联动域的在线判定必须看得到桌面端端口，
+    否则「桌面端在跑、web 没跑」的常态（个人电脑）会被误判成离线。
+    """
     ports = candidate_ports()
+    assert 19387 in ports, "桌面端固定端口必须在候选里（联动默认联动电脑版）"
     assert 3080 in ports
     assert 38080 in ports
-    assert 19387 not in ports, "2026-11-24 统一 dsh web 后不得再探测桌面端 19387"
+    env = candidate_ports(9000)
+    assert 9000 in env and len(env) == 4, "显式端口与环境变量端口都并入候选"
 
 
 # ---------------------------------------------------------------------------

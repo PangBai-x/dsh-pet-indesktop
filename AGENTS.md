@@ -254,22 +254,9 @@ exact breakpoint there; see `docs/agents/handoff.md`.
   its bit-exact verification); v4 (hole restore) is suspended and is **not** a
   grade. The runtime grade string, the build gate, and the material on disk must
   all agree — a mismatch means the material is re-generated, never the constant.
-- Read `docs/ONEDIR_PACKAGING.md` §「随包分发的第三方二进制」and
-  `docs/PR-REPORT-GAME-FPS-2026-10-11.md` when touching the game-FPS chain
-  (`pet/island/game_fps.py`, `pet/island/fps_monitor.py`, `pet/island/fps.py`), the bundled
-  PresentMon backend under `resources/presentmon/` (Windows-only, x64-only,
-  digests gated by `scripts/verify_presentmon.py` at build time; never installed
-  as an MSI/service), or the `fps` member of `island_metrics` and the two
-  process-level `game_fps_*` keys. Real frame readings are **not** verified on
-  this machine: capture runs with **plain user permissions only** — the pet never
-  self-elevates and runs no resident elevated helper. The only elevation is the
-  user-clicked, one-time settings button (`pet/fps_permission.py`) that adds the
-  current account (token SID) to Performance Log Users via one UAC prompt; it
-  takes effect after re-logon. Until then, where the user is not in that
-  group the segment shows the raw `access denied` reason
-  from the capture backend and keeps no value (never a fake `0`). No ETW session
-  or real frame reading has ever been exercised here — do not cite any measured
-  FPS as verified.
+  > **D52（fork）**：灵动岛与游戏帧率采集已整体退役——`pet/island/`、PresentMon 后端
+  > （`resources/presentmon/`）、`scripts/verify_presentmon.py`、`pet/fps_permission.py`
+  > 与相关构建门均已删除。上面这条「改 game-FPS 链路前必读」在 fork 中不适用。
 - Read `docs/STABLE_BUILDS.md` when changing release/build workflows.
 - Read `docs/CONTEXT-MENU-RESEARCH-AND-REFACTOR-2026-08-25.md` when changing
   context-menu structure, styling, interaction, or platform behavior.

@@ -42,7 +42,7 @@ _FORBIDDEN_TOKENS = ("SMTC", "UDP", "223.5.5.5", "网卡字节计数器", "甩�
 #: （标签 1 的「音乐关联」与播放器高级组已随 fork D27 整体摘除，收敛为「显示」。）
 _PET_TAB_SECTIONS = {
     "display": ("显示",),
-    "motion_collision": ("动画与移动", "拖拽与弹射", "边缘探头", "生小肥鱼", "多开碰撞"),
+    "motion_collision": ("动画与移动", "拖拽与弹射", "边缘探头", "多开碰撞"),
 }
 
 
@@ -157,7 +157,6 @@ def test_v1_forbidden_jargon_is_gone_from_the_production_files():
 def test_v1_required_wording_is_present_where_it_belongs():
     """定稿要求的语义句必须真的落在对的文件里（换个说法就等于没改）。"""
     required = {
-        "pet/settings_network.py": ("检测目标是固定的境内服务（阿里云）", "延迟检测间隔"),
         "pet/settings_reset_defaults.py": ("各服务商的 API Key", "每个自定义服务商只保留"),
     }
     missing = []
@@ -171,95 +170,31 @@ def test_v1_rewritten_rows_carry_the_final_wording(tmp_path, monkeypatch):
     """七处定稿的逐处落点（行级，含动态日流量与平台分支）。"""
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
-        interval = _row(dialog, "network_probe_interval").hint_label.text()
-        assert interval.startswith("延迟检测间隔（0.5–60 秒）。间隔越短反应越快、流量越多：")
-        assert "当前约 " in interval and "MB/天（随设置实时更新）" in interval
-        assert "检测目标是固定的境内服务（阿里云），不是你的访问网站。" in interval
-
-        slot = _row(dialog, "island_network").hint_label.text()
-        assert "速率监测不产生额外流量，延迟检测每次约 0.16 KB。" in slot
-        # 合并岛段化后：网络是独立指标段，不再与信息栏内容互相挤占（旧架构那句
-        # 「关闭后信息槽恢复显示…」随旧耦合一起作废）。
-        assert "信息栏内容另有其行，不受本开关影响" in slot
-        assert "网卡字节计数器" not in slot and "UDP" not in slot
-
         drop = _row(dialog, "drop_gravity").hint_label.text()
         assert drop.startswith("松开鼠标时如果宠物几乎没移动，它不再停在半空，而是自然落下、落地静止；")
         assert "贴地松手不会弹起。与「拖动物理」无关：关掉拖动物理后甩出惯性依然不生效。" in drop
 
-        target = _row(dialog, "harness_launch_target").hint_label.text()
-        assert "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；" in target
-        assert "也可以显式选择打开 dsh web 界面。" in target
-        assert "右键菜单的手动启动不受此设置影响。" in target
     finally:
         dialog.close()
 
-
-def test_v1_interval_hint_follows_the_spin_value(tmp_path, monkeypatch):
-    """动态日流量必须跟着真实间隔走（定稿里的 X.X MB/天不是写死的）。"""
-    dialog, _cfg = _dialog(tmp_path, monkeypatch)
-    try:
-        row = _row(dialog, "network_probe_interval")
-
-        def per_day():
-            return float(row.hint_label.text().split("当前约 ")[1].split(" MB/天")[0])
-
-        dialog.network_probe_interval_spin.setValue(1.0)
-        fast = per_day()
-        dialog.network_probe_interval_spin.setValue(30.0)
-        assert fast > per_day() > 0
-    finally:
-        dialog.close()
 
 
 def test_v1_reset_confirm_keeps_the_rewritten_kept_items():
-    """重置确认框保留项：各服务商密钥仍保留，地址/模型回默认，钥匙串条目不删。"""
+    """重置确认框保留项（D57 合一文案）：密钥保留、钥匙串条目不删、不可撤销。"""
     box, _confirm = settings_reset_defaults.build_reset_confirm_box(None)
     try:
         text = box.informativeText()
         assert "保留：AI 对话密钥——各服务商的 API Key 与视觉模型 Key" in text
-        assert "每个自定义服务商只保留密钥本身，地址、模型等其它设置会恢复默认。" in text
-        assert "系统钥匙串里的条目不会删除。" in text
+        assert "每个自定义服务商只保留密钥本身" in text
+        assert "系统钥匙串里的条目不会删除" in text
         assert "只装密钥的条目" not in text
+        assert "不可撤销" in box.text()
     finally:
         box.deleteLater()
         app.processEvents()
 
 
 # ------------------------------------------------------------------ V2 高级折叠与组序
-def test_v2_new_advanced_groups_are_advanced_and_collapsed(tmp_path, monkeypatch):
-    """三个新高级组在**最终域**里 advanced=True 且默认收起；常用开关不得被误藏。"""
-    dialog, _cfg = _dialog(tmp_path, monkeypatch)
-    try:
-        expected = {
-            "harness_autostart": "启动项（高级）",
-            "harness_launch_target": "启动项（高级）",
-            "network_probe_interval": "网络延迟检测（高级）",
-        }
-        for key, title in expected.items():
-            section = _section_of(dialog, key)
-            assert section.advanced is True, f"{key} 必须在高级折叠组里"
-            assert _section_title(section) == title
-            assert section.card.isHidden(), f"「{title}」默认必须收起"
-            assert section.toggle.isChecked() is False
-
-        # 归属唯一：每个指定行有且只有一个 SettingsSection 祖先。
-        for key in expected:
-            parent, ancestors = _row(dialog, key).parentWidget(), []
-            while parent is not None:
-                if isinstance(parent, SettingsSection):
-                    ancestors.append(parent)
-                parent = parent.parentWidget()
-            assert len(ancestors) == 1, f"{key} 的 SettingsSection 祖先必须唯一"
-
-        # 常用开关一律留在主视线（未被误藏）。
-        common = ["autostart", "drag_physics", "collision_enabled", "island_network",
-                  "agent_sound_enabled"]
-        for key in common:
-            assert _section_of(dialog, key).advanced is False, f"{key} 是常用开关，不得收进高级组"
-    finally:
-        dialog.close()
-
 
 def test_v2_pet_domain_group_order_is_per_tab_with_advanced_last(tmp_path, monkeypatch):
     """桌宠域页内标签（第二刀）的组序：每组只属于一个标签，高级组垫底其标签页。
@@ -302,14 +237,21 @@ def test_v2_general_domain_keeps_only_autostart_on_the_first_screen(tmp_path, mo
         expected = ["应用启动", "窗口与系统"]
         if any(title == "直播捕获（高级）" for title in titles):
             expected.append("直播捕获（高级）")
-        expected.append("启动项（高级）")
         assert titles == expected
-        assert [row.objectName() for row in sections[0].rows] == ["settingRow_autostart"]
+        # D56：应用启动组 = 开机自启 + 以管理员权限运行（win32-only；无 win32
+        # 行时退回只剩自启的旧行数，按实际构造结果驱动）。
+        launch_rows = [row.objectName() for row in sections[0].rows]
+        if sys.platform == "win32":
+            assert launch_rows == ["settingRow_autostart", "settingRow_run_elevated"]
+        else:
+            assert launch_rows == ["settingRow_autostart"]
         # 高级组垫底且默认收起；「窗口与系统」仍在主视线里（主组，不是折叠）。
         assert sections[1].advanced is False
         for section in sections[2:]:
             assert section.advanced is True and section.card.isHidden(), (
                 f"「{_section_title(section)}」必须是一层高级折叠且默认收起")
+        if len(sections) == 2:
+            assert not any(section.advanced for section in sections)
         window_group = sections[1]
         window_rows = [row.objectName() for row in window_group.rows]
         assert "settingRow_on_top" in window_rows, "置顶仍在主组"
@@ -329,47 +271,24 @@ def test_v2_general_domain_keeps_only_autostart_on_the_first_screen(tmp_path, mo
             # 作用域是行内独立标注（不再粘在说明末尾），仍在行内可见。
             assert "影响所有桌宠" in row.scope_note.text()
             assert capture.description_label.text().strip(), "收起时也要看得见一句摘要"
-        advanced = sections[-1]
-        assert [row.objectName() for row in advanced.rows] == [
-            "settingRow_harness_autostart", "settingRow_harness_launch_target"]
     finally:
         dialog.close()
 
-
-def test_v2_network_interval_is_split_out_in_the_final_domain(tmp_path, monkeypatch):
-    """探测间隔在最终域单独成组，其余岛行不动；依赖未满足时不留空组/误导标题。"""
-    dialog, _cfg = _dialog(tmp_path, monkeypatch)
-    try:
-        interval_section = _section_of(dialog, "network_probe_interval")
-        assert _section_title(interval_section) == "网络延迟检测（高级）"
-        assert interval_section.advanced is True
-        assert [row.objectName() for row in interval_section.rows] == [
-            "settingRow_network_probe_interval"]
-        # 其余岛行仍在原来的「桌面胶囊（灵动岛）」卡里
-        assert _section_title(_section_of(dialog, "island_network")) == "桌面胶囊（灵动岛）"
-        assert _section_title(_section_of(dialog, "dynamic_island_enabled")) == "桌面胶囊（灵动岛）"
-        # 网络槽默认关着 → 间隔行被依赖隐藏，整组不该以空壳形式留在页面上
-        assert _row(dialog, "network_probe_interval").isHidden()
-        assert interval_section.isHidden(), "全行被依赖隐藏的高级组必须整组收起"
-    finally:
-        dialog.close()
 
 
 def test_v2_new_advanced_groups_fit_the_compact_content_width(tmp_path, monkeypatch):
-    """三个新高级组展开后在最小窗口（720×500 量级）里不越界、不裁切（GATES §3）。
+    """高级组展开后在最小窗口（720×500 量级）里不越界、不裁切（GATES §3）。
 
     与既有 test_compact_agent_sound_controls_reflow_inside_their_setting_row 同法：
-    量行在真实 scroll viewport 里的左右边界。
+    量行在真实 scroll viewport 里的左右边界。灵动岛（含其「网络延迟检测（高级）」组）
+    已按 D52 整体退役，这里只剩碰撞参数高级组。
     """
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
-        dialog.island_network_check.setChecked(True)  # 网络组依赖满足才会显示
         dialog.resize(dialog.minimumSize())
         dialog.show()
         groups = {}
-        for key, domain in (("harness_autostart", "常规"),
-                            ("collision_sound_volume", "桌宠"),
-                            ("network_probe_interval", "桌面组件")):
+        for key, domain in (("collision_sound_volume", "桌宠"),):
             section = _section_of(dialog, key)
             section.toggle.setChecked(True)
             groups[key] = _page(dialog, domain)[1]
@@ -397,10 +316,9 @@ def test_v1_long_hints_fit_their_labels_at_compact_width(tmp_path, monkeypatch):
     """
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
-        dialog.island_network_check.setChecked(True)  # 网络组的行依赖满足才参与布局
         dialog.resize(dialog.minimumSize())
         dialog.show()
-        keys = ["drop_gravity", "network_probe_interval", "harness_autostart", "harness_launch_target"]
+        keys = ["drop_gravity"]
         for key in keys:  # 折叠组先展开，否则子行的几何是陈旧值（量不出裁切）
             section = _section_of(dialog, key)
             if section.advanced:
@@ -435,7 +353,6 @@ def test_v3_agent_box_is_collapsed_and_only_holds_the_chime_rows(tmp_path, monke
         assert box.body.isHidden()
         for key in chime_keys:
             assert box.isAncestorOf(_row(dialog, key)), f"{key} 必须留在提示音组里"
-        assert not box.isAncestorOf(_row(dialog, "agent_cost")), "消费统计必须留在折叠框外"
 
         page, _sections = _page_sections(dialog, "自动化与联动")
         for key in chime_keys:
@@ -456,22 +373,6 @@ def test_v3_agent_box_is_collapsed_and_only_holds_the_chime_rows(tmp_path, monke
 
 
 # ------------------------------------------------------------------------ V4 搜索
-def test_v4_search_expands_new_advanced_groups_and_reveals_the_row(tmp_path, monkeypatch):
-    """搜「自启」回车遍历两次到 harness 两行 → 展开「启动项（高级）」。
-    命中行必须**实际可见**。"""
-    dialog, _cfg = _dialog(tmp_path, monkeypatch)
-    try:
-        # 自启：autostart → harness_autostart → harness_launch_target（回车遍历）
-        for presses in (1, 2):
-            row = _search(dialog, "自启", presses=presses)
-            assert row.objectName() == f"settingRow_{('harness_autostart', 'harness_launch_target')[presses - 1]}"
-            section = _section_of(dialog, row.objectName()[len("settingRow_"):])
-            assert section.toggle.isChecked() is True
-            assert row.isVisibleTo(_current_page(dialog)), "回车遍历命中的行必须可见"
-            assert dialog.sidebar.currentItem().text() == "常规"
-    finally:
-        dialog.close()
-
 
 def test_v4_search_expands_pre_existing_advanced_groups(tmp_path, monkeypatch):
     """既有高级组（碰撞参数 / 高级配色）同样接入自动展开。"""
@@ -507,28 +408,3 @@ def test_v4_search_expands_the_agent_box_multi_match(tmp_path, monkeypatch):
         dialog.close()
 
 
-def test_v4_search_reports_the_hidden_dependency_without_changing_config(tmp_path, monkeypatch):
-    """依赖不满足：不改配置、给可见的依赖说明；前置开关打开后同一查询能找到并展开。"""
-    dialog, cfg = _cfg_dialog(tmp_path, monkeypatch)
-    try:
-        assert cfg.get("island_network_enabled") is False
-        row = _search(dialog, "探测间隔")
-        assert row.objectName() == "settingRow_network_probe_interval"
-        page = _current_page(dialog)
-        assert dialog.sidebar.currentItem().text() == "桌面组件"
-        assert row.isVisibleTo(page) is False, "网络槽没开时这一行本就该隐藏"
-        assert dialog.search_status.text() == "1/1 · 延迟探测间隔（需先开启「灵动岛指标 · 网络」）"
-        # 依赖不满足绝不替用户改配置
-        assert cfg.get("island_network_enabled") is False
-        assert dialog.island_network_check.isChecked() is False
-        assert dialog._search_matches == [row]
-
-        dialog.island_network_check.setChecked(True)
-        app.processEvents()
-        row = _search(dialog, "探测间隔")
-        section = _section_of(dialog, "network_probe_interval")
-        assert section.isHidden() is False, "依赖满足后该组应重新出现"
-        assert section.toggle.isChecked() is True, "命中后必须自动展开"
-        assert row.isVisibleTo(page)
-    finally:
-        dialog.close()

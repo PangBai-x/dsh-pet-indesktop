@@ -15,10 +15,10 @@ QtMultimedia）。
   ``collision_sound_volume``（缺省 0.70），每次碰撞同一音量、与撞击强度无关
   （旧架构即如此；本文件曾有的轻档 0.45 / 重档 0.9 是新设计，已删除），
   80ms 节流（碰碰车一次接触连发多个事件）。门槛按 pair 取：普通对 =
-  ``world.hit_min_dv``，pair 含静态成员（岛）= ``world.static_hit_min_dv``
-  ——世界侧对岛击放宽带（``sprite_collision.py`` 的 ``_apply_results``：
+  ``world.hit_min_dv``，pair 含静态成员 = ``world.static_hit_min_dv``
+  ——世界侧对静态成员接触放宽带（``sprite_collision.py`` 的 ``_apply_results``：
   ``other_id in self._static_members`` 时取 static_hit_min_dv），音效门不跟
-  就会"轻撞岛有 bump 无声"（旧 island_collision 的岛击同属放宽档）。
+  就会"轻撞静态成员有 bump 无声"（静态成员是通用碰撞 API；D52 后产品侧暂无注册者）。
 - 启用门（旧契约 window.py:770-783）：点击 = ``click_sound_enabled``、碰撞 =
   ``collision_sound_enabled``，两门独立、缺省 True；事件发生时与真正 ``play_sound``
   前各查一次（旧实现门判就在 play 之前），故关掉再打开立即恢复、排队中的音效在
@@ -260,7 +260,7 @@ class SpriteSoundPlayer:
         （旧契约 window.py:3526，与点击门独立）。
 
         闸门按 pair 取（见 ``_hit_floor``）：pair 含静态成员（岛）时用世界侧同一条
-        放宽带，否则普通对阈值——岛轻撞在世界侧算真撞击（``static_hit_min_dv``），
+        放宽带，否则普通对阈值——静态成员轻撞在世界侧算真撞击（``static_hit_min_dv``），
         音效不该被更紧的通用阈值吃掉。
 
         ``sprite`` = 本次碰撞的宠物（壳按事件成员 id 解析；旧版每进程播自己那只，

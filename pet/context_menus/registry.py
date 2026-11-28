@@ -20,7 +20,6 @@ from ..weather.menu import (
 )
 from .fun_entry import add_ojingjing_entry
 from .icons import custom_file_menu_icon, vector_menu_icon
-from .quick_launch import add_quick_launch_menu, configured_quick_apps
 from .shared import (
     NETWORK_INFO_DISABLED_REASON,
     QUARK_PAN_URL,
@@ -28,17 +27,13 @@ from .shared import (
     add_action,
     add_agent_link_menu,
     add_autostart,
-    add_balance,
-    add_clear_spawned_pets,
     add_deepseek_web,
     add_drag_physics,
     add_edge_probe,
-    add_golden_spin,
     add_harness,
     add_hide_pet,
     add_look_screen,
     add_memory_trim,
-    add_agent_cost,
     add_no_move,
     add_on_top,
     add_proactive_menu,
@@ -46,7 +41,6 @@ from .shared import (
     add_quit,
     add_return_corner,
     add_screen_capture_menu,
-    add_spawn_pet,
     add_submenu,
     add_network_info,
     network_info_menu_enabled,
@@ -64,10 +58,7 @@ ACTION_LABELS = {
     "size": "大小", "drag_physics": "拖动物理", "no_move": "不移动",
     "on_top": "窗口置顶", "autostart": "开机自启",
     "return_corner": "回到右下角", "hide_pet": "隐藏桌宠",
-    "spawn_pet": "生小肥鱼", "clear_spawned_pets": "退出子肥鱼",
-    "golden_spin": "黄金回旋", "edge_probe": "边缘探头",
-    "agent_cost": "显示本轮消费",
-    "quick_launch": "快捷启动", "balance": "DeepSeek 余额",
+    "edge_probe": "边缘探头",
     "memory_trim": "回收内存",
     "harness": "启动 DeepSeek Harness", "deepseek_web": "打开网页版 DeepSeek",
     "check_update": "检查更新", "github_project": "GitHub 项目页",
@@ -92,10 +83,8 @@ ACTION_ICONS = {
     "size": "size", "drag_physics": "physics", "no_move": "pause",
     "on_top": "pin", "autostart": "autostart",
     "return_corner": "corner", "hide_pet": "hide",
-    "spawn_pet": "spawn", "clear_spawned_pets": "clear",
-    "golden_spin": "play", "edge_probe": "corner",
-    "agent_cost": "balance",
-    "quick_launch": "application", "balance": "balance", "harness": "harness",
+    "edge_probe": "corner",
+    "harness": "harness",
     "memory_trim": "clear",
     "deepseek_web": "web", "check_update": "update", "github_project": "web",
     "quark_download": "download", "agent_link": "automation",
@@ -278,27 +267,10 @@ class MenuActionRegistry:
             "autostart": MenuActionSpec(lambda menu, pet: add_autostart(menu, pet)),
             "return_corner": MenuActionSpec(add_return_corner),
             "hide_pet": MenuActionSpec(add_hide_pet),
-            "spawn_pet": MenuActionSpec(add_spawn_pet, _callback_available("on_spawn_pet")),
-            "clear_spawned_pets": MenuActionSpec(
-                add_clear_spawned_pets,
-                _callback_available("on_clear_spawned_pets"),
-            ),
-            # 始终可用：消费统计与歌词无关，不该被歌词开关卡住。
-            "agent_cost": MenuActionSpec(add_agent_cost),
             # 平台门在 menu_layout 的 available_actions 过滤里生效（非 Windows
             # 整条不出现）；builder 自身也有同一道门，legacy 扁平布局直接调它。
             "memory_trim": MenuActionSpec(add_memory_trim, _memory_trim_available),
-            "golden_spin": MenuActionSpec(
-                add_golden_spin,
-                _callback_available("trigger_golden_spin"),
-            ),
             "edge_probe": MenuActionSpec(add_edge_probe),
-            "quick_launch": MenuActionSpec(
-                lambda menu, pet: add_quick_launch_menu(menu, pet.cfg),
-                enabled=lambda pet: bool(configured_quick_apps(pet.cfg)),
-                disabled_reason="尚未配置快捷启动应用",
-            ),
-            "balance": MenuActionSpec(add_balance, _callback_available("on_show_balance")),
             # harness 属系统工具模块：可用性按**构建变体能力**判（no-chat 变体
             # 不出场是既有语义，test_sprite_menu_parity 钉着），不再误绑 chat 的
             # 运行回调——chat 模块停用时它照常出现，模块显隐归功能投影

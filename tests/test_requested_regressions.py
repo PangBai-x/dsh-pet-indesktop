@@ -102,87 +102,6 @@ def test_bubble_text_scale_row_persists(tmp_path, monkeypatch):
     assert _slot0_config(tmp_path).get("bubble_text_scale") == 180
 
 
-def test_harness_autostart_toggle_persisted(tmp_path, monkeypatch):
-    """「随桌宠启动 dsh 服务」开关：默认关，开启后保存并持久化。"""
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    assert config.get("harness_autostart") is False
-
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    assert dialog.harness_autostart_check.isChecked() is False
-    dialog.harness_autostart_check.setChecked(True)
-    assert dialog._write_config() is True
-    assert Config(tmp_path).get("harness_autostart") is True
-    dialog.close()
-    app.processEvents()
-
-
-def test_harness_autostart_hint_has_no_markdown_and_names_the_real_stop_gate(tmp_path, monkeypatch):
-    """开关说明：不得含字面 Markdown，并如实写全自启门与收口的启动窗口例外。
-
-    实机核对（pet/app.py）：
-    - **自启是三条件合取**（``_harness_autostart_wanted``，:2161-2165）：
-      ``enable_chat`` + 本开关 + **DSH 联动开着**。联动没开时本开关单独是摆设
-      （``test_autostart_gated_off_when_dsh_link_disabled`` 钉住行为），hint 若不写
-      这一条，用户看到的就是「开了却什么都不发生」。
-    - **收口不止「退出 / 关闭 DSH 联动」两条路**：还有 ``pet/app.py:2136-2138`` 的
-      **启动窗口补偿**——刚好在拉起探测期间关掉本项，那一次刚拉起的 web 会被立刻
-      收掉（``test_autostart_stops_immediately_if_gate_flips_after_launch``）。稳态
-      收口与这一次性补偿必须分开写，否则「关闭本项不会停掉已拉起的服务」在最容易
-      被看到的时刻（刚开自启又改主意）就是假话。
-
-    旧文案把 ``**`` 当粗体写进纯文本 hint（原样显示成星号），且缺上面两条事实。
-    """
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    row = dialog.findChild(settings_mod.SettingRow, "settingRow_harness_autostart")
-    assert row is not None
-    text = row.hint_label.text()
-    assert "**" not in text, "hint 是纯文本渲染，字面 Markdown 会原样显示成星号"
-    assert "不再自动拉起" in text
-    assert "关闭 DSH 联动" in text, "必须说清已在跑的 web 由谁收口"
-    assert "只会停止" not in text, "不得声称关闭本开关会停掉已拉起的服务"
-    # 自启的必要条件（app.py:2161-2165 的三条件合取）必须写出来
-    assert "同时开着 DSH 联动" in text, "必须写明联动不开则不自启，否则开关像个摆设"
-    # 启动窗口补偿是收口的第三路，必须与稳态收口分开描述
-    assert "例外" in text and "探测期间" in text, (
-        "必须写明「拉起探测期间关掉本项会立刻收掉刚拉起的实例」这一例外"
-    )
-    dialog.close()
-    app.processEvents()
-
-
-def test_readme_harness_autostart_paragraph_matches_the_launch_gates():
-    """README 的「随桌宠启动 dsh 服务」段落与代码同口径（自启门 + 收口例外）。
-
-    同一事实的双处守卫：设置页 hint 由上面那条用例看着，README 段落此前无人看管，
-    于是同一句话在 README 里停在旧口径（缺联动门、缺启动窗口例外）。代码依据同上
-    （``pet/app.py`` :2161-2165 与 :2136-2138）。
-    """
-    from pathlib import Path
-
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    para = next((line for line in readme.splitlines() if "随桌宠启动 dsh 服务" in line), None)
-    assert para is not None, "README 里找不到「随桌宠启动 dsh 服务」段落"
-    assert "DSH 联动" in para
-    assert "不会拉起" in para, "必须写明联动关着时不自启（联动没开时 dsh web 无人消费）"
-    assert "例外" in para and "探测期间" in para, (
-        "必须写明「拉起探测期间关掉开关会立刻收掉刚拉起的实例」这一例外"
-    )
-
-
 def _readme_text():
     from pathlib import Path
 
@@ -241,152 +160,17 @@ def test_readme_ai_config_path_matches_the_real_ui():
 def test_readme_lists_the_settings_that_are_not_effective_immediately():
     """「关闭即自动保存并立即生效」必须带例外清单，且与代码同口径。
 
-    三个例外各有出处：`settings_pet_controls.CROSS_SCREEN_HINT`（重启级）、
-    `STREAM_CAPTURE_RESTART_HINT`（重启级）、`settings_network` 的「帧率采集权限」行
-    （加入 `Performance Log Users` 后要重新登录，令牌才换）。
+    两个例外各有出处：`settings_pet_controls.CROSS_SCREEN_HINT`（重启级）、
+    `STREAM_CAPTURE_RESTART_HINT`（重启级）。（「帧率采集权限」行随灵动岛 D52 退役。）
     """
     readme = _readme_text()
-    assert "少数几项要重启或重新登录才生效" in readme, "快速开始里要指向例外清单"
+    assert "少数几项要重启" in readme, "快速开始里要指向例外清单"
     exceptions = next(
-        (line for line in readme.splitlines() if "三个例外" in line), None)
+        (line for line in readme.splitlines() if "两个例外" in line), None)
     assert exceptions is not None, "「立即生效」旁边必须有例外清单"
-    for name in ("允许桌宠跨屏", "直播捕获兼容", "帧率采集权限"):
+    for name in ("允许桌宠跨屏", "直播捕获兼容"):
         assert f"`{name}`" in exceptions, f"例外清单缺「{name}」"
-    assert "重启" in exceptions and ("注销" in exceptions or "重新登录" in exceptions)
-
-
-def test_harness_target_desktop_item_removed_and_never_saved(tmp_path, monkeypatch):
-    """统一 `dsh web` 后桌面端项彻底消失，存量/程序化 desktop 都回落 auto。
-
-    2026-11-24 定案：DSH 桌面端不纳入本项目。设置页不再保留（更不置灰）
-    「桌面端界面」；存量 desktop（比如旧配置）与程序化硬选都不得写回。
-    """
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    config.set("harness_launch_target", "desktop")  # 存量配置
-
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    select = dialog.harness_launch_target_select
-    assert select.findData("desktop") < 0, "桌面端项必须删除"
-    assert select.currentData() == "auto", "存量 desktop 必须回落 auto"
-
-    # 程序化硬选 desktop 也存不下去：保存处还有一道门
-    select.setCurrentData("desktop")
-    assert dialog._write_config() is True
-    assert Config(tmp_path).get("harness_launch_target") != "desktop"
-    dialog.close()
-    app.processEvents()
-
-
-def test_harness_target_offers_service_item_and_auto_says_headless(tmp_path, monkeypatch):
-    """自启目标：新增「仅 dsh 服务」项；auto 措辞改成「仅服务，不开界面」。
-
-    语义：自启的本意只是把 dsh 服务拉起来——不开浏览器、不开界面；要界面必须
-    自己选 web。旧措辞「自动（桌面端优先）」描述的是被撤掉的旧语义，留着就是骗用户。
-    """
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    select = dialog.harness_launch_target_select
-
-    assert select.itemText(0) == "自动（仅服务，不开界面）", "auto 项不得再写「桌面端优先」"
-    assert select.currentData() == "auto", "默认仍是 auto"
-    service_idx = select.findData("service")
-    assert service_idx == 1, "「仅 dsh 服务」排在 auto 之后"
-    assert select.itemText(service_idx) == "仅 dsh 服务（不开界面）"
-    assert not select.isItemDisabled(service_idx)
-    assert select.itemText(select.findData("web")) == "dsh web 界面"
-
-    row = dialog.findChild(settings_mod.SettingRow, "settingRow_harness_launch_target")
-    hint = row.hint_label.text()
-    assert "自动" in hint and "不打开界面" in hint, "说明里必须写清 auto = 只起服务不进界面"
-
-    select.setCurrentData("service")
-    assert dialog._write_config() is True
-    assert Config(tmp_path).get("harness_launch_target") == "service", "service 必须能落盘"
-    dialog.close()
-    app.processEvents()
-
-
-def test_harness_target_hint_is_single_web_only_copy():
-    """自启目标说明只有一份逐字文案（桌面端删除后不再按平台分流）。"""
-    from pet.settings_pet_controls import HARNESS_TARGET_HINT, harness_target_hint
-
-    assert harness_target_hint() == HARNESS_TARGET_HINT
-    hint = HARNESS_TARGET_HINT
-    assert hint.startswith(
-        "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；"
-    ), "auto / service = 只起服务不进界面"
-    assert "也可以显式选择打开 dsh web 界面。" in hint
-    assert "右键菜单的手动启动不受此设置影响。" in hint
-    # 规范 §五：全局键必须写明作用域（「影响所有桌宠」不许回退）。
-    assert "此设置影响所有桌宠。" in hint
-    assert "桌面端" not in hint, "桌面端出局后说明里不得再提"
-
-
-def test_harness_target_row_hint_is_the_helper_output(tmp_path, monkeypatch):
-    """调用路径：真实设置页那一行的 hint 必须等于 helper 的逐字文案。
-
-    只测 helper 会漏掉「接线断了」；只测行会漏掉文案来源。取行文本时剥掉可能
-    被追加的「默认：」小字。
-    """
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-    from pet.settings_pet_controls import harness_target_hint
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    try:
-        row = dialog.findChild(settings_mod.SettingRow, "settingRow_harness_launch_target")
-        assert row is not None, "自启目标行必须在"
-        rendered = row.hint_label.text().split("默认：", 1)[0].rstrip("\n")
-        # 作用域那句已从说明末尾拆成行内独立标注（见 SettingRow.set_scope_note）；
-        # 两者拼起来仍必须逐字等于 helper 的输出——文案来源没有第二份。
-        assert rendered + row.scope_note.text() == harness_target_hint()
-        assert row.scope_note.text() == "此设置影响所有桌宠。"
-    finally:
-        dialog.close()
-        app.processEvents()
-
-
-def test_harness_target_select_width_fits_its_longest_item(tmp_path, monkeypatch):
-    """下拉宽度必须装得下最长项文案——自绘文本区没有省略号，窄了直接裁字。
-
-    回归（本轮）：控件宽度写死 190px，文本区只有 ``190-34=156px``，而新增的
-    「仅 dsh 服务（不开界面）」在默认字体下要 182px → 用户看到的是被截断的半句话。
-    """
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    select = dialog.harness_launch_target_select
-
-    assert select.width() >= select.suggestedWidth(), (
-        f"控件宽 {select.width()}px 装不下最长项（需 {select.suggestedWidth()}px）"
-    )
-    dialog.close()
-    app.processEvents()
+    assert "重启" in exceptions
 
 
 def test_click_sound_path_is_linked_to_enable_toggle_and_persisted(tmp_path, monkeypatch):

@@ -459,13 +459,16 @@ class TurnCompletionTracker:
 def candidate_ports(port: Optional[int] = None) -> list[int]:
     """待探测的 DSH 端口候选（offline 判定的唯一来源）。
 
-    DSH 以 3080 为主（`dsh web` 原生默认，也是桌宠 harness_launcher 的默认端口，
-    whale.8 起两者一致）；38080 只作存量兼容（旧版桌宠拉起的实例可能还在跑）。
-    也可能通过 DSH_PORT 环境变量指定——全部探测，任一在线即视为 DSH 在线
-    （兼容「用户自己开的 DSH」与「桌宠一键启动的 DSH」）。
-    2026-11-24 统一 `dsh web` 后不再探测 DSH 桌面端的 19387（桌面端出局）。
+    **桌面端优先（D58，2026-11-29 用户裁定）**：默认联动电脑版 DSH——desktop 桌面端
+    固定 ``127.0.0.1:19387``；没有桌面端才看 web：3080（`dsh web` 原生默认，也是
+    桌宠 harness_launcher 的默认端口，whale.8 起两者一致）与 38080（旧版桌宠拉起
+    的避让端口，存量兼容）。也可能通过 DSH_PORT 环境变量指定——全部探测，任一在线
+    即视为 DSH 在线（兼容「用户自己开的 DSH」与「桌宠一键启动的 DSH」）。
+    D41（2026-11-24）的「桌面端出局」只限 **DSH 连接侧**（不作为宿主/不拉起/不装
+    pet-suite），联动域按上游语义保留桌面端探测；在线旁路见 agent_link
+    ``_probe_online`` 的 desktop 进程检测。
     """
-    ports: set[int] = {3080, 38080}
+    ports: set[int] = {19387, 3080, 38080}
     if port is not None:
         ports.add(int(port))
     env_port = os.environ.get("DSH_PORT")

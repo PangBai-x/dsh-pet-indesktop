@@ -70,13 +70,10 @@ def test_default_chime_config_has_all_flat_keys():
         "voice_chime_voice",
         "voice_chime_rate",
         "voice_chime_pitch",
-        "voice_chime_mimo_model",
-        "voice_chime_mimo_voice",
-        "voice_chime_mimo_style",
         "voice_chime_sapi_rate",
         "voice_chime_sapi_voice",
-        "voice_chime_doubao_pitch",
-        "voice_chime_doubao_speaker",
+        # D54：插件合成开关（供应商/凭据/音色全在 DSH 插件，桌宠不再留覆盖项）
+        "voice_chime_use_plugin_tts",
     }
     assert cfg["voice_chime_schedule"] in SCHEDULE_KEYS
     assert cfg["voice_chime_enabled"] is False  # 默认关闭：主动打扰型功能，用户显式开启

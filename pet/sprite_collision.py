@@ -15,7 +15,7 @@ before_sprites_advance 钩子里调用 tick(sprites, dt)，无 IPC、无选举�
   命中同源），不作隐形障碍物；
 - 静态成员（FLAG_STATIC 语义，为灵动岛预留）无限质量 + STATIC_RESTITUTION
   果冻墙弹性（collision.py 的 solve_collision_impulse 内部按 FLAG_STATIC 分支）；
-  静态成员速度经 add_static_member(vx=, vy=) 传入（岛速通道）——求解器只认
+  静态成员速度经 add_static_member(vx=, vy=) 传入（通用接口；D52 后产品侧暂无注册者）——求解器只认
   相对速度，速度恒 0 时拖岛撞宠只剩位置分离（平推），传真实岛速才有冲量弹开；
 - 高速防穿透：帧间圆链扫掠（swept_circle_chain_collision，TOI 语义）；
 - 纯位置分离（j==0 且 sep>0）按 pair 去抖 0.24s（秒基，= T0 15 tick 的墙钟
@@ -275,8 +275,8 @@ class SpriteCollisionWorld:
         members: List[collision.MemberState] = []
         sprite_by_id: Dict[str, object] = {}
         # G4：宠物间总碰撞开关（per-sprite 资格位，默认 True = 老行为）。关掉的
-        # sprite 退出**宠-宠** pair；静态成员（灵动岛）接触不在此列——岛的接触由
-        # dynamic_island.collision_enabled（壳侧挂/摘岛桥）单独控制。
+        # sprite 退出**宠-宠** pair；静态成员接触不在此列（静态成员是通用碰撞 API，
+        # 灵动岛退役后产品侧暂无注册者，接口保留给后续常驻面板）。
         disabled_ids: set = set()
         for sprite in sprites:
             # M14 隐藏成员整只退出碰撞世界（判据与 overlay_window.sprite_at 的

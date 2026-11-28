@@ -844,7 +844,8 @@ def test_discard_revokes_the_global_nested_draft(tmp_path, app, monkeypatch):
 
     shared, main = _shared_route(tmp_path)
     _profile_exists(tmp_path, {"scale": 0.8})
-    assert main.get("dynamic_island")["enabled"] is True, "前提：盘上灵动岛是开着的"
+    assert main.get("context_menu_appearance")["theme"] == "system", (
+        "前提：盘上菜单主题是出厂默认")
     dialog = _shared_dialog(shared)
     form = dialog.config
     main_path = Path(main.path)
@@ -862,10 +863,9 @@ def test_discard_revokes_the_global_nested_draft(tmp_path, app, monkeypatch):
     finished: list = []
     dialog.finished.connect(lambda code: finished.append(int(code)))
     try:
-        assert hasattr(dialog, "island_enabled_check"), "灵动岛开关是嵌套全局键 dynamic_island 的写入口"
-        if sys.platform != "win32":
-            pytest.skip("灵动岛开关在非 Windows 上不建控件（与产品分支一致）")
-        dialog.island_enabled_check.setChecked(False)      # 嵌套草稿：dynamic_island.enabled
+        assert hasattr(dialog, "menu_theme_select"), (
+            "菜单主题是嵌套全局键 context_menu_appearance 的写入口")
+        dialog.menu_theme_select.setCurrentData("dark")    # 嵌套草稿：context_menu_appearance.theme
         _close_with_escape(dialog, app)
 
         assert len(seen) == 1 and finished == [int(QDialog.DialogCode.Rejected)]
@@ -879,19 +879,20 @@ def test_discard_revokes_the_global_nested_draft(tmp_path, app, monkeypatch):
         monkeypatch.setattr(Config, "_write_save_payload", real_payload)
         assert form._pending_main == {}, "放弃之后全局草稿必须清空"
         assert shared._pending_main == {}, "运行期那份视图本来就不该承载表单草稿"
-        assert shared.get("dynamic_island")["enabled"] is True, "运行视图必须回到盘上那份"
+        assert shared.get("context_menu_appearance")["theme"] == "system", (
+            "运行视图必须回到盘上那份")
 
         shared.set("pet_opacity", 44)
         assert shared.save() is True
         disk = json.loads(main_path.read_text(encoding="utf-8"))
-        assert disk["dynamic_island"]["enabled"] is True, (
+        assert disk["context_menu_appearance"]["theme"] == "system", (
             "被放弃的嵌套草稿不许被后续无关保存按叶键合并写回（CF01 主配置半边）")
         assert disk["pet_opacity"] == 44, "无关的那一项照常写成功"
 
         # 再次打开设置：盘上是什么，新窗口就显示什么
         fresh = _shared_dialog(_shared_route(tmp_path)[0])
         try:
-            assert fresh.island_enabled_check.isChecked() is True
+            assert fresh.menu_theme_select.currentData() == "system"
         finally:
             _drop(fresh)
     finally:
@@ -1641,53 +1642,53 @@ def test_session_end_does_not_mask_a_normal_close(tmp_path, app, monkeypatch):
 #: （``new_form_view`` → ``set``/``save`` → 自动 absorb）。
 
 
-def _island(shared) -> dict:
-    value = shared.get("dynamic_island")
+def _appearance(shared) -> dict:
+    value = shared.get("context_menu_appearance")
     return dict(value) if isinstance(value, dict) else {}
 
 
 def test_form_save_of_one_nested_leaf_keeps_the_runtimes_other_leaf(tmp_path, app, monkeypatch):
     """同一嵌套字典里两个视图各改一个叶：后保存的那个不许把先保存的那个盖回去。
 
-    runtime 只改 ``dynamic_island.opacity``（整值 pending 里 ``accent`` 仍是旧值）；另一张
-    表单独立改了同一个字典的 ``accent`` 并保存成功（自动触 absorb）。runtime 随后保存：
-    ``Config.save`` 按 ``_save_baseline`` 的相对差异递归合并 → 只提交 ``opacity``，
-    ``accent`` 必须还是表单写进去的新值。
+    runtime 只改 ``context_menu_appearance.theme``（整值 pending 里 ``density`` 仍是旧值）；
+    另一张表单独立改了同一个字典的 ``density`` 并保存成功（自动触 absorb）。runtime 随后保存：
+    ``Config.save`` 按 ``_save_baseline`` 的相对差异递归合并 → 只提交 ``theme``，
+    ``density`` 必须还是表单写进去的新值。
 
-    上一版（reload + 整值重放）在这里会把 ``accent`` 按旧快照盖回内存，再被这次保存当成
-    "本地差异"提交 → 表单刚写成功的 ``accent`` 被静默覆盖。
+    上一版（reload + 整值重放）在这里会把 ``density`` 按旧快照盖回内存，再被这次保存当成
+    "本地差异"提交 → 表单刚写成功的 ``density`` 被静默覆盖。
     """
     shared, main = _shared_route(tmp_path)
     _profile_exists(tmp_path, {"scale": 0.8})
     main_path = Path(main.path)
-    base = _island(shared)
-    old_accent = base.get("accent")
+    base = _appearance(shared)
+    old_density = base.get("density")
 
-    runtime_island = {**base, "opacity": 0.6}          # 运行期：只改一个叶（整值登记）
-    shared.set("dynamic_island", runtime_island)
-    assert shared._pending_main["dynamic_island"]["opacity"] == pytest.approx(0.6)
+    runtime_appearance = {**base, "theme": "dark"}     # 运行期：只改一个叶（整值登记）
+    shared.set("context_menu_appearance", runtime_appearance)
+    assert shared._pending_main["context_menu_appearance"]["theme"] == "dark"
 
     form = _shared_dialog(shared).config               # 另一张表单：改同一个字典的另一个叶
-    form.set("dynamic_island", {**base, "accent": "purple"})
+    form.set("context_menu_appearance", {**base, "density": "compact"})
     assert form.save() is True                         # 成功 → 自动 absorb（上一版在这里出错）
     disk = json.loads(main_path.read_text(encoding="utf-8"))
-    assert disk["dynamic_island"]["accent"] == "purple", "表单那一叶已经落盘"
+    assert disk["context_menu_appearance"]["density"] == "compact", "表单那一叶已经落盘"
 
     # read 契约：运行期脏的时候读的是**自己的草稿**（不临时反映别人的新值），
     # 但它自己的叶一个都不许被动过。
-    assert shared.get("dynamic_island")["opacity"] == pytest.approx(0.6), "运行期的草稿还在"
-    assert shared.get("dynamic_island")["accent"] == old_accent, (
+    assert shared.get("context_menu_appearance")["theme"] == "dark", "运行期的草稿还在"
+    assert shared.get("context_menu_appearance")["density"] == old_density, (
         "脏视图的读契约 = 本地草稿优先（允许滞后，不允许被别人的值盖掉）")
 
     assert shared.save() is True                       # 运行期自己保存
     disk = json.loads(main_path.read_text(encoding="utf-8"))
-    assert disk["dynamic_island"]["accent"] == "purple", (
-        "运行期保存不许把表单写进去的 accent 盖回旧值（nested 同字典异叶丢更新）")
-    assert disk["dynamic_island"]["opacity"] == pytest.approx(0.6), "运行期自己那一叶照常落盘"
+    assert disk["context_menu_appearance"]["density"] == "compact", (
+        "运行期保存不许把表单写进去的 density 盖回旧值（nested 同字典异叶丢更新）")
+    assert disk["context_menu_appearance"]["theme"] == "dark", "运行期自己那一叶照常落盘"
 
     shared.reload()                                    # 干净之后重读：两叶都在
-    assert _island(shared)["accent"] == "purple"
-    assert _island(shared)["opacity"] == pytest.approx(0.6)
+    assert _appearance(shared)["density"] == "compact"
+    assert _appearance(shared)["theme"] == "dark"
 
 
 def test_form_save_keeps_a_direct_runtime_data_delta(tmp_path, app, monkeypatch):
@@ -1699,21 +1700,21 @@ def test_form_save_keeps_a_direct_runtime_data_delta(tmp_path, app, monkeypatch)
     shared, main = _shared_route(tmp_path)
     _profile_exists(tmp_path, {"scale": 0.8})
     main_path = Path(main.path)
-    base = _island(shared)
-    shared._main.data["dynamic_island"] = {**base, "opacity": 0.7}   # 绕过 set()
+    base = _appearance(shared)
+    shared._main.data["context_menu_appearance"] = {**base, "theme": "dark"}   # 绕过 set()
     assert shared._pending_main == {}, "前提：这条差异不在登记表里"
     assert shared._main.has_local_changes is True, "但它是本视图的未写差异"
 
     form = _shared_dialog(shared).config
-    form.set("dynamic_island", {**base, "accent": "purple"})
+    form.set("context_menu_appearance", {**base, "density": "compact"})
     assert form.save() is True
 
-    assert shared.get("dynamic_island")["opacity"] == pytest.approx(0.7), "直接改的那一叶必须还在"
+    assert shared.get("context_menu_appearance")["theme"] == "dark", "直接改的那一叶必须还在"
     shared.set("no_move", True)                        # 登记表里的另一项触发一次真实保存
     assert shared.save() is True
     disk = json.loads(main_path.read_text(encoding="utf-8"))
-    assert disk["dynamic_island"]["accent"] == "purple", "表单那一叶不许被旧快照盖回去"
-    assert disk["dynamic_island"]["opacity"] == pytest.approx(0.7), (
+    assert disk["context_menu_appearance"]["density"] == "compact", "表单那一叶不许被旧快照盖回去"
+    assert disk["context_menu_appearance"]["theme"] == "dark", (
         "直接改的那一叶同样要被这次保存的相对差异合并提交（不能只保护登记表里的键）")
     assert disk["no_move"] is True
 

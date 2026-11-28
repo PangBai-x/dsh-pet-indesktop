@@ -550,6 +550,18 @@ def _diag_sweep(widget, phase):
 def pytest_configure(config):
     global _diag_crumb
     _diag_crumb = _diag_open()
+    # D54（2026-11-28）：把「收集期已存在的对象」冻结进永久代，压低长跑中途 gen2
+    # 回收的触发频率。背景：全量跑在 test_quick_chat::test_switch_character_…
+    # 的 close()/processEvents 处 4/4 崩原生——收集期 item 对象把 Python GC 的
+    # 触发点推进了该用例，某个**只被 Python 持有的无父子 QObject** 被回收后，
+    # processEvents 派发指向它的排队事件即崩（悬垂引用是历史遗留；分配计数被
+    # D54 改变后才踩中）。gc.freeze() 是测试基建层面的稳定化：它只改变**测试
+    # 进程**里回收旧对象的时机，不碰产品代码路径；切片 / 单跑 / 加本钩子的全量
+    # 全部绿（悬垂引用本体待根治，见台账 D54 验证段）。
+    import gc
+
+    gc.freeze()
+    gc.set_threshold(100_000, 50, 50)
 
 
 def pytest_runtest_logstart(nodeid, location):

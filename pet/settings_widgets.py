@@ -5,21 +5,18 @@
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import shiboken6
 
-from PySide6.QtCore import QEvent, QFileInfo, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFontDatabase, QImageReader, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton,
-    QAbstractItemView,
     QBoxLayout,
     QColorDialog,
     QDoubleSpinBox,
     QFileDialog,
-    QFileIconProvider,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -38,15 +35,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .config import (
-    DEFAULT_QUICK_LAUNCH_APPS,
-)
 from .context_menus.icons import (
     CUSTOM_ICON_SUFFIXES,
     THEMED_ICON_REQUEST,
     vector_widget_icon,
 )
-from .context_menus.quick_launch import fitted_application_icon
 
 
 def _system_font_families() -> tuple[str, ...]:
@@ -81,7 +74,6 @@ SETTINGS_DOMAIN_NAV = (
     ("桌宠", "pet"),
     ("互动", "interaction"),
     ("菜单", "application"),
-    ("桌面组件", "island"),
     ("功能", "template"),
     ("AI 与对话", "chat"),
     ("自动化与联动", "automation"),
@@ -1038,8 +1030,7 @@ class SettingRow(QFrame):
         （「登录系统后自动启动桌宠。（影响所有桌宠）」），读起来仍像在讲"这一项做什么"，
         而它讲的是**改了谁受影响**——两件事该分开。拆法：
 
-        - 说明里**已经带着这句**时（文案表里逐字写着，如 ``STREAM_CAPTURE_RESTART_HINT``、
-          ``HARNESS_TARGET_HINT``）：从说明末尾削掉，挪到标注里。文案表因此仍是唯一
+        - 说明里**已经带着这句**时（文案表里逐字写着，如 ``STREAM_CAPTURE_RESTART_HINT``）：从说明末尾削掉，挪到标注里。文案表因此仍是唯一
           来源，不必在别处再抄一份。
         - 说明里没有这句时（overlay 窗口级键是运行期按拓扑补的）：只挂标注。
 
@@ -1737,7 +1728,7 @@ class SettingsSidebarPane(QFrame):
     """设置窗侧栏容器：宽度 = ``max(200, 内容所需)``，且**跟着字体走**。
 
     200px 是设计令牌（``SIDEBAR_MIN_WIDTH``），但按钮文案在放大字体下会长过它：实测
-    1.5 倍字体（20px）时侧栏按钮（「重置本宠设置…」）的 ``sizeHint`` 要 186px，而
+    1.5 倍字体（20px）时侧栏按钮（D57 起为「重置设置…」等三枚命令按钮）的 ``sizeHint`` 要 186px，而
     200px 的侧栏内宽只有 175px——文字被省略号吃掉。宽度因此按内容算，默认字体下恒为
     200（逐像素不变）。
 
@@ -1802,160 +1793,3 @@ def _line_edit(text: str = "", *, password: bool = False, width: int = 240) -> Q
     return edit
 
 
-class QuickLaunchItemRow(QWidget):
-    """Two-line quick-launch row; the owning list keeps selection and drag."""
-
-    def __init__(self, name: str, detail: str, parent=None):
-        super().__init__(parent)
-        self.setObjectName("quickLaunchItemRow")
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.name_label = QLabel(name, self)
-        self.name_label.setObjectName("quickLaunchName")
-        self.name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.detail_label = QLabel(detail, self)
-        self.detail_label.setObjectName("quickLaunchDetail")
-        self.detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.detail_label.setToolTip(detail)
-        self.detail_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
-        copy = QVBoxLayout(self)
-        copy.setContentsMargins(62, 5, 10, 5)
-        copy.setSpacing(1)
-        copy.addWidget(self.name_label)
-        copy.addWidget(self.detail_label)
-
-class QuickLaunchEditor(QWidget):
-    """Small application picker persisted into the modern menu."""
-
-    changed = Signal()
-
-    def __init__(self, apps: list[dict], parent=None):
-        super().__init__(parent)
-        self.list = QListWidget(self)
-        self.list.setObjectName("quickLaunchList")
-        self.list.setMinimumHeight(116)
-        self.list.setIconSize(QSize(22, 22))
-        self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.list.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.list.setDragEnabled(True)
-        self.list.setAcceptDrops(True)
-        self.list.setDropIndicatorShown(True)
-        self.list.setSpacing(2)
-        self.list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.list.viewport().installEventFilter(self)
-        self.count_label = QLabel("0 个快捷项", self)
-        self.count_label.setObjectName("quickLaunchCount")
-        self.empty_label = QLabel("还没有快捷启动项，可从“添加”开始。", self)
-        self.empty_label.setObjectName("quickLaunchEmpty")
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setFixedHeight(64)
-        self.add_button = SettingsMenuButton("添加", self)
-        self.add_button.setIcon(vector_widget_icon(self.add_button, "add", 15))
-        self.add_menu = configure_settings_action_popup(SettingsPopupMenu(self.add_button))
-        self.choose_application_action = self.add_menu.addAction("选择应用…")
-        self.add_default_action = self.add_menu.addAction("添加默认浏览器")
-        self.choose_application_action.triggered.connect(self._choose_application)
-        self.add_default_action.triggered.connect(self._add_default_browser)
-        self.add_button.setPopupMenu(self.add_menu)
-        self.remove_button = QPushButton("移除所选", self)
-        self.remove_button.setIcon(vector_widget_icon(self.remove_button, "remove", 15))
-        self.remove_button.clicked.connect(self._remove_checked)
-
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(0, 0, 0, 0)
-        toolbar.setSpacing(7)
-        toolbar.addWidget(self.count_label)
-        toolbar.addStretch(1)
-        toolbar.addWidget(self.add_button)
-        toolbar.addWidget(self.remove_button)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        layout.addLayout(toolbar)
-        layout.addWidget(self.list)
-        layout.addWidget(self.empty_label)
-        for item in apps:
-            self.add_app(item)
-        self._sync_content_height()
-
-    def add_app(self, app: dict) -> None:
-        app = dict(app)
-        # 矢量图标（默认浏览器 / 取不到系统图标时的兜底）要记下请求：列表项不是控件，换主题
-        # 时只能靠这一格重画（见 ``refresh_settings_icons``）。系统图标不记——那是别人画的。
-        request: tuple[str, int] | None = None
-        if app.get("kind") == "default_browser":
-            request = ("web", 22)
-            icon = vector_widget_icon(self, *request)
-            app = {"name": str(app.get("name") or "默认浏览器"), "path": "", "kind": "default_browser"}
-        else:
-            path = str(app.get("path") or "")
-            if not path:
-                return
-            provider_icon = QFileIconProvider().icon(QFileInfo(path))
-            if provider_icon.isNull():
-                request = ("application", 17)
-                icon = vector_widget_icon(self, *request)
-            else:
-                icon = fitted_application_icon(provider_icon, 22, self)
-            app = {"name": str(app.get("name") or Path(path).stem), "path": path, "kind": "application"}
-        item = QListWidgetItem(icon, "")
-        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsDragEnabled)
-        item.setCheckState(Qt.CheckState.Unchecked)
-        item.setData(Qt.ItemDataRole.UserRole, app)
-        if request is not None:
-            item.setData(THEMED_ICON_ROLE, request)
-        item.setToolTip(app["path"] or "使用系统默认浏览器")
-        item.setSizeHint(QSize(0, 52))
-        self.list.addItem(item)
-        detail = "系统默认浏览器" if app["kind"] == "default_browser" else app["path"]
-        self.list.setItemWidget(item, QuickLaunchItemRow(app["name"], detail, self.list))
-        self._sync_content_height()
-
-    def apps(self) -> list[dict]:
-        return [dict(self.list.item(index).data(Qt.ItemDataRole.UserRole)) for index in range(self.list.count())]
-
-    def _choose_application(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择需要快捷启动的应用",
-            "/Applications" if os.path.isdir("/Applications") else "",
-            "应用程序 (*.app);;所有文件 (*)",
-        )
-        if path:
-            self.add_app({"name": Path(path).stem, "path": path, "kind": "application"})
-
-    def _remove_checked(self) -> None:
-        for index in range(self.list.count() - 1, -1, -1):
-            if self.list.item(index).checkState() == Qt.CheckState.Checked:
-                self.list.takeItem(index)
-        self._sync_content_height()
-
-    def _add_default_browser(self) -> None:
-        if not any(item.get("kind") == "default_browser" for item in self.apps()):
-            self.add_app(DEFAULT_QUICK_LAUNCH_APPS[0])
-
-    def _sync_content_height(self) -> None:
-        count = self.list.count()
-        self.count_label.setText(f"{count} 个快捷项")
-        self.empty_label.setVisible(count == 0)
-        self.list.setVisible(count > 0)
-        if count:
-            self.list.setFixedHeight(min(226, count * 56 + 10))
-        self.changed.emit()
-
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        if (
-            watched is self.list.viewport()
-            and event.type() == QEvent.Type.MouseButtonRelease
-            and event.button() == Qt.MouseButton.LeftButton
-        ):
-            point = event.position().toPoint()
-            item = self.list.itemAt(point)
-            if item is not None:
-                row = self.list.visualItemRect(item)
-                if point.x() <= row.left() + 36:
-                    checked = item.checkState() == Qt.CheckState.Checked
-                    item.setCheckState(
-                        Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked
-                    )
-                    return True
-        return super().eventFilter(watched, event)

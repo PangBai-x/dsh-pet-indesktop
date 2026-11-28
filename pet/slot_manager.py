@@ -73,8 +73,8 @@ _SEED_EXCLUDE_KEYS = ("rx", "ry", "screen_name", "facing")
 def seed_slot_config_from_main(config_dir: Path | str, slot_id: int) -> bool:
     """新 slot 的初始配置跟随主设置；对目标 slot 三分支（批 C）：
 
-    - slot 配置文件不存在 → 按当前主设置落种（含 spawn_inherit_size /
-      spawn_scale / spawn_inherit_dynamic_island 逻辑）；
+    - slot 配置文件不存在 → 按当前主设置落种（D51 单宠化：不再有子肥鱼
+      尺寸/灵动岛策略，槽配置与主配置一致）；
     - slot 存在但 ``user_customized`` 为假（含旧存档无此键）→ 按当前主设置
       重新刷新一遍（仍保留该 slot 自己拖动后自存的位置键）；
     - slot 存在且 ``user_customized`` 为真 → 整个跳过，一个键都不碰。
@@ -114,25 +114,7 @@ def seed_slot_config_from_main(config_dir: Path | str, slot_id: int) -> bool:
     seed["version"] = 4
     # 副槽不继承主桌宠的位置/屏幕，避免新鱼叠在旧鱼身上；自启仍仅主槽。
     seed["autostart_wanted"] = False
-    seed["harness_autostart"] = False
-    # 生小肥鱼大小策略：开启继承 → 保留主配置 scale；
-    # 关闭继承 → 用主配置里给“小肥鱼”单独选择的 spawn_scale。
-    inherit_size = _bool_or_default(seed.get("spawn_inherit_size"), True)
-    seed["spawn_inherit_size"] = inherit_size
-    if not inherit_size:
-        try:
-            seed["scale"] = float(seed.get("spawn_scale", catalog.DEFAULT_SCALE))
-        except (TypeError, ValueError):
-            seed["scale"] = catalog.DEFAULT_SCALE
-    # 生小肥鱼灵动岛策略：默认不继承 → 小肥鱼不开启自己的灵动岛；
-    # 开启继承 → 保留主配置的 dynamic_island（含是否启用）。
-    inherit_island = _bool_or_default(seed.get("spawn_inherit_dynamic_island"), False)
-    seed["spawn_inherit_dynamic_island"] = inherit_island
-    island = seed.get("dynamic_island")
-    if isinstance(island, dict):
-        island["enabled"] = bool(inherit_island)
-    else:
-        seed["dynamic_island"] = {"enabled": bool(inherit_island)}
+    # 单宠化（D51）：不再有"子肥鱼"尺寸/灵动岛策略，槽配置与主配置一致。
     chat = seed.get("chat")
     if isinstance(chat, dict):
         providers = chat.get("providers")

@@ -4,8 +4,7 @@
 单目标（2026-11-24 最终口径）：桌宠系统只认 `dsh web`；**DSH 桌面端不纳入**
 （即使机器上装了桌面版，也不探测、不拉起、不终止、不向它装插件）。``target``
 只剩 ``"auto" | "service" | "web"``——auto 与 service 都是「只拉起 dsh 服务」
-（不开浏览器、不开界面），web 是显式要界面。历史双目标（desktop）已删除；
-存量配置里的 ``harness_launch_target=desktop`` 在归一化时回退 auto（即 service）。
+（不开浏览器、不开界面），web 是显式要界面。历史双目标（desktop）已删除。
 
 
 启动命令解析按可靠性级联（适配不同安装方式/不同 PATH 的电脑）：
@@ -69,6 +68,75 @@ def _candidate_ports(port: int = DEFAULT_PORT) -> list[int]:
         if p not in ports:
             ports.append(p)
     return ports
+
+
+# ------------------------------------------------------------------ 桌面端进程检测（只读）
+# D58（2026-11-29 用户裁定）：D41 的「桌面端出局」只限 **DSH 连接侧**（不作为宿主、
+# 不拉起、不装 pet-suite——上面 LAUNCH_TARGETS/resolve_launch_target 保持删除态）；
+# **agent 联动域恢复上游语义**——联动默认联动电脑版 DSH，这里只提供**只读**的
+# 进程枚举给联动在线旁路用（agent_link._probe_online），不含任何拉起/注册表逻辑。
+_DESKTOP_EXE_NAME = "DeepSeek Harness.exe"
+
+
+def _pid_image_path(pid: int) -> str | None:
+    """进程可执行文件路径（第二重身份核验；读不到返回 None）。"""
+    if pid <= 0:
+        return None
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return None
+            try:
+                buf = ctypes.create_unicode_buffer(1024)
+                size = wintypes.DWORD(1024)
+                ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(
+                    handle, 0, buf, ctypes.byref(size)
+                )
+                return buf.value if ok else None
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        return os.readlink(f"/proc/{int(pid)}/exe")
+    except Exception:
+        return None
+
+
+def _enum_pids() -> list[int]:
+    """系统进程 pid 列表（只读枚举；平台不支持/读不到返回 []）。"""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        arr = (wintypes.DWORD * 4096)()
+        needed = wintypes.DWORD(0)
+        if not ctypes.windll.psapi.EnumProcesses(
+            ctypes.byref(arr), ctypes.sizeof(arr), ctypes.byref(needed),
+        ):
+            return []
+        return [int(pid) for pid in arr[: needed.value // 4] if pid]
+    except Exception:
+        logging.debug("桌面端进程枚举失败", exc_info=True)
+        return []
+
+
+def desktop_processes() -> list[int]:
+    """正在运行的 DSH 桌面端进程 pid 列表（只读；平台不支持/读不到返回 []）。"""
+    pids: list[int] = []
+    for pid in _enum_pids():
+        image = _pid_image_path(pid)
+        if image and Path(image).name.lower() == _DESKTOP_EXE_NAME.lower():
+            pids.append(int(pid))
+    return pids
+
+
+def desktop_process_running() -> bool:
+    """DSH 桌面端进程是否在跑（联动端口探测全 miss 时的 online 旁路判定）。"""
+    return bool(desktop_processes())
 
 
 

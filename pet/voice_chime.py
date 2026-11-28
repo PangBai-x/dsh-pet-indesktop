@@ -22,7 +22,6 @@ from datetime import datetime, timedelta
 
 from . import tts
 from .tts import edge as _edge_provider
-from .tts import mimo as _mimo_provider
 from .voice_chime_quotes import CHINESE_QUOTES, ENGLISH_QUOTES
 
 # 调度模式键（设置页 ModernSelect 的 data 与此对应）。
@@ -64,38 +63,24 @@ _MAX_CUSTOM_QUOTE_LEN = 120  # 自定义单条台词长度上限（超长截断�
 # 本模块仍是纯逻辑层：只看「后端名 + 参数 + 合成计划」，不 import 任何网络或 TTS 库——
 # 真正的合成在 provider.synth() 里，由 pet/voice_chime_service.py 的后台线程调用。
 BACKEND_EDGE = _edge_provider.PROVIDER.id
-BACKEND_MIMO = _mimo_provider.PROVIDER.id
-BACKENDS: tuple[str, ...] = tts.provider_ids()
-BACKEND_LABELS = tts.labels()
-# 默认走 edge（2026-10-13 改，原为小米 MiMo）：它免凭据，陌生人开箱即有声；mimo / doubao
-# 要用户自备 API Key，拿它们当默认等于新装即静音。失败时按 voice_chime_tts_fallback
+# 设置页可配的本地引擎（D54 用户口径：只留 edge / Windows 本地两个）。
+# dsh（插件链路，in_settings=False）与本地引擎同在一个注册表里，但用户不直接选它。
+# 判定**每次现查**注册表：测试会动态注册假 provider（旧实现用静态元组会把它们
+# 挡在外面，backend 全被回落成 edge，预缓存用例整批假绿失败）。
+BACKEND_LABELS = {p.id: p.label for p in tts.settings_providers()}
+
+
+def _local_backend_ids() -> frozenset:
+    """当前「设置页可配」的引擎 id 集（动态：含测试运行期注册的假 provider）。"""
+    return frozenset(p.id for p in tts.settings_providers())
+# 默认走 edge：它免凭据，陌生人开箱即有声。失败时按 voice_chime_tts_fallback
 # 回退带 is_fallback 的后端。config.py 的 DEFAULTS 与本常量必须一致——它是「配置缺键/
 # 值非法」时的落点，两者分叉会让「默认」出现两种含义。
 DEFAULT_BACKEND = BACKEND_EDGE
 DEFAULT_TTS_FALLBACK = True
-
-# MiMo 的默认值由 provider 自己声明（设置页占位与「缺键回落」共用同一份）。
-DEFAULT_MIMO_MODEL = _mimo_provider.DEFAULT_MIMO_MODEL
-DEFAULT_MIMO_VOICE = _mimo_provider.DEFAULT_MIMO_VOICE
-DEFAULT_MIMO_STYLE = _mimo_provider.DEFAULT_MIMO_STYLE
-
-# MiMo 的历史公开符号：合成搬进 ``pet/tts/mimo.py`` 之后，这些名字仍从本模块导出，
-# 既有调用点与用例不必改 import 路径（真正的定义只有一份，不会分叉）。
-MIMO_BASE_URL = _mimo_provider.MIMO_BASE_URL
-MIMO_CHAT_PATH = _mimo_provider.MIMO_CHAT_PATH
-MIMO_MODEL = _mimo_provider.MIMO_MODEL
-MIMO_MODEL_VOICE_DESIGN = _mimo_provider.MIMO_MODEL_VOICE_DESIGN
-MIMO_MODELS = _mimo_provider.MIMO_MODELS
-MIMO_VOICE_OPTIONS = _mimo_provider.MIMO_VOICE_OPTIONS
-MIMO_STYLE_MAX_LEN = _mimo_provider.MIMO_STYLE_MAX_LEN
-MIMO_AUDIO_FORMAT = _mimo_provider.MIMO_AUDIO_FORMAT
-MIMO_TIMEOUT_S = _mimo_provider.MIMO_TIMEOUT_S
-clean_mimo_model = _mimo_provider.clean_mimo_model
-clean_mimo_voice = _mimo_provider.clean_mimo_voice
-clean_mimo_style = _mimo_provider.clean_mimo_style
-mimo_messages = _mimo_provider.mimo_messages
-mimo_payload = _mimo_provider.mimo_payload
-parse_mimo_audio = _mimo_provider.parse_mimo_audio
+#: 「使用插件的语音合成」开关（D54）：开 = DSH 已连接时插件合成排链首，失败退本地；
+#: 关 = 只用本地引擎（DSH 再可用也不发请求）。默认开，与 D53「DSH 优先」一致。
+DEFAULT_USE_PLUGIN_TTS = True
 
 # edge-tts 中英文音色下拉列表（value=音色名，label=友好中文标签）。
 # 2026-09-22 按微软在线音色表（``edge_tts.list_voices()``，322 款）重建：老清单里
@@ -202,8 +187,9 @@ def default_chime_config() -> dict:
         "voice_chime_show_quote": DEFAULT_SHOW_QUOTE,
         "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空用内置库）
         "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空用内置库）
-        "voice_chime_tts_backend": DEFAULT_BACKEND,  # 主后端（注册表里的 provider id）
+        "voice_chime_tts_backend": DEFAULT_BACKEND,  # 本地引擎（设置页下拉里的 id）
         "voice_chime_tts_fallback": DEFAULT_TTS_FALLBACK,  # 主后端失败自动回退后备后端
+        "voice_chime_use_plugin_tts": DEFAULT_USE_PLUGIN_TTS,  # 插件合成优先（D54）
     }
     for provider in tts.providers():
         for spec in provider.fields:
@@ -228,9 +214,14 @@ def clean_flag(value, default: bool = True) -> bool:
 
 
 def clean_backend(value) -> str:
-    """清洗合成后端 id：必须是已注册的 provider，非法值回落默认后端。"""
+    """清洗合成后端 id：必须是设置页可配的本地引擎（edge / sapi），非法回落默认。
+
+    dsh（插件链路）不在本地引擎之列：它由「使用插件的语音合成」开关与链序逻辑
+    安排（``synth_attempts``），用户配置里出现 "dsh" 也回落默认——引擎下拉里
+    根本没有它（D54）。
+    """
     text = str(value or "").strip().lower()
-    return text if text in tts.provider_ids() else DEFAULT_BACKEND
+    return text if text in _local_backend_ids() else DEFAULT_BACKEND
 
 
 def synth_ext(backend) -> str:
@@ -255,6 +246,10 @@ def synth_attempts(cfg: dict, secrets: dict | None = None) -> tuple[tts.TtsAttem
     values_map = cfg.get("providers") or {}
     secret_map = secrets or {}
     attempts: list[tts.TtsAttempt] = []
+    # 插件合成优先（D54）：开关开着且 DSH 已连接时把 dsh 放链首，失败由本地链兜底；
+    # 开关关着时只发本地链（DSH 再可用也不发请求）。配置只在 DSH 插件（红线 8）。
+    if clean_flag(cfg.get("use_plugin", DEFAULT_USE_PLUGIN_TTS), DEFAULT_USE_PLUGIN_TTS)             and tts.dsh.ready() and backend != "dsh":
+        order = ["dsh", *order]
     for provider_id in order:
         provider = tts.get(provider_id)
         if provider is None:
@@ -349,8 +344,8 @@ def normalize_chime_config(config) -> dict:
     """从 config 对象读取并清洗语音报时全部键（config 缺失字段用默认值）。
 
     ``providers`` 是各后端的字段值表（密钥留空，服务层按需注入）；``voice`` /
-    ``rate`` / ``pitch`` / ``mimo_*`` 是历史平铺键，供既有调用点与设置页读取，
-    值取自同一张表，两套名字不会分叉。
+    ``rate`` / ``pitch`` 是历史平铺键，供既有调用点与设置页读取，值取自同一张表，
+    两套名字不会分叉。
     """
     if config is None:
         config = {}
@@ -361,7 +356,6 @@ def normalize_chime_config(config) -> dict:
             values[spec.name] = ""  # 凭据不由纯逻辑层读
         providers[provider.id] = values
     edge_values = providers.get(BACKEND_EDGE, {})
-    mimo_values = providers.get(BACKEND_MIMO, {})
     return {
         "enabled": bool(config.get("voice_chime_enabled", False)),
         "schedule": clean_schedule(config.get("voice_chime_schedule", "hourly")),
@@ -379,14 +373,15 @@ def normalize_chime_config(config) -> dict:
         "fallback": clean_flag(
             config.get("voice_chime_tts_fallback", DEFAULT_TTS_FALLBACK), DEFAULT_TTS_FALLBACK
         ),
+        "use_plugin": clean_flag(
+            config.get("voice_chime_use_plugin_tts", DEFAULT_USE_PLUGIN_TTS),
+            DEFAULT_USE_PLUGIN_TTS,
+        ),
         "providers": providers,
         # —— 历史平铺键（兼容既有调用点）——
         "voice": edge_values.get("voice", DEFAULT_VOICE),
         "rate": edge_values.get("rate", DEFAULT_RATE),
         "pitch": edge_values.get("pitch", DEFAULT_PITCH),
-        "mimo_model": mimo_values.get("model", DEFAULT_MIMO_MODEL),
-        "mimo_voice": mimo_values.get("voice", DEFAULT_MIMO_VOICE),
-        "mimo_style": mimo_values.get("style", DEFAULT_MIMO_STYLE),
     }
 
 

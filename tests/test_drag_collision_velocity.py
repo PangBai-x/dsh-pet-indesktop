@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""拖拽成员速度通道回归：拖鱼撞鱼/撞岛要有冲量弹开，不是只平推。
+"""拖拽成员速度通道回归：拖鱼撞鱼要有冲量弹开，不是只平推。
 
-根因（与岛速缺失同族）：拖拽中的 sprite 自身 velocity 恒 0（on_press
+根因：拖拽中的 sprite 自身 velocity 恒 0（on_press
 清零、on_move 只 set_pos），碰撞世界 _member_from_sprite 直接读
 sprite.velocity → 拖拽成员 v=0 → 相对速度≈0 → 冲量 j=0 → 只剩位置分离。
 修法：世界按相邻 tick 位置差估拖拽速度（DRAG_VELOCITY_CAP 封顶）。
@@ -16,8 +16,72 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 
 from pet.sprite_collision import SpriteCollisionWorld
-from tests.test_island_bridge import FakePoint, FakeSprite
-from tests.test_island_bridge_velocity import FakeClock
+
+
+class FakePoint:
+    """QPointF 的鸭子类型替身（碰撞世界按 pos.x()/pos.y() 消费）。"""
+
+    def __init__(self, x=0.0, y=0.0):
+        self._x, self._y = float(x), float(y)
+
+    def x(self):
+        return self._x
+
+    def y(self):
+        return self._y
+
+
+class FakeRect:
+    def __init__(self, x, y, w, h):
+        self._x, self._y, self._w, self._h = float(x), float(y), float(w), float(h)
+
+    def x(self):
+        return self._x
+
+    def y(self):
+        return self._y
+
+    def width(self):
+        return self._w
+
+    def height(self):
+        return self._h
+
+
+class FakeSprite:
+    """碰撞世界最小协议 sprite（零 Qt，口径同 test_sprite_collision）。"""
+
+    def __init__(self, x, y, w=60.0, h=60.0, vx=0.0, vy=0.0, collision_id="fish"):
+        self.pos = FakePoint(x, y)
+        self.velocity = FakePoint(vx, vy)
+        self._w, self._h = float(w), float(h)
+        self.scale = 1.0
+        self.dragging = False
+        self.interaction_state = "normal"
+        self.collision_id = collision_id
+
+    def rect(self):
+        return FakeRect(self.pos.x(), self.pos.y(), self._w, self._h)
+
+    def set_pos(self, pos):
+        self.pos = FakePoint(pos.x(), pos.y())
+
+    def set_velocity(self, velocity):
+        self.velocity = FakePoint(velocity.x(), velocity.y())
+
+
+class FakeClock:
+    """可注入假钟（拖拽速度采样用；不 sleep 赌时序）。"""
+
+    def __init__(self, now=1000.0):
+        self.now = float(now)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += float(seconds)
+        return self.now
 
 
 def _world(clock):

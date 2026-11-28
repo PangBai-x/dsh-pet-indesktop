@@ -57,8 +57,6 @@ NO_DEFAULT_ROWS = frozenset({
     "vision_same", "vision_model", "vision_url", "vision_key",
     # DSH 连接口令是凭据字段（M2.3 连接区），没有可比默认值
     "dsh_token",
-    # 岛指标行是 island_metrics **列表**的成员，不是标量键
-    "island_network", "island_cpu", "island_mem", "island_gpu", "island_fps",
     # 台词编辑器的「上次打开的层」是 UI 记忆，不是偏好
     "dialogue_scope",
 })
@@ -145,7 +143,7 @@ def test_default_config_shows_no_mark_anywhere(env):
 
 def test_mark_and_reset_fit_inside_the_row_without_overlapping_control(env):
     dialog, _cfg, _tmp = env
-    for key in ("on_top", "pet_opacity", "throw_strength", "balance_tier_peak"):
+    for key in ("on_top", "pet_opacity", "throw_strength", "egg_title"):
         row = _row(dialog, key)
         _reveal(dialog, row)
         row.set_default_state("示例", can_reset=True)
@@ -175,25 +173,28 @@ def test_changed_rows_light_marks_with_the_right_default_text(env):
     dialog, _cfg, _tmp = env
     toggle, select, spin = (
         _row(dialog, "system_notifications_enabled"),
-        _row(dialog, "balance_tier_mode"),
-        _row(dialog, "balance_refresh"),
+        _row(dialog, "menu_theme"),
+        _row(dialog, "todo_reminder_lead_minutes"),
     )
     for row in (toggle, select, spin):
         _reveal(dialog, row)
 
     toggle.control.setChecked(False)
-    select.control.setCurrentData("liangwen")
+    select.control.setCurrentData("dark")
     spin.control.setValue(30)
     app.processEvents()
 
     assert _marked(dialog) == [
-        "balance_refresh", "balance_tier_mode", "system_notifications_enabled",
+        "menu_theme", "system_notifications_enabled",
+        "todo_reminder_lead_minutes",
     ]
     assert toggle.hint_label.text().endswith("默认：开")
-    assert select.hint_label.text().endswith("默认：空闲 / 高峰（默认）")
-    assert spin.hint_label.text().endswith("默认：0 分钟")
-    # 标记与重置入口都是真给用户看的（行在前台）
+    assert select.hint_label.text().endswith("默认：跟随系统")
+    assert spin.hint_label.text().endswith("默认：5 分钟")
+    # 标记与重置入口都是真给用户看的（逐行翻到前台再看）
     for row in (toggle, select, spin):
+        _reveal(dialog, row)
+        app.processEvents()
         assert row.modified_mark.isVisible()
         assert row.default_reset_button.isVisible()
 
@@ -201,18 +202,18 @@ def test_changed_rows_light_marks_with_the_right_default_text(env):
 def test_line_edit_row_is_supported(env):
     """四类里的 QLineEdit：改过要出标记，重置要能改回。"""
     dialog, _cfg, _tmp = env
-    row = _row(dialog, "balance_tier_peak")
+    row = _row(dialog, "egg_title")
     _reveal(dialog, row)
-    assert row.control.text() == ""
+    assert row.control.text() == "厉害了我的鲸"
 
     row.control.setText("忙")
     app.processEvents()
     assert not row.modified_mark.isHidden()
-    assert row.hint_label.text().endswith("默认：（空）")
+    assert row.hint_label.text().endswith("默认：厉害了我的鲸")
 
     row.default_reset_button.click()
     app.processEvents()
-    assert row.control.text() == ""
+    assert row.control.text() == "厉害了我的鲸"
     assert row.modified_mark.isHidden()
     assert "默认：" not in row.hint_label.text()
 
@@ -221,7 +222,7 @@ def test_line_edit_row_is_supported(env):
 
 def test_single_reset_keeps_config_and_disk_untouched(env):
     dialog, cfg, tmp_path = env
-    row = _row(dialog, "balance_refresh")
+    row = _row(dialog, "todo_reminder_lead_minutes")
     _reveal(dialog, row)
     original_hint = row.hint_label.text()
 
@@ -232,7 +233,7 @@ def test_single_reset_keeps_config_and_disk_untouched(env):
     config_path = cfg.dir / "config.json"
     assert config_path.exists(), "前提：磁盘上已有一份出厂配置"
     on_disk_before = config_path.read_text(encoding="utf-8")
-    assert json.loads(on_disk_before)["balance_refresh_minutes"] == 0, "前提：磁盘上是出厂值"
+    assert json.loads(on_disk_before)["todo_reminder_lead_minutes"] == 5, "前提：磁盘上是出厂值"
 
     row.control.setValue(30)
     app.processEvents()
@@ -241,12 +242,12 @@ def test_single_reset_keeps_config_and_disk_untouched(env):
     row.default_reset_button.click()
     app.processEvents()
 
-    assert row.control.value() == 0
+    assert row.control.value() == 5
     assert row.modified_mark.isHidden()
     assert row.default_reset_button.isHidden()
     assert row.hint_label.text() == original_hint  # hint 恢复原文，不残留默认值小字
     # 保存前不碰 Config：内存与磁盘都还是出厂值（磁盘按整份内容比对，不只是那一个键）
-    assert cfg.get("balance_refresh_minutes") == 0
+    assert cfg.get("todo_reminder_lead_minutes") == 5
     assert config_path.read_text(encoding="utf-8") == on_disk_before, \
         "重置不得写盘（整份内容逐字比对，不是只看那一个键）"
 
@@ -285,12 +286,12 @@ def test_single_reset_of_an_immediate_save_row_writes_through_at_once(env):
 
 def test_reset_then_save_round_trips_to_default(env):
     dialog, cfg, tmp_path = env
-    reset_row = _row(dialog, "balance_refresh")
-    kept_row = _row(dialog, "balance_tier_mode")
+    reset_row = _row(dialog, "todo_reminder_lead_minutes")
+    kept_row = _row(dialog, "menu_theme")
     _reveal(dialog, reset_row)
 
     reset_row.control.setValue(30)
-    kept_row.control.setCurrentData("custom")
+    kept_row.control.setCurrentData("dark")
     app.processEvents()
     reset_row.default_reset_button.click()
     app.processEvents()
@@ -298,9 +299,9 @@ def test_reset_then_save_round_trips_to_default(env):
     assert dialog._write_config() is True
 
     reopened = Config(base=tmp_path)
-    assert reopened.get("balance_refresh_minutes") == 0  # 重置过的键回默认
-    assert reopened.get("balance_tier_labels_mode") == "custom"  # 没重置的照旧保存
-    assert cfg.get("balance_refresh_minutes") == 0
+    assert reopened.get("todo_reminder_lead_minutes") == 5  # 重置过的键回默认
+    assert reopened.get("context_menu_appearance", {}).get("theme") == "dark"  # 没重置的照旧保存
+    assert cfg.get("todo_reminder_lead_minutes") == 5
     # 保存后标记对齐到刚落盘的状态：重置过的行回到干净态，没重置的仍然标着
     assert reset_row.modified_mark.isHidden()
     assert not kept_row.modified_mark.isHidden()
@@ -402,14 +403,8 @@ def test_rows_without_config_default_show_no_mark_and_no_error(env):
     registered = {_row_key(row) for row, _c, _d in dialog._default_mark_rows}
     assert registered & NO_DEFAULT_ROWS == frozenset()
 
-    # 列表成员行：勾上（island_metrics 默认是空列表）也不出标记
-    island = _row(dialog, "island_cpu")
-    island.control.setChecked(True)
-    app.processEvents()
-    assert island.modified_mark.isHidden()
-
     # 四类之外的控件（QDoubleSpinBox）同样不参与：改值不出标记、不抛异常
-    opacity = _row(dialog, "dynamic_island_opacity")
+    opacity = _row(dialog, "menu_opacity")
     opacity.control.setValue(0.5)
     app.processEvents()
     assert opacity.modified_mark.isHidden()

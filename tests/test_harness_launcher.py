@@ -210,65 +210,6 @@ def test_launch_harness_no_browser_when_autostart(monkeypatch):
     assert threads == [], "open_browser=False 不应启动等待开浏览器的线程"
 
 
-def test_harness_autostart_hook_gates(tmp_path, monkeypatch):
-    """AppShell._maybe_autostart_harness：三个门（system_tools 模块激活 /
-    harness_autostart / agent_link.dsh）任一不成立都不触发；已有实例不重复拉起。
-
-    真 Config + 真门方法（``AppShell.__new__`` 绕开重型 __init__）：门本身就是
-    被测对象，用替身替掉它等于什么都没测（本批 K1 就是在这里加第三条门）。
-    2026-10-21：第一门从 enable_chat 的历史误绑改为 system_tools 模块激活。
-    """
-    from pet import app as app_mod
-    from pet import feature_activation as fa
-    from pet import harness_launcher as hl
-    from pet.config import Config
-    from pet.features import MIGRATION_BASELINE
-
-    spawned = []
-    monkeypatch.setattr(
-        app_mod.threading, "Thread",
-        lambda target=None, daemon=None, name=None: SimpleNamespace(start=lambda: spawned.append(target)),
-    )
-
-    def _make(flag, dsh_link):
-        cfg = Config(base=tmp_path)
-        cfg.set("harness_autostart", flag)
-        agent_cfg = dict(cfg.get("agent_link") or {})
-        agent_cfg["dsh"] = dsh_link
-        cfg.set("agent_link", agent_cfg)
-        shell = app_mod.AppShell.__new__(app_mod.AppShell)  # 绕开重型 __init__
-        shell.config = cfg
-        return shell
-
-    fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
-    try:
-        app_mod.AppShell._maybe_autostart_harness(_make(False, dsh_link=True))
-        app_mod.AppShell._maybe_autostart_harness(_make(True, dsh_link=False))
-        # system_tools 模块未激活：flag 与联动都开也不拉
-        fa.freeze_snapshot_for_tests([fid for fid in MIGRATION_BASELINE if fid != "system_tools"])
-        app_mod.AppShell._maybe_autostart_harness(_make(True, dsh_link=True))
-        assert spawned == []
-
-        fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
-        app_mod.AppShell._maybe_autostart_harness(_make(True, dsh_link=True))
-        assert len(spawned) == 1
-    finally:
-        fa.reset_snapshot_for_tests()
-
-    # 「已有实例」的判定已下移到 launch_harness（端口候选 3080/38080/DSH_PORT 只
-    # 在那一处维护）。判据升级为两条：
-    # ①必须把判定交给 launch_harness；②仍然一次都不 spawn。
-    launched = []
-    spawn_cmds = []
-    real_launch = hl.launch_harness
-    monkeypatch.setattr(hl, "is_running", lambda port=None: True)
-    monkeypatch.setattr(hl, "_spawn", lambda command: spawn_cmds.append(command))
-    monkeypatch.setattr(hl, "launch_harness",
-                        lambda **kw: launched.append(kw) or real_launch(**kw))
-    spawned[0]()
-    assert len(launched) == 1, "已有实例的判定必须交给 launch_harness"
-    assert spawn_cmds == [], "已有 dsh 实例在跑时不得重复拉起"
-
 
 def test_launch_harness_browser_ownership(monkeypatch):
     from pet import harness_launcher as hl
@@ -424,12 +365,15 @@ def test_auto_resolves_to_service_without_probing_desktop():
 
     语义：自启的本意是只拉起 dsh 服务，web 界面必须是显式选择。桌面端目标与
     其探测/拉起路径整体删除后，``resolve_launch_target("desktop")`` 必须像任何
-    非法值一样回退 auto（= service），不留下任何桌面端分支。
+    非法值一样回退 auto（= service），不留下任何桌面端分支。**但只读的桌面端
+    进程检测在 D58 回归**（联动在线旁路用）——删除的只是拉起/注册表/启动目标面。
     """
     from pet import harness_launcher as hl
 
-    assert not hasattr(hl, "DESKTOP_SUPPORTED")
-    assert not hasattr(hl, "desktop_process_running")
+    assert not hasattr(hl, "DESKTOP_SUPPORTED"), "启动侧的平台常量保持删除态"
+    assert not hasattr(hl, "_spawn_desktop"), "桌面端拉起路径保持删除态"
+    assert hasattr(hl, "desktop_process_running"), (
+        "D58：联动在线旁路需要只读的桌面端进程检测")
     assert hl.resolve_launch_target("auto") == "service"
     assert hl.resolve_launch_target("") == "service"
     assert hl.resolve_launch_target("  AUTO  ") == "service"
@@ -437,6 +381,48 @@ def test_auto_resolves_to_service_without_probing_desktop():
     assert hl.resolve_launch_target("service") == "service"
     assert hl.resolve_launch_target("web") == "web"
     assert hl.resolve_launch_target("desktop") == "service", "已删除的桌面端目标必须回落 service"
+
+
+def test_desktop_process_detection_filters_by_image_name(monkeypatch):
+    """D58 桌面端进程检测：只认映像名 ``DeepSeek Harness.exe`` 的进程（只读枚举）。
+
+    ``desktop_processes`` = pid 枚举（`_enum_pids`，真系统调用）+ 映像名过滤
+    （`_pid_image_path`）。测试把两个接缝都打掉，钉住过滤语义与只读性质；
+    真系统调用不在此处验证（无进程也无妨，联动旁路只消费布尔结果）。
+    """
+    from pet import harness_launcher as hl
+
+    monkeypatch.setattr(hl, "_enum_pids", lambda: [123, 456, 789])
+
+    def fake_image(pid):
+        return {
+            123: r"C:\Users\me\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe",
+            456: r"C:\Windows\System32\cmd.exe",
+        }.get(pid)
+
+    monkeypatch.setattr(hl, "_pid_image_path", fake_image)
+    assert hl.desktop_processes() == [123], "只认映像名 DeepSeek Harness.exe 的进程"
+    assert hl.desktop_process_running() is True
+
+    monkeypatch.setattr(hl, "_enum_pids", lambda: [456])
+    assert hl.desktop_processes() == [], "没有桌面端进程时空列表"
+    assert hl.desktop_process_running() is False, "旁路判定必须随之返回 False"
+
+    monkeypatch.setattr(hl, "_pid_image_path", lambda pid: None, raising=False)
+    monkeypatch.setattr(hl, "_enum_pids", lambda: [123])
+    assert hl.desktop_processes() == [], "映像路径读不到的进程不误判"
+
+
+def test_desktop_process_detection_is_readonly_no_launch_path():
+    """恢复面只有检测：不得残留任何把桌面端拉起/安装的路径（D41 删除态保持）。"""
+    import inspect
+
+    from pet import harness_launcher as hl
+
+    src = inspect.getsource(hl)
+    assert "_spawn_desktop" not in src, "桌面端拉起已随 D41 删除，不得回归"
+    assert "Uninstall" not in src, "注册表探测已随 D41 删除，不得回归"
+    assert "desktop_launch" not in src
 
 
 def test_auto_launch_is_headless_service(monkeypatch):

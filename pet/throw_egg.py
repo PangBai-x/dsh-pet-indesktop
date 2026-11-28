@@ -3,7 +3,7 @@
 
 > 批 D / 通用约束：非探头状态被击飞维持批 A 现状；不加配置开关，彩蛋常开。
 > 控制器只维护激活状态与当前角度；整帧旋转由 PetWindow 经 pet/window_effects.py
-> 应用（与 edge_probe / golden_spin 同一绘制管线，begin_rotation/end_rotation）。
+> 应用（与 edge_probe 同一绘制管线，begin_rotation/end_rotation）。
 > 落地停稳（_stop_physics 兜底）、低速触碰屏幕边界或其它桌宠后恢复正常
 > （角度归零）。用户明确要求不设飞行时间硬上限。
 """

@@ -25,7 +25,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 EXPECTED_SIDEBAR = [
-    "常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新",
+    "常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新",
 ]
 #: 标签键给代码（稳定），标签名给用户（可读）；顺序 = 使用顺序。
 EXPECTED_TABS = (("display", "显示"), ("motion_collision", "动作与碰撞"),
@@ -34,7 +34,7 @@ EXPECTED_TABS = (("display", "显示"), ("motion_collision", "动作与碰撞"),
 #: 标签 1 的主视线组序（音乐关联 9 键/两组已随 fork D27 整体摘除，无高级组）。
 TAB1_PRIMARY = ("显示",)
 #: 标签 2 的组序：主视线 5 组 + 垫底的「碰撞参数（高级）」。
-TAB2_SECTIONS = ("动画与移动", "拖拽与弹射", "边缘探头", "生小肥鱼", "多开碰撞", "碰撞参数（高级）")
+TAB2_SECTIONS = ("动画与移动", "拖拽与弹射", "边缘探头", "多开碰撞", "碰撞参数（高级）")
 
 TAB1_ROWS = (
     "scale", "bubble_text_scale", "pet_opacity",
@@ -44,7 +44,6 @@ TAB2_ROWS = (
     "playback_speed", "animation_gap", "idle_low_fps", "no_move",
     "drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled",
     "lock_position", "shift_drag", "edge_probe",
-    "spawn_inherit_size", "spawn_scale", "clear_spawned_pets",
     "collision_enabled", "collision_sound_enabled",
 )
 TAB2_ADVANCED_ROWS = (
@@ -178,10 +177,6 @@ def test_group_order_inside_each_tab_puts_the_advanced_group_last(dialog):
 def test_every_pet_row_routes_to_its_tab_and_is_reachable(dialog):
     """每行都由标签键路由到，切到所属标签后可见——分页没有丢掉任何一行。"""
     tabs = _pet_tabs(dialog)
-    # 「小肥鱼大小」只在**关闭**「生小肥鱼继承大小」时才显示（既有依赖契约）：
-    # 先满足依赖，再断言"切到所属标签后确实看得到"，否则量到的是依赖隐藏而非分页。
-    _row(dialog, "spawn_inherit_size").control.setChecked(False)
-    _qapp().processEvents()
 
     routing = {}
     routing.update({key: "display" for key in TAB1_ROWS})

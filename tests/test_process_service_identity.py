@@ -72,15 +72,6 @@ def shell_with_slot_role(tmp_path):
     try:
         yield shell
     finally:
-        # 建岛会向 ChatService 注册进程级完成回调（弱引用只覆盖弱集，这份是类级表）：
-        # 撤掉它，免得测试进程里留下指向已拆壳的回调。
-        from pet.chat.service import ChatService
-
-        ChatService.unregister_global_finished(shell._on_global_chat_finished)
-        island = getattr(shell, "island", None)
-        if island is not None:
-            island.hide()
-            island.deleteLater()
         shell._shared.proactive.stop_all()
 
 
@@ -91,18 +82,6 @@ def test_global_config_only_carries_the_default_role(shell_with_slot_role):
     assert shell.instance.config.get("character") == "other", (
         "前提：每宠真值在 slot0 档案里")
 
-
-def test_island_name_follows_the_slot_role(shell_with_slot_role):
-    """灵动岛名读当前身份，不是全局面的默认角色。"""
-    shell = shell_with_slot_role
-    shell._sync_dynamic_island()
-
-    assert shell.island is not None
-    assert shell.island._character_name() == "other"
-
-    # 换角色不需要重新注入：provider 每次取名现取（用户点「切换角色」的那一刻起生效）
-    shell.instance.config.set("character", "third-role")
-    assert shell.island._character_name() == "third-role"
 
 
 def test_tray_character_check_follows_the_slot_role(shell_with_slot_role, monkeypatch):

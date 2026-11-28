@@ -37,16 +37,22 @@ RECOMMENDED_SUITE: tuple[str, ...] = (
 )
 
 #: 顶部说明条（如实写：本页改动重启才生效，本次运行不受影响）。
+#: 语音热键单独点名：用户关掉「语音输入」后按 F9 仍然录音，是这条语义最容易被误判成
+#: 「开关没用」的地方——写清楚它归重启管。
 INFO_LINE = "勾选的功能重启桌宠后生效；没勾的功能不会出现菜单和设置，后台也不会运行。"
-RESTART_NOTE = "重启后生效：本页的改动只写进配置，重启桌宠后才生效；当前正在运行的功能不受影响。"
+RESTART_NOTE = (
+    "重启后生效：本页的改动只写进配置，重启桌宠后才生效；当前正在运行的功能不受影响"
+    "——例如关掉「语音输入」后，F9/F10/F11 与语音按钮要重启后才失效。"
+)
 CORE_NOTE = ("始终开启的核心能力（不可关闭）：动画播放与素材角色、拖拽/点击/碰撞/弹弓互动、"
-             "自言自语（文字气泡）、多桌宠、全局快捷键、菜单自定义、设置与更新。"
-             "直播捕获与跨屏是既有设置项，以卡片形式列在下方（可关闭）。")
+             "自言自语（文字气泡）、单桌宠、全局快捷键、菜单自定义、设置与更新。")
 
 
 def _badge_text(spec) -> str:
     badges = []
-    if spec.needs_network:
+    if spec.needs_brain:
+        badges.append("对接")
+    elif spec.needs_network:
         badges.append("联网")
     if spec.needs_paid:
         badges.append("可能要花钱/凭据")
@@ -78,6 +84,12 @@ class FeatureCard(QFrame):
         self.label = QLabel(spec.name, self)
         self.label.setObjectName("settingLabel")
         head.addWidget(self.label, 0)
+        # 「待重启生效」：卡片勾选与打开本页时不一致时点亮——用户拨完开关就能看见
+        # 「这个改动还没生效」，不会以为开关失灵（热键尤其容易误解）。
+        self.pending_mark = QLabel("· 待重启生效", self)
+        self.pending_mark.setObjectName("settingHint")
+        self.pending_mark.setVisible(False)
+        head.addWidget(self.pending_mark, 0)
         badge = _badge_text(spec)
         if badge:
             badge_label = QLabel(badge, self)
@@ -111,6 +123,10 @@ class FeatureCard(QFrame):
         self.dep_hint.setText(text)
         self.dep_hint.setVisible(bool(text))
 
+    def set_pending(self, pending: bool) -> None:
+        """勾选与「打开本页时」不同 → 点亮「待重启生效」。"""
+        self.pending_mark.setVisible(bool(pending))
+
 
 class FeaturesPage(QWidget):
     """「功能」域内容：说明条 + 快捷按钮 + 按分组的功能卡片。"""
@@ -120,6 +136,9 @@ class FeaturesPage(QWidget):
         self.setObjectName("settingsFeaturesPage")
         self._dialog = dialog
         self._pending: list[str] = list(pending_enabled(dialog.config))
+        #: 打开本页时的启用集：卡片标记「待重启生效」的基准（页面开着的期间，
+        #: 只有用户真的拨动过、且与基准不同的卡片才点亮）。
+        self._baseline: set[str] = set(self._pending)
         self._cards: dict[str, FeatureCard] = {}
 
         layout = QVBoxLayout(self)
@@ -190,6 +209,7 @@ class FeaturesPage(QWidget):
             self._pending.append(feature_id)
         elif not checked and feature_id in self._pending:
             self._pending.remove(feature_id)
+        self._refresh_pending_marks()
         self._refresh_dep_hints()
 
     def _set_pending(self, enabled: list[str]) -> None:
@@ -198,6 +218,7 @@ class FeaturesPage(QWidget):
             card.toggle.blockSignals(True)
             card.toggle.setChecked(fid in self._pending)
             card.toggle.blockSignals(False)
+        self._refresh_pending_marks()
         self._refresh_dep_hints()
 
     def _apply_recommended(self) -> None:
@@ -222,6 +243,12 @@ class FeaturesPage(QWidget):
             text = "、".join(f"「{name}」" for name in dependents) + "需要它才能用" \
                 if dependents else ""
             card.set_dep_hint(text)
+
+    def _refresh_pending_marks(self) -> None:
+        """每张卡：勾选与打开本页时不同 → 「待重启生效」。"""
+        current = set(self._pending)
+        for fid, card in self._cards.items():
+            card.set_pending((fid in current) != (fid in self._baseline))
 
     # ------------------------------------------------------------ 保存
     def write_to_config(self, config) -> None:

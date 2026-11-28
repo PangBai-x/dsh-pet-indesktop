@@ -121,39 +121,12 @@ macOS 的正式构建在最终签名前写入 `LSUIElement=true`：独立设置�
   `QIcon(<文件>)` 让进程以退出码 127 死掉，空的 `QIcon()` 无碍）与
   "缺件/坏件只回退成空图标、不抛异常"。
 
-### 随包分发的第三方二进制：`resources/presentmon/`
+### PresentMon 后端已随灵动岛退役（D52，2026-11-27）
 
-游戏帧率段（灵动岛 `fps`）的读数是桌宠**起一个独立子进程**跑官方 PresentMon 拿到的，
-程序本体随 Windows 包分发：
-
-| 文件 | 说明 |
-|---|---|
-| `resources/presentmon/PresentMon-2.6.0-x64.exe` | 上游 v2.6.0 release 的独立控制台程序（x86-64），sha256 `b2a706bc…f1af`，980320 字节 |
-| `resources/presentmon/LICENSE.txt` | 同一 release 源码树里的 MIT 许可原文（逐字节相同），随二进制一起进包 |
-
-- **只 Windows**：`--add-data` 只写在 `scripts/build_onedir.ps1`，四个 Windows 变体
-  （webm / webm-chat / gif / gif-chat）都带；`scripts/build_linux.sh` 与
-  `scripts/build_macos.sh` 不加载也不捆它（`tests/test_presentmon_packaging.py` 钉住）。
-  非 Windows 平台上 `pet/game_fps.py` 整段按「不支持」呈现。
-- **架构只有 x86-64**：上游 release 里 x64 与 ARM64 是两个资产，产品只支持 x64，
-  构建门会校验 PE 头里的机器类型（ARM64 二进制混进来即中止）。没有也不要有 arm64 变体。
-  **运行期也判架构**（`game_fps.platform_problem`：读 `PROCESSOR_ARCHITECTURE` /
-  `PROCESSOR_ARCHITEW6432`，ARM64 与其它架构按 `unsupported` 降级并说明「ARM64 未验证」）
-  ——构建期那道门只管"包里是哪个二进制"，管不了"跑在什么机器上"。
-- **两道门**（都在 `scripts/build_onedir.ps1` 里，非零即中止构建）：
-  1. PyInstaller **之前**：`python scripts\verify_presentmon.py` 校验源目录里的文件；
-  2. **产物里**：`python scripts\verify_presentmon.py --path <app>\_internal\resources\presentmon\<exe>`
-     再验一次——`--add-data` 在源目录缺失时一个错都不报，产物会静默少一个后端，而
-     界面看不出来（那一段只按「缺少内置采集程序」呈现，功能永远不出数）。
-  判据只有一份，来自 `pet/game_fps.py` 的 `BACKEND_EXE_NAME` / `REQUIRED_SHA256`；
-  本目录、构建脚本与验证脚本都不再写第二份字面量。
-- **升级 PresentMon**：换 exe 后同时改 `pet/game_fps.py` 的 `BACKEND_EXE_NAME` /
-  `REQUIRED_SHA256` / `SOURCE_TEXT`、本节的表格与 `THIRD_PARTY_NOTICES.md` 第 6 节。
-  文件名自带版本号，就是为了不让「同名不同版」成为静默替换。
-- **手工取得（换机 / 升级时）**：`curl -L -o resources/presentmon/PresentMon-2.6.0-x64.exe <release 资产 URL>`，
-  然后 `python scripts/verify_presentmon.py` 自证；许可文本从同一 release 的源码树取
-  `LICENSE.txt`。构建过程本身**不联网**：仓库带二进制，CI 与干净克隆才能离线复现，
-  这也是本仓库对「构建必需二进制」的既有处置方式（同 `assets/icon.ico`）。
+灵动岛（含「游戏帧率」段）已整体删除，`resources/presentmon/`、
+`scripts/verify_presentmon.py` 与 `pet/island/game_fps.py` / `fps_monitor.py` 同批移除，
+`scripts/build_onedir.ps1` 不再校验、也不再 `--add-data` 这个后端。Windows 包不再携带
+任何 PresentMon 二进制，`THIRD_PARTY_NOTICES.md` 的对应小节已删除。
 
 ### 随包的本地 OCR 模型：`resources/rapidocr_models/`
 
@@ -225,7 +198,7 @@ onedir 里就是 `_internal/`，安装包整目录拷贝即随分发：
 | 文件 | 为什么必须随包 |
 |---|---|
 | `LICENSE` | 项目自身的 MIT 许可全文 |
-| `THIRD_PARTY_NOTICES.md` | 第 1 节是内置点击音（`assets/sounds/duck/Ya1.mp3` / `Ya2.mp3`，MeteorNOX）的**完整 MIT 正文**；其余各节是角色素材署名限制、PresentMon / OCR 模型 / lunar-python 等随包第三方组件的许可与来源 |
+| `THIRD_PARTY_NOTICES.md` | 第 1 节是内置点击音（`assets/sounds/duck/Ya1.mp3` / `Ya2.mp3`，MeteorNOX）的**完整 MIT 正文**；其余各节是角色素材署名限制、OCR 模型 / lunar-python 等随包第三方组件的许可与来源 |
 
 - **为什么不能只靠源码仓库**：`assets/sounds` 一直在打（`--add-data "assets\sounds;assets\sounds"`），
   而许可正文只在仓根那份文档里。产物是独立分发的复制件，MIT 要求许可正文随复制件一起走，
@@ -243,21 +216,11 @@ onedir 里就是 `_internal/`，安装包整目录拷贝即随分发：
 - **新增/替换随包素材或第三方二进制时**：同步维护 `THIRD_PARTY_NOTICES.md` 的对应小节
   （换版本要同时改产品侧常量与本节表格，见各条目的「升级路径」）。
 
-### 游戏帧率的采集权限（不随包分发任何提权组件）
+### 游戏帧率采集权限（已随灵动岛退役，D52）
 
-PresentMon 的 ETW 会话只对管理员或 `Performance Log Users`（SID `S-1-5-32-559`）成员
-开放。**包里没有提权助手**：2026-10-11 的「按需 UAC 独立助手」（`resources/fps-helper/`、
-`native/fps_helper/`、`scripts/build_fps_helper.ps1`、`verify_fps_helper.py`）已整体归档到
-`.scratch/product-fps-uac-20261011/archived-uac-helper/`，`build_onedir.ps1` 不再编译、校验或
-打包它。
-
-- **权限怎么拿**：设置页灵动岛帧率段的「授予采集权限…」按钮（`pet/fps_permission.py`），
-  弹**一次**系统管理员授权窗口，把当前账户加入该组；桌宠本体始终普通权限运行。
-  组成员关系只进**新登录令牌**，所以需要注销并重新登录后生效。
-- **打包侧影响**：只用系统自带的 `powershell.exe` / `whoami.exe`，**不新增任何随包文件**，
-  构建管线不变。
-- **没验证的**：真实提权加组、重新登录后真实 ETW 会话、任何真实帧读数（本机从未执行）。
-  口径见 [`SETTINGS-CHANGE-GATES.md`](SETTINGS-CHANGE-GATES.md) 2026-10-12 条。
+灵动岛「游戏帧率」段整体删除后，本仓库不再分发 PresentMon、不再有 `pet/fps_permission.py`
+或任何提权/授权入口；Windows 包也不含 `fps-helper`。本节保留标题只为指向历史报告
+[`PR-REPORT-GAME-FPS-2026-10-11.md`](PR-REPORT-GAME-FPS-2026-10-11.md)（已归档口径）。
 
 ## 二、Inno Setup 安装包（正式分发）
 
@@ -295,10 +258,8 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-gif /DMyAppExeN
 2. **系统临时目录无新增 `_MEI*`**（onedir 根本不解压）
 3. exe 同目录无 `_MEI*` 残留
 4. 退出后进程全部结束
-5. `_internal\resources\presentmon\` 下有采集后端与它的 `LICENSE.txt`（构建期已自动校验
-   名称 / sha256 / x86-64，见上面「随包分发的第三方二进制」）
-6. `_internal\resources\` 下**没有** `fps-helper\`（提权助手已归档，不随包）
-7. `_internal\resources\rapidocr_models\` 下有三个 `.onnx` 与 `LICENSE.txt` /
+5. `_internal\resources\` 下**没有** `presentmon\` / `fps-helper\`（D52 起整体退役，不随包）
+6. `_internal\resources\rapidocr_models\` 下有三个 `.onnx` 与 `LICENSE.txt` /
    `MODEL_LICENSES.md`，`_internal\rapidocr\` 下有 `config.yaml` /
    `default_models.yaml`（构建期已自动校验模型名称 / sha256，见上面「随包的本地 OCR 模型」）；
    点一次「截图 → 提取文字」应能认出选区里的文字。
@@ -306,22 +267,19 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-gif /DMyAppExeN
    （`pet.screen_capture.ocr`，动态 seam 的目标，只在产物内嵌的 PYZ 里，目录里看不到），
    它由 `verify_rapidocr_models.py --app-dir` 从模块图里读出来判——手工冒烟时如果
    「提取文字」是灰的，先跑这条门，别再去看模型目录（模型全在也照样会灰）
-8. **FPS 开关打开、当前账户不在 `Performance Log Users` 组时**：岛上那段不显示任何数字，
-   而是采集链路自己的权限原文；设置页帧率段出现「授予采集权限…」按钮
-   （本机没有验证过真实加组后的采集，见上面「游戏帧率的采集权限」）
-9. `_internal\assets\icon.ico` 在包里（419 110 字节、10 档尺寸），启动后窗口标题栏
+7. `_internal\assets\icon.ico` 在包里（419 110 字节、10 档尺寸），启动后窗口标题栏
    是桌宠图标而不是系统通用图标。缺了这一件产品不崩、构建也不报错，只是图标静默
    消失，所以接线由 `tests/test_application_icon.py` 的打包契约测试守住
    （见上面「运行期应用图标」）。
    **本机实测**（真实 `windows` 平台插件，非 offscreen）：`setWindowIcon(load_application_icon())`
    之后 `WM_GETICON(ICON_BIG)` 拿到真实 HICON 句柄，不调那一行时 big/small 都返回 0
    （= 系统通用图标）；标题栏截图见 `.scratch/appicon/titlebar.png`。
-10. `_internal\LICENSE` 与 `_internal\THIRD_PARTY_NOTICES.md` 在包里，后者含内置点击音的
+8. `_internal\LICENSE` 与 `_internal\THIRD_PARTY_NOTICES.md` 在包里，后者含内置点击音的
    完整 MIT 正文。同样是"缺了不报错"的一类，见上面「随包的许可与声明」。
    **本机实测**（最小 onedir 探针，非产品变体）：`_MEIPASS/LICENSE` 与
    `_MEIPASS/THIRD_PARTY_NOTICES.md` 都在，MIT 正文逐字命中；原始输出见
    `.scratch/packaging-final-20261017/evidence.txt`。
-11. **no-chat 变体的收费 TTS 凭据能存住**：`_internal` 里有 `keyring` 包，冻结进程里
+9. **no-chat 变体的收费 TTS 凭据能存住**：`_internal` 里有 `keyring` 包，冻结进程里
    `keyring.get_keyring()` 解析出真实后端（Windows = WinVaultKeyring）。少了它，
    MiMo / 豆包这类要 API Key 的后端在 no-chat 包里**永远**自报「没配 Key」，而设置页
    还会报「已保存」。**本机实测**同上（同一次探针；消融对照：修复前参数的同类探针

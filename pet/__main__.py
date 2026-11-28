@@ -168,6 +168,19 @@ def _main() -> int:
     # OCR 识别子进程：同样不导入 pet.app，而且**连 Qt 都不导入**（见 _run_ocr_worker）。
     if "--ocr-worker" in sys.argv:
         return _run_ocr_worker()
+    # D56 提权开关（默认关）：分流必须在**任何锁之前**——本进程若先拿了
+    # overlay-instance 门再拉起提权实例，新实例会被门拒掉。D57 用户口径：
+    # 授权被拒绝 = 取消启动（非零退出码 + stderr 留痕），不是降级运行。
+    from .elevation import maybe_relaunch_elevated
+
+    exit_code = maybe_relaunch_elevated()
+    if exit_code is not None:
+        if exit_code != 0:
+            print(
+                "管理员授权被拒绝：已取消本次启动（「以管理员权限运行」开启时必须提权）。",
+                file=sys.stderr,
+            )
+        return exit_code
     from .app import main as app_main
     return app_main()
 

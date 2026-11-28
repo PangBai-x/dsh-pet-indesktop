@@ -91,7 +91,8 @@ def test_all_advertised_fields_reach_presentation_layer():
 
     # variables/upstream 结构 sanity：cordis 等死字段不得回流
     assert set(VARIABLES) == {
-        "name", "command", "label", "body", "count", "reasons", "detail", "text",
+        # "text" 随 D51 余额文案（{text} 占位符的唯一消费者）退役。
+        "name", "command", "label", "body", "count", "reasons", "detail",
         "tool", "toolName", "argsKey", "callId", "step",
         "sessionName", "projectName", "event",
         "errorCode", "errorMessage", "errorKind", "consecutiveRetryCount", "retry",
@@ -162,11 +163,8 @@ def test_all_advertised_fields_reach_presentation_layer():
     assert set(entries["approval.tool"]["parameters"]) >= {"name", "label", "toolName"}
     assert set(entries["question.one"]["parameters"]) >= {"name", "body", "sessionName"}
     assert {"count", "errorCode", "errorMessage"} <= set(entries["model_access.one"]["parameters"])
-    assert entries["balance.result"]["parameters"] == ["text"]
-
-    # balance.loading/balance.result 真实渲染（pet/app.py），必须可导出；死键不得回流
-    assert "balance.loading" in entries and "balance.result" in entries
-    assert "balance.query" not in entries
+    # 余额文案（balance.loading/result/query）随 D51 余额能力整体退役：一个键都不许回流。
+    assert not any(key.startswith("balance.") for key in entries)
 
     # ── 上下文字段层：桥接插件确实写出这些字段（或 Pet 侧注入）──
     bridge_src = (root / "integrations" / "dsh-pet-bridge" / "index.js").read_text(encoding="utf-8")

@@ -172,7 +172,7 @@ print(repr(tts_secrets.get("tts/mimo")))
 """
 
 
-def test_mimo_ref_is_namespaced():
-    """ref 取名规则：tts/<backend>，与 chat 的 provider/<id> 同构、天然不冲突。"""
-    assert tts_secrets.MIMO_API_KEY_REF == "tts/mimo"
+def test_ref_namespace_convention():
+    """ref 取名规则：tts/<backend>（D54 后 MiMo 退役，约定保留给第三方 provider），
+    与 chat 的 provider/<id> 同构、天然不冲突。"""
     assert tts_secrets.SERVICE_NAME == "dsh-pet-standalone"

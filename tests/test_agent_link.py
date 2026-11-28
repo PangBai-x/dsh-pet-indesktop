@@ -1262,13 +1262,14 @@ class TestModernSettingsProactivePage:
 # 12. DSH profile 枚举（桥接插件安装/卸载目标）
 # ============================================================================
 class TestDshProfileEnumeration:
-    """_real_profiles 只认含 package.json 的目录，过滤杂项与 desktop profile。"""
+    """_real_profiles 只认含 package.json 的目录，过滤杂项；desktop 一并纳入（D58）。"""
 
-    def test_real_profiles_filters_node_modules_empty_dirs_and_desktop(self, tmp_path, monkeypatch):
+    def test_real_profiles_filters_node_modules_and_empty_dirs(self, tmp_path, monkeypatch):
         # issue #23：~/.dsh/profiles 下可能有 pnpm 产生的 node_modules 等杂项目录，
         # 安装/卸载桥接插件时只能枚举真实 profile（含 package.json 的目录）。
-        # 2026-11-24 统一 `dsh web`：desktop profile 即使存在也一律排除——
-        # 桌面端不纳入本项目，不向它装桥、不探测它。
+        # D58（2026-11-29 用户裁定）：联动默认联动电脑版 DSH——desktop profile 回归
+        # 安装面（桥接插件必须装进桌面端的 profile 才能收到状态事件）；D41 的
+        # 「桌面端出局」只限 DSH 连接侧，不约束联动域。
         dsh_home = tmp_path / "dsh-home"
         profiles = dsh_home / "profiles"
         for name in ("web", "headless", "desktop"):
@@ -1277,8 +1278,9 @@ class TestDshProfileEnumeration:
             (profile / "package.json").write_text("{}", encoding="utf-8")
         (profiles / "node_modules").mkdir()
         (profiles / "empty-dir").mkdir()
+        (profiles / "no-manifest").mkdir()
         monkeypatch.setattr(agent_link, "DSH_PROFILE_HOME", dsh_home)
-        assert [p.name for p in agent_link._real_profiles()] == ["headless", "web"]
+        assert [p.name for p in agent_link._real_profiles()] == ["desktop", "headless", "web"]
 
 
 # ============================================================================
@@ -1454,82 +1456,6 @@ class TestAgentLinkBubbles:
         assert len(bubbles) == 4
         assert "执行完成" in bubbles[-1]  # 第二次 done.success 轮换到第二句
 
-    def test_done_swallowed_by_cooldown_releases_cost_tracking(self, tmp_path, monkeypatch):
-        """P1：完成气泡被冷却掐掉时必须丢弃消费统计状态。
-
-        回归背景：``_fire_done`` 的四条早退里只有"窗口隐藏"那条调了
-        ``_cost.abort``；冷却/概率门这两条会把 agent 永久留在 ``_busy`` 里，
-        此后它每次 ``begin`` 都被判成"有别的会话在跑"——金额气泡永远挂
-        「（含其他会话）」，自己本轮的金额也不再显示。
-
-        余额结果由真实槽 ``_on_cost_balance``（后台查询回主线程的信号处理）
-        注入，只有网络边界不真跑；其余全程走 ``_on_agent_state``/``_fire_done``
-        的真实入口。
-        """
-        # 钥匙串边界：不让测试进程真去读 keyring（有 key 会起线程打真接口）。
-        monkeypatch.setattr(Config, "resolve_api_key", lambda self, provider: "")
-        mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr.cfg.set("agent_cost_enabled", True)
-
-        # 第一轮：正常完成，把基线/结算链路走完整
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        clock[0] += 3.0
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        mgr._on_cost_balance("dsh", "done", 9.90)
-        assert bubbles[-1] == "本轮消费 ¥0.10"
-
-        # 第二轮：距上次完成不足 _DONE_COOLDOWN_S 又结束 → 冷却早退
-        clock[0] += 1.0
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        assert mgr._cost.is_tracking("dsh") is True
-        clock[0] += 2.0
-        mgr._on_agent_state("dsh", "idle")
-        count = len(bubbles)
-        mgr._fire_done("dsh")
-        assert len(bubbles) == count, "冷却期内不得弹完成气泡"
-        assert mgr._cost.is_tracking("dsh") is False, (
-            "完成被冷却掐掉后必须一并丢弃消费统计状态，否则该 agent 永久滞留 _busy"
-        )
-
-        # 第三轮：同一 agent 再次 begin → 不得被误判成"有别的会话在跑"
-        clock[0] += 10.0
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        clock[0] += 1.0
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        mgr._on_cost_balance("dsh", "done", 9.90)
-        assert bubbles[-1] == "本轮消费 ¥0.10", f"不得误挂并发标注: {bubbles[-1]}"
-
-    def test_reentry_within_confirm_window_not_marked_concurrent(self, tmp_path, monkeypatch):
-        """P1：「idle → 800ms 确认窗口内回忙」的重入不经过任何结束路径
-        （_cancel_done_check 直接停掉确认定时器，_fire_done 根本不执行），
-        begin() 必须把还留在 _busy 里的自己排除出并发判定——否则同一 Agent
-        单人会话也会被误标「（含其他会话）」。"""
-        monkeypatch.setattr(Config, "resolve_api_key", lambda self, provider: "")
-        mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr.cfg.set("agent_cost_enabled", True)
-
-        # 第一轮干活 → idle（确认定时器挂着，但不手动 _fire_done——模拟 800ms
-        # 窗口内就被下一段 working 打断，定时器被 _cancel_done_check 停掉）
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        clock[0] += 2.0
-        mgr._on_agent_state("dsh", "idle")
-        clock[0] += 0.3  # < 800ms 确认窗口
-        mgr._on_agent_state("dsh", "working")  # 重入：begin() 时 _busy 还留着自己
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        assert mgr._cost._saw_concurrent is False, "同一 Agent 重入不得算并发"
-
-        clock[0] += 3.0
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        mgr._on_cost_balance("dsh", "done", 9.90)
-        assert bubbles[-1] == "本轮消费 ¥0.10", f"不得误挂并发标注: {bubbles[-1]}"
-
     def test_error_during_busy_done_bubble_text(self, tmp_path):
         """6. busy 期间出现 error 再 idle：完成气泡文案含「自己看一眼」而不是「干完活啦」。"""
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
@@ -1639,54 +1565,15 @@ class TestAgentLinkBubbles:
         assert any("已完成" in b for b in bubbles), f"应弹完成气泡: {bubbles}"
 
 
-    def test_hidden_pet_redirects_feedback_bubble_to_island(self, tmp_path):
-        """桌宠隐藏时联动反馈气泡改道灵动岛反馈面（不再静默丢弃）。"""
-        mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        redirected = []
-
-        def fake_redirect(text, subtitle="", duration_ms=3200):
-            redirected.append((text, duration_ms))
-            return True
-
+    def test_hidden_pet_still_forwards_to_the_window_bubble_seam(self, tmp_path):
+        """桌宠隐藏时联动气泡仍交给 ``win.show_bubble``——隐藏丢弃是窗口层的职责
+        （D52 起不再有灵动岛改道面，管理器不再自己判可见性）。"""
+        mgr, win, bubbles, _clock = self._make_mgr(tmp_path)
         win.isVisible = lambda: False
-        win.hidden_bubble_redirect = fake_redirect
 
         mgr._show_link_bubble("DSH 开始干活啦～", important=True, duration_ms=4500)
 
-        assert redirected == [("DSH 开始干活啦～", 4500)]
-        assert bubbles == []
-
-    def test_hidden_dsh_full_scenario_start_and_done_redirect(self, tmp_path):
-        """场景回归：桌宠全程隐藏，DSH 两轮状态轮转——start/thinking/done
-        都必须到达改道面（island 反馈气泡），不得静默丢弃。"""
-        mgr, win, bubbles, clock = self._make_mgr(
-            tmp_path)
-        redirected = []
-        win.isVisible = lambda: False
-        win.hidden_bubble_redirect = lambda text, subtitle="", duration_ms=3200: (
-            redirected.append((text, duration_ms)) or True)
-
-        # 上一轮收尾：idle（挂起 done 检查并触发）
-        mgr._on_agent_state("dsh", "idle")
-        clock[0] += 3.0
-        for timer in list(mgr._done_pending.values()):
-            timer.timeout.emit()
-        # 开新对话：thinking → working → 本轮结束 idle
-        mgr._on_agent_state("dsh", "thinking")
-        clock[0] += 3.0
-        mgr._on_agent_state("dsh", "working")
-        clock[0] += 3.0
-        mgr._on_agent_state("dsh", "idle")
-        clock[0] += 3.0
-        for timer in list(mgr._done_pending.values()):
-            timer.timeout.emit()
-
-        texts = [t for t, _ in redirected]
-        # thinking 文案（内置预设「DSH 正在思考。」）或 start 文案任一出现即算开始反馈
-        assert any("正在思考" in t or "开始干活" in t for t in texts), f"start/thinking 未改道：{texts}"
-        assert any("干完活" in t or "已完成本轮任务" in t or "看一眼" in t for t in texts), f"done 未改道：{texts}"
-        assert bubbles == []
-
+        assert bubbles == ["DSH 开始干活啦～"]
 
     def test_visible_pet_keeps_normal_bubble_path(self, tmp_path):
         """桌宠可见时不改道（正常气泡路径不受注入影响）。"""
@@ -4361,6 +4248,39 @@ class TestDshTurnEndSuccessCompletion:
             mgr.shutdown()
         assert "done.wav" not in sounds, sounds
 
+    def test_probe_online_desktop_process_bypass(self, tmp_path, monkeypatch):
+        """D58：端口全 miss 时以「桌面端进程在跑」兜底判在线（联动默认联动电脑版）。
+
+        个人电脑常态 = DeepSeek Harness 桌面端开着、没有 `dsh web`——19387 未监听、
+        桌面端 host 端口随版本浮动，此时在线判定必须走桌面端**进程**旁路，否则
+        联动永远显示离线（正是用户实测踩到的形态）。
+        """
+        # 所有候选端口（含桌面端 19387）都未监听
+        monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
+        monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: True)
+        mgr, _bubbles, _sounds, _clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mon = mgr.monitors["dsh"]
+        converged = []
+        mon.dsh_state_changed.connect(lambda f, t, src: converged.append(t))
+        try:
+            mon._probe_online()
+            assert mon._online is True, "桌面端进程在跑 = DSH 在线（旁路生效）"
+            assert converged == ["idle"], "在线旁路生效并落待机基线"
+        finally:
+            mgr.shutdown()
+
+    def test_probe_offline_when_no_ports_and_no_desktop_process(self, tmp_path, monkeypatch):
+        """旁路是或门不是恒真：桌面端进程也不在 = 真·离线。"""
+        monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
+        monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
+        mgr, _bubbles, _sounds, _clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mon = mgr.monitors["dsh"]
+        try:
+            mon._probe_online()
+            assert mon._online is False, "端口与桌面端进程全无 = 离线"
+        finally:
+            mgr.shutdown()
+
     def test_repeated_abort_keeps_other_session_success_confirm(self, tmp_path, monkeypatch):
         """另一会话真实完成排下的确认（来源 success）不得被中止撤掉——重复中止也不行。"""
         mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
@@ -5461,6 +5381,10 @@ class TestMultiDshInstanceIsolation:
             monkeypatch.setattr(click_sound._pool, fn,
                                 lambda path, volume=1.0: sounds.append(Path(path).name) or True)
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
+        # D58 探活第二腿（端口全 miss → 桌面端进程旁路）默认钉「不在」：在线用例靠
+        # is_running 单腿；离线用例只钉 is_running→False 即得真离线，不随实机上
+        # DeepSeek Harness 开没开漂移（需要旁路口径的用例自己显式钉，见本文件旁路两例）。
+        monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
 
         class DummyWin:
             cats = {"acts": ["写代码", "吃Token"]}

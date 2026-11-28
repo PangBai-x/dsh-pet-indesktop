@@ -21,7 +21,6 @@ VARIABLES = {
     "reasons": "判断原因（减法退役兼容位：检测器已删，恒自动隐藏）",
     "detail": "桥接安装失败详情（bridge.install.failed）",
     "event": "未知事件名（bridge.unknown；bridge 写出但桌宠当前版本不认识的事件名）",
-    "text": "余额查询结果文本（balance.result）",
     "tool": "原始工具名（activity.*）",
     "toolName": "审批原始工具名（approval.*；上游记录提供时可用）",
     "argsKey": "工具参数摘要键（减法退役兼容位：同 command，恒自动隐藏）",
@@ -72,8 +71,6 @@ DISPLAY_HINTS = {
     "agent.missing": "暂时没有检测到本机安装 {name}。",
     "approval.generic": "{name} 有审批等你决定。",
     "approval.tool": "{name} 在请求审批：{label}",
-    "balance.loading": "让我看看余额…",
-    "balance.result": "余额情况：{text}",
     "bridge.install.failed": "{name} 的通信桥没有装好：{detail}",
     "bridge.install.pending": "正在给 {name} 接上通信桥…",
     "bridge.install.success": "{name} 的联动插件安装完成。",
@@ -115,14 +112,13 @@ EVENT_SOURCES = {
     "done.success": ("状态机 idle（SessionEnd / turn/end / task_complete / state=idle）",),
     "done.attention": ("状态机 attention（Stop / SubagentStop）",),
     "failure.retry": ("execution/failed",), "failure.tool": ("execution/failed",), "failure.generic": ("execution/failed",),
-    "balance.loading": ("Pet 内置余额查询",), "balance.result": ("Pet 内置余额查询",),
 }
 
 # 每个事件的一句话场景描述（写给 AI 看的语义说明，写入 entries[].description）。
 # 关键：显式区分「进行中提示（activity.*/start/thinking）」与「出错场景
 # （failure.*/llm_error.*/model_access.*/agent.error 等）」——failure.tool 是
 # 「工具调用出错」，不是“工具执行中”；approval.tool 是「待审批的工具调用」。
-# 另标注 Pet 公共事件（balance/bridge 等，不随 Agent 路由，应写 global）。
+# 另标注 Pet 公共事件（bridge.* 等，不随 Agent 路由，应写 global）。
 EVENT_DESCRIPTIONS: dict[str, str] = {
     "start": "Agent 开始工作（进行中状态提示，非出错）",
     "thinking": "Agent 正在思考（进行中状态提示，非出错）",
@@ -152,8 +148,6 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     "failure.retry": "本轮多次重试后仍失败（错误场景）",
     "failure.tool": "工具执行失败——Agent 调用工具时出错（错误场景；不是「正在执行工具」的过程提示）",
     "failure.generic": "本轮运行通用失败（错误场景）",
-    "balance.loading": "余额查询中提示（Pet 公共事件，应写 global）",
-    "balance.result": "余额查询结果（Pet 公共事件，应写 global；占位符 {text}）",
 }
 
 # 每个事件 key 由其对应的上游方法（调用点）显式注入的参数——这是该弹窗
@@ -195,7 +189,6 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
                      "sessionName", "projectName"),
     "failure.generic": ("name", "failureType", "errorCode", "errorMessage", "retries", "retryExhausted",
                         "sessionName", "projectName"),
-    "balance.loading": (), "balance.result": ("text",),
 }
 
 # 条件可用参数：调用点仅在上游记录提供该字段（非空/为 null）时才注入；缺失时
@@ -267,7 +260,7 @@ EXPORT_GUIDE: dict[str, Any] = {
         "custom 模式下运行时会按「正在活动的 Agent」选台词：agents[该Agent][事件] → global(顶层 phrases)[事件] → 内置默认，"
         "逐级兜底、留空即继承上一层。顶层 agents 的每个键就是一个 Agent（dsh/claude/cursor/opencode/自定义 Agent 等），"
         "值为 {事件key: [候选文案数组]}，键名与顶层 phrases 完全一致、可全部或只挑几个事件配置。"
-        "注意：余额查询、桥接安装/卸载等 Pet 公共事件不随 Agent 路由，请写在顶层 phrases（global），不要在 agents 里写。"
+        "注意：桥接安装/卸载等 Pet 公共事件不随 Agent 路由，请写在顶层 phrases（global），不要在 agents 里写。"
     ),
     "顶层字段涵义": {
         "_说明": "本段注释，导入时忽略，可保留或删除。",
@@ -299,7 +292,6 @@ EXPORT_GUIDE: dict[str, Any] = {
         "done.success / done.attention": "收尾：任务完成 / 停下等你确认。",
         "failure.retry / tool / generic": "本轮失败：重试后仍失败 / 工具执行失败 / 通用失败。",
         "bridge.*": "联动桥接的安装/卸载提示（bridge.unknown=bridge 写出桌宠不认识的未知事件，提示更新/重装）。",
-        "balance.loading / balance.result": "余额查询：查询中提示 / 查询结果。",
     },
     "用 AI / 角色卡自动改写（推荐）": (
         "这份 JSON 的设计意图就是交给 AI 来写台词：把它发给支持「角色卡」/自定义人格设定的 AI"

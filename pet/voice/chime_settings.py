@@ -54,6 +54,7 @@ from ..voice_chime import (
     DEFAULT_SHOW_BUBBLE,
     DEFAULT_SHOW_QUOTE,
     DEFAULT_TTS_FALLBACK,
+    DEFAULT_USE_PLUGIN_TTS,
     DEFAULT_VOLUME,
     SCHEDULE_KEYS,
     SCHEDULE_LABELS,
@@ -103,7 +104,9 @@ class VoiceChimeSettingsPage(QWidget):
 
         # ---- 合成后端（provider 驱动）----
         self.backend_select = ModernSelect(self, width=230)
-        for provider in tts.providers():
+        # D54：设置页只出现「设置页可配」的本地引擎（edge / sapi）；插件合成不占
+        # 引擎下拉（in_settings=False），由下面的「使用插件的语音合成」开关安排。
+        for provider in tts.settings_providers():
             self.backend_select.addItem(provider.label, provider.id)
         self.backend_select.setCurrentData(
             clean_backend(self.config.get("voice_chime_tts_backend", DEFAULT_BACKEND))
@@ -117,12 +120,21 @@ class VoiceChimeSettingsPage(QWidget):
                 DEFAULT_TTS_FALLBACK,
             )
         )
+        # 「使用插件的语音合成」开关（D54）：开 = 插件合成排链首、失败退本地；
+        # 关 = 只用下面的本地引擎。插件侧没有本地配置面（供应商/凭据/音色全在插件）。
+        self.use_plugin_check = ToggleSwitch(self)
+        self.use_plugin_check.setChecked(
+            clean_flag(
+                self.config.get("voice_chime_use_plugin_tts", DEFAULT_USE_PLUGIN_TTS),
+                DEFAULT_USE_PLUGIN_TTS,
+            )
+        )
 
         provider_rows: list[SettingRow] = []
         # 后端参数行按后端分块交给折叠编排：当前后端平铺在最上面，其余后端各自折叠
         # （行会被「语音」域搬进一张平卡，所以折叠只能落在行上——见 voice_chime_tts_panel）。
         self._tts_panel = TtsBackendPanel()
-        for provider in tts.providers():
+        for provider in tts.settings_providers():
             provider_rows.append(self._tts_panel.add_provider(provider))
             for spec in provider.fields:
                 row = self._build_field_row(provider, spec)
@@ -131,8 +143,11 @@ class VoiceChimeSettingsPage(QWidget):
                     provider.id, row, name=spec.name, secret=spec.kind == "secret"
                 )
                 provider_rows.append(row)
-        self.credential_group_row = notice_row(
-            "tts_credentials", CREDENTIAL_TITLE, CREDENTIAL_HINT
+        # 凭据组只在真有钥匙串字段时出现（D54 后本地引擎 edge/sapi 都免凭据）。
+        self.credential_group_row = (
+            notice_row("tts_credentials", CREDENTIAL_TITLE, CREDENTIAL_HINT)
+            if any(tts.secret_fields(provider) for provider in tts.settings_providers())
+            else None
         )
         self._tts_panel.set_credential_header(self.credential_group_row)
         self._bind_provider_aliases()
@@ -191,26 +206,45 @@ class VoiceChimeSettingsPage(QWidget):
             )
         )
 
+        local_engine_rows = [
+            SettingRow(
+                "voice_chime_tts_backend",
+                "语音引擎",
+                "插件合成不可用时的本地兜底；只留 edge（微软在线，免凭据）和 Windows 自带。",
+                self.backend_select,
+            ),
+            SettingRow(
+                "voice_chime_tts_fallback",
+                "失败自动回退",
+                "这套不行就换下一套，都不行只出气泡。",
+                self.fallback_check,
+            ),
+            *provider_rows,
+        ]
+        if self.credential_group_row is not None:
+            local_engine_rows.append(self.credential_group_row)
         root.addWidget(
             SettingsSection(
-                "合成后端",
+                "语音合成",
                 [
                     SettingRow(
-                        "voice_chime_tts_backend",
-                        "语音引擎",
-                        "报时用哪套语音，它的参数就在下面。",
-                        self.backend_select,
+                        "voice_chime_use_plugin_tts",
+                        "使用插件的语音合成",
+                        "开启后优先用鲸鱼娘插件的语音合成（音色在插件里配）；连不上或插件"
+                        "没配供应商时自动退回下面的本地引擎。关闭则只用本地引擎。",
+                        self.use_plugin_check,
                     ),
-                    SettingRow(
-                        "voice_chime_tts_fallback",
-                        "失败自动回退",
-                        "这套不行就换下一套，都不行只出气泡。",
-                        self.fallback_check,
-                    ),
-                    *provider_rows,
-                    self.credential_group_row,
                 ],
                 self,
+                description="两个发声渠道：插件合成（配置在插件设置里）与本地引擎（下面）。",
+            )
+        )
+        root.addWidget(
+            SettingsSection(
+                "本地语音引擎",
+                local_engine_rows,
+                self,
+                description="插件合成不可用时的兜底。",
             )
         )
 
@@ -370,7 +404,7 @@ class VoiceChimeSettingsPage(QWidget):
         """按当前后端编排参数行：当前后端平铺，其余后端折叠，字段间依赖照旧。"""
         backend = clean_backend(self.backend_select.currentData() or DEFAULT_BACKEND)
         visible: dict[str, dict[str, bool]] = {}
-        for provider in tts.providers():
+        for provider in tts.settings_providers():
             values = self._current_field_values(provider)
             row_visible: dict[str, bool] = {}
             for spec in provider.fields:
@@ -421,7 +455,7 @@ class VoiceChimeSettingsPage(QWidget):
 
     def _refresh_secret_hints(self) -> None:
         """凭据行只说状态：存在哪由凭据组标题那句统一交代，行里不再重复。"""
-        for provider in tts.providers():
+        for provider in tts.settings_providers():
             for spec in tts.secret_fields(provider):
                 row = self._field_rows.get((provider.id, spec.name))
                 if row is None:
@@ -453,7 +487,8 @@ class VoiceChimeSettingsPage(QWidget):
         self.config.set("voice_chime_custom_quotes_en", self.custom_en_edit.toPlainText().strip())
         self.config.set("voice_chime_tts_backend", clean_backend(self.backend_select.currentData()))
         self.config.set("voice_chime_tts_fallback", self.fallback_check.isChecked())
-        for provider in tts.providers():
+        self.config.set("voice_chime_use_plugin_tts", self.use_plugin_check.isChecked())
+        for provider in tts.settings_providers():
             for spec in provider.fields:
                 if spec.kind == "secret":
                     self._apply_secret(spec)

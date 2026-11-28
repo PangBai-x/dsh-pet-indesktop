@@ -368,11 +368,6 @@ def vector_menu_icon(menu: QMenu, name: str, size: int | None = None) -> QIcon:
         painter.drawRoundedRect(QRectF(2.0, 2.0, 12.0, 12.0), 2.0, 2.0)
         for x, y in ((5.0, 5.0), (11.0, 5.0), (5.0, 11.0), (11.0, 11.0)):
             painter.drawEllipse(QPointF(x, y), 1.15, 1.15)
-    elif name == "island":
-        painter.drawRoundedRect(QRectF(1.5, 4.2, 13.0, 7.6), 3.8, 3.8)
-        painter.setBrush(QBrush(color))
-        painter.drawEllipse(QPointF(11.2, 8.0), 1.15, 1.15)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
     elif name == "automation":
         painter.drawLine(QPointF(4.0, 4.0), QPointF(11.8, 7.8))
         painter.drawLine(QPointF(4.0, 12.0), QPointF(11.8, 8.2))
@@ -437,6 +432,15 @@ def vector_menu_icon(menu: QMenu, name: str, size: int | None = None) -> QIcon:
         ])
         painter.drawPolygon(pencil)
         painter.setBrush(Qt.BrushStyle.NoBrush)
+    elif name == "eye":
+        # 口令/密钥输入框的「显示明文」：睁眼与「隐藏」（eye_off，带斜杠）同一形状，
+        # 由调用方在触发时换名字重画。
+        painter.drawEllipse(QRectF(1.5, 4.5, 13.0, 7.0))
+        painter.drawEllipse(QPointF(8.0, 8.0), 2.2, 2.2)
+    elif name == "eye_off":
+        painter.drawEllipse(QRectF(1.5, 4.5, 13.0, 7.0))
+        painter.drawEllipse(QPointF(8.0, 8.0), 2.2, 2.2)
+        painter.drawLine(QPointF(2.5, 13.5), QPointF(13.5, 2.5))
     elif name == "info":
         painter.drawEllipse(QRectF(1.5, 1.5, 13.0, 13.0))
         painter.drawPoint(QPointF(8.0, 5.0))

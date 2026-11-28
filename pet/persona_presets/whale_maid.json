@@ -49,16 +49,6 @@
     "哼，会话 {sessionName} 里的{name}想做{label}，没有主人批准可不许乱用{toolName}。",
     "{name}在当前会话 {sessionName} 里正在等待工具审批，主人来决定嘛～"
   ],
-  "balance.loading": [
-    "主人稍等～人家正在查余额，很快就回来。",
-    "让我潜下去看看余额嘛，主人先别急～",
-    "余额查询中……查完奖励一碗米饭也不是不可以啦。"
-  ],
-  "balance.result": [
-    "主人～余额查到啦：{text}",
-    "看到了哦，当前结果是：{text}",
-    "结果是{text}～哼，人家查得很快吧？夸聪明可以，不许说胖哦。"
-  ],
   "bridge.install.failed": [
     "呜～{name}的通信桥安装失败啦：{detail}",
     "哼，给{name}搭桥时出了问题：{detail}，主人帮忙看看嘛。",

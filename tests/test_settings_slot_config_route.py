@@ -13,7 +13,8 @@
 
 1. 保存路由：非 per-slot 键落进**主** ``config.json``，per-slot 键落 slot 文件；
 2. 初值路由：子宠页非 per-slot 行显示主配置的真实值（不再是 slot 文件里的无效快照）；
-3. 恢复默认：子宠页只重置 slot 文件，主配置一个键都不碰；
+3. 恢复默认：D57 合一口径——子宠页发起也把 slot 面 + 全局面**一起**重置（旧口径
+   "只重置 slot 文件、主配置不碰"随双按钮退役）；slot 文件的几何/旗标契约照旧；
 4. 并发纪律：主配置在设置窗打开后被外部改写 → 保存不盖回该键（reload-merge）。
 
 分流只在 overlay 拓扑下的 slot 身份生效：legacy 单窗（含捕获模式）里那只桌宠读的
@@ -153,14 +154,14 @@ def test_child_page_initial_values_come_from_main_config(tmp_path, app):
 
 
 # ------------------------------------------------------------ 3. 恢复默认收口
-def test_child_reset_touches_slot_file_only(tmp_path, app, monkeypatch):
-    """子宠页「恢复默认设置」：只重置这只宠的档案，主配置一个键都不碰。
+def test_child_reset_touches_both_faces_but_not_the_profile_geometry(tmp_path, app, monkeypatch):
+    """D57 合一重置（子宠页发起）：slot 面 + 全局面**一起**重置；档案几何不删。
 
-    未闸住时走到了 ``Config.reset_to_defaults`` 的整表语义，而路由后那份"整表"
-    是**所有桌宠共用**的主配置——点一次就把主宠与其它子宠的设置一起抹掉。
-
-    G1b 起落盘走 ``pet_profiles.reset_slot_profile``：**保留位置**（``rx/ry/screen_name``，
-    "回到默认落位"是独立操作）、偏好键从档案里**移除**（读侧落回同源默认）、
+    旧口径"子宠页 reset 只动 slot 文件"随双按钮退役（D57 用户口径：两个带作用域的
+    按钮删掉，改一个「重置设置…」把两个配置面一起回默认）——子宠页发起也一样重置
+    主配置（``pet_opacity`` / ``voice_chime_enabled`` 全部回出厂）。slot 面的落盘
+    契约不变：``pet_profiles.reset_slot_profile`` 保留位置（``rx/ry/screen_name``，
+    回默认落位是运行态对齐指令的事）、偏好键从档案里**移除**（读侧落回同源默认）、
     ``user_customized`` 是本地旗标而非偏好值，原样保留。
     """
     from pet import pet_profiles, settings_reset_defaults
@@ -175,21 +176,22 @@ def test_child_reset_touches_slot_file_only(tmp_path, app, monkeypatch):
         user_customized=True).status == "ok"
     assert pet_profiles.write_profile_geometry(
         main.dir, 1, {"rx": 0.2, "ry": 0.7, "screen_name": "primary"}).status == "ok"
-    before_main = _read_json(main.path)
 
-    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent, _scope=None: True)
+    monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent: True)
     dialog = _dialog(cfg)
     try:
         assert settings_reset_defaults.on_reset_clicked(dialog) is True
     finally:
         dialog.deleteLater()
 
-    assert _read_json(main.path) == before_main, "子宠页恢复默认不得动主配置"
+    main_on_disk = _read_json(main.path)
+    assert main_on_disk["pet_opacity"] == 100, "全局面必须一起回出厂默认（D57 合一）"
+    assert main_on_disk["voice_chime_enabled"] is False
     slot_on_disk = _read_json(_slot_path(main.dir))
     assert "scale" not in slot_on_disk, "偏好键从档案移除（读侧回同源默认）"
     assert "self_talk_enabled" not in slot_on_disk
     assert slot_on_disk["user_customized"] is True, "本地旗标不是偏好值：原样保留"
-    assert (slot_on_disk["rx"], slot_on_disk["ry"]) == (0.2, 0.7), "位置必须保留"
+    assert (slot_on_disk["rx"], slot_on_disk["ry"]) == (0.2, 0.7), "档案几何保留（落位是运行态动作）"
     assert slot_on_disk["screen_name"] == "primary"
     profile = pet_profiles.read_slot_profile(main.dir, 1)
     assert profile.value("scale") == pytest.approx(DEFAULT_SCALE), "读侧回同源默认"
@@ -198,17 +200,17 @@ def test_child_reset_touches_slot_file_only(tmp_path, app, monkeypatch):
 
 
 def test_child_reset_confirm_copy_promise_equals_actual_scope(tmp_path, app, monkeypatch):
-    """R08：确认框承诺的作用域 = 点下去真会变的范围（两边钉在一条用例里）。
+    """合一文案承诺的范围 = 点下去真会变的范围（真确认框 + 真落盘钉在一条用例里）。
 
-    文案若照抄主宠页那套（"形象、系统提示词、自定义台词与角色别名、外观与功能开关
-    都会恢复出厂"），而它们在子宠页上走主配置、重置时一个字节都不动——用户就是照着
-    一段不成立的话在做不可撤销的决策。这条用例同时取**真确认框**与**真落盘结果**：
-    文案说"只重置这只桌宠自己的那份设置（位置保留）"，盘上也确实只有这只的档案变了。
+    R08 的教训在新形态下仍然适用：文案必须跟着**实际重置的闸**走。D57 合一后子宠页
+    发起的重置连全局面一起回默认，文案也改说「这只桌宠的独立设置与全局设置**一起**
+    恢复出厂默认」——旧的"只重置这只桌宠自己的那份设置（全局不受影响）"文案随之
+    退役，若它残留在子宠页上就是承诺与事实相反。
     """
     from pet import pet_profiles, settings_reset_defaults
 
     main = Config(base=tmp_path)
-    main.set("voice_chime_enabled", True)          # 全局键：文案承诺"不受影响"
+    main.set("voice_chime_enabled", True)          # 全局键：文案承诺"一起恢复出厂"
     main.set("self_talk_texts", ["全局台词"])
     assert main.save() is True
     cfg = Config(base=tmp_path, instance_id="slot-1")
@@ -216,18 +218,12 @@ def test_child_reset_confirm_copy_promise_equals_actual_scope(tmp_path, app, mon
         main.dir, 1, {"self_talk_texts": ["这只的台词"]}).status == "ok"
     assert pet_profiles.write_profile_geometry(
         main.dir, 1, {"rx": 0.3, "ry": 0.6}).status == "ok"
-    before_main = _read_json(main.path)
 
     seen: list = []
 
-    def answer_yes(host, scope=None) -> bool:
-        """替掉 exec，但确认框本身走**产品真实构造**（文案/按钮/默认钮都是真的）。
-
-        ``scope`` 是产品这次点的那个作用域（本宠 / 全局）：确认框必须按它出文案，
-        所以替身也要把它透传——只转发 host 会把"点了全局动作却看到本宠文案"这类
-        错配藏起来。
-        """
-        box, confirm = settings_reset_defaults.build_reset_confirm_box(host, scope)
+    def answer_yes(host) -> bool:
+        """替掉 exec，但确认框本身走**产品真实构造**（文案/按钮/默认钮都是真的）。"""
+        box, confirm = settings_reset_defaults.build_reset_confirm_box(host)
         try:
             seen.append((box.text(), box.informativeText()))
             assert box.defaultButton() is not confirm, "默认钮必须仍是取消"
@@ -244,17 +240,25 @@ def test_child_reset_confirm_copy_promise_equals_actual_scope(tmp_path, app, mon
 
     assert len(seen) == 1, "前提：子宠页确实弹了确认框"
     copy = "\n".join(seen[0])
-    assert "只重置这只桌宠自己的那份设置" in copy
-    assert "语音报时、灵动岛、AI 对话等全局设置" in copy
-    assert "当前所在位置不变" in copy, "位置保留也是承诺的一部分（G1b）"
-    assert "将重置全部设置" not in copy, "主宠页承诺不得出现在子宠页"
+    assert "尺寸、速度、音效、气泡、角色" in copy, "写明 slot 面重置哪些"
+    assert "全局设置（功能开关、聊天连接、显示设置）一起恢复出厂默认" in copy, (
+        "写明全局面一起重置（D57 合一）"
+    )
+    assert "开机自启按默认关闭" in copy, "全局承诺要成立（下方断言钉盘上结果）"
+    assert "屏幕位置回到默认落位" in copy, "位置承诺与全局对齐契约一致（G1b）"
+    assert "只重置这只桌宠自己的那份设置" not in copy, "旧双按钮文案不得残留"
+    assert "将重置全部设置" not in copy, "旧全局按钮文案不得残留"
 
-    assert _read_json(main.path) == before_main, "文案承诺的「全局不受影响」必须成立"
+    main_on_disk = _read_json(main.path)
+    assert main_on_disk["voice_chime_enabled"] is False, "文案承诺的全局重置必须成立"
+    assert "self_talk_texts" not in main_on_disk, (
+        "每宠键本就不落主配置（save 落盘时移除）；默认值活在下面的档案里"
+    )
     slot_on_disk = _read_json(_slot_path(main.dir))
     assert "self_talk_texts" not in slot_on_disk, "偏好键从档案移除"
     profile = pet_profiles.read_slot_profile(main.dir, 1)
     assert profile.value("self_talk_texts") == DEFAULT_SELF_TALK_TEXTS, "这只的台词归默认"
-    assert (slot_on_disk["rx"], slot_on_disk["ry"]) == (0.3, 0.6), "位置保留"
+    assert (slot_on_disk["rx"], slot_on_disk["ry"]) == (0.3, 0.6), "档案几何保留"
 
 
 # ------------------------------------------------------------ 4. 并发纪律
@@ -417,45 +421,6 @@ def test_click_talk_binding_save_writes_main_config_even_without_page_save(tmp_p
     on_disk = _read_json(main.path)
     assert on_disk["character_profiles"][character_id]["click_talk_bindings"] == {
         "click2": ["在的"]}
-
-
-# ------------------------------------------------------------ 7. 置灰摘除（路由接通后真生效）
-def test_harness_controls_are_editable_on_the_child_page(tmp_path, app):
-    """子宠页：「随桌宠启动 dsh 服务」与其目标下拉可编辑，保存落主配置。
-
-    两个键是进程级的（拉起的是这台机器上的 dsh 服务），子宠页曾经按
-    「仅主桌宠可设置」置灰——理由与其余 6 组同源（写了 slot 文件、运行期读主配置）。
-    路由接通后写主配置、真生效，故摘掉置灰。
-    """
-    main = Config(base=tmp_path)
-    assert main.save() is True
-    cfg = Config(base=tmp_path, instance_id="slot-1")
-
-    dialog = _dialog(cfg)
-    try:
-        assert dialog.harness_autostart_check.isEnabled() is True
-        assert dialog.harness_launch_target_select.isEnabled() is True
-        assert dialog.harness_autostart_check.toolTip() != "仅主桌宠可设置"
-        from pet.settings_widgets import SettingRow
-        for name in ("harness_autostart", "harness_launch_target"):
-            row = dialog.findChild(SettingRow, f"settingRow_{name}")
-            assert row is not None
-            hint = row.hint_label.text()
-            assert "仅主桌宠" not in hint
-            # 作用域是行内独立标注（说明末尾不再带它），原文逐字保留。
-            assert "影响所有桌宠" in row.scope_note.text()
-            assert row.scope_note.isHidden() is False
-
-        dialog.harness_autostart_check.setChecked(True)
-        dialog.harness_launch_target_select.setCurrentData("service")
-        assert dialog.harness_launch_target_select.currentData() == "service"
-        assert dialog._write_config() is True
-    finally:
-        dialog.deleteLater()
-
-    on_disk = _read_json(main.path)
-    assert on_disk["harness_autostart"] is True, "子宠页改的键必须真正生效"
-    assert on_disk["harness_launch_target"] == "service"
 
 
 # ------------------------------------------------------------ 8. 分流范围（空身份与 slot 身份都分流）

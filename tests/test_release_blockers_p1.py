@@ -104,11 +104,13 @@ def test_search_index_excludes_unmounted_rows(tmp_path, monkeypatch):
     """未激活模块的行不进搜索索引（挂载行才入）。"""
     from pet.modern_settings_dialog import SettingRow
 
-    _freeze_all_but("dynamic_island")
+    # 灵动岛已按 D51 摘掉功能卡（模块闸门恒真、行恒挂载），改用仍可停用的
+    # 「Agent 联动」模块做同一判据：停用它时提示音效行 claimed 未挂载。
+    _freeze_all_but("agent_link")
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
         names = {row.objectName() for row in dlg._search_rows}
-        assert "settingRow_dynamic_island_enabled" not in names  # k3 终审 F1：曾误写 settingRow_island_enabled（恒真断言）
+        assert "settingRow_agent_sound_enabled" not in names
         assert "settingRow_scale" in names  # 核心行照常在索引里
     finally:
         dlg.close()

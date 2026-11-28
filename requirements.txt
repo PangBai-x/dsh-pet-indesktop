@@ -31,10 +31,10 @@ lunar-python>=1.4.8
 # 存在动态导入，PyInstaller 静态分析收不全）。
 edge-tts>=7.3.1,<8
 
-# 系统信息段（pet/net_monitor.py / pet/sys_monitor.py）：CPU/内存读数来自同一份
-# psutil 快照，网络槽读 net_io_counters。缺失时相关槽降级为空读数（不崩溃）。
-# 纯 Python、静态 import，PyInstaller 静态分析即可收集。
-psutil>=5.9
+# psutil 曾是系统信息段（net_monitor/sys_monitor）的运行时依赖；D52 灵动岛退役
+# 时两个监视器随之删除，pet/ 已无 importer，故移出运行时依赖（tools/ 探针属
+# 开发工具，不在打包面，开发环境按需自装）。pet/ 若再 import 它，
+# test_runtime_dependencies 的一般守卫会红灯。
 
 # SAPI 语音报时（pet/tts/sapi.py）：Windows 系统语音经 comtypes 走 COM 调用。
 # 函数内延迟 import（provider 红线：顶层不引重依赖），但打包版必须带上——

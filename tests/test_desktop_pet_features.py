@@ -630,23 +630,6 @@ def test_icon_composition_ignores_low_alpha_noise_and_fills_canvas():
     assert max(bbox[2] - bbox[0], bbox[3] - bbox[1]) >= 248
 
 
-def test_pet_app_assigns_distinct_offsets_to_spawned_pets(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
-
-    import pet.app as app_mod
-    from pet.app import AppShell
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    offsets = []
-    monkeypatch.setattr(AppShell, "spawn_in_process_window",
-                        lambda self, index=1: offsets.append(index))
-    owner = AppShell(app, Config(tmp_path))
-    owner.spawn_pet()
-    owner.spawn_pet()
-    assert offsets == [1, 2]
-
-
 def test_pet_click_restores_fun_windows_even_without_click_animation():
     from pet.window import PetWindow
 
@@ -659,76 +642,6 @@ def test_pet_click_restores_fun_windows_even_without_click_animation():
 
     PetWindow._on_click(FakePet())
     assert restored == [True]
-
-
-def test_modern_pet_context_menu_has_spawn_action_with_avatar_icon(monkeypatch):
-    from PySide6.QtWidgets import QApplication, QMenu, QWidget
-
-    import pet.window as window_mod
-
-    class FakeConfig:
-        values = {"character": "shenshen", "on_top": True}
-
-        def get(self, key, default=None):
-            return self.values.get(key, default)
-
-    class FakePet:
-        on_open_chat = None
-        on_open_settings = None
-        on_spawn_pet = None
-        idles = []
-        turns = []
-        moves = []
-        clicks = []
-        acts = []
-        playback_speed = 1.0
-        drag_physics = False
-        no_move = False
-        scale = 1.0
-        cfg = FakeConfig()
-
-        def __init__(self):
-            self.spawn_count = 0
-            self.clear_count = 0
-            self.on_spawn_pet = self.spawn
-            self.on_clear_spawned_pets = self.clear_fish
-
-        def spawn(self):
-            self.spawn_count += 1
-
-        def clear_fish(self):
-            self.clear_count += 1
-
-        def icon_pixmap(self, size=64):
-            from PySide6.QtGui import QPixmap
-
-            pixmap = QPixmap(size, size)
-            pixmap.fill()
-            return pixmap
-
-        def __getattr__(self, name):
-            return lambda *args, **kwargs: None
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(window_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["shenshen"])
-    pet = FakePet()
-    menu = QMenu()
-    window_mod._populate_context_menu(menu, pet)
-
-    direct_actions = [action for action in menu.actions() if not action.isSeparator()]
-    assert direct_actions
-    controls = next(action.menu() for action in direct_actions if action.text() == "桌宠控制")
-    spawn_action = next(action for action in controls.actions() if action.text() == "生小肥鱼")
-    assert not spawn_action.icon().isNull()
-    spawn_action.trigger()
-    assert pet.spawn_count == 1
-    clear_action = next(action for action in controls.actions() if action.text() == "退出子肥鱼")
-    assert not clear_action.icon().isNull()
-    clear_action.trigger()
-    assert pet.clear_count == 1
-    menu.close()
-    app.processEvents()
 
 
 def test_context_menu_has_no_template_switch_entry(tmp_path):
@@ -897,7 +810,6 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
         "播放速率",
         "大小",
         "桌宠控制",
-        "快捷启动",
         "工具与帮助",
         "Agent 联动",
     ]
@@ -1212,10 +1124,7 @@ def test_modern_menu_starts_with_ojingjing_entry_and_uses_pet_avatar(monkeypatch
     assert entry.findChild(QWidget, "ojingjingAvatar") is not None
     assert entry.findChild(QWidget, "ojingjingClickAccessory") is not None
     controls = next(action.menu() for action in menu.actions() if action.text() == "桌宠控制")
-    spawn = next(action for action in controls.actions() if action.text() == "生小肥鱼")
-    pixmap = spawn.icon().pixmap(18, 18)
-    center = pixmap.toImage().pixelColor(pixmap.width() // 2, pixmap.height() // 2)
-    assert center.blue() > center.red() + 80
+    assert controls.actions(), "桌宠控制子菜单不得为空"
     menu.close()
     app.processEvents()
 
@@ -1382,7 +1291,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert isinstance(dialog.pages, QStackedWidget)
     # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
     # 2026-10-21 新增「功能」域（功能模块启用/停用卡片，settings_features）。
-    expected_pages = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    expected_pages = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_pages
     assert dialog.pages.count() == len(expected_pages)
     assert dialog.search_edit.placeholderText() == "搜索设置…"
@@ -1394,13 +1303,13 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     section_titles = [label.text() for label in dialog.findChildren(settings_mod.QLabel, "sectionTitle")]
     assert {
         "应用启动", "窗口与系统", "动画与移动", "点击反馈", "自言自语",
-        "显示", "菜单外观", "对话窗口", "已配置应用", "内容与布局",
+        "显示", "菜单外观", "对话窗口", "内容与布局",
         "DSH 连接", "视觉能力",
         # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）：语音报时 + 节日提醒。
         # 2026-10-14 起两页各自**自建卡片**交给本域（语音报时 = 基础设置/合成后端/
         # 语音/台词歌词，节日提醒 = 何时提醒/提醒哪些日子/怎么提醒/你的生日/少用项）：
         # 不再由本域按「一组行」拼小分组，因此这里钉的是各页自己的卡片标题。
-        "语音报时", "基础设置", "合成后端", "语音", "台词/歌词",
+        "语音报时", "基础设置", "语音合成", "本地语音引擎", "语音", "台词/歌词",
         "何时提醒", "提醒哪些日子", "怎么提醒", "你的生日", "少用项",
     }.issubset(set(section_titles))
     if hasattr(dialog, "pro_enabled_check"):
@@ -1489,11 +1398,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     label = texts_row.findChild(settings_mod.QLabel, "settingLabel")
     hint = texts_row.findChild(settings_mod.QLabel, "settingHint")
     assert hint.y() - (label.y() + label.height()) <= 4
-    editor = dialog.quick_launch_editor
-    assert editor.list.dragDropMode() == settings_mod.QAbstractItemView.DragDropMode.InternalMove
-    assert editor.list.iconSize().width() >= 22
-    assert editor.list.item(0).flags() & Qt.ItemFlag.ItemIsUserCheckable
-    assert editor.list.item(0).checkState() == Qt.CheckState.Unchecked
     assert dialog.findChild(settings_mod.QDialogButtonBox, "settingsButtons") is None
     assert dialog.save_exit_button.parent() is dialog.findChild(settings_mod.QFrame, "sidebarPane")
     dialog.speed_select.setCurrentData(1.5)
@@ -1704,31 +1608,6 @@ def test_modern_settings_toggle_dependencies_hide_complete_setting_groups(tmp_pa
         assert result is not None
         return result
 
-    island_children = [
-        row(key) for key in (
-            "dynamic_island_icon", "dynamic_island_name", "dynamic_island_info",
-            "dynamic_island_status", "dynamic_island_info_mode",
-            "dynamic_island_style", "dynamic_island_opacity",
-            "dynamic_island_accent", "dynamic_island_icon_value",
-            "dynamic_island_custom_text", "dynamic_island_click_action",
-            "dynamic_island_event_effects", "dynamic_island_edge_dock",
-            "dynamic_island_collision",
-        )
-    ]
-    dialog.island_enabled_check.setChecked(False)
-    assert all(child.isHidden() for child in island_children)
-    dialog.island_enabled_check.setChecked(True)
-    assert not row("dynamic_island_icon_value").isHidden()
-    assert row("dynamic_island_custom_text").isHidden()
-    dialog.island_icon_check.setChecked(False)
-    assert row("dynamic_island_icon_value").isHidden()
-    dialog.island_info_check.setChecked(False)
-    assert row("dynamic_island_info_mode").isHidden()
-    dialog.island_info_mode_select.setCurrentData("custom")
-    assert row("dynamic_island_custom_text").isHidden()
-    dialog.island_info_check.setChecked(True)
-    assert not row("dynamic_island_custom_text").isHidden()
-
     egg_children = [row(key) for key in ("egg_title", "egg_hint", "egg_avatar", "egg_image_dir")]
     dialog.egg_enabled_check.setChecked(False)
     assert all(child.isHidden() for child in egg_children)
@@ -1855,135 +1734,7 @@ def test_chat_appearance_options_follow_selected_window_and_persist_independentl
     app.processEvents()
 
 
-def test_quick_launch_editor_drag_order_and_checked_removal_drive_saved_menu_order(monkeypatch):
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-
-    app = QApplication.instance() or QApplication([])
-    editor = settings_mod.QuickLaunchEditor([
-        {"name": "A", "path": "/Applications/A.app", "kind": "application"},
-        {"name": "B", "path": "/Applications/B.app", "kind": "application"},
-    ])
-    moved = editor.list.takeItem(1)
-    editor.list.insertItem(0, moved)
-    assert [item["name"] for item in editor.apps()] == ["B", "A"]
-    editor.list.item(1).setCheckState(Qt.CheckState.Checked)
-    editor._remove_checked()
-    assert [item["name"] for item in editor.apps()] == ["B"]
-    editor.close()
-    app.processEvents()
-
-
-def test_quick_launch_editor_uses_content_sized_rows_and_grouped_add_menu():
-    from PySide6.QtWidgets import QApplication, QSizePolicy
-
-    import pet.modern_settings_dialog as settings_mod
-
-    app = QApplication.instance() or QApplication([])
-    editor = settings_mod.QuickLaunchEditor([
-        {"name": "默认浏览器", "path": "", "kind": "default_browser"},
-        {"name": "Finder", "path": "/System/Library/CoreServices/Finder.app", "kind": "application"},
-    ])
-    editor.resize(760, 300)
-    editor.show()
-    app.processEvents()
-
-    assert editor.count_label.text() == "2 个快捷项"
-    assert editor.add_button.text() == "添加"
-    assert [action.text() for action in editor.add_button.popupMenu().actions()] == [
-        "选择应用…", "添加默认浏览器",
-    ]
-    assert editor.list.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Fixed
-    assert editor.list.height() <= 124
-    first_row = editor.list.itemWidget(editor.list.item(0))
-    second_row = editor.list.itemWidget(editor.list.item(1))
-    assert first_row.name_label.text() == "默认浏览器"
-    assert "系统默认" in first_row.detail_label.text()
-    assert second_row.name_label.text() == "Finder"
-    assert "Finder.app" in second_row.detail_label.text()
-    assert editor.empty_label.isHidden()
-
-    editor.close()
-    app.processEvents()
-
-
-def test_quick_launch_editor_collapses_to_a_compact_empty_state_after_last_removal():
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-
-    app = QApplication.instance() or QApplication([])
-    editor = settings_mod.QuickLaunchEditor([
-        {"name": "默认浏览器", "path": "", "kind": "default_browser"},
-    ])
-    editor.show()
-    app.processEvents()
-
-    editor.list.item(0).setCheckState(Qt.CheckState.Checked)
-    editor._remove_checked()
-    app.processEvents()
-
-    assert editor.count_label.text() == "0 个快捷项"
-    assert editor.list.isHidden()
-    assert not editor.empty_label.isHidden()
-    assert editor.empty_label.height() <= 72
-
-    editor.close()
-    app.processEvents()
-
-
-def test_quick_launch_checkbox_can_be_selected_with_a_pointer_click():
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-
-    app = QApplication.instance() or QApplication([])
-    editor = settings_mod.QuickLaunchEditor([
-        {"name": "默认浏览器", "path": "", "kind": "default_browser"},
-    ])
-    editor.resize(520, 140)
-    editor.show()
-    app.processEvents()
-
-    item = editor.list.item(0)
-    row = editor.list.visualItemRect(item)
-    QTest.mouseClick(
-        editor.list.viewport(),
-        Qt.MouseButton.LeftButton,
-        pos=QPoint(row.left() + 14, row.center().y()),
-    )
-    app.processEvents()
-
-    assert item.checkState() == Qt.CheckState.Checked
-    editor.close()
-    app.processEvents()
-
-
-def test_macos_tool_window_stays_visible_when_application_deactivates(monkeypatch):
-    from PySide6.QtCore import Qt
-
-    import pet.window as window_mod
-
-    attributes = []
-
-    class FakeWindow:
-        def setAttribute(self, attribute, enabled=True):
-            attributes.append((attribute, enabled))
-
-    monkeypatch.setattr(window_mod.sys, "platform", "darwin")
-    window_mod._keep_macos_tool_window_visible(FakeWindow())
-    assert attributes == [(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)]
-    source = Path("pet/window.py").read_text(encoding="utf-8")
-    set_on_top_source = source.split("def set_on_top", 1)[1].split("def showEvent", 1)[0]
-    assert "WA_MacAlwaysShowToolWindow, on" not in set_on_top_source
-
-
-def test_config_defaults_and_normalizes_menu_appearance_and_quick_launch(tmp_path):
+def test_config_defaults_and_normalizes_menu_appearance(tmp_path):
     from pet.config import Config
 
     config = Config(tmp_path)
@@ -1991,25 +1742,17 @@ def test_config_defaults_and_normalizes_menu_appearance_and_quick_launch(tmp_pat
     assert {key: appearance[key] for key in ("theme", "density", "corner_radius")} == {
         "theme": "system", "density": "standard", "corner_radius": 12,
     }
-    assert config.get("quick_launch_apps") == [
-        {"name": "默认浏览器", "path": "", "kind": "default_browser"}
-    ]
     config.set("context_menu_appearance", {"theme": "invalid", "density": "spacious", "corner_radius": 99})
-    config.set("quick_launch_apps", [{"name": "  Finder  ", "path": "/System/Library/CoreServices/Finder.app"}, {}])
     appearance = config.get("context_menu_appearance")
     assert {key: appearance[key] for key in ("theme", "density", "corner_radius")} == {
         "theme": "system", "density": "spacious", "corner_radius": 18,
     }
-    assert config.get("quick_launch_apps") == [
-        {"name": "Finder", "path": "/System/Library/CoreServices/Finder.app", "kind": "application"}
-    ]
 
 
-def test_modern_menu_adds_quick_launch_submenu_and_uses_saved_appearance(monkeypatch):
+def test_modern_menu_uses_saved_appearance(monkeypatch):
     from PySide6.QtGui import QPixmap
     from PySide6.QtWidgets import QApplication, QMenu
 
-    import pet.context_menus.quick_launch as quick_launch_mod
     from pet.context_menu import populate_context_menu
 
     class Config:
@@ -2017,10 +1760,6 @@ def test_modern_menu_adds_quick_launch_submenu_and_uses_saved_appearance(monkeyp
             "character": "shenshen",
             "on_top": True,
             "context_menu_appearance": {"theme": "dark", "density": "spacious", "corner_radius": 16},
-            "quick_launch_apps": [
-                {"name": "默认浏览器", "path": "", "kind": "default_browser"},
-                {"name": "Finder", "path": "/System/Library/CoreServices/Finder.app", "kind": "application"},
-            ],
         }
 
         def get(self, key, default=None):
@@ -2041,17 +1780,9 @@ def test_modern_menu_adds_quick_launch_submenu_and_uses_saved_appearance(monkeyp
         def __getattr__(self, name):
             return lambda *args, **kwargs: None
 
-    launched = []
-    monkeypatch.setattr(quick_launch_mod, "launch_quick_app", lambda app: launched.append(app) or True)
     app = QApplication.instance() or QApplication([])
     menu = QMenu()
     populate_context_menu(menu, Pet())
-    shortcut = next(action for action in menu.actions() if action.text() == "快捷启动")
-    assert shortcut.menu() is not None
-    assert [action.text() for action in shortcut.menu().actions()] == ["默认浏览器", "Finder"]
-    assert all(not action.icon().isNull() for action in shortcut.menu().actions())
-    shortcut.menu().actions()[1].trigger()
-    assert launched == [Config.values["quick_launch_apps"][1]]
     assert menu.property("modernTheme") == "dark"
     assert menu.property("modernDensity") == "spacious"
     assert "background-color: rgba(37, 37, 37, 240)" in menu.styleSheet()
@@ -2076,7 +1807,7 @@ def test_modern_settings_search_locates_rows_and_return_does_not_close(tmp_path,
     dialog.search_edit.setText("DSH 地址")
     app.processEvents()
     assert dialog.sidebar.currentItem().text() == "AI 与对话"  # 稳定的能力域
-    assert dialog.sidebar.currentRow() == 6  # 「功能」域（2026-10-21）在「桌面组件」之后
+    assert dialog.sidebar.currentRow() == 5  # 「AI 与对话」域（「功能」之后）
     api_row = dialog.findChild(settings_mod.SettingRow, "settingRow_dsh_base_url")
     assert api_row.property("searchMatch") is True
     QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
@@ -2910,8 +2641,6 @@ def test_pet_app_binds_about_to_quit_once_to_current_window(tmp_path, monkeypatc
     monkeypatch.setattr(app_mod.QTimer, "singleShot", lambda *a, **k: None)
     owner = AppShell(FakeApp(), Config(tmp_path))
     owner.instance._create_ui = lambda cid: None
-    owner.instance._apply_spawn_offset = lambda: None
-    owner._apply_balance_timer = lambda: None
 
     old = FakeWin()
     owner.instance.win = old

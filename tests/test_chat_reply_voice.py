@@ -174,3 +174,18 @@ def test_channel_idle_is_public_and_truthful():
         "朗读要靠公开的 channel_idle 判据，而不是去摸私有 _channel_idle"
     )
 
+
+
+def test_vision_replies_reach_the_same_subscription():
+    """识屏问答 / 看看屏幕的回复走视觉管线，也必须进「念出回复」的同一个订阅。"""
+    from pet.chat.service import ChatService
+    from pet.chat_reply_voice import notify_reply_finished
+
+    heard: list[str] = []
+    ChatService.register_global_finished(heard.append)
+    try:
+        notify_reply_finished("识屏的回答。")
+        notify_reply_finished("   ")  # 空回复不送（没有可念的内容）
+    finally:
+        ChatService.unregister_global_finished(heard.append)
+    assert heard == ["识屏的回答。"]

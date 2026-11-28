@@ -326,9 +326,8 @@ def test_pure_logic_modules_do_not_import_qt():
     # 2026-09-23 加入 overlay_settings_command：D12 指令通道的写/读/消费与拓扑门
     # 必须零 Qt——独立设置进程（pet/__main__.py --settings）禁止导入 pet.app/
     # overlay_shell，env 读取的唯一实现只能落在两侧都能 import 的轻模块里。
-    # 2026-10-07 加入 net_monitor：网络信息（issue #172）的采样核心（计数器/
-    # 延迟探测/文案）必须零 Qt——它跑在后台采样线程里，GUI 侧只读快照；
-    # network_info.py 是弹窗的数据层（属地解析/连通性/文案），同样零 Qt。
+    # 2026-10-07 加入 network_info：网络信息弹窗的数据层（属地解析/连通性/
+    # 文案）必须零 Qt（D52 起 net_monitor 随灵动岛退役）。
     for name in (
         "collision.py", "physics.py",
         "festival/calendar.py", "festival/data.py", "festival/__init__.py",
@@ -338,14 +337,7 @@ def test_pure_logic_modules_do_not_import_qt():
         # 「回收内存」(#210)：过滤真值表与 ctypes 薄封装必须零 Qt——后台线程里
         # 跑的就是这一层，单测也在无 Qt 的替身上验（ctypes 全 mock）。
         "memory_trim.py",
-        "net_monitor.py", "network_info.py",
-        # 2026-10-07 加入 island_segments/sys_monitor（灵动岛段契约 P1）：段注册
-        # 契约与 CPU/内存采样核心必须零 Qt——采样跑在后台线程，测宽靠调用方
-        # 注入的 QFontMetrics（依赖注入，本模块不 import PySide6）。
-        # 2026-10-07 加入 island_layout（P1 Slice D2 下沉）：段数据/落位/收缩流水线
-        # 是纯几何，度量对象同样注入——收缩逐级触发/逆序恢复这些规则要能在没有
-        # 窗口、没有真实字体、没有屏幕的替身上直接验，就必须零 Qt。
-        "island/segments.py", "sys_monitor.py", "island/layout.py",
+        "network_info.py",
     ):
         src = _read(name)
         assert "PySide6" not in src, f"{name} 引入了 Qt 依赖，破坏纯函数层定位"
@@ -579,7 +571,7 @@ def _overlay_new_path_modules() -> tuple[str, ...]:
     不会因为"忘了加名单"漏掉一次回潮。
     """
     patterns = ("overlay_*.py", "sprite_*.py", "tick_*.py")
-    names = {"pet_sprite.py", "island/bridge.py"}
+    names = {"pet_sprite.py"}
     for pattern in patterns:
         names.update(p.name for p in PET_DIR.glob(pattern))
     return tuple(sorted(names))

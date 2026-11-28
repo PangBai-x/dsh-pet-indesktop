@@ -541,16 +541,16 @@ def test_slot_reset_keeps_the_draft_when_the_profile_is_corrupt(tmp_path):
 
 def test_routed_main_dict_edit_preserves_external_other_leaf(tmp_path):
     routed, main, _cfg = _routed(tmp_path)
-    island = dict(routed.get('dynamic_island'))
-    island['opacity'] = 0.7
-    routed.set('dynamic_island', island)
+    appearance = dict(routed.get('context_menu_appearance'))
+    appearance['theme'] = 'dark'
+    routed.set('context_menu_appearance', appearance)
     external = Config(base=tmp_path)
-    external.data['dynamic_island']['accent'] = 'orange'
+    external.data['context_menu_appearance']['density'] = 'compact'
     assert external.save()
     assert routed.save()
     raw = json.loads(main.path.read_text(encoding='utf-8'))
-    assert raw['dynamic_island']['opacity'] == 0.7
-    assert raw['dynamic_island']['accent'] == 'orange'
+    assert raw['context_menu_appearance']['theme'] == 'dark'
+    assert raw['context_menu_appearance']['density'] == 'compact'
 
 
 def test_routed_old_pending_does_not_cross_global_reset(tmp_path):

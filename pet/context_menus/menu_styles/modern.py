@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QMenu, QWidget
 
-from .common import SYSTEM_FONT_STACK, system_ui_font
+from .common import SYSTEM_FONT_STACK, install_outside_click_dismiss, system_ui_font
 
 def modern_menu_stylesheet(appearance: dict | None = None, *, dark: bool = False) -> str:
     appearance = appearance or {}
@@ -102,6 +102,9 @@ def apply_modern_menu_style(menu: QMenu, appearance: dict | None = None) -> None
         font.setFamily(requested_font)
     menu.setFont(font)
     menu.setStyleSheet(modern_menu_stylesheet(appearance, dark=dark))
+    # D54：点菜单外（本应用其它窗口 / 失活到别的程序）自动收菜单的兜底——
+    # 半透明 + 无边框链路下 Qt 的 popup 抓取不可靠，正常路径不受影响（纯兜底）。
+    install_outside_click_dismiss(menu)
     border = ModernHairlineBorder(menu)
 
     def sync_border() -> None:

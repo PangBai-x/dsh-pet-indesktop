@@ -38,7 +38,7 @@ from pet.settings_widgets import ToggleSwitch  # noqa: E402
 app = QApplication.instance() or QApplication([])
 
 #: 声明里逐字写着的行（说明末尾那句 = 标注要显示的那句）。
-GLOBAL_SCOPE_ROW_IDS = ("autostart", "harness_autostart", "harness_launch_target")
+GLOBAL_SCOPE_ROW_IDS = ("autostart", "stream_capture", "cross_screen")
 
 
 def _dialog(tmp_path, monkeypatch, *, instance_id: str = ""):
@@ -124,8 +124,7 @@ def test_global_rows_carry_the_annotation_and_not_the_hint_tail(
     try:
         row = _row(dialog, key)
         note = row.scope_note.text()
-        assert note == ("（影响所有桌宠）" if key == "autostart"
-                        else "此设置影响所有桌宠。")
+        assert note == GLOBAL_SCOPE_NOTE
         assert row.scope_note.isHidden() is False
         assert note not in row.hint_label.text()
         assert row.control.accessibleDescription() == row.hint_label.text() + note
@@ -177,7 +176,7 @@ def test_scope_annotation_stays_searchable(tmp_path, monkeypatch):
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         for query, expected in (("影响所有桌宠", "settingRow_autostart"),
-                                ("所有桌宠", "settingRow_harness_autostart")):
+                                ("所有桌宠", "settingRow_stream_capture")):
             dialog.search_edit.setText("")
             app.processEvents()
             dialog.search_edit.setText(query)
@@ -239,11 +238,10 @@ def test_the_longest_annotation_still_fits_next_to_its_label():
     """最紧的一对（最长标注 + 最长标签）在最小窗口列宽下仍放得下。
 
     标注不换行 ⇒ 放不下就会被裁字，所以这条按"最坏组合 + 1.5 倍字体"直接量：
-    「随桌宠启动 dsh 服务」+「此设置影响所有桌宠。」（``HARNESS_TARGET_HINT``，
-    全局键里最长的两句）。列宽取 720 窗口下的实测值（``tests/test_settings_sidebar_and_chrome``
-    的同一口径）。
+    「直播捕获兼容」+「此设置影响所有桌宠。」（全局键里最长的两句）。列宽取 720
+    窗口下的实测值（``tests/test_settings_sidebar_and_chrome`` 的同一口径）。
     """
-    row = _plain_row("这是说明。", title="随桌宠启动 dsh 服务")
+    row = _plain_row("这是说明。", title="直播捕获兼容")
     try:
         row.setFixedWidth(422)
         for widget in [row, *row.findChildren(QWidget)]:

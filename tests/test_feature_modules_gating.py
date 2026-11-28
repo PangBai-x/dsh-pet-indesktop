@@ -785,23 +785,6 @@ def test_harness_action_available_without_chat_callback():
     assert "harness" not in MENU_ACTIONS.available_ids(_NoChatBuildPet())
 
 
-def test_harness_autostart_follows_system_tools_not_chat(tmp_path, monkeypatch):
-    import pet.app as app_mod
-    from pet.config import Config
-
-    cfg = Config(tmp_path)
-    cfg.set("harness_autostart", True)
-    shell = object.__new__(app_mod.AppShell)
-    shell.config = cfg
-    monkeypatch.setattr(app_mod.AppShell, "_dsh_tracker_wanted", lambda _s: True)
-    # chat 开、system_tools 关：不自启
-    fa.freeze_snapshot_for_tests([fid for fid in MIGRATION_BASELINE if fid != "system_tools"])
-    assert app_mod.AppShell._harness_autostart_wanted(shell) is False
-    # 全开：自启
-    fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
-    assert app_mod.AppShell._harness_autostart_wanted(shell) is True
-
-
 # ---------------------------------------------------------------- 期 4b：file_interpret
 def test_file_interpret_domain_absent_when_inactive(tmp_path, monkeypatch):
     """未激活：控件整批不建 → 「文件识别」域整域不出现（语音域同款空域机制）。"""
@@ -1395,19 +1378,6 @@ class _IslandStub:
         return _call
 
 
-class _RecordingIsland:
-    """只记录方法名的岛替身（``_quiet_balance_refresh`` 的落点是 set_balance_info）。"""
-
-    def __init__(self):
-        self.calls: list[str] = []
-
-    def __getattr__(self, name):
-        def _call(*_a, **_k):
-            self.calls.append(name)
-
-        return _call
-
-
 def _write_keys(dlg, monkeypatch) -> list[str]:
     """把 ``dlg.config.set`` 换成记录器：返回的列表在 ``_write_config`` 后即写回键集。"""
     keys: list[str] = []
@@ -1454,128 +1424,21 @@ def _sidebar_labels(dlg) -> list[str]:
     return [dlg.sidebar.item(i).text() for i in range(dlg.sidebar.count())]
 
 
-def test_island_module_off_never_creates_the_island(tmp_path, monkeypatch):
-    """执行层：岛开关开着、模块关着 → 岛**不创建**（不是建好再 hide）。
-
-    「建好再 hide()」那条路径保留岛对象、四路采样槽与 FPS 订阅（``FpsHub``
-    attach 只发生在 ``DynamicIsland`` 内部），所以停用必须落在构造之前。
-    """
-    import pet.app as app_mod
-    import pet.island.dynamic_island as island_mod
-    from pet.chat.service import ChatService
-    from pet.config import Config
-
-    monkeypatch.setattr(island_mod, "DynamicIsland", _IslandStub)
-    monkeypatch.setattr(app_mod.AppShell, "_sync_island_collision", lambda _s, _cfg: None)
-    # 全局聊天完成订阅是进程级表：测试里别把裸壳挂进去
-    monkeypatch.setattr(ChatService, "register_global_finished",
-                        classmethod(lambda _cls, _cb: None))
-    cfg = Config(tmp_path)
-    cfg.set("dynamic_island", {"enabled": True})
-    shell = object.__new__(app_mod.AppShell)
-    shell.config = cfg
-    shell.island = None
-    shell.island_collision = None
-    shell._instances = []
-
-    _freeze_all_but("dynamic_island")
-    app_mod.AppShell._sync_dynamic_island(shell)
-    assert shell.island is None
-
-    fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
-    app_mod.AppShell._sync_dynamic_island(shell)
-    assert isinstance(shell.island, _IslandStub)  # 模块激活时照旧创建（不是"永远不造"）
-
-
-def test_island_interactive_follows_the_module_gate(tmp_path):
-    """``_island_interactive`` 是岛可用的单一口径：模块未激活恒 False。"""
-    from PySide6.QtWidgets import QWidget
-
-    import pet.app as app_mod
-    from pet.config import Config
-
-    app = _qapp()
-    cfg = Config(tmp_path)
-    cfg.set("dynamic_island", {"enabled": True})
-    shell = object.__new__(app_mod.AppShell)
-    shell.config = cfg
-    island = QWidget()
-    shell.island = island
-    try:
-        island.show()
-        _freeze_all_but("dynamic_island")
-        assert app_mod.AppShell._island_interactive(shell) is False
-        fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
-        assert app_mod.AppShell._island_interactive(shell) is True
-    finally:
-        island.close()
-        island.deleteLater()
-        app.processEvents()
-
-
-def test_balance_refresh_timer_off_when_island_inactive(tmp_path):
-    from PySide6.QtCore import QTimer
-
-    import pet.app as app_mod
-    from pet.config import Config
-
-    cfg = Config(tmp_path)
-    cfg.set("balance_refresh_minutes", 5)
-    shell = object.__new__(app_mod.AppShell)
-    shell.config = cfg
-    shell._balance_timer = QTimer()
-    try:
-        _freeze_all_but("dynamic_island")
-        app_mod.AppShell._apply_balance_timer(shell)
-        assert shell._balance_timer.isActive() is False
-        fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
-        app_mod.AppShell._apply_balance_timer(shell)
-        assert shell._balance_timer.isActive() is True
-    finally:
-        shell._balance_timer.stop()
-
-
-def test_island_balance_entry_points_blocked_when_inactive(tmp_path):
-    """两条绕过菜单的直达回调：模块未激活时在读配置/起线程之前返回。
-
-    ``show_balance`` 漏拦会当场读 ``self.win``（裸壳没有该属性）；静默刷新漏拦
-    会先读 ``chat_settings()`` 再走到 ``island.set_balance_info`` 与
-    ``pet-balance-quiet`` 线程。
-    """
-    import pet.app as app_mod
-    from pet.config import Config
-
-    cfg = Config(tmp_path)
-    shell = object.__new__(app_mod.AppShell)
-    shell.config = cfg
-    island = _RecordingIsland()
-    shell.island = island
-    _freeze_all_but("dynamic_island")
-    app_mod.AppShell.show_balance(shell)
-    app_mod.AppShell._quiet_balance_refresh(shell)
-    assert island.calls == []
-    assert getattr(shell, "_quiet_balance_busy", False) is False
-
-
-def test_agent_link_module_off_stops_dsh_tracker_and_harness_autostart(tmp_path):
-    """``_dsh_tracker_wanted`` 是 DSH 的单一口径：模块停用后连带 harness 不自启。"""
+def test_agent_link_module_off_stops_dsh_tracker(tmp_path):
+    """``_dsh_tracker_wanted`` 是 DSH 的单一口径：模块停用后读方关闭。"""
     import pet.app as app_mod
     from pet.config import Config
 
     cfg = Config(tmp_path)
     cfg.set("agent_link", {"dsh": True})
-    cfg.set("harness_autostart", True)
     shell = object.__new__(app_mod.AppShell)
     shell.config = cfg
 
     _freeze_all_but("agent_link")
     assert app_mod.AppShell._dsh_tracker_wanted(shell) is False
-    # system_tools 与 harness_autostart 都开着，但 dsh 联动不存在 → 不自启
-    assert app_mod.AppShell._harness_autostart_wanted(shell) is False
 
     fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     assert app_mod.AppShell._dsh_tracker_wanted(shell) is True
-    assert app_mod.AppShell._harness_autostart_wanted(shell) is True
 
 
 def test_shared_subsystems_skips_agent_link_construction_when_inactive(tmp_path):
@@ -1600,47 +1463,12 @@ def test_shared_subsystems_skips_agent_link_construction_when_inactive(tmp_path)
     assert shell2._shared.agent_link is not None
 
 
-def test_island_settings_domain_absent_when_inactive(tmp_path, monkeypatch):
-    """设置层：桌面组件域整域消失（岛行 + 指标行都不挂出），其键不写回。"""
-    _freeze_all_but("dynamic_island")
-    app, dlg = _build_dialog(tmp_path, monkeypatch)
-    try:
-        assert "桌面组件" not in _sidebar_labels(dlg)
-        for key in ("dynamic_island_enabled", "dynamic_island_info", "island_network",
-                    "island_fps", "network_probe_interval", "game_fps_target_mode"):
-            assert not _row_mounted(dlg, key), key
-        assert "待分类（开发期）" not in _domain_page_labels(dlg)
-
-        writes = _write_keys(dlg, monkeypatch)
-        assert dlg._write_config()
-        assert not [k for k in writes
-                    if k.startswith(("dynamic_island", "island_", "network_probe",
-                                     "game_fps"))]
-        # 菜单域那一行不受岛门控（归属见 settings_network 模块 docstring），照常写回
-        assert "network_info_menu_enabled" in writes
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
-def test_island_settings_domain_present_by_default(tmp_path, monkeypatch):
-    app, dlg = _build_dialog(tmp_path, monkeypatch)
-    try:
-        assert "桌面组件" in _sidebar_labels(dlg)
-        for key in ("dynamic_island_enabled", "island_network", "island_fps"):
-            assert _row_mounted(dlg, key), key
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
 def test_agent_link_box_unmounted_when_inactive(tmp_path, monkeypatch):
     """设置层：「Agent 联动」折叠框与「消费统计」组不挂出，其键不写回。"""
     _freeze_all_but("agent_link")
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        for key in ("agent_sound_enabled", "agent_sound_start", "agent_sound_volume",
-                    "agent_cost"):
+        for key in ("agent_sound_enabled", "agent_sound_start", "agent_sound_volume"):
             assert not _row_mounted(dlg, key), key
         labels = _domain_labels(dlg, "自动化与联动")
         assert "消费统计" not in labels
@@ -1650,7 +1478,7 @@ def test_agent_link_box_unmounted_when_inactive(tmp_path, monkeypatch):
         writes = _write_keys(dlg, monkeypatch)
         assert dlg._write_config()
         assert "agent_link" not in writes
-        assert not [k for k in writes if k.startswith(("agent_sound", "agent_cost"))]
+        assert not [k for k in writes if k.startswith("agent_sound")]
     finally:
         dlg.close()
         app.processEvents()
@@ -1659,40 +1487,11 @@ def test_agent_link_box_unmounted_when_inactive(tmp_path, monkeypatch):
 def test_agent_link_box_mounted_by_default(tmp_path, monkeypatch):
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        for key in ("agent_sound_enabled", "agent_cost"):
+        for key in ("agent_sound_enabled", "agent_sound_start", "agent_sound_volume"):
             assert _row_mounted(dlg, key), key
         labels = _domain_labels(dlg, "自动化与联动")
-        assert "消费统计" in labels
+        assert "消费统计" not in labels
         assert _widget_mounted(dlg, dlg.agent_link_box)
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
-def test_quick_launch_tab_unmounted_when_inactive(tmp_path, monkeypatch):
-    """设置层：「菜单 → 快捷启动」标签与编辑器不挂出，quick_launch_apps 不写回。"""
-    _freeze_all_but("quick_launch")
-    app, dlg = _build_dialog(tmp_path, monkeypatch)
-    try:
-        tabs = _domain_tab_labels(dlg, "菜单")
-        assert "快捷启动" not in tabs
-        assert "菜单编排" in tabs  # 同域核心标签照旧
-        assert not _row_mounted(dlg, "quick_launch_apps")
-        assert "待分类（开发期）" not in _domain_page_labels(dlg)
-
-        writes = _write_keys(dlg, monkeypatch)
-        assert dlg._write_config()
-        assert "quick_launch_apps" not in writes
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
-def test_quick_launch_tab_present_by_default(tmp_path, monkeypatch):
-    app, dlg = _build_dialog(tmp_path, monkeypatch)
-    try:
-        assert "快捷启动" in _domain_tab_labels(dlg, "菜单")
-        assert _row_mounted(dlg, "quick_launch_apps")
     finally:
         dlg.close()
         app.processEvents()
@@ -1732,32 +1531,6 @@ def test_memory_trim_blocked_when_system_tools_inactive(monkeypatch):
         app.processEvents()
 
 
-# ---------------------------------------------------------------- 期 4 合并收尾：余额行与隐藏对话行
-def test_balance_rows_follow_island_module(tmp_path, monkeypatch):
-    """余额是灵动岛子能力：岛关时 AI 域余额组与互动域点击余额行都不挂出。"""
-    from pet.modern_settings_dialog import SettingRow
-
-    _freeze_all_but("dynamic_island")
-    app, dlg = _build_dialog(tmp_path, monkeypatch)
-    try:
-        pages = [dlg.pages.widget(i) for i in range(dlg.pages.count())]
-        click_row = dlg.findChild(SettingRow, "settingRow_click_balance")
-        if click_row is not None:
-            assert not any(page.isAncestorOf(click_row) for page in pages)
-        assert dlg.findChild(SettingRow, "settingRow_balance_refresh_minutes") is None or not any(
-            page.isAncestorOf(dlg.findChild(SettingRow, "settingRow_balance_refresh_minutes"))
-            for page in pages)
-        writes = []
-        orig_set = dlg.config.set
-        monkeypatch.setattr(dlg.config, "set",
-                            lambda k, v: (writes.append(k), orig_set(k, v))[1])
-        assert dlg._write_config()
-        assert not [k for k in writes if k.startswith("balance_") or k == "click_show_balance"]
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
 def test_hidden_chat_row_follows_chat_module(tmp_path, monkeypatch):
     """岛的「隐藏时对话气泡」行：岛开 chat 关时不出现（chat 恢复即回来）。"""
     from pet.modern_settings_dialog import SettingRow
@@ -1773,31 +1546,32 @@ def test_hidden_chat_row_follows_chat_module(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------- 直播捕获 / 多屏跨屏
-def test_stream_capture_row_absent_and_topology_off_when_inactive(tmp_path, monkeypatch):
-    """直播捕获模块关：设置行不出现、不写回；拓扑判定按未开启（配置开着也回落 overlay）。"""
+def test_stream_capture_row_always_present_and_topology_follows_config(tmp_path, monkeypatch):
+    """D51：直播捕获不再是可停用模块——纯核心快照下设置行仍在、仍写回，拓扑只看配置。"""
     import json
+    import sys
 
     from pet.modern_settings_dialog import SettingRow
     from pet.overlay_settings_command import _read_stream_capture_mode
 
-    _freeze_all_but("stream_capture")
+    fa.freeze_snapshot_for_tests([])  # 全部模块停用（纯核心）
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        assert dlg.findChild(SettingRow, "settingRow_stream_capture") is None
+        if sys.platform == "win32":
+            assert dlg.findChild(SettingRow, "settingRow_stream_capture") is not None
         writes = []
         orig_set = dlg.config.set
         monkeypatch.setattr(dlg.config, "set",
                             lambda k, v: (writes.append(k), orig_set(k, v))[1])
         assert dlg._write_config()
-        assert "stream_capture_mode" not in writes
+        if sys.platform == "win32":
+            assert "stream_capture_mode" in writes
     finally:
         dlg.close()
         app.processEvents()
-    # 拓扑：配置开着捕获、模块停用 → 按未开启（overlay）
+    # 拓扑只看配置：模块激活集不再参与
     cfg_path = tmp_path / "cfg.json"
     cfg_path.write_text(json.dumps({"stream_capture_mode": True}), encoding="utf-8")
-    assert _read_stream_capture_mode(cfg_path) is False
-    fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     assert _read_stream_capture_mode(cfg_path) is True
 
 
@@ -1817,26 +1591,27 @@ def test_stream_capture_row_present_by_default(tmp_path, monkeypatch):
         app.processEvents()
 
 
-def test_cross_screen_row_absent_and_save_skipped_when_inactive(tmp_path, monkeypatch):
+def test_cross_screen_row_always_present_and_saved(tmp_path, monkeypatch):
+    """D51：跨屏不再是可停用模块——纯核心快照下行仍在、保存仍写回。"""
     from pet.modern_settings_dialog import SettingRow
 
-    _freeze_all_but("cross_screen")
+    fa.freeze_snapshot_for_tests([])
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        assert dlg.findChild(SettingRow, "settingRow_cross_screen") is None
+        assert dlg.findChild(SettingRow, "settingRow_cross_screen") is not None
         writes = []
         orig_set = dlg.config.set
         monkeypatch.setattr(dlg.config, "set",
                             lambda k, v: (writes.append(k), orig_set(k, v))[1])
         assert dlg._write_config()
-        assert "allow_cross_screen" not in writes
+        assert "allow_cross_screen" in writes
     finally:
         dlg.close()
         app.processEvents()
 
 
-def test_cross_screen_allowed_follows_module(tmp_path):
-    """overlay 活动区：配置开跨屏 + 模块停用 = 不许跨屏（与配置关闭同义）。"""
+def test_cross_screen_allowed_follows_config_only(tmp_path):
+    """overlay 活动区：跨屏快照只看配置（D51 起模块激活集不再参与）。"""
     import pet.overlay_shell as ovs
     from pet.config import Config
 
@@ -1846,17 +1621,12 @@ def test_cross_screen_allowed_follows_module(tmp_path):
     def _mk():
         shell = ovs.OverlayShell.__new__(ovs.OverlayShell)
         shell._config = cfg
-        # 只跑 __init__ 里跨屏快照那两行（真 __init__ 太重，语义一致地复刻判据）
-        from pet import feature_activation as _fa2
-
-        shell._cross_screen_allowed = (
-            bool(shell._config.get("allow_cross_screen", False))
-            and _fa2.is_active("cross_screen")
-        )
+        # 只跑 __init__ 里跨屏快照那一行（真 __init__ 太重，语义一致地复刻判据）
+        shell._cross_screen_allowed = bool(shell._config.get("allow_cross_screen", False))
         return shell
 
-    _freeze_all_but("cross_screen")
-    assert _mk()._cross_screen_allowed is False
+    fa.freeze_snapshot_for_tests([])
+    assert _mk()._cross_screen_allowed is True
     fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     assert _mk()._cross_screen_allowed is True
 
@@ -1888,10 +1658,10 @@ def test_every_action_and_key_has_single_owner():
 #: 新增菜单动作必须要么归进 features 清单、要么进这里——两边都不在就是
 #: 「漏登记 = 永不被门控」，这条守卫让它立刻红。改这份名单要带着理由改。
 CORE_MENU_ACTION_IDS = frozenset({
-    "animations_hub", "autostart", "character", "check_update", "clear_spawned_pets",
-    "deepseek_web", "drag_physics", "edge_probe", "github_project", "golden_spin",
-    "hide_pet", "modern_settings", "no_move", "ojingjing", "on_top", "playback_speed",
-    "quark_download", "quiet_mode", "quit", "return_corner", "size", "spawn_pet",
+    "animations_hub", "autostart", "character", "check_update",
+    "deepseek_web", "drag_physics", "edge_probe", "github_project",
+    "hide_pet", "modern_settings", "network_info", "no_move", "ojingjing", "on_top",
+    "playback_speed", "quark_download", "quiet_mode", "quit", "return_corner", "size",
 })
 
 

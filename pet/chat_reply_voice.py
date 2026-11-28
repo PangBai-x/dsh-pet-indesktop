@@ -118,6 +118,24 @@ def split_sentences(text: str, *, max_chars: int = MAX_SENTENCE_CHARS) -> list[s
     return sentences
 
 
+def notify_reply_finished(text: str) -> None:
+    """把**视觉管线**产出的 AI 回复（识屏问答 / 看看屏幕）送进同一个完成订阅。
+
+    这两条路不走 ``ChatService.send()``（它们直接调 ``pet/vision.py``），但用户眼里
+    同样是「AI 回复」——「念出回复」必须对它们一视同仁。本模块顶层不 import
+    ``pet.chat``（无聊天变体仍须可 import），所以这里惰性取；取不到（无聊天构建）
+    就静默跳过：没有聊天能力时本来也没有朗读订阅者。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return
+    try:
+        from .chat.service import ChatService
+    except Exception:
+        return
+    ChatService.notify_global_finished(body)
+
+
 class ChatReplyReader:
     """把一条条 AI 回复拆成句子，串行送进音频通道。
 

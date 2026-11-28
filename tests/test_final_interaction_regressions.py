@@ -188,8 +188,12 @@ def _dsh_probe_pinned_online(monkeypatch):
     第 2 拍转 offline、``dismiss_all_interactions()`` 清空 pending ⇒ 一批断言红。
     只钉网络/OS 边界，产品探活行为不改；副作用是真 socket 不再发生。
     真实离线口径由 ``test_offline_probe_override_...`` 在用例体内覆盖（后打的补丁生效）。
+    D58 起探活有第二条腿：端口全 miss 时以「桌面端进程在跑」兜底判在线——这里默认
+    钉成「桌面端不在」，在线性只由 is_running 单腿决定，离线覆盖才不会被实机上
+    开着的 DeepSeek Harness 翻案（需要旁路口径的用例自己显式钉 desktop_process_running）。
     """
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
+    monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
 
 
 def _build(tmp_path, win):

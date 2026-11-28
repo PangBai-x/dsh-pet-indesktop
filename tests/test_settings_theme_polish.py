@@ -482,8 +482,10 @@ def test_recording_covers_the_icon_consumers_not_their_hosts(tmp_path, monkeypat
             for widget in dialog.findChildren(QWidget)
             if widget.property(THEMED_ICON_REQUEST)
         }
+        # 「remove」随多宠生成/快捷启动两套管理面板（D51）一起退役：设置窗里已无
+        # 删除类按钮，故不再要求记录它。
         assert recorded >= {"save", "search", "retry", "edit", "multi_select", "add",
-                            "remove", "more", "sound"}, f"漏记的消费者：{recorded}"
+                            "more", "sound"}, f"漏记的消费者：{recorded}"
         from pet.settings_widgets import refresh_settings_icons
 
         assert refresh_settings_icons(dialog) >= dialog.sidebar.count() + 5, (

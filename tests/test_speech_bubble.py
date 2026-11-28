@@ -1016,43 +1016,6 @@ def _metric_widths(metrics: QFontMetrics, text: str) -> list[int]:
     return sorted(width for width in widths if width > 0)
 
 
-def test_balance_chunks_stay_together_when_they_fit():
-    """当前逐字换行会在「赠送」内部、以及「余额」和「¥5.99」之间断开。
-
-    宽度取真实 advance。金额短语自己放得下时，整段必须留在同一行。
-    """
-    from pet.island.balance import format_balance_display
-
-    metrics = _body_metrics()
-    plain = "测" * 12 + "余额 ¥5.99（充值 ¥10.00 / 赠送 ¥2.34）"
-    chunks = ("余额 ¥5.99", "充值 ¥10.00", "赠送 ¥2.34")
-    gift_splits: list[int] = []
-    balance_splits: list[int] = []
-    for width in _metric_widths(metrics, plain):
-        wrapped = "\n".join(paginate_bubble_text(metrics, plain, width, max_lines=8))
-        if metrics.horizontalAdvance("赠送 ¥2.34") <= width and _newline_at(wrapped, "赠送") == 1:
-            gift_splits.append(width)
-        if metrics.horizontalAdvance("余额 ¥5.99") <= width and _newline_at(wrapped, "余额 ¥") in (2, 3):
-            balance_splits.append(width)
-    assert gift_splits, "应能从字体度量推出「赠送」被拆开的宽度"
-    assert balance_splits, "应能从字体度量推出「余额」和金额被拆开的宽度"
-
-    shown = format_balance_display(plain)
-    assert _visible(shown) == plain
-    for width in _metric_widths(metrics, plain):
-        pages = paginate_bubble_text(metrics, shown, width, max_lines=8)
-        wrapped = "\n".join(pages)
-        assert _visible(wrapped).replace("\n", "") == plain
-        for chunk in chunks:
-            if metrics.horizontalAdvance(chunk) <= width:
-                assert _newline_at(wrapped, chunk) == -1, (chunk, width, pages)
-        glyph = max(metrics.horizontalAdvance(char) for char in plain)
-        if width >= glyph:
-            for line in _visible(wrapped).split("\n"):
-                if line:
-                    assert metrics.horizontalAdvance(line) <= width, (line, width)
-
-
 def test_joined_runs_keep_pagination_elision_and_explicit_breaks():
     """连接段参与分页、省略、标点和强制换行；放得下的段不拆，字符顺序保留。"""
     from pet.speech_bubble_text import LINE_START_FORBIDDEN
@@ -1113,13 +1076,11 @@ def test_joined_runs_keep_pagination_elision_and_explicit_breaks():
 
 
 def test_overlong_joined_token_wraps_at_start_and_after_explicit_break():
-    from pet.island.balance import format_balance_display
-
     metrics = _body_metrics()
     amount = "余额 ¥123456789012345678901234567890.99（充值 ¥10.00）"
     width = metrics.horizontalAdvance("余额 ¥1234")
     for prefix in ("", "前文\n"):
-        text = prefix + format_balance_display(amount)
+        text = prefix + _WORD_JOINER.join(amount)
         pages = paginate_bubble_text(metrics, text, width, keep_breaks=True)
         lines = _visible("\n".join(pages)).split("\n")
         assert "".join(lines) == (prefix + amount).replace("\n", "")

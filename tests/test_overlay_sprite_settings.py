@@ -107,30 +107,6 @@ def test_stop_halts_self_talk_timer(tmp_path):
         shell._delete_runtime_marker()
 
 
-def test_settle_supported_resets_flight_playback_speed():
-    """M7：落岛支撑落定与抛掷落地共用速率复位语义（duration 失真源）。
-
-    真世界最小落定场景：thrown sprite 低速贴岛，连 tick 到支撑落定阈值
-    → 收尾必须调 reset_playback_speed（否则飞行倍率除进 duration()，
-    后续 _plan_move 量化失配——sprite_physics 落地分支不是唯一出口）。
-    """
-    from pet.sprite_collision import SpriteCollisionWorld
-    from tests.test_island_bridge import FakeSprite
-
-    world = SpriteCollisionWorld()
-    world.add_static_member("island", 300.0, 140.0, 200.0, 44.0)
-    sprite = FakeSprite(370.0, 100.0)          # 60×60 底部 160 贴岛顶 140（内切圆相交）
-    sprite.interaction_state = "thrown"
-    sprite.set_velocity(type(sprite.velocity)(0.0, 0.0))
-    resets: list = []
-    sprite.reset_playback_speed = lambda: resets.append(1)
-
-    for _ in range(world.support_settle_ticks):
-        world.tick([sprite], 1 / 60)
-
-    assert sprite.interaction_state == "normal"
-    assert resets, "支撑落定收尾未复位飞行播放速率（M7）"
-
 
 def test_island_hit_below_300_still_squashes(tmp_path):
     """GPT 审查阻断：岛撞 60-300 是合法真撞击（静态阈值 60），壳层不得再按

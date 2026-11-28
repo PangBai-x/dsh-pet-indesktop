@@ -111,9 +111,10 @@ def test_config_persists_auto_hide(tmp_path):
 
 
 def test_config_persists_click_behavior_keys(tmp_path):
-    """点击行为（显示余额/自言自语）与音效开关持久化。
+    """点击行为（自言自语）与音效开关持久化。
 
-    三键都是**每宠键**：真值在 ``config-slot-0.json``，生产里由 slot0 的路由视图读写。
+    两键都是**每宠键**：真值在 ``config-slot-0.json``，生产里由 slot0 的路由视图读写。
+    ``click_show_balance`` 随 D51 余额能力退役（已从配置白名单移除），不再参与。
     """
     from pet.config import Config
     from pet.settings_slot_config import route_settings_config
@@ -122,15 +123,13 @@ def test_config_persists_click_behavior_keys(tmp_path):
         return route_settings_config(Config(base=tmp_path, instance_id="slot-0"))
 
     cfg = slot0()
-    assert cfg.get("click_show_balance", False) is False
+    assert cfg.get("click_show_self_talk", False) is False
     cfg.set("click_sound_enabled", False)
-    cfg.set("click_show_balance", True)
     cfg.set("click_show_self_talk", True)
     assert cfg.save() is True
 
     reloaded = slot0()
     assert reloaded.get("click_sound_enabled", True) is False
-    assert reloaded.get("click_show_balance", False) is True
     assert reloaded.get("click_show_self_talk", False) is True
 
 

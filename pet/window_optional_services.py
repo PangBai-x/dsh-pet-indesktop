@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """PetWindow 可选后台服务/效果控制器的懒装配 mixin（Phase 1 门控）。
 
-把主动识屏 / Agent 联动 / 文件投喂 / 黄金回旋 / 边缘探头等“配置关闭就不构造”
+把主动识屏 / Agent 联动 / 文件投喂 / 边缘探头等“配置关闭就不构造”
 的生命周期逻辑从 window.py 拆出，避免继续撑大 window.py（架构红线：行数预算）。
 """
 from __future__ import annotations
@@ -27,31 +27,16 @@ class WindowFeatureGateMixin:
     agent_link_manager: Any = None
     _file_eater: Any = None
     _file_interpret: Any = None
-    # 桌宠隐藏时的气泡改道面（AppShell 注入 → 灵动岛反馈气泡），见
-    # window_alerts.redirect_hidden_bubble；None = 维持原丢弃行为。
-    hidden_bubble_redirect: Any = None
-    # 桌宠隐藏期间灵动岛反馈面是否可用（AppShell 注入 → _island_chat_available）。
-    island_feedback_available: Any = None
-
     def pause_agent_link_for_hide(self) -> None:
         """桌宠隐藏时的联动监视器处置（_pause_activity 委托）。
 
-        灵动岛反馈面可用（hidden_chat 开 + 岛在）时**不暂停**：隐藏期间岛是
-        交互面，DSH 联动事件仍需实时驱动岛反馈气泡（气泡经
-        hidden_bubble_redirect 改道）。否则照旧 pause() 省电（原行为）。"""
+        隐藏期间没有可见的反馈面（D52 起灵动岛整体退役），照旧 ``pause()`` 省电。
+        """
         manager = getattr(self, "agent_link_manager", None)
         if manager is None:
             return
-        island_feedback = getattr(self, "island_feedback_available", None)
-        if callable(island_feedback):
-            try:
-                if island_feedback():
-                    return
-            except Exception:
-                pass
         manager.pause()
     _broker_facade: Any = None
-    _golden_spin: Any = None
     _edge_probe: Any = None
     _throw_egg: Any = None
 
@@ -133,27 +118,16 @@ class WindowFeatureGateMixin:
         self.install_file_eater().interpret_offer = self._file_interpret.offer
         return self._file_interpret
 
-    # ------------------------------------------------------------ 黄金回旋/边缘探头
+    # ------------------------------------------------------------ 边缘探头
     def _install_effect_services(self):
         """安装效果控制器（幂等）。PetWindow 构造末尾调用一次。"""
         if self._edge_probe is None:
             from .edge_probe import EdgeProbeController
             self._edge_probe = EdgeProbeController(self)
-        if self._golden_spin is None:
-            from .golden_spin import GoldenSpinController
-            self._golden_spin = GoldenSpinController(self)
         if self._throw_egg is None:
             from .throw_egg import ThrowEggController
             self._throw_egg = ThrowEggController(self)
         return self
-
-    def trigger_golden_spin(self) -> None:
-        """右键菜单入口：立即开始黄金回旋（边缘探头激活时不叠加）。"""
-        self._install_effect_services()
-        if self._edge_probe.active:
-            return
-        self._golden_spin.cancel_pending()
-        self._golden_spin.start()
 
     def set_edge_probe_enabled(self, on: bool) -> None:
         """右键菜单/设置开关：写配置并同步控制器。"""
@@ -173,9 +147,6 @@ class WindowFeatureGateMixin:
         egg = getattr(self, "_throw_egg", None)
         if egg is not None and egg.active:
             return float(egg.current_angle_deg())
-        spin = getattr(self, "_golden_spin", None)
-        if spin is not None and spin.active:
-            return float(spin.current_angle_deg())
         return 0.0
 
     def _effects_paint(self, painter, rect) -> None:
@@ -212,36 +183,6 @@ class WindowFeatureGateMixin:
             return True
         return False
 
-    def _effects_route_click_golden_spin(self) -> bool:
-        """点击触发黄金回旋路由。
-
-        - 直连模式（golden_spin_direct）或角色无点击素材时：立即 spin_direct()
-          并返回 True，调用方不再播放 Q 弹/点击素材。
-        - armed 模式（有点击素材且未开启直连）：arm_after_click() 并返回 False，
-          调用方继续播点击动画，播完后由 _effects_on_click_anim_finished 接续。
-        - 未开启“点击触发黄金回旋”时返回 False，调用方走普通点击链路。
-        """
-        if self._effects_probe_active():
-            return False
-        if not bool(self.cfg.get("golden_spin_on_click", False)):
-            return False
-        spin = getattr(self, "_golden_spin", None)
-        if spin is None:
-            return False
-        direct = bool(self.cfg.get("golden_spin_direct", False))
-        has_clips = bool(getattr(self, "clicks", None))
-        if not direct and has_clips:
-            spin.arm_after_click()
-            return False
-        spin.cancel_pending()
-        spin.spin_direct()
-        return True
-
-    def _effects_on_click_anim_finished(self) -> None:
-        spin = getattr(self, "_golden_spin", None)
-        if spin is not None:
-            spin.consume_click_finished()
-
     def _effects_on_drag_started(self) -> None:
         if self._effects_probe_active():
             self._edge_probe.on_drag_started()
@@ -255,9 +196,6 @@ class WindowFeatureGateMixin:
         edge = getattr(self, "_edge_probe", None)
         if edge is not None:
             edge.pause()
-        spin = getattr(self, "_golden_spin", None)
-        if spin is not None:
-            spin.cancel()
 
     def _effects_on_shown(self) -> None:
         edge = getattr(self, "_edge_probe", None)

@@ -57,6 +57,7 @@ _ROW_WHITELIST: dict[str, frozenset[str]] = {
     "dsh_enabled": frozenset({"DSH"}),
     "dsh_base_url": frozenset({"DSH"}),
     "dsh_token": frozenset({"DSH"}),
+
     # 文件识别域：解释「交给谁」的产品级说法，不是内部代号。
     "file_interpret_enabled": frozenset({"AI"}),
     # 全局快捷键：行标题必须**与右键菜单项「AI 对话」逐字一致**——用户在菜单上看到

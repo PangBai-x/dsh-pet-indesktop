@@ -27,13 +27,11 @@ import pytest
 
 from pet import config as config_mod
 from pet.config import Config
-from pet.island.segments import CPU, NETWORK
 
 # reload() 白名单键集合现状快照（与 pet/config.py reload() 的
 # "for key in (...)" 元组一致；任何增删必须同步更新本快照）。
 RELOAD_WHITELIST_SNAPSHOT = frozenset(
     {
-        "agent_cost_enabled",
         "allow_cross_screen",
         "anim_menu_stay_open",
         "animation_gap_seconds",
@@ -41,11 +39,7 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "fullscreen_passthrough",
         "hide_from_capture",
         "autostart_wanted",
-        "balance_refresh_minutes",
-        "balance_tier_color_enabled",
-        "balance_tier_label_idle",
-        "balance_tier_label_peak",
-        "balance_tier_labels_mode",
+        "run_elevated",  # D56：以管理员权限运行（防误杀开关，默认关）
         "character",
         "character_aliases",
         "character_profiles",
@@ -57,7 +51,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "chat_follow_pet",
         "chat_reply_voice_enabled",
         "chat_ui_style",
-        "click_show_balance",
         "click_show_self_talk",
         "click_sound_enabled",
         "click_sound_pack",
@@ -80,17 +73,12 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "divination_state",
         "drag_physics",
         "drop_gravity",
-        "dynamic_island",
         "edge_probe_enabled",
         "experimental_shared_decode",
         "facing",
         "feature_activation",
         "ffmpeg_recycle_minutes",
         "first_frame_cache_max_mb",
-        "game_fps_process",
-        "game_fps_target_mode",
-        "golden_spin_direct",
-        "golden_spin_on_click",
         # 全局快捷键（进程级；空串 = 不绑；语音三件套默认 F9/F10/F11，M3.3 D17）
         "hotkey_open_chat",
         "hotkey_look_screen",
@@ -100,12 +88,8 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "hotkey_voice_send",
         # 语音输入录音上限（秒；10–240 夹紧，D17 2026-11-24 改可调）
         "voice_input_max_seconds",
-        "harness_autostart",
-        "harness_launch_target",
         "idle_low_fps_enabled",
         "idle_low_fps_threshold",
-        "island_metrics",
-        "island_network_enabled",
         "lock_position",
         "media_prewarm",
         "mem_min_size_mb",
@@ -117,14 +101,12 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "modern_chat_card_opacity",
         "mouse_through",
         "network_info_menu_enabled",
-        "network_probe_interval_seconds",
         "no_move",
         "on_top",
         "pet_opacity",
         "playback_speed",
         "pnpm_bin",
         "predict_prewarm_lead_ms",
-        "quick_launch_apps",
         "quiet_also_on_fullscreen",
         "quiet_minutes_default",
         "bubble_text_scale",
@@ -147,9 +129,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "shift_drag",
         "show_dock_icon",
         "slingshot_enabled",
-        "spawn_inherit_dynamic_island",
-        "spawn_inherit_size",
-        "spawn_scale",
         "stream_capture_mode",
         "system_notifications_enabled",
         "throw_strength",
@@ -160,12 +139,8 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "voice_chime_custom_quotes_en",
         "voice_chime_custom_quotes_zh",
         "voice_chime_custom_times",
-        "voice_chime_doubao_pitch",
-        "voice_chime_doubao_speaker",
         "voice_chime_enabled",
-        "voice_chime_mimo_model",
-        "voice_chime_mimo_style",
-        "voice_chime_mimo_voice",
+        "voice_chime_use_plugin_tts",
         "voice_chime_pitch",
         "voice_chime_rate",
         "voice_chime_sapi_rate",
@@ -240,6 +215,9 @@ SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "ch
 # 2026-11-26 whale.8 摘除本地记忆 3 键（chat_memory_enabled / chat_memory_auto_extract /
 # chat_memory_extract_interval）与场景扮演 3 键（roleplay_enabled / roleplay_scene /
 # roleplay_cast）：记忆与人格全部归 DSH 侧，桌宠不再持有这些配置面。
+# 2026-11-27 D54 收窄：doubao/mimo 本地引擎 5 键与 D53 的 dsh 本地覆盖 2 键退役；
+# 新增 voice_chime_use_plugin_tts 1 键（插件合成开关，默认开）。
+# 2026-11-28 D56 加 1 键（run_elevated，默认关：以管理员权限运行，重启生效）。
 DEFAULTS_SNAPSHOT = RELOAD_WHITELIST_SNAPSHOT | SPECIAL_CASED_KEYS
 
 
@@ -291,43 +269,6 @@ def test_special_cased_keys_are_the_only_difference(tmp_path):
     whitelist = _actual_reload_whitelist()
     assert defaults - whitelist == SPECIAL_CASED_KEYS
     assert whitelist - defaults == frozenset()
-
-
-# ---------------------------------------------------------------- #129 脏值归一化
-# 音乐关联 / 消费统计这 5 个键此前只在默认值 dict 与 reload 白名单里登记，
-# 没进 _normalize_pet_settings：字符串布尔被 bool() 误开
-# （bool('false') is True，功能自己打开）。下面固定这条修复。
-
-def _dirty_cost_config(tmp_path):
-    """把布尔键写成脏值落盘，再走真实加载路径（reload + _normalize_pet_settings）。"""
-    cfg_dir = tmp_path / config_mod.APP_DIR_NAME
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    (cfg_dir / "config.json").write_text(
-        json.dumps(
-            {
-                "version": 4,
-                "agent_cost_enabled": "yes",
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    return Config(base=tmp_path)
-
-
-def test_dirty_cost_keys_are_normalized(tmp_path):
-    """脏 config.json 加载后：布尔判真（字符串 "yes" 不得原样留在 data 里）。"""
-    cfg = _dirty_cost_config(tmp_path)
-
-    assert cfg.data["agent_cost_enabled"] is True
-
-
-def test_set_normalizes_cost_keys(tmp_path):
-    """set() 的归一化名单同样要覆盖布尔键（设置页写回的值不得绕过钳制）。"""
-    cfg = Config(base=tmp_path)
-
-    cfg.set("agent_cost_enabled", "yes")
-    assert cfg.data["agent_cost_enabled"] is True
 
 
 # ------------------------------------------------- 「回收内存」(#210) 两个键
@@ -472,93 +413,25 @@ def test_set_normalizes_weather_keys(tmp_path):
     )
     cfg.set("weather_city_list", "北京")
     assert cfg.data["weather_city_list"] == []
-# ------------------------------------------- 网络信息 / 灵动岛指标（#172 + Slice C）
-def _dirty_network_config(tmp_path, raw: dict) -> Config:
-    """把网络信息诸键写成脏值落盘，再走真实加载路径（reload + 归一化）。"""
-    cfg_dir = tmp_path / config_mod.APP_DIR_NAME
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    payload = {"version": 4}
-    payload.update(raw)
-    (cfg_dir / "config.json").write_text(
-        json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    return Config(base=tmp_path)
+# ------------------------------------------- 网络信息菜单入口（#172）
+def test_network_menu_key_defaults_on_and_normalizes(tmp_path):
+    """「网络信息」菜单入口：默认开；字符串布尔按字面语义归一。
 
-
-def test_network_keys_defaults_are_off_probe_and_on_menu(tmp_path):
-    """默认值即产品契约：延迟探测默认关（要发包）、菜单入口默认开。
-
-    指标列表（``island_metrics``，P1 Slice C）默认空：附加指标一个都不加。
+    D52 起灵动岛整体退役，探测间隔与指标列表随之删除，只剩这一个菜单键。
     """
     cfg = Config(base=tmp_path)
-    assert cfg.data["island_metrics"] == []
-    assert cfg.data["island_network_enabled"] is False
-    assert cfg.data["network_probe_interval_seconds"] == 1.0
     assert cfg.data["network_info_menu_enabled"] is True
 
+    dirty = tmp_path / "dirty"
+    cfg_dir = dirty / config_mod.APP_DIR_NAME
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.json").write_text(
+        json.dumps({"version": 4, "network_info_menu_enabled": "false"}, ensure_ascii=False),
+        encoding="utf-8")
+    assert Config(base=dirty).data["network_info_menu_enabled"] is False
 
-@pytest.mark.parametrize("raw,expected_network,expected_menu", [
-    ("false", False, False),
-    ("no", False, False),
-    ("true", True, True),
-    ("on", True, True),
-    # 整数不参与布尔解析（同族布尔键同规）：回落到各自默认值
-    (0, False, True),
-    (1, False, True),
-])
-def test_dirty_network_boolean_keys_are_not_truthy_by_string(
-        tmp_path, raw, expected_network, expected_menu):
-    """bool("false") is True —— 字符串布尔必须按字面语义归一（同族键同规）。
-
-    旧键 ``island_network_enabled`` 自 P1 Slice C 起只做**单向迁移**，所以这里
-    断言迁移后的真值落点：判真 → ``island_metrics`` 含 network；判假 → 列表不动；
-    无论哪种，旧键归一化后恒为 False（不再是第二写入来源）。
-    """
-    cfg = _dirty_network_config(tmp_path / f"island-{raw}", {"island_network_enabled": raw})
-    assert cfg.data["island_network_enabled"] is False
-    assert (NETWORK in cfg.data["island_metrics"]) is expected_network
-    cfg2 = _dirty_network_config(tmp_path / f"menu-{raw}", {"network_info_menu_enabled": raw})
-    assert cfg2.data["network_info_menu_enabled"] is expected_menu
-
-
-@pytest.mark.parametrize("raw,expected", [
-    ("abc", 1.0),
-    (None, 1.0),
-    (0.01, 0.5),
-    (0.5, 0.5),
-    (2.5, 2.5),
-    (9999, 60.0),
-])
-def test_dirty_probe_interval_is_clamped(tmp_path, raw, expected):
-    """探测间隔夹到 [0.5, 60]：脏值不得让采样线程以 0.01 秒的节奏发包。"""
-    cfg = _dirty_network_config(tmp_path / str(raw), {"network_probe_interval_seconds": raw})
-    assert cfg.data["network_probe_interval_seconds"] == pytest.approx(expected)
-
-
-def test_set_normalizes_network_keys(tmp_path):
-    """set() 路径同样归一（设置页写回的值不得绕过钳制）。"""
-    cfg = Config(base=tmp_path)
-    cfg.set("island_network_enabled", "false")
-    assert cfg.data["island_network_enabled"] is False
-    assert cfg.data["island_metrics"] == []
-    cfg.set("network_probe_interval_seconds", 0.01)
-    assert cfg.data["network_probe_interval_seconds"] == pytest.approx(0.5)
     cfg.set("network_info_menu_enabled", "off")
     assert cfg.data["network_info_menu_enabled"] is False
-
-
-def test_network_keys_survive_reload_round_trip(tmp_path):
-    """落盘 → 重启加载：指标列表与另两键都是普通白名单键，不得被默认值冲掉。"""
-    cfg = Config(base=tmp_path)
-    cfg.set("island_metrics", [NETWORK, CPU])
-    cfg.set("network_probe_interval_seconds", 3.0)
-    cfg.set("network_info_menu_enabled", False)
-    assert cfg.save() is True
-    restored = Config(base=tmp_path)
-    assert restored.data["island_metrics"] == [NETWORK, CPU]
-    assert restored.data["network_probe_interval_seconds"] == pytest.approx(3.0)
-    assert restored.data["network_info_menu_enabled"] is False
-    cfg.set("weather_city_codes", {"景德镇市": "101240801", "坏": 5})
-    assert cfg.data["weather_city_codes"] == {"景德镇市": "101240801"}
 
 
 # --------------------------------------- M1：城市名归一化幂等、不被别的设置改坏
@@ -610,53 +483,6 @@ def test_city_name_normalization_is_a_fixed_point_on_load_and_reload(tmp_path):
     assert second.data["weather_city"] == "景德镇市"
     assert second.data["weather_city_list"] == ["新乡"]
 
-# ------------------------------------------------- 自启目标（harness_launch_target）
-def _launch_target_config(tmp_path, raw: str) -> Config:
-    """把 ``harness_launch_target`` 写成指定原始值落盘，再走真实加载路径。"""
-    cfg_dir = tmp_path / config_mod.APP_DIR_NAME
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    (cfg_dir / "config.json").write_text(
-        json.dumps({"version": 4, "harness_launch_target": raw}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    return Config(base=tmp_path)
-
-
-def test_harness_launch_target_accepts_service_and_falls_back_to_auto(tmp_path):
-    """归一化认 ``service``（显式只起服务），非法值与已删除的 ``desktop`` 回落 ``auto``。
-
-    2026-11-24 统一 `dsh web`：桌面端目标删除；存量配置里的 desktop 必须回退
-    auto（= service），且该规则在每次加载的归一化里生效。
-    """
-    assert _launch_target_config(tmp_path / "svc", "service").get("harness_launch_target") == "service"
-    assert _launch_target_config(tmp_path / "auto", "auto").get("harness_launch_target") == "auto"
-    for i, bad in enumerate(("desktop", "desktop-gui", "SERVICE2", "", "0")):
-        cfg = _launch_target_config(tmp_path / f"bad{i}", bad)
-        assert cfg.get("harness_launch_target") == "auto", f"非法值 {bad!r} 必须回退 auto"
-
-
-def test_set_harness_launch_target_keeps_service(tmp_path):
-    """set() 路径同样不吞 service（设置页保存走 set → save）。"""
-    cfg = Config(base=tmp_path)
-    cfg.set("harness_launch_target", "service")
-    assert cfg.data["harness_launch_target"] == "service"
-
-
-def test_dirty_cost_config_does_not_break_settings_page(tmp_path):
-    """设置页（settings_pet_controls）面对脏配置必须能构造出来。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet.modern_settings_dialog import ModernSettingsDialog
-
-    QApplication.instance() or QApplication([])
-    cfg = _dirty_cost_config(tmp_path)
-
-    dialog = ModernSettingsDialog(cfg, include_ai=False)
-
-    assert dialog.agent_cost_check.isChecked() is True
-    dialog.close()
-
-
 # ---------------------------------------------------------------- 交付前审查 P1-3 / P2-a / P2-b
 
 
@@ -698,16 +524,6 @@ def test_set_with_huge_integer_does_not_raise(tmp_path):
     cfg.set("first_frame_cache_max_mb", int("9" * 400))
     assert cfg.data["first_frame_cache_max_mb"] == 8
 
-
-def test_agent_cost_enabled_string_false_is_not_truthy(tmp_path):
-    """字符串 "false" 不得被 bool() 误开（同族纪律；音乐 9 键已随 fork D27 摘除）。"""
-    _write_config(tmp_path, {"version": 4, "agent_cost_enabled": "false"})
-    cfg = Config(base=tmp_path)
-    assert cfg.data["agent_cost_enabled"] is False
-
-    cfg = Config(base=tmp_path)
-    cfg.set("agent_cost_enabled", "false")
-    assert cfg.data["agent_cost_enabled"] is False
 
 def test_retired_menu_template_key_is_not_written_back(tmp_path):
     """丢弃必须落到盘上：save() 之后 config.json 里不再有这个键。"""
@@ -758,10 +574,6 @@ def _load_with(tmp_path, **payload):
     return Config(base=tmp_path)
 
 
-def _island_coordinate_config(tmp_path, axis: str, value):
-    return _load_with(tmp_path, dynamic_island={"enabled": True, axis: value})
-
-
 def test_unhashable_enum_keys_fall_back_to_default(tmp_path):
     """枚举键撞 list/dict：成员判断不得抛 TypeError: unhashable type。"""
     for i, (key, expected) in enumerate((("chat_ui_style", "modern"),)):
@@ -774,32 +586,6 @@ def test_unhashable_enum_keys_keep_legal_values(tmp_path):
     """非回归：合法枚举值原样保留（保护不能顺手吃掉合法值）。"""
     assert _load_with(
         tmp_path / "classic", chat_ui_style="classic").get("chat_ui_style") == "classic"
-
-
-def test_huge_island_coordinates_fall_back_to_auto_position(tmp_path):
-    """灵动岛坐标超大整数：回 None（自动定位），不得 OverflowError。"""
-    for axis in ("x", "y"):
-        for i, dirty in enumerate((_HUGE, -_HUGE)):
-            cfg = _island_coordinate_config(tmp_path / f"{axis}{i}", axis, dirty)
-            assert cfg.data["dynamic_island"][axis] is None
-
-
-def test_nonfinite_and_huge_island_opacity_fall_back(tmp_path):
-    """灵动岛不透明度：超大整数/NaN/Infinity 落在 [0.4, 1.0]，不得抛异常。
-
-    超范围数值按区间夹取（与全文件数值键同规），非数值/溢出/NaN 回默认 1.0。
-    """
-    cases = (
-        (_HUGE, 1.0),            # float() 溢出 → 默认
-        (float("nan"), 1.0),     # 不可比较 → 默认
-        (float("inf"), 1.0),     # 超上限 → 夹到 1.0
-        (float("-inf"), 0.4),    # 超下限 → 夹到 0.4
-    )
-    for i, (dirty, expected) in enumerate(cases):
-        cfg = _load_with(
-            tmp_path / f"opacity{i}", dynamic_island={"enabled": True, "opacity": dirty}
-        )
-        assert cfg.data["dynamic_island"]["opacity"] == expected, f"opacity={dirty!r}"
 
 
 def test_huge_quiet_minutes_falls_back_to_default(tmp_path):

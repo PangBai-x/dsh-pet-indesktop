@@ -16,11 +16,11 @@
     cfg/scale/change_scale/playback_speed/set_playback_speed  → 被点 sprite + 各自那份 config
     on_open_chat                                             → PetInstance.open_chat*
     on_open_modern_settings                                   → OverlayShell.open_settings_for
-    on_show_balance / on_check_update / on_open_todo_panel /
+    on_check_update / on_open_todo_panel /
     on_voice_chime_* / on_festival_*                          → AppShell（进程级服务）
     toggle_agent_link                                         → agent_link_manager（共享 manager）
     toggle_proactive_enabled / set_proactive_option           → proactive_watcher（共享监视器）
-    trigger_golden_spin / look_at_screen / rename_character   → 壳的 sprite 等价实现（作用被点 sprite）
+    look_at_screen / rename_character   → 壳的 sprite 等价实现（作用被点 sprite）
     set_edge_probe_enabled                                    → config（探头世界每 tick 热读）
 
 4.2c D13：菜单作用对象 = 右键命中的那一只（``sprite`` 参数）。设置入口按它
@@ -29,7 +29,7 @@
 
 批 B2：作用对象口径对齐旧版一窗一宠（菜单以 ``pet=self`` 建造，每条都作用
 本窗那一只）——读（勾选态/素材清单）与写（动画/速率/大小/拖动物理/回角落/
-黄金回旋/隐藏/看屏幕）一律取 ``self.sprite``，不再混用 ``self._shell.sprite``。
+隐藏/看屏幕）一律取 ``self.sprite``，不再混用 ``self._shell.sprite``。
 批 B7b：逐只设置的持久化与读取都按该 sprite 自己的配置走——``cfg`` 是它的
 配置视图（子宠 = ``config-slot-N.json``，缺键取同源默认），``_persist_sprite_setting``
 写它自己的那份（主宠仍写主配置），「切换角色」也只切被点的那一只。
@@ -97,7 +97,7 @@ class SpriteMenuFacade:
 
     @property
     def _app_shell(self):
-        """AppShell（app.py）：余额/更新/待办/报时/节日/设置进程等进程级服务。"""
+        """AppShell（app.py）：更新/待办/报时/节日/设置进程等进程级服务。"""
         return getattr(self._instance, "shell", None)
 
     def _hosts(self) -> tuple:
@@ -192,7 +192,7 @@ class SpriteMenuFacade:
 
     # ---------------------------------------------------------------- 菜单图标面
     def icon_pixmap(self, size: int = 64) -> QPixmap:
-        """「生小肥鱼」右侧头像：sprite 当前帧（裁白边/缩放由 icons 侧完成）。
+        """sprite 当前帧头像（裁白边/缩放由 icons 侧完成）。
 
         窗口版 ``PetWindow.icon_pixmap`` 取窗口当前帧；sprite 世界的等价物就是
         该 sprite 已渲染的帧位图（``_pixmap``），没有帧时回退到当前 clip 的
@@ -353,11 +353,10 @@ class SpriteMenuFacade:
 
     # ---------------------------------------------------------------- 进程级服务（AppShell）
     def _service_host(self):
-        """手动服务结果（余额 / 天气）的宿主：**发起 sprite 的代次呈现器**。
+        """手动服务结果（天气）的宿主：**发起 sprite 的代次呈现器**。
 
         结果归被点的那一只（旧版一窗一宠天然如此），且请求在飞时把这一只关掉之后，
-        迟到结果只取消呈现——不再冒到别宠头上（2026-10-10 终审 A10；点击余额路径
-        ``overlay_shell:2449`` 早就用 ``_sprite_host(target)`` 收口了，菜单旁路漏了）。
+        迟到结果只取消呈现——不再冒到别宠头上（2026-10-10 终审 A10）。
         拿不到壳的呈现器面（legacy 窗口宿主 / 测试替身）时回退壳本身：那是历史口径，
         至少保证"结果有地方落"。
         """
@@ -373,26 +372,10 @@ class SpriteMenuFacade:
         return self._shell
 
     @property
-    def on_show_balance(self):
-        """「DeepSeek 余额」：``AppShell.show_balance``（app._wire_window 注入的
-        同一个方法）；父窗传**发起 sprite 的呈现器**（呈现代次收口，见
-        :meth:`_service_host`）。壳本身也是合法宿主（``cfg`` / ``show_bubble`` /
-        ``request_link_anim`` 全套面），故壳不可用时不会出现 AttributeError。
-        """
-        if not self._chat_enabled():
-            return None
-        fn = _first_callable(self._hosts(), ("show_balance",))
-        if fn is None:
-            return None
-        host = self._service_host()
-        return lambda *_ignored: fn(host)
-
-    @property
     def on_show_weather(self):
-        """「查看天气」：``AppShell.show_weather``；父窗同样是发起 sprite 的呈现器。
+        """「查看天气」：``AppShell.show_weather``；父窗是发起 sprite 的呈现器。
 
-        与 ``on_show_balance`` 的差别只有一条：**不**受聊天能力门控——天气取的是
-        独立外部数据源，没有聊天/DSL 变体也不该消失。
+        不受聊天能力门控——天气取的是独立外部数据源，没有聊天/DSL 变体也不该消失。
         """
         fn = _first_callable(self._hosts(), ("show_weather",))
         if fn is None:
@@ -405,7 +388,7 @@ class SpriteMenuFacade:
         """「检查更新」：``AppShell.check_update``（窗口版是 ``_slot_wrap`` 包装，
         这里壳本身即唯一窗，无需槽位前缀）。
 
-        父窗同 ``on_show_balance`` 传壳：传 OverlayWindow 会在
+        父窗同 ``on_show_weather`` 传壳：传 OverlayWindow 会在
         ``target.show_bubble`` 抛 AttributeError——而那句在
         ``self._update_checking = True`` 之后、复位 connect 之前，异常会让
         本次会话永久不再检查更新。
@@ -542,17 +525,7 @@ class SpriteMenuFacade:
             return
         self._shell.set_sprite_visible(sprite, False)
 
-    # ---------------------------------------------------------------- 黄金回旋/边缘探头
-    def trigger_golden_spin(self) -> None:
-        """「黄金回旋」：``OverlayShell.trigger_golden_spin(sprite)``（sprite 世界
-        没有 GoldenSpinController，壳用同一组角度常量做 sprite 等价实现）。
-
-        目标 = 被点的那一只（旧版一窗一宠天然只有被点那只）。
-        """
-        fn = getattr(self._shell, "trigger_golden_spin", None)
-        if callable(fn):
-            fn(self.sprite)
-
+    # ---------------------------------------------------------------- 边缘探头
     def set_edge_probe_enabled(self, on: bool) -> None:
         """「边缘探头」开关：只写 config 键。
 
@@ -588,12 +561,6 @@ class SpriteMenuFacade:
             return
         self.cfg.set_character_alias(cid, name)
         self._bubble(f"角色名：{self.cfg.character_display_name(cid)}")
-
-    def on_spawn_pet(self) -> None:
-        self._shell.spawn_pet()
-
-    def on_clear_spawned_pets(self) -> None:
-        self._shell.clear_spawned_pets()
 
     def on_open_settings(self) -> None:
         """打开设置页（D13：按被点 sprite 的 config 身份传给独立设置进程）。"""

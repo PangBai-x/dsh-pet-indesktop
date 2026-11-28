@@ -547,15 +547,12 @@ def test_mid_attach_success_while_other_agent_busy(tmp_path, monkeypatch):
         mgr.shutdown()
 
 
-def test_mid_attach_success_when_hidden_redirects_to_island(tmp_path, monkeypatch):
-    """隐藏态中途挂载收尾：气泡改道岛反馈面，不弹直接气泡、不播 done 音效。"""
+def test_mid_attach_success_when_hidden_drops_bubble_and_sound(tmp_path, monkeypatch):
+    """隐藏态中途挂载收尾：气泡面不可达 → 不弹气泡、不播 done 音效（不静默改道）。"""
     rig = _make_rig(tmp_path, monkeypatch)
     mon, mgr = rig.mon, rig.mgr
     try:
         rig.win.isVisible = lambda: False
-        rig.win.hidden_bubble_redirect = (
-            lambda text, subtitle="", duration_ms=3200:
-            (rig.redirected.append((str(text), duration_ms)), True)[1])
         _write(rig.bridge, "dsh.jsonl", *_IN_FLIGHT_HISTORY)
         mon._probe_online()
         mon._poll()
@@ -565,12 +562,11 @@ def test_mid_attach_success_when_hidden_redirects_to_island(tmp_path, monkeypatc
         _write(rig.bridge, "dsh.jsonl", {"event": "turn/end", "sessionId": "s-1"})
         mon._poll()
         assert "dsh" in mgr._done_pending
-        assert _wait_until(rig.app, lambda: bool(rig.redirected)), rig.redirected
+        for timer in list(mgr._done_pending.values()):
+            timer.timeout.emit()
         _pump(rig.app, 0.3)
     finally:
         mgr.shutdown()
-    texts = [t for t, _ in rig.redirected]
-    assert any(any(w in t for w in _SUCCEED_WORDS) or "干完活" in t for t in texts), texts
     assert rig.bubbles == [], rig.bubbles
     assert rig.sounds == [], rig.sounds
 

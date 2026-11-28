@@ -16,7 +16,7 @@ from .. import catalog
 from .. import feature_activation
 from ..harness_launcher import launch_harness_gui
 from ..updater import QUARK_PAN_URL as QUARK_PAN_URL, REPO_URL as REPO_URL
-from .icons import fitted_pet_pixmap_icon, pet_avatar_menu_icon, vector_menu_icon
+from .icons import fitted_pet_pixmap_icon, vector_menu_icon
 from .menu_styles.common import inherit_menu_style
 
 log = logging.getLogger(__name__)
@@ -933,13 +933,6 @@ def add_screen_capture_menu(menu: QMenu, pet, *, icons: bool = True):
                       callback, close_on_trigger=True)
 
 
-def add_balance(menu: QMenu, pet, *, icons: bool = True):
-    callback = getattr(pet, "on_show_balance", None)
-    if callback is None:
-        return None
-    return add_action(menu, "DeepSeek 余额", "balance" if icons else None, lambda: callback(pet), close_on_trigger=True)
-
-
 def add_no_move(menu: QMenu, pet, *, icons: bool = True):
     action = add_action(menu, "不移动", "pause" if icons else None)
     action.setCheckable(True)
@@ -970,44 +963,6 @@ def add_autostart(menu: QMenu, pet=None, *, icons: bool = True):
     return action
 
 
-def add_spawn_pet(menu: QMenu, pet):
-    callback = getattr(pet, "on_spawn_pet", None)
-    if callback is None:
-        return None
-    if str(menu.property("menuStyle") or "") == "modern":
-        icon = pet_avatar_menu_icon(menu, pet)
-    else:
-        icon = QIcon()
-    action = menu.addAction(icon, "生小肥鱼")
-    action.setProperty("closeOnTrigger", True)
-    connect_action(action, callback)
-    return action
-
-
-def add_clear_spawned_pets(menu: QMenu, pet, *, icons: bool = True):
-    """右键菜单快捷入口：退出所有小肥鱼（slot-N），设置与数据保留。"""
-    callback = getattr(pet, "on_clear_spawned_pets", None)
-    if callback is None:
-        return None
-    return add_action(
-        menu,
-        "退出子肥鱼",
-        "clear" if icons else None,
-        callback,
-        close_on_trigger=True,
-    )
-
-
-def add_golden_spin(menu: QMenu, pet, *, icons: bool = True):
-    """右键菜单快捷入口：让桌宠原地逆时针旋转一圈。"""
-    callback = getattr(pet, "trigger_golden_spin", None)
-    return add_action(
-        menu,
-        "黄金回旋",
-        "play" if icons else None,
-        callback,
-        close_on_trigger=True,
-    )
 
 
 def add_edge_probe(menu: QMenu, pet, *, icons: bool = True):
@@ -1099,31 +1054,6 @@ def add_harness(menu: QMenu, pet, *, icons: bool = True):
         close_on_trigger=True,
     )
     return submenu
-def add_agent_cost(menu: QMenu, pet, *, icons: bool = True):
-    """右键菜单开关：本轮结束时显示消费金额。
-
-    与设置页开关同一份配置（``agent_cost_enabled``），两边实时联动。
-    """
-    action = add_action(menu, "显示本轮消费", "balance" if icons else None)
-    action.setCheckable(True)
-    action.setChecked(bool(pet.cfg.get("agent_cost_enabled", False)))
-
-    def _on_toggled(on: bool) -> None:
-        pet.cfg.set("agent_cost_enabled", bool(on))
-        pet.cfg.save()
-        # 让窗口按新配置同步控制器（与设置页走同一条刷新路径）。
-        for name in ("refresh_pet_settings", "sync_optional_services"):
-            fn = getattr(pet, name, None)
-            if callable(fn):
-                try:
-                    fn()
-                except Exception:
-                    pass
-
-    action.toggled.connect(_on_toggled)
-    return action
-
-
 class _MemoryTrimBridge(QObject):
     """「回收内存」worker → GUI 线程的气泡桥（保活口径同既有的跨线程气泡桥）。
 

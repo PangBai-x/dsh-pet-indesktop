@@ -171,7 +171,6 @@ def _remaining_unlock_ms(seconds: float) -> int:
 # 服务层据此给可操作的降级提示，而不是笼统的「合成失败」。保留常量名是为了既有
 # 调用点与测试不必跟着改。
 EDGE_TTS_MISSING = tts.edge.AVAILABILITY_CODE
-MIMO_KEY_MISSING = tts.mimo.AVAILABILITY_CODE
 
 # 同一条 provider 自检提示每个进程只弹一次（如「音色已下架，已改用晓晓」）
 _ANNOUNCED_NOTES: set[str] = set()

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""issue #216：余额气泡的峰谷副标题必须参与气泡高度预算。
+"""issue #216：气泡副标题必须参与气泡高度预算。
 
 病症（大 DPR 实机报告）：① 副标题跨到气泡轮廓外 ② 换行后第二行被窗口
 底边裁掉 ③ 未着色灰字落在深色桌面上看不清（其实是文字画到了气泡轮廓外的
@@ -13,21 +13,16 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
-from zoneinfo import ZoneInfo
-
 import pytest
 from PySide6.QtCore import QPointF, QRect
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
-from pet.island import balance as balance_mod
 from pet.speech_bubble import BUBBLE_TEXT_COLUMN, PetSpeechBubble
 
-BEIJING = ZoneInfo("Asia/Shanghai")
-# issue 截图里的余额正文形态：短正文（气泡内宽窄），峰谷副标题两行。
-BALANCE_BODY = "余额情况：余额 ¥12.34"
-PEAK_NOW = datetime(2026, 10, 8, 10, 30, tzinfo=BEIJING)   # 高峰 · 下一空闲 12:00
+# issue 截图里的正文形态：短正文（气泡内宽窄），副标题两行。
+BALANCE_BODY = "结果如下：余额 ¥12.34"
+SUBTITLE = "高峰时段 · 距下一空闲时段还有 2 小时 30 分"
 
 STANDARD_STYLES = ("classic_top", "paper_left", "glass_right", "soft_blue_top")
 
@@ -47,7 +42,7 @@ def _show(style: str, scale: float, *, body: str = BALANCE_BODY) -> PetSpeechBub
     bubble.set_text_scale(scale)
     bubble.show_text(
         body, _anchor(), 6000,
-        subtitle=balance_mod.deepseek_pricing_hint_html(now=PEAK_NOW),
+        subtitle=SUBTITLE,
     )
     return bubble
 
@@ -151,7 +146,7 @@ def _assert_subtitle_column_inside_contour(bubble: PetSpeechBubble, *, case: str
 
 @pytest.mark.parametrize("style", STANDARD_STYLES)
 @pytest.mark.parametrize("scale", (1.5, 2.0, 3.0))
-def test_balance_subtitle_stays_inside_scaled_standard_bubble(style, scale):
+def test_subtitle_stays_inside_scaled_standard_bubble(style, scale):
     """气泡文字放大后（大 DPR 实机上更常见），副标题仍须整行落在气泡内。
 
     回归：副标题宽度上限写死 248px 且不随「气泡文字大小」缩放，气泡变宽
@@ -166,7 +161,7 @@ def test_balance_subtitle_stays_inside_scaled_standard_bubble(style, scale):
 
 
 @pytest.mark.parametrize("scale", (1.0, 1.5, 2.0))
-def test_balance_subtitle_stays_inside_breath_bubble(scale):
+def test_subtitle_stays_inside_breath_bubble(scale):
     """吐气水泡的副标题：默认设置即可复现，必须也进高度预算。
 
     回归：呼吸泡画布高度只按正文算，正文盒先占满剩余空间，副标题只能吃

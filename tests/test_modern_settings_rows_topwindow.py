@@ -99,22 +99,17 @@ def test_settings_window_construction_shows_no_free_row_window(tmp_path, monkeyp
 
 def test_settings_window_with_every_dependent_row_visible_shows_no_free_row_window(
         tmp_path, monkeypatch):
-    """依赖项全开：岛指标 + 探测间隔 + 帧率跟随行 + 背景详情行都可见时同样不许出现。
+    """依赖项全开：背景详情行都可见时同样不许出现空闲行窗口。
 
-    这是真实用户的配置形态（开着岛指标、背景选了自定义图）——比默认配置多出
-    「间隔行 / 帧率三行 / 背景五行动态显隐」这条链，正是 ``apply`` 与
-    ``_update_background_visibility`` 在构造期叫得最响的时候。
+    这是真实用户的配置形态（背景选了自定义图）——比默认配置多出「背景五行动态
+    显隐」这条链，正是 ``apply`` 与 ``_update_background_visibility`` 在构造期叫得
+    最响的时候。（岛指标依赖链已随 D52 退役。）
     """
     def tune(config: Config) -> None:
-        config.set("dynamic_island", dict(config.get("dynamic_island"),
-                                          enabled=True, show_info=True))
-        config.set("island_metrics", ["cpu", "mem", "network", "gpu", "fps"])
         config.set("modern_chat_background", "C:/no/such/background.png")
 
     dialog, watcher = _dialog(tmp_path, monkeypatch, tune)
     try:
-        assert dialog.island_network_check.isChecked()
-        assert dialog.game_fps_target_mode_select is not None
         assert dialog.ai_page.background_select.currentData() == "custom"
         _assert_no_free_window(dialog, watcher)
     finally:

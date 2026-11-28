@@ -149,29 +149,6 @@ def test_proxy_fans_out_to_sprite_shell_bubble(tmp_path):
         shell._delete_runtime_marker()
 
 
-def test_hidden_link_bubble_redirect_only_in_overlay_topology(tmp_path):
-    """隐藏期联动气泡改道灵动岛：overlay 转发，legacy 逐位不变（None）。
-
-    agent_link 的 ``_show_link_bubble`` 隐藏期会 ``redirect_hidden_bubble``；
-    共享 proxy 此前不转发该属性 → overlay 拓扑下隐藏期联动气泡全丢。
-    """
-    shell, config = _make_shell(tmp_path)
-    proxy = MultiWindowProxy(_Host(config, overlay_shell=shell))
-    try:
-        shell.overlay.show()
-        assert proxy.hidden_bubble_redirect is None       # 可见期不改道
-        shell.set_pet_visible(False)
-        assert proxy.hidden_bubble_redirect is None       # 无岛反馈面注入 → 维持丢弃
-        shell._instance.shell = type("_Shell", (), {
-            "_island_feedback_bubble":
-                staticmethod(lambda *a, **k: True)})()
-        redirect = proxy.hidden_bubble_redirect
-        assert callable(redirect) and redirect("隐藏期联动气泡") is True
-    finally:
-        shell._delete_runtime_marker()
-
-    legacy = MultiWindowProxy(_Host(cap.CapConfig(tmp_path), windows=[object()]))
-    assert legacy.hidden_bubble_redirect is None          # legacy 逐位不变
 
 
 # ---------------------------------------------------------------- 2/3. 自说自话

@@ -16,13 +16,14 @@ from .base import (
     fallback_ids,
     get,
     labels,
+    settings_providers,
     provider_ids,
     providers,
     register,
     secret_fields,
     unregister,
 )
-from . import doubao, edge, mimo, sapi  # noqa: F401 —— import 即注册（edge 在前 = 默认后备；sapi 为离线本地后端）
+from . import dsh, edge, sapi  # noqa: F401 —— import 即注册（dsh = DSH 主链，见 voice_chime.synth_attempts；edge 为默认后备；sapi 离线本地）
 
 __all__ = [
     "FIELD_KINDS",
@@ -30,16 +31,16 @@ __all__ = [
     "TtsField",
     "TtsProvider",
     "TtsUnavailable",
-    "doubao",
+    "dsh",
     "edge",
     "fallback_ids",
     "get",
     "labels",
-    "mimo",
     "provider_ids",
     "providers",
     "register",
     "sapi",
     "secret_fields",
+    "settings_providers",
     "unregister",
 ]

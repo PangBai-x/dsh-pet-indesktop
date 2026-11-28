@@ -40,7 +40,6 @@ from urllib.parse import unquote
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox
 
-from . import cost as agent_cost_mod
 from .. import harness_launcher
 from ..click_sound import play_sound, resolve_builtin_sound
 from ..agent_event_protocol import parse_agent_event
@@ -172,9 +171,10 @@ _HIDDEN_KWARGS: dict = (
 def _real_profiles() -> list[Path]:
     """真实存在的 dsh profile：profiles 目录下含 package.json 的子目录。
 
-    排除 node_modules 等非 profile 目录（旧版曾把它们当成 profile 去安装）；
-    **desktop profile 一律排除**（2026-11-24 统一 `dsh web` 定案）：桌面端不纳入
-    本项目，不向它装桥/插件、不探测它，装了也不影响桌宠系统。
+    排除 node_modules 等非 profile 目录（旧版曾把它们当成 profile 去安装）。
+    desktop profile **包含在内**（D58，2026-11-29 用户裁定）：联动默认联动电脑版
+    DSH——桥接插件要装进桌面端的 profile 才能收到它的状态事件。D41 的「桌面端
+    出局」只限 DSH 连接侧（不作为宿主/不拉起/不装 pet-suite），不约束联动域。
     """
     profiles_dir = DSH_PROFILE_HOME / "profiles"
     if not profiles_dir.is_dir():
@@ -182,7 +182,6 @@ def _real_profiles() -> list[Path]:
     return sorted(
         p for p in profiles_dir.iterdir()
         if p.is_dir() and (p / "package.json").is_file()
-        and p.name.lower() != "desktop"
     )
 
 
@@ -2386,6 +2385,11 @@ class DshMonitor(BaseAgentMonitor):
         在本线程阻塞无碍——这正是双读方合并省掉旧探测线程的原因）。"""
         try:
             online = any(harness_launcher.is_running(p) for p in _dsh_state_candidate_ports())
+            if not online:
+                # 桌面端旁路（D58 恢复上游语义）：desktop host 端口随版本硬编码
+                # （本机实测 19387，已在候选里），不赌死——端口全 miss 时以
+                # 「桌面端进程在跑」兜底 online。联动默认联动电脑版 DSH。
+                online = harness_launcher.desktop_process_running()
         except Exception:
             log.exception("DSH 在线探测异常")
             online = False
@@ -3266,9 +3270,6 @@ class AgentLinkManager(QObject):
         self.cfg = config
         self.config_dir = config.dir
         self._shutdown = False
-        # Agent 本轮消费统计：用余额差值估算，网络查询走后台线程。
-        self._cost = agent_cost_mod.AgentCostTracker(clock=clock)
-        self._cost_balance_ready.connect(self._on_cost_balance)
         _LIVE_AGENT_LINK_MANAGERS.add(self)
         self._install_token = 0
         self._install_pending: dict[str, int] = {}
@@ -4227,7 +4228,6 @@ class AgentLinkManager(QObject):
         if state in self._BUSY_STATES and prev_raw not in self._BUSY_STATES:
             if not hidden:
                 self._emit_sound("start", agent_key)
-            self._cost_note_start(agent_key)
         elif state == "error" and prev_raw != "error":
             if not hidden:
                 self._emit_sound("error", agent_key)
@@ -5479,7 +5479,6 @@ class AgentLinkManager(QObject):
             self._emit_sound("done", agent_key)
         now = self._clock()
         if now - self._done_cooldown.get(agent_key, 0.0) < self._DONE_COOLDOWN_S:
-            self._cost.abort(agent_key)
             return
         self._done_cooldown[agent_key] = now
         name = self.agent_names.get(agent_key, agent_key)
@@ -5491,13 +5490,9 @@ class AgentLinkManager(QObject):
         self._saw_alert.discard(agent_key)
         self._mark_owner(self._owner_alert_marks, agent_key, owner, on=False)
         if hidden:
-            # 隐藏中：不切待机动画；气泡改道灵动岛反馈面（_show_link_bubble
-            # 内置改道；岛反馈面不可用时丢弃）。消费统计按 abort 收口（原隐藏
-            # 路径语义：防 _busy 永久滞留，下次开始干活被误判成"并发"）。
-            from .. import window_alerts as _window_alerts
-
-            _window_alerts.redirect_hidden_bubble(self.win, text, duration_ms=4500)
-            self._cost.abort(agent_key)
+            # 隐藏中：不切待机动画；气泡丢弃（D52 起灵动岛改道面已退役）。
+            # 消费统计按 abort 收口（原隐藏路径语义：防 _busy 永久滞留，下次
+            # 开始干活被误判成"并发"）。
             return
         # 恢复待机动画：Claude 回合结束没有 idle 事件，不靠这步会一直停在干活动作。
         # 仅当**没有任何写者、任何 Agent 仍在忙**时恢复（避免 A 完成顶掉 B 的工作
@@ -5513,115 +5508,6 @@ class AgentLinkManager(QObject):
                 self.win.switch_clip(self.win.idles[0])
             self._last_applied[agent_key] = ("idle", now)
         self._show_link_bubble(text, important=True)
-        self._cost_finish(agent_key)
-
-    # ------------------------------------------------------------ 本轮消费
-
-    # 余额查询结果回到主线程：(agent_key, 用途, 余额或 None)
-    # 用途为 "baseline"（开始）或 "done"（结束）。
-    _cost_balance_ready = Signal(str, str, object)
-
-    def _cost_enabled(self) -> bool:
-        """消费统计是否启用：开关打开 + 当前 provider 是 DeepSeek。
-
-        只有 DeepSeek 有余额接口；别的 provider 查不到，直接不启用，
-        避免留下"开关开着却永远没数字"的困惑。
-        """
-        if not bool(self.cfg.get("agent_cost_enabled", False)):
-            return False
-        return self._deepseek_provider() is not None
-
-    def _deepseek_provider(self):
-        """取当前激活且支持余额查询的 provider（仅 DeepSeek）。"""
-        try:
-            settings = self.cfg.chat_settings()
-            provider = settings.active_config
-        except Exception:
-            return None
-        base = str(getattr(provider, "base_url", "") or "")
-        if "deepseek.com" not in base:
-            return None
-        return provider
-
-    def _query_cost_balance(self, agent_key: str, purpose: str) -> None:
-        """后台线程查一次余额，结果经信号回主线程。
-
-        **必须绕过余额缓存**：现成的查询入口有 30 秒缓存，而一轮对话常在
-        30 秒内结束，读缓存会让差值恒为 0。这里直接调底层 ``fetch_balance``。
-        """
-        provider = self._deepseek_provider()
-        if provider is None:
-            return
-        try:
-            api_key = self.cfg.resolve_api_key(provider)
-        except Exception:
-            api_key = ""
-        if not api_key:
-            return
-
-        def worker() -> None:
-            total = None
-            try:
-                from ..island.balance import fetch_balance
-
-                data = fetch_balance(
-                    provider.base_url, api_key,
-                    verify_ssl=bool(getattr(provider, "verify_ssl", True)),
-                )
-                total = float(str(data.get("total") or 0) or 0)
-            except Exception:
-                log.debug("消费统计：余额查询失败", exc_info=True)
-            try:
-                self._cost_balance_ready.emit(agent_key, purpose, total)
-            except RuntimeError:
-                pass  # 对象已销毁
-
-        threading.Thread(
-            target=worker, name="agent-cost-balance", daemon=True,
-        ).start()
-
-    def _on_cost_balance(self, agent_key: str, purpose: str, total) -> None:
-        """余额查询回到主线程：按用途写入基线或结算本轮消费。"""
-        if total is None:
-            self._cost.abort(agent_key)
-            return
-        if purpose == "baseline":
-            self._cost.set_baseline(agent_key, float(total))
-            return
-        self._settle_cost(agent_key, float(total))
-
-    def _settle_cost(self, agent_key: str, total: float) -> None:
-        """结束时的余额回来了：算差值并补一条气泡。"""
-        text = self._cost.finish(agent_key, total)
-        if not text:
-            return  # 拿不到基线 / 功能未启用：静默跳过，不显示错的
-        if not hasattr(self.win, "show_bubble"):
-            return
-        try:
-            self.win.show_bubble(text, duration_ms=3600)
-        except Exception:
-            log.debug("消费统计：气泡显示失败", exc_info=True)
-
-    def _cost_note_start(self, agent_key: str) -> None:
-        """Agent 开始干活：记下余额快照。"""
-        if not self._cost_enabled():
-            return
-        self._cost.begin(agent_key)
-        self._query_cost_balance(agent_key, "baseline")
-
-    def _cost_finish(self, agent_key: str) -> None:
-        """Agent 本轮结束：异步查一次余额，回来后算差值补气泡。
-
-        不走同步等待——余额查询要 0.2s 网络往返，阻塞主线程会卡住界面。
-        """
-        if not self._cost_enabled():
-            # 开关中途被关掉：不能裸 return——_busy 里还留着这个 agent 的
-            # 进行态，开关再打开后下次 begin() 会把残留误判成并发。
-            self._cost.abort(agent_key)
-            return
-        if not self._cost.is_tracking(agent_key):
-            return
-        self._query_cost_balance(agent_key, "done")
 
     def _emit_sound(self, event_name: str, agent_key: str) -> None:
         """播放 Agent 生命周期音效；所有 Agent 共用一组全局冷却。"""
@@ -5656,15 +5542,8 @@ class AgentLinkManager(QObject):
         （约 10s 窗口），仍被占才放弃——主动识屏长答复可能占位 15-20s。"""
         if not hasattr(self.win, "show_bubble"):
             return
-        # 桌宠隐藏时 show_bubble/show_alert 会静默丢弃：改道灵动岛反馈面
-        # （AppShell 经 hidden_bubble_redirect 注入；无注入/岛不可用维持丢弃）。
+        # 桌宠隐藏时 show_bubble 会静默丢弃（D52 起灵动岛改道面已退役）。
         # 审批/问题等常驻提示气泡不经本函数（走 show_alert 队列），仍需桌宠可见。
-        is_visible = getattr(self.win, "isVisible", None)
-        if callable(is_visible) and not is_visible():
-            from .. import window_alerts as _window_alerts
-
-            if _window_alerts.redirect_hidden_bubble(self.win, text, duration_ms=duration_ms):
-                return
         # 提醒消息队列激活：任何其他弹窗（含重要气泡）都不覆盖提醒
         if getattr(self.win, "_alert_current", None) is not None or \
                 getattr(self.win, "_alert_queue", None):

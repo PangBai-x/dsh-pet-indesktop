@@ -87,7 +87,7 @@ def assert_no_process_side_effects(env) -> None:
     """
     assert env.pnpm == [], "测试不得执行真实 pnpm"
     assert env.probed, "端口探活必须走替身（表为空说明探活没发生）"
-    assert set(env.probed) <= {3080, 38080, 19389}, \
+    assert set(env.probed) <= {3080, 38080, 19387}, \
         f"探测端口超出了文档化的候选集: {sorted(set(env.probed))}"
 
 
@@ -188,10 +188,8 @@ def _start_shell(tmp_path, monkeypatch, *, dsh=True, topology="overlay", win=Non
     assert config.save(), "落盘：外部变更监视的前提"
     shell = AppShell(app, config)
     shell.instance._create_ui = lambda cid: None
-    shell.instance._apply_spawn_offset = lambda: None
     shell.instance._sync_animation_prewarm = lambda: None
     shell.instance._refresh_chat_windows = lambda: None
-    shell._apply_balance_timer = lambda: None
     shell._sync_dynamic_island = lambda: None
     shell._install_session_watcher = lambda: None
     shell._sync_todo_service = lambda: None
@@ -350,52 +348,6 @@ def test_overlay_external_reenable_restarts_monitor_without_app_restart(overlay_
     _wait_until(lambda: bool(overlay_shell.ui.bubbles), what="新代次的完成提醒")
     assert any("完成" in b or "干完活" in b for b in overlay_shell.ui.bubbles), \
         f"新代次收尾必须照常提醒，实为 {overlay_shell.ui.bubbles}"
-
-
-def test_overlay_external_change_does_not_expand_harness_autostart(overlay_shell):
-    """自启策略只按原门判定：热应用既不新拉起服务，也不改变自启门读数。"""
-    shell, config, env = overlay_shell.shell, overlay_shell.config, overlay_shell.env
-    assert shell._harness_autostart_wanted() is False, "用例前置：默认不开自启"
-
-    _set_link(config, False)
-    _wait_until(lambda: _dsh_monitor(shell)._running is False, what="关")
-    _wait_until(lambda: bool(env.stopped), what="关联动后的 harness 收口线程")
-    _pump(0.5)
-    assert env.launches == [], "关联动不得拉起 dsh 服务"
-    assert env.stopped == [1], "自拉起 dsh 的收口仍按原策略恰一次（不得被新接线放大）"
-    assert shell._harness_autostart_wanted() is False
-
-    _set_link(config, True)
-    _wait_until(lambda: _dsh_monitor(shell)._running is True, what="开")
-    _pump(0.5)
-    assert env.launches == [], "重开联动只恢复读方，不得连带拉起 dsh 服务"
-    assert env.stopped == [1], "重开不产生第二次收口"
-    assert shell._harness_autostart_wanted() is False, "自启门只读 harness_autostart + 联动门"
-
-
-def test_late_duplicate_notification_does_not_restop_harness(overlay_shell):
-    """首轮应用后迟到的同内容重发 → 不得第二次收口自拉起 dsh（也不得拉起）。
-
-    mac CI 那一轮的形态：``_set_link(config, False)`` 之后 ``env.stopped`` 成了
-    ``[1, 1]``——同一次保存的重复通知迟到于首轮应用之后，第二次
-    ``_apply_external_config_change`` 又派了一次 harness 收口线程。与
-    ``test_background_service_gates`` 里的同族用例同一个成因（文件侧 arm 无
-    签名门），这里钉住它落在 DSH 联动链上的后果：收口恰一次、不新拉起服务。
-    """
-    shell, config, env = overlay_shell.shell, overlay_shell.config, overlay_shell.env
-    watcher = shell._config_watcher
-    _set_link(config, False)
-    _wait_until(lambda: _dsh_monitor(shell)._running is False, what="关")
-    _wait_until(lambda: bool(env.stopped), what="关联动后的 harness 收口线程")
-    _pump(0.4)
-
-    watcher.fileChanged.emit(str(shell.config.path))  # 迟到的重复通知（内容未变）
-    _pump(1.0)  # 去抖窗口（300ms）+ 收口线程调度的余量
-    assert env.stopped == [1], f"迟到的重复通知不得再收口一次，实为 {env.stopped}"
-    assert env.launches == [], "关联动不得拉起 dsh 服务"
-    assert _dsh_monitor(shell)._running is False, "读方保持关闭"
-    assert shell._harness_autostart_wanted() is False
-    assert_no_process_side_effects(env)
 
 
 def test_legacy_external_change_applies_shared_manager_once(tmp_path, monkeypatch, out_of_box):

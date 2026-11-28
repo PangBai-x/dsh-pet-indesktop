@@ -20,11 +20,11 @@ import pytest
 pytest.importorskip("PySide6")
 
 EXPECTED_SIDEBAR = [
-    "常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新",
+    "常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新",
 ]
 # 标签键/名：键给代码（稳定），名给用户（可读）。顺序 = 使用顺序。
-# 「天气」（issue #209，2026-10-07）与「点击显示余额」同族——都是"桌宠替你看一眼
-# 外部数据"的互动面，故挂在同一个域里当第三个同级任务，而不是新开侧栏域；
+# 「天气」（issue #209，2026-10-07）是"桌宠替你看一眼外部数据"的互动面，挂在
+# 互动域里当第三个同级任务，而不是新开侧栏域；
 # 「抽签」（每日一签，2026-10-15）同族（用户主动拉一次、桌宠给一个结果），是第四个。
 # 「快捷键」（2026-10-18）是第五个：用户怎么唤出这三个动作，同属"人宠交互"面。
 EXPECTED_TABS = (("click", "点击与音效"), ("self_talk", "自言自语"), ("weather", "天气"),
@@ -35,9 +35,8 @@ ROWS_BY_TAB = {
     "hotkeys": ("hotkey_open_chat", "hotkey_look_screen", "hotkey_screen_capture"),
     "click": (
         "mouse_through", "click_sound", "click_sound_pack", "click_sound_volume",
-        "click_sound_preview", "click_balance", "click_self_talk", "click_self_talk_speak",
-        "click_self_talk_precache", "click_talk_bindings", "golden_spin_click",
-        "golden_spin_direct",
+        "click_sound_preview", "click_self_talk", "click_self_talk_speak",
+        "click_self_talk_precache", "click_talk_bindings",
     ),
     "self_talk": (
         "self_talk_bubble_style", "self_talk", "self_talk_duration", "self_talk_min",
@@ -107,12 +106,12 @@ def test_every_interaction_row_routes_to_its_tab_and_is_reachable(dialog):
     半数行另有**父开关显隐联动**（既有契约，见 test_desktop_pet_features 的依赖显隐
     用例与 test_click_self_talk_speech）：``self_talk_*`` 细项随「气泡自言自语」、
     ``click_self_talk_*`` / ``click_talk_bindings`` 随「点击触发自言自语」、
-    ``click_sound_*`` 细项随「点击音效」、``golden_spin_direct`` 随「点击回旋」。
-    所以先把这四个父开关全打开，再断言"激活标签后确实看得到"。
+    ``click_sound_*`` 细项随「点击音效」。
+    所以先把这三个父开关全打开，再断言"激活标签后确实看得到"。
     """
     from pet.settings_widgets import SettingsTabContainer
 
-    for parent in ("self_talk_check", "click_self_talk_check", "click_sound_check", "golden_spin_click_check"):
+    for parent in ("self_talk_check", "click_self_talk_check", "click_sound_check"):
         getattr(dialog, parent).setChecked(True)
     tabs = _interaction_page(dialog).findChild(SettingsTabContainer, "settingsTaskTabs")
     for tab_key, keys in ROWS_BY_TAB.items():

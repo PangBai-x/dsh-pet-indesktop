@@ -100,6 +100,10 @@ class TtsProvider:
     fields: tuple[TtsField, ...] = ()
     #: 是否可作为其他后端的后备（失败回退链）
     is_fallback: bool = False
+    #: 是否出现在设置页的「语音引擎」下拉与参数区里。False = 内部链路用的
+    #: 供应者（如 DSH 插件合成）：不占引擎下拉、不带本地参数行，由链序逻辑
+    #: 自行安排（D54：桌宠只留 edge / Windows 本地两个可配引擎）。
+    in_settings: bool = True
     #: 不可用时的用户可见提示（给「怎么办」，不是「失败了」）
     unavailable_message: str = ""
     #: 不可用原因码（availability() 返回它；服务层据此选提示）
@@ -194,6 +198,11 @@ def providers() -> tuple[TtsProvider, ...]:
 
 def provider_ids() -> tuple[str, ...]:
     return tuple(_REGISTRY)
+
+
+def settings_providers() -> tuple[TtsProvider, ...]:
+    """出现在设置页里的供应者（按注册顺序；见 ``TtsProvider.in_settings``）。"""
+    return tuple(provider for provider in _REGISTRY.values() if provider.in_settings)
 
 
 def labels() -> dict[str, str]:

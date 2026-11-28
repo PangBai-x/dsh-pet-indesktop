@@ -3763,3 +3763,19 @@ def test_secret_store_keeps_working_when_placeholder_modules_cannot_be_imported(
     store._keyring = _ThirdParty
     store._usable = None
     assert store.available is True
+
+
+def test_dsh_token_eye_toggles_plain_text(tmp_path, monkeypatch):
+    """连接口令的「眼睛」：默认密文，点一下明文，再点回密文；保存仍取同一个输入框。"""
+    from PySide6.QtWidgets import QLineEdit
+
+    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
+    page.dsh_token.setText("s3cret-token")
+    assert page.dsh_token.echoMode() == QLineEdit.EchoMode.Password
+    page._token_reveal_action.trigger()
+    assert page.dsh_token.echoMode() == QLineEdit.EchoMode.Normal
+    assert page.dsh_token.text() == "s3cret-token"
+    assert page._token_reveal_action.toolTip() == "隐藏口令"
+    page._token_reveal_action.trigger()
+    assert page.dsh_token.echoMode() == QLineEdit.EchoMode.Password
+    assert page._token_reveal_action.toolTip() == "显示明文"

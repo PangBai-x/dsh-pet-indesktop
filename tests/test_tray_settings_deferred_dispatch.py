@@ -198,25 +198,20 @@ def test_tray_menu_open_syncs_check_marks_without_side_effects(tmp_path):
     """弹出托盘菜单只同步勾选态看相，绝不顺手执行副作用。
 
     旧接线（``toggled``）在弹出前的那次程序化 ``setChecked`` 也会触发副作用：
-    开一次菜单就把鼠标穿透/岛开关/系统登录项重写一遍。副作用改挂 ``triggered``
+    开一次菜单就把鼠标穿透/系统登录项重写一遍。副作用改挂 ``triggered``
     后，程序化同步不发这个信号——勾选态接线不变，改动只落在"不再误触发"。
     """
     shell, win, tray, menu = _tray_shell(tmp_path)
-    synced: list = []
     autostart_calls: list = []
-    shell._sync_dynamic_island = lambda: synced.append(True)
     shell.instance._set_autostart = (
         lambda enabled, target=None: (autostart_calls.append(enabled), True)[1])
     try:
         shell.config.set("mouse_through", True)
-        shell.config.set("dynamic_island", {"enabled": False})
         menu.aboutToShow.emit()
         app.processEvents()
 
         assert _entry(menu, "鼠标穿透").isChecked() is True, "勾选态跟着配置走"
-        assert _entry(menu, "灵动岛").isChecked() is False, "勾选态跟着配置走"
         assert win.mouse_through_calls == [], "弹菜单不得动穿透开关"
-        assert synced == [], "弹菜单不得同步岛"
         assert autostart_calls == [], "弹菜单不得写系统登录项"
     finally:
         _close_tray(tray, menu)
@@ -304,31 +299,6 @@ def test_tray_switch_character_waits_for_menu_close(tmp_path):
     finally:
         _close_tray(tray, char_menu, menu)
 
-
-def test_tray_island_check_waits_for_menu_close(tmp_path):
-    """托盘「灵动岛」勾选：勾选态即时翻转（用户看得到），岛同步延到菜单关闭后。
-
-    旧接法是 ``toggled``——菜单弹出前 ``setChecked`` 同步勾选态时也会被误触发
-    （弹一次菜单就把配置重写一遍），且开/关岛窗发生在跟踪会话里。
-    """
-    shell, _win, tray, menu = _tray_shell(tmp_path)
-    synced: list = []
-    shell._sync_dynamic_island = lambda: synced.append(True)
-    action = _entry(menu, "灵动岛")
-    before = bool(shell.config.get("dynamic_island", {}).get("enabled", True))
-    try:
-        _open_menu(menu)
-
-        action.trigger()
-        assert action.isChecked() is (not before), "勾选态必须即时翻转"
-        assert synced == [], "菜单还开着，岛同步不许内联执行"
-        assert not menu.isVisible(), "点击后菜单必须先关"
-
-        assert _wait_until(lambda: synced == [True]), "菜单关闭后必须同步一次岛"
-        assert bool(shell.config.get("dynamic_island", {}).get("enabled", True)) is (not before), \
-            "落盘的是用户点出来的勾选态"
-    finally:
-        _close_tray(tray, menu)
 
 
 def test_tray_mouse_through_check_waits_for_menu_close(tmp_path):
@@ -442,26 +412,21 @@ def test_overlay_tray_return_to_corner_waits_for_menu_close(tmp_path):
         _close_overlay_tray(shell)
 
 
-@pytest.mark.parametrize("label,delta", [
-    ("生小肥鱼", +1),
-    ("退出子肥鱼", -1),
-])
-def test_overlay_tray_pet_lifecycle_waits_for_menu_close(tmp_path, label, delta):
-    """overlay 托盘「生小肥鱼 / 退出子肥鱼」：生灭 sprite 与各自库，同样延迟派发。"""
+def test_overlay_tray_restore_slot0_waits_for_menu_close(tmp_path):
+    """overlay 托盘「生成 / 恢复 slot0」：恢复主宠同样延迟派发（D51 单宠化）。"""
     shell, menu = _overlay_tray(tmp_path)
+    calls: list = []
     try:
-        if delta < 0:
-            shell.spawn_pet()                # 前置：先有一只子肥鱼可退
-            menu = shell.tray.contextMenu()  # 生灭会重建菜单，重取
-        before = len(shell._spawned)
+        shell._restore_slot0 = lambda: calls.append(True)
+        shell._refresh_tray_menu()
+        menu = shell.tray.contextMenu()
         _open_menu(menu)
 
-        _entry(menu, label).trigger()
-        assert len(shell._spawned) == before, f"{label}：菜单还开着不许内联执行"
+        _entry(menu, "生成 / 恢复 slot0").trigger()
+        assert calls == [], "菜单还开着不许内联执行"
         assert not menu.isVisible(), "点击后菜单必须先关"
 
-        assert _wait_until(lambda: len(shell._spawned) == before + delta), \
-            f"菜单关闭后必须生灭一次（{label}）"
+        assert _wait_until(lambda: calls == [True]), "菜单关闭后必须恢复一次"
     finally:
         _close_overlay_tray(shell)
 

@@ -13,7 +13,7 @@
 
 为什么编排单独立一层（而不是塞进窗口类）：宿主有两条（``PetWindow`` 单窗拓扑与
 ``OverlayShell`` sprite 拓扑），窗口类里各写一遍必然漂移；这里只认一个 duck-typed
-宿主面（``cfg`` / ``show_bubble`` / ``proactive_watcher`` / ``screen_capture_island``），
+宿主面（``cfg`` / ``show_bubble`` / ``proactive_watcher``），
 两条宿主各自只挂一个零参回调。整个文件不 import 任何窗口模块。
 
 六条纪律（每条都有对应用例）：
@@ -283,22 +283,6 @@ def _host_watcher(host):
     return getattr(shared, "proactive", None)
 
 
-def _host_island(host):
-    provider = getattr(host, "screen_capture_island", None)
-    if callable(provider):
-        try:
-            island = provider()
-        except Exception:
-            log.debug("快速识屏：取灵动岛失败", exc_info=True)
-            island = None
-        if island is not None:
-            return island
-    island = getattr(host, "island", None) or getattr(host, "dynamic_island", None)
-    if island is None:
-        island = getattr(getattr(getattr(host, "_instance", None), "shell", None), "island", None)
-    return island
-
-
 def _host_bubble(host):
     fn = getattr(host, "show_bubble", None)
     return fn if callable(fn) else None
@@ -356,11 +340,10 @@ class ScreenCapturePresenter:
     最新"，让旧回调复活，那比内存增长更不可接受。
     """
 
-    def __init__(self, *, island=None, bubble=None,
+    def __init__(self, *, bubble=None,
                  panel_factory=ScreenResultPanel, panel_parent=None,
                  style: str | None = None, continue_ask=None,
                  language_change=None) -> None:
-        self._island = island
         self._bubble = bubble
         self._panel_factory = panel_factory
         self._panel_parent = panel_parent
@@ -413,7 +396,7 @@ class ScreenCapturePresenter:
         panel = self.panel()
         if panel is None:
             return None
-        panel.show_result(result, self.island_widget(),
+        panel.show_result(result, None,
                           on_continue_ask=self._continue_ask, below=below,
                           on_language_change=self._language_change,
                           round_key=round_key)
@@ -478,40 +461,8 @@ class ScreenCapturePresenter:
             return None
         return self._panel
 
-    def island_widget(self):
-        """可达且可见的岛（岛可能被关掉/重建，所以每次都现取）。"""
-        island = self._island
-        if callable(island):
-            try:
-                island = island()
-            except Exception:
-                return None
-        if island is None:
-            return None
-        try:
-            import shiboken6
-
-            if not shiboken6.isValid(island):
-                return None
-        except TypeError:  # 非 Qt 对象（测试替身）
-            pass
-        except Exception:
-            return None
-        visible = getattr(island, "isVisible", None)
-        if callable(visible) and not visible():
-            return None
-        return island
-
     # ------------------------------------------------------------ 内部
     def _notify(self, text: str, kind: str) -> None:
-        island = self.island_widget()
-        if island is not None:
-            try:
-                island.set_last_message(text)
-                island.notify_event(kind)
-                return
-            except Exception:
-                log.debug("快速识屏：灵动岛展示失败，回落气泡", exc_info=True)
         if self._bubble is not None:
             try:
                 self._bubble(text, duration_ms=6000)
@@ -1078,7 +1029,6 @@ class ScreenCaptureActions(QObject):
         # 主题（结果浮层的浅色/深色）也从宿主现取：与菜单同一个配置键，读不到就是
         # "跟着宿主调色板判"（None），不再让浮层自己写死深色。
         return ScreenCapturePresenter(
-            island=lambda: _host_island(host),
             bubble=_host_bubble(host),
             panel_factory=ScreenResultPanel,
             panel_parent=_host_dialog_parent(host),

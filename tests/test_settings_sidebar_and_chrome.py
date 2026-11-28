@@ -8,7 +8,7 @@
 口径（都落在真实 ``ModernSettingsDialog`` 这个公开 seam 上）：
 
 1. **侧栏宽度 = ``max(200, 内容所需)``**：200px 是设计令牌，但放大字体下按钮文案会
-   长过它——本机实测 1.5 倍字体（20px）时侧栏按钮（「重置本宠设置…」）的 ``sizeHint``
+   长过它——本机实测 1.5 倍字体（20px）时侧栏按钮（D57 起为「重置设置…」等三枚命令按钮）的 ``sizeHint``
    要 186px，而 200px 的侧栏内宽只有 175px，文字会被省略号吃掉。宽度按**最宽的
    非撑满子控件**算，默认字体下恒为 200（逐像素不变），放大字体下跟着长；**构造之后
    字体才变大也要跟上**（系统放大字体 / 无障碍放大 / 截图脚本的 ``--font-scale`` 都是
@@ -140,17 +140,19 @@ def test_sidebar_grows_so_button_copy_is_not_elided_at_150_percent_font(
     """放大字体后侧栏按钮不许被压到小于自己的 ``sizeHint``（文字被省略号吃掉）。
 
     判据是**按钮自己的宽度 ≥ sizeHint 宽度**：``QPushButton`` 里文字比控件宽时 Qt
-    直接省略，用户看到的是「重置本宠设…」这种半截文案。
+    直接省略。D57 起侧栏命令按钮文案变短（「重置设置…」等三枚），1.5 倍字体下
+    内容不再超过 200px 设计令牌——本用例按真实判据（不省略）钉住；"内容超宽时
+    侧栏跟着长"的机制由上面合成按钮的用例守着（不依赖具体文案长短）。
     """
     dialog = _dialog(tmp_path, monkeypatch, font_scale=FONT_SCALE)
     try:
         pane = _pane(dialog)
-        assert pane.width() > SIDEBAR_MIN_WIDTH, (
-            "放大字体后侧栏没有跟着变宽：按钮文案会被省略号吃掉")
+        assert pane.width() >= SIDEBAR_MIN_WIDTH
         buttons = [
             ("保存并退出", dialog.save_exit_button),
-            ("本宠重置", dialog.reset_defaults_btn),
-            ("全局重置", getattr(dialog, "reset_global_defaults_btn", None)),
+            ("重置设置", dialog.reset_defaults_btn),
+            ("配置导出", getattr(dialog, "export_config_btn", None)),
+            ("配置导入", getattr(dialog, "import_config_btn", None)),
         ]
         for name, button in buttons:
             if button is None:
@@ -163,28 +165,43 @@ def test_sidebar_grows_so_button_copy_is_not_elided_at_150_percent_font(
 
 
 def test_sidebar_width_tracks_a_font_change_after_construction(tmp_path, monkeypatch):
-    """构造之后再放大字体也要跟上（尺寸只在构造时算是同一条缺陷的另一种表现）。"""
+    """构造之后再放大字体也要跟上（尺寸只在构造时算是同一条缺陷的另一种表现）。
+
+    D57 后按钮文案变短，1.5 倍字体下内容可能仍装在 200px 里——侧栏宽不宽随内容，
+    真正的回归面是**按钮不许被省略**（宽度 ≥ sizeHint）。
+    """
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         pane = _pane(dialog)
         assert pane.width() == SIDEBAR_MIN_WIDTH
         _scale_fonts(dialog, FONT_SCALE)
         app.processEvents()
-        assert pane.width() > SIDEBAR_MIN_WIDTH, (
-            "字体是在构造之后变大的：侧栏宽度没跟上，按钮文案会被省略")
+        assert pane.width() >= SIDEBAR_MIN_WIDTH
+        buttons = [
+            ("保存并退出", dialog.save_exit_button),
+            ("重置设置", dialog.reset_defaults_btn),
+            ("配置导出", getattr(dialog, "export_config_btn", None)),
+            ("配置导入", getattr(dialog, "import_config_btn", None)),
+        ]
+        for name, button in buttons:
+            if button is None:
+                continue
+            assert button.width() >= button.sizeHint().width(), (
+                f"{name} 按钮在放大字体下被省略（{button.width()} < "
+                f"{button.sizeHint().width()}）：侧栏没跟上内容")
     finally:
         dialog.close()
 
 
 # ------------------------------------------------------------------ 2. 导航可达
 def test_default_window_shows_every_domain_without_scrolling(tmp_path, monkeypatch):
-    """默认窗口 800×560：11 个能力域全部落在侧栏视口里（不必滚动才发现「更新」）。
+    """默认窗口 800×560：10 个能力域全部落在侧栏视口里（不必滚动才发现「更新」）。
 
     判据是 ``scrollBar.maximum() == 0``：内容只要比视口高 1px，Qt 就把它抬到 1（实测
     556 → 555 的分界），没有"差一点也算过"的余地。余量只来自侧栏纵向间距——导航行高是
     显式 ``setSizeHint``（与字体无关），其余子控件的高度由 13px 字号与 QSS
     ``min-height`` 决定。CI 280 上 6px 间距留的 4px 余量被 Ubuntu runner 的字体/风格吃光，
-    第 10 行落到视口外（ubuntu-latest 红、windows/macOS 绿）；间距因此收到 3px，
+    最后一行落到视口外（ubuntu-latest 红、windows/macOS 绿）；间距因此收到 3px，
     本机余量 4 → 19px。2026-10-21 能力域 10 → 11（新增「功能」域）：行高按同一判据
     从 34 校准到 31（实测 11 × 31 余量 17px，与之前相当），间距与行距不动。
     别的平台再把这份余量吃掉，说明"默认尺寸真的装不下"，
@@ -193,7 +210,7 @@ def test_default_window_shows_every_domain_without_scrolling(tmp_path, monkeypat
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         sidebar = dialog.sidebar
-        assert sidebar.count() >= 11, "能力域少了一个（本用例会假绿）"
+        assert sidebar.count() >= 10, "能力域少了一个（本用例会假绿）"
         assert sidebar.verticalScrollBar().maximum() == 0, (
             "默认尺寸下侧栏仍需滚动：最后一个能力域被截在视口外")
         viewport = sidebar.viewport().height()
@@ -210,7 +227,7 @@ def test_every_domain_is_reachable_at_both_window_sizes(tmp_path, monkeypatch,
                                                         width, height):
     """两个尺寸下每个能力域都能滚进视口并选中切页（键盘/滚轮可达的机器判据）。
 
-    720×500 下侧栏装不下 11 行，需要滚动——这里量的是"滚得到、选得中、切得过去"：
+    720×500 下侧栏装不下 10 行，需要滚动——这里量的是"滚得到、选得中、切得过去"：
     只断言 ``setCurrentRow`` 会漏掉"选中了但在视口外"这种不可达。
     """
     dialog = _dialog(tmp_path, monkeypatch, width=width, height=height)
@@ -243,8 +260,9 @@ def test_sidebar_children_are_not_clipped_by_the_pane(tmp_path, monkeypatch,
             ("保存并退出", dialog.save_exit_button),
             ("搜索框", dialog.search_edit),
             ("导航", dialog.sidebar),
-            ("本宠重置", dialog.reset_defaults_btn),
-            ("全局重置", getattr(dialog, "reset_global_defaults_btn", None)),
+            ("重置设置", dialog.reset_defaults_btn),
+            ("配置导出", getattr(dialog, "export_config_btn", None)),
+            ("配置导入", getattr(dialog, "import_config_btn", None)),
             ("版本号", dialog.version_footer),
         ]
         for name, widget in children:

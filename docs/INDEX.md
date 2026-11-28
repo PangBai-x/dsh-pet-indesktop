@@ -32,7 +32,7 @@
 | [`../README.md`](../README.md) | 主说明，**用户优先**：下载/安装/使用/功能/隐私/已知限制/求助在前，开发者入口与约束在后（详细开发约束以 `AGENTS.md` 与 `docs/` 为准；逐条变更史已下沉到 [`CHANGELOG-ARCHIVE-2026-10.md`](CHANGELOG-ARCHIVE-2026-10.md)，素材制作链下沉到 [`ASSET-PIPELINE.md`](ASSET-PIPELINE.md)，模块一览/Harness 机制/性能内存口径下沉到 [`DEV-HANDOVER.md`](DEV-HANDOVER.md) §10）。 | 第一次接触项目；查用户可见行为、发布形态、上游同步状态、当前版本是否已发布。**工程细节（模块职责、端口/反查口径、内存调节键、包体与内存实测）不要在 README 里找**——按上句的下沉去向查。 |
 | [`../AGENTS.md`](../AGENTS.md) | 工程指南：项目结构、变更纪律、CI 成本纪律、"Context pointers" 触发表、agent skills 入口。 | 提交任何代码之前；尤其改动碰撞选举、ffmpeg 派生、打包、菜单、设置、PR 合并前，先查 "Context pointers"。 |
 | [`../CONTEXT.md`](../CONTEXT.md) | 领域术语表（Shared UX Contract / Settings System / Menu Action Model / Report Gate / Session-End Spawn Freeze 等）与禁用说法。 | 命名新概念、写设计文档、或需要确认"这个词在本项目里到底指什么"时；提案与既有术语冲突时必须先读。 |
-| [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | 第三方素材、组件**与随包分发的第三方二进制**（如 `resources/presentmon/` 的帧率采集后端及其 MIT 原文）的授权声明；本文件本身随桌面三端产物（`_internal/`）与 APK 资产分发。 | 新增/替换动画素材、图标、字体、第三方库，或**把任何第三方二进制（含内置音效）随包分发**时（后者另有构建期的 sha256/架构门与 `--add-data` 接线守卫，见 [`ONEDIR_PACKAGING.md`](ONEDIR_PACKAGING.md) 第一、四节与 [`ANDROID.md`](ANDROID.md)）；素材制作与入库流程见 [`ASSET-PIPELINE.md`](ASSET-PIPELINE.md)，新素材的来源署名必须同步回本文。 |
+| [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | 第三方素材、组件**与随包分发的第三方二进制**的授权声明；本文件本身随桌面三端产物（`_internal/`）与 APK 资产分发。 | 新增/替换动画素材、图标、字体、第三方库，或**把任何第三方二进制（含内置音效）随包分发**时（后者另有构建期的 sha256/架构门与 `--add-data` 接线守卫，见 [`ONEDIR_PACKAGING.md`](ONEDIR_PACKAGING.md) 第一、四节与 [`ANDROID.md`](ANDROID.md)）；素材制作与入库流程见 [`ASSET-PIPELINE.md`](ASSET-PIPELINE.md)，新素材的来源署名必须同步回本文。 |
 
 ---
 
@@ -41,7 +41,7 @@
 | 文档 | 一句话内容 | 何时必读 |
 |---|---|---|
 | [`ANDROID.md`](ANDROID.md) | Android 0.2.1 原生悬浮桌宠的安装、工具链、音效试听、Q 弹留白、碰撞坐标、设置兼容与设备验收入口。 | 修改 Android 客户端、资源导出、SDK/Gradle 构建或准备手机测试包时必读。 |
-| [`ONEDIR_PACKAGING.md`](ONEDIR_PACKAGING.md) | onedir 打包流水线：绿色版 zip + Inno Setup 安装包，目标是运行期零解压、不产生 `_MEI` 缓存；含随包资产三块（`resources/presentmon/` 第三方后端、帧序列素材）各自的构建门与诚实边界，以及帧率采集权限为何不随包任何提权组件、`keyring` 为何四个变体都要带、`LICENSE`/`THIRD_PARTY_NOTICES.md` 怎么随包。 | **改 edge-tts 版本门禁、排查打包后语音失效、改 PyInstaller spec、打包资源、`--exclude-module`/`--collect-all`/`--add-data` 清单、或平台构建脚本（`scripts/build_onedir.ps1` / `build_macos.sh` / `build_linux.sh`）时必读**（AGENTS.md 口径）。**「no-chat 变体到底排掉了什么」以本文第四节为准**（2026-10-17 起只排 `pet.chat`）。 |
+| [`ONEDIR_PACKAGING.md`](ONEDIR_PACKAGING.md) | onedir 打包流水线：绿色版 zip + Inno Setup 安装包，目标是运行期零解压、不产生 `_MEI` 缓存；含随包资产（帧序列素材、本地 OCR 模型）各自的构建门与诚实边界，`keyring` 为何四个变体都要带、`LICENSE`/`THIRD_PARTY_NOTICES.md` 怎么随包。 | **改 edge-tts 版本门禁、排查打包后语音失效、改 PyInstaller spec、打包资源、`--exclude-module`/`--collect-all`/`--add-data` 清单、或平台构建脚本（`scripts/build_onedir.ps1` / `build_macos.sh` / `build_linux.sh`）时必读**（AGENTS.md 口径）。**「no-chat 变体到底排掉了什么」以本文第四节为准**（2026-10-17 起只排 `pet.chat`）。 |
 | [`ASSET-PIPELINE.md`](ASSET-PIPELINE.md) | 动画素材流水线：素材在仓库里的位置与几何/清单约定（`body_box`、脚底 `y=330`）、参考项目「三件套」生成链（提示词绿幕规范 → 抠像/归一化 → 640×360 透明 WebM）、GIF 变体重生成、新角色入库流程与素材授权同步要求。 | **做/替换动画素材、跑 `scripts/convert_to_gif.py`、或新增角色入库时必读**；用户侧「换角色/热加载」在 [`../README.md`](../README.md)「动画素材与自定义角色」。 |
 | [`STABLE_BUILDS.md`](STABLE_BUILDS.md) | 稳定版构建冻结记录：受保护文件名、构建隔离规则、防止误覆盖稳定版产物。 | **改发布/构建工作流时必读**（AGENTS.md 口径）。注意其冻结对象是 onefile 时代的 `dist/*.exe`，现行发布形态已是 onedir（见文末过时清单）。 |
 | [`BUILD-CI-FAILURE-NOTES-2026-08.md`](BUILD-CI-FAILURE-NOTES-2026-08.md) | 三平台打包/CI 反复踩坑与最终解法汇总（持续更新）：脚本统一入口、资源漏收集、依赖只在叶子模块导入导致整族用例红等。 | CI 连续两轮红、或遇到"本机红 CI 绿"的依赖类假红时；动手重试之前先查这里是否已有同类记录。 |

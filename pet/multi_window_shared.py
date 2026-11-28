@@ -83,7 +83,7 @@ class MultiWindowProxy:
 
     #: 不可见期间也**不能丢**的状态类提醒（阻塞型交互 + 硬失败）：这些事件的本地
     #: 真值在 manager 的 pending 表里，owner 拿到后可以持有/改道，恢复可见时按同一
-    #: id 补投。其余（过程汇报、模型访问、余额等瞬时提醒）保持"没有可见目标就不投"
+    #: id 补投。其余（过程汇报、模型访问等瞬时提醒）保持"没有可见目标就不投"
     #: 的既有语义，避免隐藏期凭空多出正文落点。
     _STATEFUL_ALERT_TYPES = frozenset({
         "approval", "question", "interaction", "cordis", "execution/failed",
@@ -320,21 +320,6 @@ class MultiWindowProxy:
         # G2.5 联动去重：读共享 agent_link 管理器（无共享时为 None）
         shared = getattr(self._shell, "_shared", None)
         return getattr(shared, "agent_link", None) if shared is not None else None
-
-    @property
-    def hidden_bubble_redirect(self):
-        """隐藏期气泡改道面（``window_alerts.redirect_hidden_bubble`` 读它）。
-
-        **仅 overlay 拓扑转发**：sprite 世界的壳（OverlayShell）提供该面，
-        agent_link 的联动气泡在隐藏期才能落到灵动岛反馈面（4.3 后半）。
-        legacy 拓扑返回 None——共享 proxy 此前不转发该属性，转发就是 legacy
-        行为变化（PetWindow 的注入面由各窗自持），不在本刀范围。
-        """
-        overlay_shell = getattr(self._shell, "_overlay_shell", None)
-        if overlay_shell is None:
-            return None
-        return getattr(overlay_shell, "hidden_bubble_redirect", None)
-
 
 class SharedAgentLinkManager(AgentLinkManager):
     """进程级共享的 ``AgentLinkManager``：呈现扇出 + 生命周期按「任窗仍存活」处理。

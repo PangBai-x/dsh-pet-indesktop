@@ -12,7 +12,6 @@ import sys
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
-    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -127,15 +126,22 @@ CROSS_SCREEN_HINT = (
 #: 因此文案仍然只有说明表一份来源，这里一个字的文案都不新写。
 #:
 #: - ``stream_capture`` 只 Windows 有行（非 Windows 找不到就跳过）；
-#: - harness 两行在任何身份下都影响全局（dsh 服务与登录项都只有一份）；
 #: - 全部行的说明末尾都逐字带着这句原文（``STREAM_CAPTURE_RESTART_HINT`` /
-#:   ``HARNESS_TARGET_HINT`` / 主文件里「开机自启」那一行），所以削得掉、不用另抄。
+#:   主文件里「开机自启」那一行），所以削得掉、不用另抄。
 GLOBAL_SCOPE_ROWS: tuple[tuple[str, str], ...] = (
     ("autostart", GLOBAL_SCOPE_NOTE),
     ("stream_capture", GLOBAL_SCOPE_NOTE),
     ("cross_screen", GLOBAL_SCOPE_NOTE),
-    ("harness_autostart", ALL_PETS_SCOPE_SENTENCE),
-    ("harness_launch_target", ALL_PETS_SCOPE_SENTENCE),
+)
+
+#: D56「以管理员权限运行」（防误杀开关）的说明。诚实口径：提权≠防误杀——
+#: 改变部分安全软件对进程的自动处置，但误报的正解是信任区加白 + 申诉；
+#: 同时如实声明两个代价（UAC 弹窗 / UIPI 拖放失效）与重启语义。
+RUN_ELEVATED_HINT = (
+    "以管理员权限重启桌宠（重启后生效；影响所有桌宠）。启动时系统会弹出管理员授权确认，"
+    "拒绝则本次不启动桌宠。提权可改变部分安全软件对桌宠的自动处置，"
+    "但不等于防误杀：被 360/反作弊误报时，请在其信任区添加桌宠主程序并提交误报申诉。"
+    "注意：提权期间无法从普通权限窗口拖放文件到桌宠（文件解读的拖图入口会失效）。"
 )
 
 #: 「省电模式」（idle_low_fps_enabled）文案，按拓扑分流：
@@ -149,14 +155,6 @@ IDLE_LOW_FPS_OVERLAY_HINT = (
 IDLE_LOW_FPS_LEGACY_HINT = (
     "一段时间不操作桌宠时，动画按半帧率呈现（24fps 素材 → 12fps 效果）"
     "并停止后台动画预热，任何交互立即恢复全帧率。"
-)
-
-#: 「自启目标」（harness_launch_target）说明文案（2026-11-24 统一 `dsh web`，
-#: 桌面端目标已删除，不再按平台分流）。
-HARNESS_TARGET_HINT = (
-    "「自动」和「仅 dsh 服务」都会只拉起 dsh 后台服务（不打开界面）；"
-    "也可以显式选择打开 dsh web 界面。右键菜单的手动启动不受此设置影响。"
-    "此设置影响所有桌宠。"
 )
 
 #: overlay 单合成窗下物理上只能整窗生效的窗口级键（一窗多宠）：一套窗旗标
@@ -209,15 +207,6 @@ def idle_low_fps_hint() -> str:
     return IDLE_LOW_FPS_LEGACY_HINT
 
 
-def harness_target_hint() -> str:
-    """「自启目标」说明文案（统一 `dsh web`：无桌面端分支）。
-
-    文案落在本模块（与 ``stream_capture_hint`` 同一先例）而不是
-    ``modern_settings_dialog``：后者的行数预算只随实测校准，能不加行就不加。
-    """
-    return HARNESS_TARGET_HINT
-
-
 def _apply_window_scope_rows(host) -> None:
     """overlay 一窗多宠：slot 页给窗口级键补「对所有桌宠生效」。
 
@@ -262,31 +251,6 @@ def build_pet_controls(host) -> None:
     for scale in scales:
         host.scale_combo.addItem(f"{int(round(catalog.CANVAS_W * scale))} px", scale)
     host.scale_combo.setCurrentIndex(host.scale_combo.findData(current_scale))
-
-    # 生小肥鱼尺寸策略：默认继承主肥鱼大小；关闭后使用 spawn_scale 独立选择。
-    host.spawn_inherit_size_check = ToggleSwitch(host)
-    host.spawn_inherit_size_check.setChecked(bool(host.config.get("spawn_inherit_size", True)))
-    host.spawn_scale_combo = ModernSelect(host, width=132)
-    current_spawn_scale = float(host.config.get("spawn_scale", catalog.DEFAULT_SCALE))
-    spawn_scales = list(catalog.SCALE_STEPS)
-    if not any(abs(current_spawn_scale - value) < 0.001 for value in spawn_scales):
-        spawn_scales.append(current_spawn_scale)
-        spawn_scales.sort()
-    for scale in spawn_scales:
-        host.spawn_scale_combo.addItem(f"{int(round(catalog.CANVAS_W * scale))} px", scale)
-    host.spawn_scale_combo.setCurrentIndex(host.spawn_scale_combo.findData(current_spawn_scale))
-    host.clear_spawned_pets_btn = QPushButton("一键退出…", host)
-    host.clear_spawned_pets_btn.clicked.connect(host._on_clear_spawned_pets)
-    from .settings_slot_config import is_main_identity
-
-    if not is_main_identity(host.config.instance_id):
-        # 这个动作是**全局**的「退出全部子肥鱼」：只有主身份页能发（子宠页里没有
-        # "子肥鱼"这个对象可管）。判据必须是"主身份"而不是"身份非空"——slot0 从
-        # G1 起有显式 `slot-0` 身份，按非空判会把**主宠自己的页面**也置灰，而
-        # tooltip 让用户"去主肥鱼设置"，用户就在那儿。子宠页的提示必须指向真实
-        # 可达的入口（托盘/右键菜单里有同一条动作），不能指向不存在的地方。
-        host.clear_spawned_pets_btn.setEnabled(False)
-        host.clear_spawned_pets_btn.setToolTip("这是全局操作：请在主肥鱼的设置或托盘菜单里操作")
 
     host.on_top_check = ToggleSwitch(host)
     host.on_top_check.setChecked(bool(host.config.get("on_top", True)))
@@ -378,6 +342,11 @@ def build_pet_controls(host) -> None:
     # `if instance_id` 在 slot0 拿到显式身份后把主宠页也一起禁掉了，tooltip 却让人
     # "去主桌宠设置"，指向一个用户正站着的地方（2026-10-10 终审 A04-b）。
     host.autostart_check.setToolTip("影响所有桌宠：系统登录项只有一份。")
+    # D56：以管理员权限运行（防误杀开关，win32-only；全局键，重启生效）
+    host.run_elevated_check = None
+    if sys.platform == "win32":
+        host.run_elevated_check = ToggleSwitch(host)
+        host.run_elevated_check.setChecked(bool(host.config.get("run_elevated", False)))
     host.dock_icon_check = None
     if sys.platform == "darwin":
         host.dock_icon_check = ToggleSwitch(host)
@@ -405,10 +374,6 @@ def build_pet_controls(host) -> None:
     # 音效开关即时生效：对话框的批量写回发生在关闭时，但声音开关是即时
     # 听觉反馈——用户关掉后期望立刻静音，而不是等关对话框。
     host.click_sound_check.toggled.connect(host._apply_click_sound_enabled_now)
-    host.click_balance_check = None
-    if host.include_ai:
-        host.click_balance_check = ToggleSwitch(host)
-        host.click_balance_check.setChecked(bool(host.config.get("click_show_balance", False)))
     host.click_self_talk_check = ToggleSwitch(host)
     host.click_self_talk_check.setChecked(bool(host.config.get("click_show_self_talk", False)))
     host.click_self_talk_speak_check = ToggleSwitch(host)
@@ -417,39 +382,8 @@ def build_pet_controls(host) -> None:
     host.self_talk_voice_precache_check.setChecked(
         bool(host.config.get("self_talk_voice_precache_enabled", False))
     )
-    host.agent_cost_check = ToggleSwitch(host)
-    host.agent_cost_check.setChecked(bool(host.config.get("agent_cost_enabled", False)))
-    host.golden_spin_click_check = ToggleSwitch(host)
-    host.golden_spin_click_check.setChecked(bool(host.config.get("golden_spin_on_click", False)))
-    host.golden_spin_direct_check = ToggleSwitch(host)
-    host.golden_spin_direct_check.setChecked(bool(host.config.get("golden_spin_direct", False)))
     host.edge_probe_check = ToggleSwitch(host)
     host.edge_probe_check.setChecked(bool(host.config.get("edge_probe_enabled", False)))
-    host.balance_refresh_spin = None
-    host.balance_tier_mode_select = None
-    host.balance_tier_peak_edit = None
-    host.balance_tier_idle_edit = None
-    host.balance_tier_color_check = None
-    if host.include_ai:
-        host.balance_refresh_spin = BrowserSpinBox(host)
-        host.balance_refresh_spin.setRange(0, 1440)
-        host.balance_refresh_spin.setSuffix(" 分钟")
-        host.balance_refresh_spin.setValue(int(host.config.get("balance_refresh_minutes", 0) or 0))
-        host.balance_tier_mode_select = ModernSelect(host, width=180)
-        host.balance_tier_mode_select.addItem("空闲 / 高峰（默认）", "default")
-        host.balance_tier_mode_select.addItem("梁文谷 / 梁文峰", "liangwen")
-        host.balance_tier_mode_select.addItem("自定义", "custom")
-        host.balance_tier_mode_select.setCurrentData(
-            str(host.config.get("balance_tier_labels_mode", "default") or "default")
-        )
-        host.balance_tier_peak_edit = QLineEdit(host)
-        host.balance_tier_peak_edit.setPlaceholderText("高峰文本，例如：梁文峰")
-        host.balance_tier_peak_edit.setText(str(host.config.get("balance_tier_label_peak", "") or ""))
-        host.balance_tier_idle_edit = QLineEdit(host)
-        host.balance_tier_idle_edit.setPlaceholderText("空闲文本，例如：梁文谷")
-        host.balance_tier_idle_edit.setText(str(host.config.get("balance_tier_label_idle", "") or ""))
-        host.balance_tier_color_check = ToggleSwitch(host)
-        host.balance_tier_color_check.setChecked(bool(host.config.get("balance_tier_color_enabled", True)))
     host.auto_hide_fullscreen_check = None
     host.fullscreen_passthrough_check = None
     host.hide_from_capture_check = None
@@ -757,48 +691,6 @@ def build_pet_controls(host) -> None:
 # ------------------------------------------------------------ 主动识屏
     if sys.platform == "win32" and host.include_ai:
         host._build_proactive_controls()
-
-
-# ------------------------------------------------------------ 灵动岛联动控制器
-
-
-def _update_island_controls(host, enabled: bool) -> None:
-    host._set_setting_rows_visible((
-        "dynamic_island_icon", "dynamic_island_name", "dynamic_island_info",
-        "dynamic_island_status", "dynamic_island_info_mode",
-        "dynamic_island_style", "dynamic_island_opacity", "dynamic_island_accent",
-        "dynamic_island_icon_value",
-        "dynamic_island_custom_text", "dynamic_island_click_action",
-        "dynamic_island_event_effects", "dynamic_island_edge_dock",
-        "dynamic_island_collision", "dynamic_island_hidden_chat",
-    ), enabled, dependency="island_enabled")
-    _update_island_icon_controls(host, host.island_icon_check.isChecked())
-    _update_island_info_controls(host, host.island_info_check.isChecked())
-
-
-def _update_island_icon_controls(host, enabled: bool) -> None:
-    host._set_setting_rows_visible(
-        ("dynamic_island_icon_value",),
-        enabled,
-        dependency="island_show_icon",
-    )
-
-
-def _update_island_info_controls(host, enabled: bool) -> None:
-    host._set_setting_rows_visible(
-        ("dynamic_island_info_mode", "dynamic_island_custom_text"),
-        enabled,
-        dependency="island_show_info",
-    )
-    _update_island_custom_text(host)
-
-
-def _update_island_custom_text(host, _index: int | None = None) -> None:
-    host._set_setting_rows_visible(
-        ("dynamic_island_custom_text",),
-        host.island_info_mode_select.currentData() == "custom",
-        dependency="island_info_mode",
-    )
 
 
 # ------------------------------------------------------------ 台词模板控制器

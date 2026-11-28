@@ -307,7 +307,6 @@ def _shown_texts(window) -> list[str]:
         ("task_complete", True),
         ("execution/failed", True),
         ("agent/request-error", True),
-        ("balance", True),
     ],
 )
 def test_alert_truth_table_by_event_type(win, alert_type, shown_during_quiet):

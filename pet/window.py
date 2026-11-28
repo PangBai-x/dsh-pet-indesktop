@@ -386,15 +386,12 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self.on_switch_character = None  # 由 app 注入，用于运行时切换角色
         self.on_open_chat = None
         self.on_open_quick_chat = None
-        self.on_show_balance = None
         self.on_show_weather = None
         self.on_check_update = None
         self.on_look_synced = None
         self.on_look_screen = None
         self.on_open_modern_settings = None
         self.on_restore_fun_windows = None
-        self.on_spawn_pet = None
-        self.on_clear_spawned_pets = None
         # 由 app 注入：「恢复默认设置」后的运行态对齐（位置回默认落位，issue #220）
         self.on_settings_reset = None
         self.on_hidden = None  # 由 app 注入：用户主动隐藏时弹托盘提示
@@ -440,7 +437,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self.shift_drag: bool = bool(config.get('shift_drag', False))
         self.pet_opacity: int = int(_float_or_default(config.get('pet_opacity', 100), 100, 10, 100))
         self._applied_opacity: float | None = None  # 已应用到窗口的不透明度
-        self.click_show_balance: bool = bool(config.get('click_show_balance', False))
         self.click_show_self_talk: bool = bool(config.get('click_show_self_talk', False))
         self.animation_gap_seconds: float = max(0.0, min(3600.0, float(config.get('animation_gap_seconds', 0.0))))
         self._animation_gap_active = False
@@ -1145,8 +1141,8 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self._apply_capture_exclusion()
         self._schedule_macos_window_level(bool(self.cfg.get('on_top', True)))
         self._apply_opacity()
-        # 启动即登记 runtime 标记：否则没被拖动过的新生小肥鱼没有标记，
-        # 「退出子肥鱼」按标记枚举时根本看不见它（实机：总有一只清不掉）。
+        # 启动即登记 runtime 标记：否则没被拖动过的桌宠没有标记，
+        # 清理路径按标记枚举时根本看不见它（实机历史问题）。
         # 尽力而为：登记失败不影响窗口显示。
         try:
             self._write_runtime_marker()
@@ -1506,7 +1502,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             name = filter_switch(name)
         if name not in self.lib.names():
             # DLC/同路径换角色守卫：目标动画名不在当前素材库（写死名直传路径
-            # 的兜底，如余额档位/唱歌动画）。判失败返回，绝不让 lib.movie(name)
+            # 的兜底，如联动动画）。判失败返回，绝不让 lib.movie(name)
             # 的 KeyError 崩进 GUI 线程；池化消费路径本就预过滤，不受影响。
             logger.warning("动画 %r 不在当前角色素材库，跳过本次切换", name)
             return False
@@ -2523,11 +2519,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             self.facing = 'right' if self.facing == 'left' else 'left'
         if name == self.drag or name in self.clicks:
             self._cancel_animation_gap()
-            if name in self.clicks:
-                # “点击触发黄金回旋”：点击动画自然结束后接续一段旋转。
-                click_finished = getattr(self, '_effects_on_click_anim_finished', None)
-                if callable(click_finished):
-                    click_finished()
             if self.idles:
                 self._switch(self._pick(self.idles))
             else:
@@ -3335,11 +3326,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         return True
 
     def _on_click(self) -> None:
-        """真点击 → 随机一个点击回应动画，并重置当前动画（可连续点击打断）。
-
-        若“点击触发黄金回旋”处于直连模式，则跳过 Q 弹/点击素材直接开始回旋，
-        连续点击由 GoldenSpinController 累计圈数并逐圈加速。
-        """
+        """真点击 → 随机一个点击回应动画，并重置当前动画（可连续点击打断）。"""
         if self._just_dragged:
             return
         consume_click = getattr(self, '_effects_consume_click', None)
@@ -3347,10 +3334,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             return  # 边缘探头激活：点击由探头状态机消费（转直/重置倒计时）
         if callable(self.on_restore_fun_windows):
             self.on_restore_fun_windows()
-        # 直连黄金回旋 / 无点击素材时立即旋转；返回 True 表示本次点击已被效果层消费。
-        route_spin = getattr(self, '_effects_route_click_golden_spin', None)
-        if callable(route_spin) and route_spin():
-            return
         if not self.clicks:
             return
         # 点击可以打断当前动画（包括正在播放的点击回应），实现连续 Q 弹。
@@ -3362,9 +3345,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self._switch(click_name)
         if resolve_click_sound_pair(self.cfg.get("click_sound_pack"), data_dir=self.cfg.dir) is None:
             self._schedule_click_sound()
-        if self.click_show_balance and callable(self.on_show_balance):
-            self.on_show_balance(self)
-        elif self.click_show_self_talk:
+        if self.click_show_self_talk:
             # 点击自言自语是**独立开关**：只认 ``click_show_self_talk``，不再搭
             # 「气泡自言自语」总开关（那是周期气泡的开关；两者绑在一起会让"只想
             # 点击听声"的用户无从开启——设置页里这三行也因此曾被一起隐藏）。
@@ -3477,6 +3458,10 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             self.show_bubble(f"看不清啊…{text[:60]}", 5000)
             return
         self.show_bubble(text, max(4000, min(12000, len(text) * 150)))
+        # 识屏回复也是「AI 回复」：送进同一个完成订阅，「念出回复」才能覆盖它。
+        from .chat_reply_voice import notify_reply_finished
+
+        notify_reply_finished(text)
         if callable(self.on_look_synced):
             self.on_look_synced(user_text, text)
 
@@ -3896,7 +3881,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self._self_talk_min_interval = max(5.0, float(self.cfg.get('self_talk_min_interval', DEFAULT_SELF_TALK_MIN_INTERVAL)))
         self._self_talk_max_interval = max(self._self_talk_min_interval, float(self.cfg.get('self_talk_max_interval', DEFAULT_SELF_TALK_MAX_INTERVAL)))
         self._throw_speed_cap = physics_mod.throw_speed_cap(self.cfg.get('throw_strength'))
-        self.click_show_balance = bool(self.cfg.get('click_show_balance', False))
         self.click_show_self_talk = bool(self.cfg.get('click_show_self_talk', False))
         self._schedule_self_talk()
         # Phase 1：主动识屏/Agent 联动按配置懒装配或同步。

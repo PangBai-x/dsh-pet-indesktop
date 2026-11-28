@@ -23,7 +23,6 @@ def test_modern_default_v1_has_compact_root_and_safety_actions():
         "size",
         "default.separator-playback",
         "pet_controls",
-        "quick_launch",
         "default.separator-pet",
         "tools_help",
         "agent_link",
@@ -187,24 +186,18 @@ def test_runtime_feature_state_does_not_filter_menu_layout_actions():
 
     class Config:
         def get(self, key, default=None):
-            if key == "menu_easter_egg":
-                return {"enabled": False}
-            if key == "quick_launch_apps":
-                return []
+            if key == "weather_enabled":
+                return False
             return default
 
     class Pet:
         cfg = Config()
-        on_open_chat = lambda self: None
-        on_look_screen = lambda self: None
-        on_show_balance = lambda self, parent=None: None
-        on_check_update = lambda self, parent=None: None
-        on_open_modern_settings = lambda self: None
-        on_spawn_pet = lambda self: None
+        on_show_weather = lambda self: None
 
     pet = Pet()
-    assert {"ojingjing", "quick_launch"} <= MENU_ACTIONS.available_ids(pet)
-    assert {"ojingjing", "quick_launch"}.isdisjoint(MENU_ACTIONS.enabled_ids(pet))
+    # 天气开关默认关：入口"可用但停用"（能力在、运行时置灰），不因模块状态被过滤。
+    assert {"weather", "weather_cities"} <= MENU_ACTIONS.available_ids(pet)
+    assert {"weather", "weather_cities"}.isdisjoint(MENU_ACTIONS.enabled_ids(pet))
 
 
 def test_runtime_menu_renders_alias_icon_separator_and_disabled_item():
@@ -214,12 +207,15 @@ def test_runtime_menu_renders_alias_icon_separator_and_disabled_item():
 
     class Config:
         def get(self, key, default=None):
-            return [] if key == "quick_launch_apps" else default
+            if key == "weather_enabled":
+                return False
+            return default
 
     class Pet:
         cfg = Config()
         on_open_chat = lambda self: None
         on_open_modern_settings = lambda self: None
+        on_show_weather = lambda self: None
         request_quit = lambda self: None
 
     app = QApplication.instance() or QApplication([])
@@ -227,18 +223,19 @@ def test_runtime_menu_renders_alias_icon_separator_and_disabled_item():
     nodes = (
         {"type": "action", "id": "chat", "alias": "和鲸鱼聊聊", "icon": "screen"},
         {"type": "separator", "id": "user.separator-1"},
-        {"type": "action", "id": "quick_launch"},
+        {"type": "action", "id": "weather"},
     )
     MENU_ACTIONS.populate(menu, Pet(), nodes)
+
+    from pet.weather.menu import WEATHER_DISABLED_REASON
 
     actions = menu.actions()
     assert actions[0].text() == "和鲸鱼聊聊"
     assert not actions[0].icon().isNull()
     assert actions[1].isSeparator()
-    assert actions[2].text() == "快捷启动"
+    assert actions[2].text() == "查看天气"
     assert not actions[2].isEnabled()
-    assert actions[2].toolTip() == "尚未配置快捷启动应用"
-    assert actions[2].menu().actions()[0].text() == "尚未配置快捷项"
+    assert actions[2].toolTip() == WEATHER_DISABLED_REASON
     menu.close()
     app.processEvents()
 
@@ -253,16 +250,16 @@ def test_menu_editor_customizes_alias_icon_separator_and_shows_runtime_state():
     editor = MenuLayoutEditor(
         None,
         available_actions=MENU_ACTIONS.ids,
-        enabled_actions=MENU_ACTIONS.ids - {"quick_launch"},
+        enabled_actions=MENU_ACTIONS.ids - {"weather"},
     )
 
     assert [editor.tree.headerItem().text(index) for index in range(3)] == [
         "菜单项", "状态", "位置",
     ]
-    quick_launch = editor.item_for_action("quick_launch")
-    assert quick_launch is not None
-    assert quick_launch.text(1) == "已停用"
-    assert quick_launch.flags() & __import__("PySide6").QtCore.Qt.ItemFlag.ItemIsEnabled
+    weather_item = editor.item_for_action("weather")
+    assert weather_item is not None
+    assert weather_item.text(1) == "已停用"
+    assert weather_item.flags() & __import__("PySide6").QtCore.Qt.ItemFlag.ItemIsEnabled
 
     editor.set_item_alias("chat", "和鲸鱼聊聊")
     editor.set_item_icon("chat", "screen")
@@ -320,13 +317,7 @@ def test_missing_user_layout_resolves_versioned_default():
         "autostart",
         "return_corner",
         "hide_pet",
-        "spawn_pet",
-        "clear_spawned_pets",
-        "agent_cost",
-        "golden_spin",
         "edge_probe",
-        "quick_launch",
-        "balance",
         "harness",
         "deepseek_web",
         "check_update",
@@ -367,7 +358,6 @@ def test_missing_user_layout_resolves_versioned_default():
         "playback_speed",
         "size",
         "pet_controls",
-        "quick_launch",
         "tools_help",
         "agent_link",
         "proactive_screen",
@@ -532,7 +522,6 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "播放速率",
         "大小",
         "桌宠控制",
-        "快捷启动",
         "工具与帮助",
         "Agent 联动",
         "桌宠设置",
@@ -556,7 +545,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "厉害了我的鲸", "|",
         "AI 对话", "看看屏幕", "截图提问", "|",
         "播放动画", "切换角色", "播放速率", "大小", "|",
-        "桌宠控制", "快捷启动", "|",
+        "桌宠控制", "|",
         "工具与帮助", "Agent 联动", "|",
         "桌宠设置", "退出",
     ]
@@ -578,15 +567,10 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "开机自启",
         "回到右下角",
         "隐藏桌宠",
-        "生小肥鱼",
-        "退出子肥鱼",
-        "显示本轮消费",
-        "黄金回旋",
         "边缘探头",
     ]
     tools = next(action.menu() for action in menu.actions() if action.text() == "工具与帮助")
     expected_tools = [
-        "DeepSeek 余额",
         "DeepSeek Harness",
         "打开网页版 DeepSeek",
         "检查更新",
@@ -872,7 +856,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
-    expected = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    expected = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected
 
     def owner(setting_id):
@@ -887,8 +871,6 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     # 配图概率属于「自言自语」组（必须是显式 claim 的成员，否则掉进「待分类」）。
     assert owner("self_talk_image_chance") == "互动"
     assert owner("menu_theme") == "菜单"
-    assert owner("quick_launch_apps") == "菜单"
-    assert owner("dynamic_island_enabled") == "桌面组件"
     assert owner("dsh_base_url") == "AI 与对话"
     assert owner("voice_chime_enabled") == "语音"
     assert owner("file_interpret_enabled") == "文件识别"
@@ -1120,11 +1102,10 @@ def test_click_sound_rows_return_to_interaction_click_feedback(tmp_path, monkeyp
         assert names.index("settingRow_click_self_talk") > 3, (
             "点击音效 4 行原本排在 click_self_talk 之前"
         )
-        # click_ 前缀里另有余额 / 点击台词绑定，同样留在「互动」。
-        for setting_id in ("click_balance", "click_talk_bindings"):
-            keep_row = dialog.findChild(settings_mod.SettingRow, f"settingRow_{setting_id}")
-            assert keep_row is not None, f"{setting_id} 行必须存在"
-            assert interaction_page.isAncestorOf(keep_row), f"{setting_id} 必须留在「互动」域"
+        # click_ 前缀里另有点击台词绑定，同样留在「互动」（余额行随 D51 退役）。
+        keep_row = dialog.findChild(settings_mod.SettingRow, "settingRow_click_talk_bindings")
+        assert keep_row is not None, "click_talk_bindings 行必须存在"
+        assert interaction_page.isAncestorOf(keep_row), "click_talk_bindings 必须留在「互动」域"
         for item in section.rows:
             assert not voice_page.isAncestorOf(item), f"{item.objectName()} 不该落在「语音」域"
     finally:
@@ -1280,24 +1261,20 @@ def test_menu_domain_uses_in_page_task_tabs_without_changing_sidebar(tmp_path, m
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "桌面组件", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_sidebar
     tabs = dialog.pages.widget(3).findChild(SettingsTabContainer, "settingsTaskTabs")
     assert tabs is not None
-    assert tabs.keys() == ("layout", "launcher", "appearance")
-    assert tabs.labels() == ("菜单编排", "快捷启动", "外观")
+    assert tabs.keys() == ("layout", "appearance")
+    assert tabs.labels() == ("菜单编排", "外观")
 
     layout_row = dialog.findChild(SettingRow, "settingRow_context_menu_layout")
-    launcher_row = dialog.findChild(SettingRow, "settingRow_quick_launch_apps")
     appearance_row = dialog.findChild(SettingRow, "settingRow_menu_theme")
     assert tabs.key_for_descendant(layout_row) == "layout"
-    assert tabs.key_for_descendant(launcher_row) == "launcher"
     assert tabs.key_for_descendant(appearance_row) == "appearance"
 
-    dialog.search_edit.setText("应用快捷启动")
-    app.processEvents()
-    assert dialog.sidebar.currentItem().text() == "菜单"
-    assert tabs.currentKey() == "launcher"
+    tabs.setCurrentKey("appearance")
+    assert tabs.currentKey() == "appearance"
     dialog.reject()
     app.processEvents()
 
@@ -1361,12 +1338,9 @@ def test_runtime_toggles_refresh_menu_status_without_rewriting_tree(tmp_path, mo
     before = dialog.menu_layout_editor.value()["nodes"]
 
     dialog.egg_enabled_check.setChecked(False)
-    dialog.quick_launch_editor.list.clear()
-    dialog.quick_launch_editor._sync_content_height()
     app.processEvents()
 
     assert dialog.menu_layout_editor.item_for_action("ojingjing").text(1) == "已停用"
-    assert dialog.menu_layout_editor.item_for_action("quick_launch").text(1) == "已停用"
     assert dialog.menu_layout_editor.value()["nodes"] == before
     dialog.reject()
     app.processEvents()
@@ -1424,7 +1398,7 @@ def test_ai_settings_content_expands_to_the_shared_page_width(tmp_path, monkeypa
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     dialog.resize(1100, 760)
-    dialog.sidebar.setCurrentRow(6)  # 「AI 与对话」域（「功能」域在其前）
+    dialog.sidebar.setCurrentRow(5)  # 「AI 与对话」域（「功能」域在其前）
     dialog.show()
     for _turn in range(3):  # 页头宽度跟着视口走，布局要多落一拍（见 _SettingsPageShell）
         app.processEvents()
@@ -1583,7 +1557,7 @@ def test_compact_dsh_controls_stay_inside_their_setting_row(tmp_path, monkeypatc
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     dialog.resize(720, 760)
-    dialog.sidebar.setCurrentRow(6)  # 「AI 与对话」域（「功能」域在其前）
+    dialog.sidebar.setCurrentRow(5)  # 「AI 与对话」域（「功能」域在其前）
     for control in (dialog.ai_page.dsh_base_url, dialog.ai_page.dsh_token):
         font = control.font()
         font.setPixelSize(17)
@@ -1723,7 +1697,6 @@ def test_settings_domains_use_semantic_sidebar_icons():
         ("桌宠", "pet"),
         ("互动", "interaction"),
         ("菜单", "application"),
-        ("桌面组件", "island"),
         ("功能", "template"),
         ("AI 与对话", "chat"),
         ("自动化与联动", "automation"),
@@ -1886,7 +1859,6 @@ def test_menu_preview_and_runtime_qmenu_share_the_same_layout_structure():
             values = {
                 "context_menu_layout": layout,
                 "menu_easter_egg": {"enabled": False},
-                "quick_launch_apps": [],
             }
             return values.get(key, default)
 
@@ -2399,21 +2371,19 @@ def test_settings_action_popups_share_the_modern_select_visual_tokens():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor, QuickLaunchEditor
+    from pet.modern_settings_dialog import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None, available_actions=MENU_ACTIONS.ids)
-    launcher = QuickLaunchEditor([])
     menus = [
         editor.order_menu, editor.move_menu, editor.submenu_menu,
-        editor.customize_menu, editor.more_menu, launcher.add_menu,
+        editor.customize_menu, editor.more_menu,
     ]
     assert all(menu.objectName() == "SettingsPopup" for menu in menus)
     assert all("border-radius: 10px" in menu.styleSheet() for menu in menus)
     assert all("padding: 6px" in menu.styleSheet() for menu in menus)
     assert all("min-height: 22px" in menu.styleSheet() for menu in menus)
     editor.close()
-    launcher.close()
     app.processEvents()
 
 
@@ -2421,7 +2391,7 @@ def test_action_popups_use_the_exact_same_popup_surface_as_menu_mode():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor, ModernSelect, QuickLaunchEditor
+    from pet.modern_settings_dialog import MenuLayoutEditor, ModernSelect
 
     app = QApplication.instance() or QApplication([])
     select = ModernSelect(width=156)
@@ -2431,11 +2401,10 @@ def test_action_popups_use_the_exact_same_popup_surface_as_menu_mode():
     select.showPopup()
     app.processEvents()
     editor = MenuLayoutEditor(None, available_actions=MENU_ACTIONS.ids)
-    launcher = QuickLaunchEditor([])
 
     reference = select._popup
     assert reference is not None
-    for popup in (editor.order_menu, editor.customize_menu, launcher.add_menu):
+    for popup in (editor.order_menu, editor.customize_menu):
         assert popup.objectName() == reference.objectName()
         assert popup.styleSheet() == reference.styleSheet()
         assert popup.property("settingsPopup") is True
@@ -2443,7 +2412,6 @@ def test_action_popups_use_the_exact_same_popup_surface_as_menu_mode():
     reference.close()
     select.close()
     editor.close()
-    launcher.close()
     app.processEvents()
 
 
@@ -2481,7 +2449,7 @@ def test_settings_tabs_are_compact_left_aligned_plugin_style_navigation():
 
     app = QApplication.instance() or QApplication([])
     tabs = SettingsTabContainer()
-    for key, label in (("layout", "菜单编排"), ("launcher", "快捷启动"), ("appearance", "外观")):
+    for key, label in (("layout", "菜单编排"), ("appearance", "外观")):
         tabs.addTab(key, label, QWidget())
     tabs.resize(900, 420)
     tabs.show()

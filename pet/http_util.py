@@ -5,7 +5,7 @@
 `ProxyServer=127.0.0.1:33210`）被加速器/VPN 打开后如果那个进程没在跑，
 `urllib.request.urlopen` 仍会照着它走 ⇒ 所有请求 `ConnectionRefused`。当时的歌词
 取词因此全军覆没（气泡只剩歌名，用户报"歌词显示一半就剩歌名"——歌词链已随 fork
-D27 摘除）；余额查询、识屏、AI 对话、更新检查同样会废掉。
+D27 摘除）；识屏、AI 对话、更新检查同样会废掉。
 
 用法：把 `urllib.request.urlopen(req, timeout=…)` 换成
 `http_util.urlopen(req, timeout=…)` —— 先按系统代理试一次（尊重用户的加速器/VPN），

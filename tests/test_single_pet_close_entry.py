@@ -166,7 +166,7 @@ def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
 
 def test_single_pet_close_entry_tooltip_differs_from_child_copy(tmp_path):
     """逐只 tooltip 按"这只"的身份给恢复方式：slot0 走「生成 / 恢复 slot0」，
-    子宠走「生小肥鱼」（子宠是靠自己的槽档案回来的，不冒充 slot0 那条路）。"""
+    子宠（存量档案）说明单宠化后不会再生成。"""
     shell, _made = _make_persistent_shell(tmp_path)
     try:
         main_tip = _action(
@@ -177,6 +177,6 @@ def test_single_pet_close_entry_tooltip_differs_from_child_copy(tmp_path):
         child_tip = _action(sub, "退出这只").toolTip()
         assert main_tip and child_tip and main_tip != child_tip
         assert "生成 / 恢复 slot0" in main_tip
-        assert "生小肥鱼" in child_tip
+        assert "不会再生成子肥鱼" in child_tip
     finally:
         _teardown(shell)

@@ -43,7 +43,6 @@ _AUTOMATION_ORDER = [
     "主动识屏 · 什么时候看",
     "主动识屏 · 看哪些软件",
     "主动识屏 · 细调（高级）",
-    "消费统计",
     "box:Agent 联动",
     "文案风格与模板",
     "box:自定义台词（逐事件文案）",
@@ -54,7 +53,6 @@ _AUTOMATION_ORDER = [
 _AUTOMATION_ORDER_WITHOUT_PROACTIVE = [
     "待办提醒",
     "免打扰",
-    "消费统计",
     "box:Agent 联动",
     "文案风格与模板",
     "box:自定义台词（逐事件文案）",
@@ -238,7 +236,7 @@ def test_proactive_rows_are_split_back_into_four_groups(tmp_path, monkeypatch):
 
 # --------------------------------------------------------- 自动化与联动：顶层顺序重排
 def test_automation_domain_top_level_order_is_the_assembly_table(tmp_path, monkeypatch):
-    """顶层顺序 = 装配表顺序；「消费统计」不再靠 insertWidget 倒插到最前面。"""
+    """顶层顺序 = 装配表顺序（消费统计已随 D51 退役）。"""
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         assert _top_level_titles(_content(dialog, "自动化与联动")) == _expected_automation_order(dialog)
@@ -258,7 +256,6 @@ def test_agent_box_and_phrase_box_are_prebuilt_widgets_in_the_table(tmp_path, mo
         assert box.parentWidget() is content, "折叠框必须被 page_content 收养进页内容"
         assert dialog.dialogue_phrases_box.parentWidget() is content
         assert box.isAncestorOf(_row(dialog, "agent_sound_enabled"))
-        assert not box.isAncestorOf(_row(dialog, "agent_cost")), "消费统计留在折叠框外"
     finally:
         dialog.close()
 
@@ -288,10 +285,10 @@ def test_voice_and_festival_domains_split_into_groups(tmp_path, monkeypatch):
                     "voice_chime_preview", "voice_chime_voice", "voice_chime_rate",
                     "voice_chime_pitch"):
             assert key in voice_rows, f"「语音报时」丢了既有行：{key}"
-        # 引擎下拉与四家后端的参数行都由 provider 声明生成（加后端不用改设置页）
+        # D54：本地引擎只剩 edge / sapi（doubao/mimo 退役）；插件合成走
+        # 「语音合成」卡的开关，不占引擎参数行。
         for key in ("voice_chime_tts_backend", "voice_chime_tts_fallback",
-                    "voice_chime_doubao_speaker", "voice_chime_doubao_pitch",
-                    "voice_chime_mimo_model", "voice_chime_mimo_voice", "voice_chime_mimo_style",
+                    "voice_chime_use_plugin_tts",
                     "voice_chime_sapi_voice", "voice_chime_sapi_rate"):
             assert key in voice_rows, f"「语音报时」缺后端字段行：{key}"
         # 节日提醒按卡归属
@@ -318,22 +315,6 @@ def test_voice_and_festival_domains_split_into_groups(tmp_path, monkeypatch):
     finally:
         dialog.close()
 
-
-# --------------------------------------------------- 桌面胶囊：压平仍是定稿口径（不动）
-def test_desktop_island_keeps_its_single_flattened_card(tmp_path, monkeypatch):
-    """「桌面胶囊（灵动岛）」的压平是定稿口径（见装配处注释），本刀不拆——只有探测
-    间隔（高级）一项另立。"""
-    dialog = _dialog(tmp_path, monkeypatch)
-    try:
-        assert _top_level_titles(_content(dialog, "桌面组件")) == [
-            "桌面胶囊（灵动岛）", "网络延迟检测（高级）"]
-        card = _section(dialog, "桌面组件", "桌面胶囊（灵动岛）")
-        names = {row.objectName() for row in card.rows}
-        assert {"settingRow_dynamic_island_enabled", "settingRow_island_network",
-                "settingRow_island_cpu"} <= names, "岛行不分家，整表在同一张卡里"
-        assert "settingRow_network_probe_interval" not in names
-    finally:
-        dialog.close()
 
 
 # ------------------------------------------------------------------ 页内分区跳转条
@@ -473,8 +454,12 @@ def _set_bar_hidden(bar, hidden: bool) -> None:
         app.processEvents()
 
 
-def _settle(turns: int = 3) -> None:
-    """把布局推平：尺寸变化与跳转条的重判都要再落一拍（见 ``_SettingsAnchorBar``）。"""
+def _settle(turns: int = 5) -> None:
+    """把布局推平：尺寸变化与跳转条的重判都要再落一拍（见 ``_SettingsAnchorBar``）。
+
+    5 拍（原 3）：跳转条显隐会改视口高、再触发重判，满载机器上 3 拍偶尔停在中途，
+    边界页（内容高与可用高只差几个像素）会读到上一轮几何——CI 满载时实测过一次。
+    """
     for _turn in range(turns):
         app.processEvents()
 
@@ -757,10 +742,10 @@ def test_anchor_bar_holds_across_jump_resize_and_domain_navigation(tmp_path, mon
         # 开窗这一刀就是带内最坏点（视口还没长回来时判据会把自己显示回来）
         _assert_bar_matches_criterion(dialog, BAND_DOMAIN, note="开窗")
         # 互动 1：跳到收起的高级组（展开会改页高，滚动范围也跟着变）
-        _page_widget, bar = _select(dialog, "桌面组件")
-        next(chip for chip in _chips(bar) if chip.text() == "网络延迟检测（高级）").click()
+        _page_widget, bar = _select(dialog, "常规")
+        next(chip for chip in _chips(bar) if chip.text() == "直播捕获（高级）").click()
         _settle(4)
-        _assert_bar_matches_criterion(dialog, "桌面组件", note="跳转后")
+        _assert_bar_matches_criterion(dialog, "常规", note="跳转后")
         # 互动 2：换页内标签（每页一组区，显隐门槛按该标签重算）
         _page_widget, bar = _select(dialog, "桌宠")
         tabs = _page(dialog, "桌宠").findChild(SettingsTabContainer, "settingsTaskTabs")
@@ -935,10 +920,6 @@ def test_chips_name_their_section_and_take_keyboard_focus(tmp_path, monkeypatch)
             assert chip.objectName() == "settingsPageAnchor"
             assert chip.accessibleName() == f"跳到「{chip.text()}」分区"
             assert chip.focusPolicy() == Qt.FocusPolicy.StrongFocus
-        # 桌面胶囊（灵动岛）在装配处被压平成单卡——它也只算一个区。
-        _page_widget, island_bar = _select(dialog, "桌面组件")
-        assert [chip.text() for chip in _chips(island_bar)] == [
-            "桌面胶囊（灵动岛）", "网络延迟检测（高级）"]
     finally:
         dialog.close()
 
@@ -1028,11 +1009,13 @@ def test_clicking_a_chip_top_aligns_a_collapsed_group_in_one_click(tmp_path, mon
         app.processEvents()
         _page_widget, bar = _select(dialog, "常规")
         scroll = _page(dialog, "常规").findChild(QScrollArea, "settingsScroll")
-        target = _section(dialog, "常规", "启动项（高级）")
+        if sys.platform != "win32":
+            pytest.skip("「直播捕获（高级）」只在 Windows 构造")
+        target = _section(dialog, "常规", "直播捕获（高级）")
         assert target.card.isHidden() is True, "高级组默认收起"
         assert scroll.verticalScrollBar().maximum() > 0, "内容不够长，测不出滚动"
 
-        next(chip for chip in _chips(bar) if chip.text() == "启动项（高级）").click()
+        next(chip for chip in _chips(bar) if chip.text() == "直播捕获（高级）").click()
         app.processEvents()
         expected = target.mapTo(scroll.widget(), QPoint(0, 0)).y() - 8
         assert scroll.verticalScrollBar().value() == max(0, expected)
@@ -1061,7 +1044,7 @@ def test_the_last_group_of_a_page_can_be_top_aligned_in_one_click(tmp_path, monk
             dialog.resize(*size)
             app.processEvents()
             for domain, tab_key, title in (
-                ("AI 与对话", None, "余额与服务状态"),
+                ("AI 与对话", None, "对话窗口"),
                 ("桌宠", "motion_collision", "碰撞参数（高级）"),
             ):
                 _page_widget, bar = _select(dialog, domain)
@@ -1176,7 +1159,7 @@ def test_anchor_bar_rebuilds_when_the_in_page_tab_changes(tmp_path, monkeypatch)
         app.processEvents()
         assert bar.isHidden() is False
         assert [chip.text() for chip in _chips(bar)] == [
-            "动画与移动", "拖拽与弹射", "边缘探头", "生小肥鱼", "多开碰撞", "碰撞参数（高级）"]
+            "动画与移动", "拖拽与弹射", "边缘探头", "多开碰撞", "碰撞参数（高级）"]
 
         tabs.setCurrentKey("display")
         app.processEvents()
@@ -1281,8 +1264,8 @@ def test_advanced_group_shows_its_description_while_collapsed(tmp_path, monkeypa
         dialog.resize(900, 700)
         dialog.show()
         app.processEvents()
-        _select(dialog, "桌面组件")
-        advanced = _section(dialog, "桌面组件", "网络延迟检测（高级）")
+        _select(dialog, "常规")
+        advanced = _section(dialog, "常规", "直播捕获（高级）")
         assert advanced.advanced is True
         assert advanced.card.isHidden() is True
         assert advanced.description_label.isVisibleTo(advanced) is True
@@ -1305,9 +1288,6 @@ REWRITTEN_ROW_TITLES = {
     "collision_mass_scale": "体重倍率",
     "collision_impulse_cap": "最大撞击力度",
     "collision_restitution": "撞后弹力",
-    "dynamic_island_info": "显示中间信息栏",
-    "dynamic_island_info_mode": "信息栏显示什么",
-    "balance_tier_mode": "高峰 / 空闲时段提示",
     "agent_sound_enabled": "AI 编程助手提示音",
 }
 
@@ -1328,14 +1308,12 @@ OLD_WORDS = {
     "视觉配置": "proactive_free",
     "质量倍率": "collision_mass_scale",
     "弹性": "collision_restitution",
-    "信息槽": "dynamic_island_info",
-    "峰谷": "balance_tier_mode",
     "音效联动": "agent_sound_enabled",
 }
 
 
 def test_rewritten_row_titles_match_the_agreed_wording(tmp_path, monkeypatch):
-    """13 行标题按定稿措辞呈现（只改措辞，行键一个不动）。"""
+    """定稿措辞的行标题（只改措辞，行键一个不动；灵动岛行已随 D52 退役）。"""
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         for key, title in REWRITTEN_ROW_TITLES.items():

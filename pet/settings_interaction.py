@@ -52,21 +52,9 @@ def build_click_rows(dialog) -> list[SettingRow]:
         SettingRow("click_sound_volume", "音效音量", "调整点击音效播放音量。", dialog.click_sound_volume_spin),
         SettingRow("click_sound_preview", "试听音效", "测试当前选择的点击音效。", dialog.click_sound_preview_btn),
     ]
-    # 「点击显示余额」是灵动岛模块的子能力（余额查询链）：岛未激活时不出现
-    # （控件保留、配置不丢；运行时入口已被 show_balance 挡住）。
+    # 「点击显示余额」已随 D51 余额能力退役，不再有这一行。
     from . import feature_activation as _fa
 
-    if (getattr(dialog, "click_balance_check", None) is not None
-            and _fa.is_active("dynamic_island")):
-        # 余额能力可用时才出现（与控件创建口径一致），位置保持在「试听音效」之后。
-        rows.append(
-            SettingRow(
-                "click_balance",
-                "点击显示余额",
-                "点击桌宠时查询并用气泡展示模型服务余额。",
-                dialog.click_balance_check,
-            )
-        )
     # 「点击触发自言自语」（文字气泡）是核心交互；「读出来」两行是语音模块的
     # 增强——语音未激活时不出现（控件保留、配置不丢，重新激活原样回来）。
     rows.append(
@@ -94,19 +82,6 @@ def build_click_rows(dialog) -> list[SettingRow]:
     rows.extend(
         [
             SettingRow("click_talk_bindings", "点击动画台词绑定", "为每个点击动画设置专属自言自语台词。", dialog.click_talk_bindings_btn),
-            SettingRow(
-                "golden_spin_click",
-                "点击触发黄金回旋",
-                "开启后点击桌宠触发原地逆时针 360° 旋转；下方子开关可选择跳过点击动画直接回旋。",
-                dialog.golden_spin_click_check,
-            ),
-            SettingRow(
-                "golden_spin_direct",
-                "点击回旋跳过动画",
-                "开启后点击直接开始黄金回旋，不播放 Q 弹与点击素材；连续点击会累计旋转圈数并逐圈加速。",
-                dialog.golden_spin_direct_check,
-                stacked=True,
-            ),
         ]
     )
     return rows

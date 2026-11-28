@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
-"""语音报时设置页的呈现回归：后端参数折叠、凭据组、文案与默认后端。
+"""语音报时设置页的呈现回归：本地引擎参数折叠、凭据组、文案与默认引擎。
 
 机主 2026-10-13 原话：「现在语音界面的各种信息太复杂了，需要整理，写得更人性化和简洁一点」。
-四个后端 12 个字段原本全部同时铺开。这一组用例锁四件事：
+D54（2026-11-27 用户口径）后本地引擎只剩 **edge / Windows 本地（sapi）** 两个
+（doubao / mimo 退役；插件合成不占引擎下拉）。这一组用例锁五件事：
 
-1. 当前后端的字段平铺在最上面，其余后端**折起来但看得见**（折叠头 + 展开按钮）；
-2. 换后端时当前后端排到最前，其余后端回到收起态；
-3. 凭据字段单独进「要你自己去拿的凭据」组，界面不再出现接口地址 / 资源号 / 错误码 /
-   外部音色表这类技术细节；
-4. 默认后端是免凭据的 edge（面向公众发包时开箱即有声）。
+1. 当前引擎的字段平铺在最上面，其余引擎**折起来但看得见**（折叠头 + 展开按钮）；
+2. 换引擎时当前引擎排到最前，其余引擎回到收起态；
+3. 凭据字段（用假 provider 代位——内置引擎已全部免凭据）单独进「要你自己去拿的
+   凭据」组，界面不出现接口地址 / 资源号 / 错误码这类技术细节；
+4. 默认引擎是免凭据的 edge（面向公众发包时开箱即有声）；
+5. 「使用插件的语音合成」开关出现在语音合成卡上（插件侧才是音色/供应商配置）。
 
 行会被「语音」域收进一张平卡（现代设置对话框的域收集机制只搬 ``SettingRow``），
 所以折叠必须落在行上——这些用例既看设置页自身，也在真实对话框里看搬家之后的样子。
@@ -56,7 +58,7 @@ TECHNICAL_MARKERS = (
     "keyring",
 )
 
-BACKEND_IDS = ("doubao", "edge", "mimo", "sapi")
+BACKEND_IDS = ("edge", "sapi")
 
 
 def _qapp():
@@ -75,12 +77,47 @@ def _page(tmp_path, backend: str | None = None) -> VoiceChimeSettingsPage:
     return VoiceChimeSettingsPage(cfg)
 
 
-def _block_card(widget) -> SettingsCard:
-    """承载「合成后端」参数块的设置卡（家页与域平卡都是它）。"""
-    for card in widget.findChildren(SettingsCard):
-        if any(row.objectName() == "settingRow_tts_credentials" for row in card.rows):
-            return card
-    raise AssertionError("找不到承载后端参数块的设置卡")
+@pytest.fixture
+def fake_secret_provider():
+    """注册一个带钥匙串字段的假引擎（内置引擎已全部免凭据，凭据组代位用例）。"""
+    from pet.tts.base import TtsField, TtsProvider, register, unregister
+
+    class _FakeKeyed(TtsProvider):
+        id = "fake-keyed"
+        label = "假凭据引擎"
+        fields = (
+            TtsField(
+                "model", "voice_chime_fake_model", "模型",
+                "假引擎的模型名。",
+                kind="text", default="",
+            ),
+            TtsField(
+                "api_key", "voice_chime_fake_api_key", "API Key",
+                "假引擎的钥匙。",
+                kind="secret", default="", secret_ref="tts/fake-keyed",
+            ),
+        )
+
+        def plan(self, values):
+            return {"provider": self.id, "ext": "wav"}
+
+    register(_FakeKeyed())
+    try:
+        yield tts.get("fake-keyed")
+    finally:
+        unregister("fake-keyed")
+
+
+# ============================================================ 折叠
+def _block_card(page) -> SettingsCard:
+    """承载「本地语音引擎」参数块的设置卡（家页与域平卡都是它）。"""
+    from pet.settings_widgets import SettingsSection
+
+    for section in page.findChildren(SettingsSection):
+        card = section.findChildren(SettingsCard)
+        if card and any(row.objectName() == "settingRow_voice_chime_tts_backend" for row in card[0].rows):
+            return card[0]
+    raise AssertionError("找不到本地语音引擎的参数卡")
 
 
 def _keys(card: SettingsCard) -> list[str]:
@@ -88,12 +125,7 @@ def _keys(card: SettingsCard) -> list[str]:
 
 
 def _fold_header(page, provider_id: str) -> SettingRow:
-    row = page.findChild(SettingRow, f"settingRow_tts_backend_fold_{provider_id}")
-    assert row is not None, f"{provider_id} 的折叠头行必须存在"
-    return row
-
-
-# ============================================================ 折叠
+    return page.findChild(SettingRow, f"settingRow_tts_backend_fold_{provider_id}")
 
 
 def test_current_backend_fields_are_flat_and_the_rest_are_folded(tmp_path):
@@ -106,7 +138,7 @@ def test_current_backend_fields_are_flat_and_the_rest_are_folded(tmp_path):
             f"当前后端 edge 的 {spec.name} 必须平铺可见"
         )
 
-    for provider_id in ("doubao", "mimo", "sapi"):
+    for provider_id in ("sapi",):
         header = _fold_header(page, provider_id)
         assert header.isVisibleTo(page), "折起来≠藏起来：折叠头必须看得见"
         assert header.label.text() == f"{tts.get(provider_id).label.split('（')[0]}{DISABLED_SUFFIX}"
@@ -120,80 +152,68 @@ def test_current_backend_fields_are_flat_and_the_rest_are_folded(tmp_path):
 def test_fold_button_expands_and_collapses_a_backend(tmp_path):
     """点「展开」看得见别人的字段，再点「收起」收回去（字段键/读写不因此改变）。"""
     page = _page(tmp_path)
-    header = _fold_header(page, "mimo")
+    header = _fold_header(page, "sapi")
     button = header.control
 
     button.click()
     assert button.text() == COLLAPSE_TEXT
-    for spec in tts.get("mimo").fields:
-        assert page._field_rows[("mimo", spec.name)].isVisibleTo(page), (
+    for spec in tts.get("sapi").fields:
+        assert page._field_rows[("sapi", spec.name)].isVisibleTo(page), (
             f"展开后 {spec.name} 必须可见"
         )
 
     button.click()
     assert button.text() == EXPAND_TEXT
-    for spec in tts.get("mimo").fields:
-        assert not page._field_rows[("mimo", spec.name)].isVisibleTo(page)
+    for spec in tts.get("sapi").fields:
+        assert not page._field_rows[("sapi", spec.name)].isVisibleTo(page)
 
 
 def test_switching_backend_puts_it_on_top_and_folds_the_others(tmp_path):
     """换后端：它的字段紧跟「失败自动回退」，其余后端折叠且按注册顺序排在后面。"""
     page = _page(tmp_path)
-    page.backend_select.setCurrentData("doubao")
+    page.backend_select.setCurrentData("sapi")
 
     card = _block_card(page)
     keys = _keys(card)
     fallback = keys.index("voice_chime_tts_fallback")
-    plain = [spec.key for spec in tts.get("doubao").fields if spec.kind != "secret"]
-    secret = [spec.key for spec in tts.get("doubao").fields if spec.kind == "secret"]
-    assert keys[fallback + 1] == "tts_backend_fold_doubao", (
+    plain = [spec.key for spec in tts.get("sapi").fields if spec.kind != "secret"]
+    assert keys[fallback + 1] == "tts_backend_fold_sapi", (
         "当前后端的折叠头只该是隐藏着占位，紧跟其后才是它的字段"
     )
     start = fallback + 2
     assert keys[start : start + len(plain)] == plain, "当前后端的字段必须平铺在最上面"
-    assert keys[start + len(plain)] == "tts_credentials", "凭据组跟在普通字段之后"
-    assert keys[start + len(plain) + 1 : start + len(plain) + 1 + len(secret)] == secret
-    assert not _fold_header(page, "doubao").isVisibleTo(page)
+    assert not _fold_header(page, "sapi").isVisibleTo(page)
 
     # 其余后端：各自的折叠头紧挨自己的字段，且顺序不随切换乱掉
-    for provider_id in ("edge", "mimo", "sapi"):
+    for provider_id in ("edge",):
         header_at = keys.index(f"tts_backend_fold_{provider_id}")
-        first_field = tts.get(provider_id).fields[0].key
-        assert keys[header_at + 1] == first_field, f"{provider_id} 的折叠头必须紧挨它的字段"
-        assert _fold_header(page, provider_id).isVisibleTo(page)
-        for spec in tts.get(provider_id).fields:
-            assert not page._field_rows[(provider_id, spec.name)].isVisibleTo(page)
-
-    # 刚展开过的后端换出去之后也要回到收起态（非当前后端一律折起来）
-    _fold_header(page, "sapi").control.click()
-    assert page._field_rows[("sapi", "rate")].isVisibleTo(page)
-    page.backend_select.setCurrentData("mimo")
-    assert not page._field_rows[("sapi", "rate")].isVisibleTo(page)
-    assert _fold_header(page, "sapi").control.text() == EXPAND_TEXT
+        own = [spec.key for spec in tts.get(provider_id).fields if spec.kind != "secret"]
+        assert keys[header_at + 1 : header_at + 1 + len(own)] == own
 
 
-def test_dependency_hidden_field_stays_hidden_when_its_backend_is_expanded(tmp_path):
-    """字段间依赖（音色设计模型没有内置音色）在展开的非当前后端里同样成立。"""
+def test_plugin_switch_is_present_and_persisted(tmp_path):
+    """「使用插件的语音合成」开关在语音合成卡上，关掉会随保存落盘。"""
     page = _page(tmp_path)
-    page._field_widgets["voice_chime_mimo_model"].setCurrentData("mimo-v2.5-tts-voicedesign")
-    _fold_header(page, "mimo").control.click()
+    assert page.use_plugin_check.isChecked() is True
 
-    assert page._field_rows[("mimo", "style")].isVisibleTo(page)
-    assert not page._field_rows[("mimo", "voice")].isVisibleTo(page)
+    page.use_plugin_check.setChecked(False)
+    page.apply_to_config()
+    assert page.config.get("voice_chime_use_plugin_tts") is False
 
-    page.backend_select.setCurrentData("mimo")
-    assert page._field_rows[("mimo", "style")].isVisibleTo(page)
-    assert not page._field_rows[("mimo", "voice")].isVisibleTo(page)
-
-
-# ============================================================ 凭据组
+    page.use_plugin_check.setChecked(True)
+    page.apply_to_config()
+    assert page.config.get("voice_chime_use_plugin_tts") is True
 
 
-def test_credential_field_sits_in_its_own_titled_group(tmp_path):
-    """有 Key 的后端：凭据行单独跟一个组标题，标题直说用途、说明只讲存在哪。"""
-    page = _page(tmp_path, backend="mimo")
+# ============================================================ 凭据组（假引擎代位）
+
+
+def test_credential_field_sits_in_its_own_titled_group(tmp_path, fake_secret_provider):
+    """有 Key 的引擎：凭据行单独跟一个组标题，标题直说用途、说明只讲存在哪。"""
+    page = _page(tmp_path, backend="fake-keyed")
 
     header = page.credential_group_row
+    assert header is not None
     assert header.label.text() == CREDENTIAL_TITLE
     assert header.hint_label.text() == CREDENTIAL_HINT
     assert "钥匙串" in CREDENTIAL_HINT and "配置文件" in CREDENTIAL_HINT
@@ -201,28 +221,26 @@ def test_credential_field_sits_in_its_own_titled_group(tmp_path):
 
     card = _block_card(page)
     keys = _keys(card)
-    assert keys[keys.index("tts_credentials") + 1] == "voice_chime_mimo_api_key"
-    assert page._field_rows[("mimo", "api_key")].isVisibleTo(page)
-
-    # 同一时刻别的后端的凭据行仍在各自的折叠里（不跟着当前后端跑出来）
-    assert not page._field_rows[("doubao", "api_key")].isVisibleTo(page)
+    assert keys[keys.index("tts_credentials") + 1] == "voice_chime_fake_api_key"
+    assert page._field_rows[("fake-keyed", "api_key")].isVisibleTo(page)
 
 
-def test_credential_group_is_hidden_when_the_backend_needs_no_key(tmp_path):
-    """免凭据的后端（edge）：整组不出现，界面不留空标题。"""
+def test_builtin_engines_need_no_credentials(tmp_path):
+    """内置引擎（edge/sapi）全部免凭据：默认界面不出现凭据组。"""
     page = _page(tmp_path, backend="edge")
-    assert not page.credential_group_row.isVisibleTo(page)
-    assert not tts.secret_fields(tts.get("edge")), "前提：edge 没有凭据字段"
+    assert page.credential_group_row is None, "D54 后内置引擎无凭据字段，凭据组整组不建"
+    for provider_id in BACKEND_IDS:
+        assert not tts.secret_fields(tts.get(provider_id))
 
 
-def test_secret_row_hint_tells_where_it_is_saved(tmp_path, monkeypatch):
+def test_secret_row_hint_tells_where_it_is_saved(tmp_path, fake_secret_provider, monkeypatch):
     """凭据行只说状态（已保存 / 还没设置 / 没保存上），存放位置交给组标题那一句。"""
     from pet import tts_secrets
 
     monkeypatch.setattr(tts_secrets, "get", lambda ref: "")
     monkeypatch.setattr(tts_secrets, "persisted", lambda ref: False)
-    page = _page(tmp_path, backend="mimo")
-    key_row = page._field_rows[("mimo", "api_key")]
+    page = _page(tmp_path, backend="fake-keyed")
+    key_row = page._field_rows[("fake-keyed", "api_key")]
     assert key_row.hint_label.text().endswith("还没设置")
 
     monkeypatch.setattr(tts_secrets, "get", lambda ref: "already-saved")
@@ -239,7 +257,9 @@ def test_secret_row_hint_tells_where_it_is_saved(tmp_path, monkeypatch):
     assert "本进程" in hint and "重启" in hint
 
 
-def test_secret_write_failure_is_reported_and_never_claims_saved(tmp_path, monkeypatch):
+def test_secret_write_failure_is_reported_and_never_claims_saved(
+    tmp_path, fake_secret_provider, monkeypatch
+):
     """系统钥匙串写失败（模块在、系统拒绝写）：必须报失败，不得说「已保存」。
 
     修前的两种假话都出在这里：``_apply_secret`` 丢掉 ``set()`` 的返回值，行状态由
@@ -267,16 +287,19 @@ def test_secret_write_failure_is_reported_and_never_claims_saved(tmp_path, monke
     monkeypatch.setattr(tts_secrets, "_keyring_module", lambda: _BrokenKeyring())
     tts_secrets.reset_memory()
 
-    page = _page(tmp_path, backend="mimo")
-    page.mimo_key_edit.setText("sk-new")
+    page = _page(tmp_path, backend="fake-keyed")
+    # 密钥字段的可编辑框单独登记在 _secret_edits（容器 widget 是「输入框+清除按钮」）
+    page._secret_edits["voice_chime_fake_api_key"].setText("sk-new")
     page.apply_to_config()
     app.processEvents()
 
     assert warnings, "凭据没能保存上时必须有一条看得见的提示"
     assert "没能保存上" in str(warnings[0][2])
     assert "本进程" in str(warnings[0][2])
-    assert page.mimo_key_edit.text() == "", "值已收进内存，输入框照旧清空（不把明文留在控件里）"
-    hint = page._field_rows[("mimo", "api_key")].hint_label.text()
+    assert page._secret_edits["voice_chime_fake_api_key"].text() == "", (
+        "值已收进内存，输入框照旧清空（不把明文留在控件里）"
+    )
+    hint = page._field_rows[("fake-keyed", "api_key")].hint_label.text()
     assert "已保存" not in hint, f"没写进钥匙串就不能说「已保存」：{hint}"
     assert "没能保存上" in hint
 
@@ -285,8 +308,8 @@ def test_secret_write_failure_is_reported_and_never_claims_saved(tmp_path, monke
 
 
 def test_field_copy_is_human_and_short():
-    """字段名说人话（音色/语速/音调/API Key），提示一句话且不超过 20 字。"""
-    for provider in tts.providers():
+    """字段名说人话（音色/语速/音调），提示一句话且不超过 20 字。"""
+    for provider in tts.settings_providers():
         assert provider.fields, f"{provider.id} 必须有字段"
         for spec in provider.fields:
             assert len(spec.label) <= 8, f"{spec.key} 字段名太长：{spec.label}"
@@ -301,7 +324,7 @@ def _page_rows(page) -> list[SettingRow]:
 
 def test_page_never_teaches_technical_details(tmp_path):
     """接口地址 / 资源号 / 错误码 / 外部文档这类细节一个字都不许出现在界面上。"""
-    page = _page(tmp_path, backend="mimo")
+    page = _page(tmp_path, backend="sapi")
     assert _page_rows(page)
     for row in _page_rows(page):
         text = f"{row.label.text()} {row.hint_label.text()}".lower()
@@ -311,12 +334,8 @@ def test_page_never_teaches_technical_details(tmp_path):
 
 def test_provider_docstrings_keep_the_technical_details():
     """删掉的技术细节必须还在 provider 模块里（换个地方存档，不是丢掉）。"""
-    from pet.tts import doubao, edge, mimo
+    from pet.tts import edge
 
-    assert "openspeech.bytedance.com" in doubao.__doc__
-    assert "seed-tts-2.0" in doubao.__doc__
-    assert "55000000" in doubao.__doc__
-    assert "platform.xiaomimimo.com" in mimo.__doc__
     assert "NoAudioReceived" in edge.__doc__
 
 
@@ -324,13 +343,15 @@ def test_provider_docstrings_keep_the_technical_details():
 
 
 def test_default_backend_is_edge_and_free_of_credentials(tmp_path):
-    """默认后端＝edge（免凭据）：陌生人开箱就有声，失败照走既有自动回退。"""
+    """默认引擎＝edge（免凭据）：陌生人开箱就有声，失败照走既有自动回退。"""
     from pet.config import Config
 
     assert DEFAULT_BACKEND == "edge"
     assert Config(base=tmp_path).data["voice_chime_tts_backend"] == "edge"
     assert default_chime_config()["voice_chime_tts_backend"] == "edge"
     assert clean_backend("") == "edge" and clean_backend("NoSuchBackend") == "edge"
+    assert clean_backend("dsh") == "edge", "插件合成不是本地引擎选项（D54）"
+    assert clean_backend("sapi") == "sapi"
     assert tts.get("edge").is_fallback is True, "edge 必须仍是后备后端"
     assert not tts.secret_fields(tts.get("edge")), "默认后端不得要求任何凭据"
 
@@ -355,12 +376,10 @@ def test_domain_card_keeps_the_current_backend_on_top(tmp_path, monkeypatch):
         keys = _keys(card)
         assert keys[keys.index("voice_chime_tts_backend") + 1] == "voice_chime_tts_fallback"
         assert keys.index("voice_chime_voice") == keys.index("voice_chime_tts_fallback") + 2, (
-            "默认后端 edge 的字段必须排在「失败自动回退」之后"
+            "默认引擎 edge 的字段必须排在「失败自动回退」之后"
         )
-        # 展示用的折叠头/凭据组标题也得落在「语音」域，不能被「待分类（开发期）」收走
-        for key in ("tts_credentials",) + tuple(
-            f"tts_backend_fold_{provider_id}" for provider_id in BACKEND_IDS
-        ):
+        # 展示用的折叠头也得落在「语音」域，不能被「待分类（开发期）」收走
+        for key in tuple(f"tts_backend_fold_{provider_id}" for provider_id in BACKEND_IDS):
             row = dialog.findChild(SettingRow, f"settingRow_{key}")
             assert row is not None, f"{key} 行必须存在"
             assert voice_page.isAncestorOf(row), f"{key} 必须在「语音」域"
@@ -381,12 +400,13 @@ def test_search_reveals_a_row_inside_a_folded_backend(tmp_path, monkeypatch):
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
         voice_page = dialog.pages.widget(labels.index("语音"))
-        match_key = "settingRow_voice_chime_doubao_speaker"
+        match_key = "settingRow_voice_chime_sapi_rate"
         assert not dialog.findChild(SettingRow, match_key).isVisibleTo(voice_page), (
-            "前提：默认（edge）下豆包的字段是收起的"
+            "前提：默认（edge）下 Windows 本地引擎的字段是收起的"
         )
 
-        dialog.search_edit.setText("豆包 2.0")
+        # 挑一个只落在该字段行的词：fold 头是引擎 label，字段 hint 只有它自己有
+        dialog.search_edit.setText("最慢")
         app.processEvents()
         matched = dialog._search_matches[dialog._search_index]
         assert matched.objectName() == match_key

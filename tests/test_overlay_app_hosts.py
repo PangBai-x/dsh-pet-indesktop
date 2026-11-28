@@ -3,7 +3,7 @@
 
 背景：overlay 拓扑不建 ``PetWindow``（``PetInstance.win`` / ``AppShell.win`` 恒
 None），而一批 app 级服务仍只认 ``win``：完整聊天窗打不开、报时/节日/待办落到
-系统通知、定时余额直接 return、省电开关保存后不生效、隐藏提示读不到托盘、设置页
+系统通知、省电开关保存后不生效、隐藏提示读不到托盘、设置页
 已开时静默无反应。
 
 装配口径：**真 AppShell + 真 PetInstance + 真 OverlayShell 最小构造**（屏/sprite
@@ -158,25 +158,6 @@ def test_overlay_switch_character_syncs_open_chat_window(tmp_path):
         _teardown(overlay)
 
 
-def test_overlay_switch_character_syncs_island_chat_bubble(tmp_path):
-    """B07：岛对话气泡（桌宠隐藏时的对话面）同样是聊天面，跟着切角色。"""
-    shell, inst, overlay = _make_overlay_app(tmp_path)
-    try:
-        class _Bubble:
-            def __init__(self):
-                self.switched: list[str] = []
-
-            def switch_character(self, character_id):
-                self.switched.append(character_id)
-
-        bubble = _Bubble()
-        shell.island_chat = bubble
-
-        overlay.switch_character("nova")
-
-        assert bubble.switched == ["nova"]
-    finally:
-        _teardown(overlay)
 
 
 # ---------------------------------------------------------------- R03 捕获模式：快速/岛气泡同步
@@ -227,19 +208,17 @@ def _make_capture_app(tmp_path, monkeypatch):
 
 def test_capture_mode_switch_character_syncs_quick_and_island_bubbles(
         tmp_path, monkeypatch):
-    """R03-B：捕获模式切角色，快速对话气泡与岛对话气泡必须一并同步。
+    """R03-B：捕获模式切角色，快速对话气泡必须一并同步。
 
     ``PetInstance.switch_character`` 此前只同步完整聊天窗（legacy/modern），
     快速气泡（``_show_quick_chat`` 复用时只刷 settings/session，身份仍是构造期
-    快照，按旧 ``character_id`` 取会话）与岛气泡（桌宠隐藏时的对话面）留在旧
-    角色上——切完在这两面开口还是旧角色的会话与系统提示。
+    快照，按旧 ``character_id`` 取会话）留在旧角色上——切完在这面开口还是旧角色
+    的会话与系统提示。（岛对话面已随 D52 退役。）
     """
     shell, inst = _make_capture_app(tmp_path, monkeypatch)
     old_win = inst.win
     quick = _RecordingChatSurface()
     inst.quick_chat = quick
-    island = _RecordingChatSurface()
-    shell.island_chat = island
     legacy = _RecordingChatSurface()
     modern = _RecordingChatSurface()
     inst.legacy_chat_window = legacy
@@ -253,14 +232,13 @@ def test_capture_mode_switch_character_syncs_quick_and_island_bubbles(
         assert window.pet_windows == [inst.win], "热切换后聊天窗要指回新窗"
         assert window.switched == ["nova"]
     assert quick.switched == ["nova"], "快速对话气泡必须跟着切角色"
-    assert island.switched == ["nova"], "岛对话气泡必须跟着切角色"
 
 
 def test_capture_mode_switch_character_without_bubbles_is_quiet(
         tmp_path, monkeypatch):
-    """未创建的气泡（``quick_chat``/``island_chat`` 恒 None）不许掀掉切角色。"""
+    """未创建的气泡（``quick_chat`` 恒 None）不许掀掉切角色。"""
     shell, inst = _make_capture_app(tmp_path, monkeypatch)
-    assert inst.quick_chat is None and shell.island_chat is None
+    assert inst.quick_chat is None
     legacy = _RecordingChatSurface()
     inst.legacy_chat_window = legacy
 
@@ -459,35 +437,13 @@ def test_shared_quiet_table_is_clean_at_this_boundary():
 
 
 class _NoThread:
-    """网络/线程边界替身：余额查询的 HTTP 线程不在单测里跑。"""
+    """网络/线程边界替身：任何后台线程都不在单测里跑。"""
 
     def __init__(self, *args, **kwargs) -> None:
         pass
 
     def start(self) -> None:
         pass
-
-
-# ---------------------------------------------------------------- A3 定时余额
-def test_show_balance_uses_overlay_host(tmp_path, monkeypatch):
-    """``show_balance`` 的 ``parent or instance.win`` 在 overlay 恒 None → 回退壳。"""
-    shell, inst, overlay = _make_overlay_app(tmp_path)
-    try:
-        overlay.overlay.show()
-        monkeypatch.setattr(app_mod.threading, "Thread", _NoThread)
-        monkeypatch.setattr(shell.config, "resolve_api_key", lambda provider: "")
-        assert shell._balance_busy is False
-
-        shell.show_balance()
-
-        assert shell._balance_busy is True, "余额链路在 overlay 下被提前 return 掉了"
-        app.processEvents()          # 派发 singleShot 的"让我看看余额…"气泡
-        assert "余额" in _bubble_text(overlay)
-        # 异步结果回填同样走壳（缓存/网络两条路径共用 _show_balance_payload）
-        shell._balance_bridge.done.emit(True, {"text": "余额 12.34", "info": {"total": 12.34}})
-        assert "12.34" in _bubble_text(overlay)
-    finally:
-        _teardown(overlay)
 
 
 # ---------------------------------------------------------------- A4 预热开关

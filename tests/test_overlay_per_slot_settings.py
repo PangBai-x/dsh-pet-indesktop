@@ -12,7 +12,7 @@ C1/C2/C3/C5/F1：给子宠改设置"保存后毫无反应"，甚至改到主宠�
 1. slot 配置事件只重下发**那一个 slot** 的设置，别的宠一个键都不动；
 2. 逐只音效：门/音量/音源取触发 sprite 自己那份配置（点击按被点的那只，
    碰撞按参与的第一只宠物）；
-3. 逐只气泡：点击台词/余额/识屏的落点 = 被点/发起的那一只；
+3. 逐只气泡：点击台词/识屏的落点 = 被点/发起的那一只；
 4. 逐只自言自语：每只子宠一个**单发**定时器、按它自己的间隔与文本池；
 5. 逐只角色：``switch_character(cid, sprite)`` 只换被点那只的库并写它的 slot；
 6. 逐只持久化：facade 的菜单设置写进该子宠的 slot 文件（不写脏主配置）；
@@ -312,35 +312,6 @@ def test_click_self_talk_bubble_lands_on_clicked_child(tmp_path, monkeypatch):
         assert follower.bubble._raw_text == "子宠台词"
         main_bubble = shell._speech_bubble
         assert getattr(main_bubble, "_raw_text", "") != "子宠台词"
-    finally:
-        toggle._teardown(shell)
-
-
-def test_balance_bubble_uses_clicked_sprite_host(tmp_path, monkeypatch):
-    """余额气泡（``AppShell.show_balance``）拿到的是**被点那一只**的宿主。"""
-    _silence_sound(monkeypatch)
-    shell, cfg = toggle._make_slot_shell(tmp_path)
-    hosts: list = []
-    shell._instance.shell = type(
-        "_Shell", (), {"show_balance": lambda self, parent=None: hosts.append(parent)})()
-    try:
-        shell.spawn_pet()
-        main, child = list(shell.overlay.sprites)
-        _write_slot(cfg, 1, click_show_balance=True)
-        _notify(shell)
-
-        shell._on_sprite_click(child, "")
-        assert len(hosts) == 1 and hosts[0] is not shell
-        assert hosts[0].show_bubble("余额：¥1", duration_ms=1000) is True
-        assert shell._bubble_followers[child].bubble._raw_text == "余额：¥1"
-
-        # 主宠开同一开关后点击 → 仍传壳本身（主宠行为不变）
-        _write_slot(cfg, 0, click_show_balance=True)
-        shell.refresh_settings()
-        shell._on_sprite_click(main, "")
-        assert hosts[1]._sprite is main
-        shell.exit_pet(main)
-        assert hosts[1].show_bubble("late reply") is False
     finally:
         toggle._teardown(shell)
 

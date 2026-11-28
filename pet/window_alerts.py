@@ -180,7 +180,7 @@ def alert_survives_suppression(alert_type: str, *, sticky: bool, buttons, priori
     if kind in {
         "approval", "question", "interaction", "approval/resolved", "question/resolved",
         "interaction/resolved", "lifecycle", "turn/end", "task_complete",
-        "execution/failed", "agent/request-error", "session/end", "balance",
+        "execution/failed", "agent/request-error", "session/end",
     }:
         return True
     return bool(sticky or buttons) and int(priority) <= 1
@@ -331,7 +331,7 @@ def restore_after_suppression(host) -> None:
     if current is not None and alert_survives_suppression(
             current.get("alertType", ""), sticky=bool(current.get("sticky")),
             buttons=current.get("buttons"), priority=int(current.get("priority", 3))):
-        # 存活（含非 sticky 的 task_complete/turn/balance 等）→ 按原语义重挂到它
+        # 存活（含非 sticky 的 task_complete/turn 等）→ 按原语义重挂到它
         # 自己的承载气泡上：抑制期被隐藏且 hidden 链路被抑制守卫截断——不重挂则
         # ``_alert_current`` 永不清除，``pump_alerts`` 永久 early-return，后续
         # 提醒全部被吞（队列死锁）。超时后走正常 hidden → 清除 → 推进闭环。
@@ -353,24 +353,6 @@ def restore_after_suppression(host) -> None:
             pump()
 
 
-def redirect_hidden_bubble(host, text: str, *, subtitle: str = "",
-                           duration_ms: int = 3200) -> bool:
-    """桌宠隐藏时的气泡改道：交给注入的灵动岛反馈面（AppShell 经
-    ``hidden_bubble_redirect`` 注入；island_chat 让岛在桌宠隐藏时代理交互面）。
-
-    返回是否已改道。无注入 / 岛不可用 / 注入方拒绝时返回 False，调用方
-    维持原丢弃行为。仅覆盖非交互反馈气泡；审批/问题等带按钮的交互气泡
-    需要桌宠可见（岛气泡暂不支持按钮），不走本改道。"""
-    redirect = getattr(host, "hidden_bubble_redirect", None)
-    if not callable(redirect):
-        return False
-    try:
-        return bool(redirect(str(text), subtitle=str(subtitle or ""), duration_ms=int(duration_ms)))
-    except Exception:
-        logging.getLogger("dsh-pet-standalone").exception("隐藏期气泡改道到灵动岛失败")
-        return False
-
-
 def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
                buttons: list[tuple[str, object]] | None = None,
                sticky: bool = True, alert_id: str = "", priority: int = 3,
@@ -387,11 +369,7 @@ def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
         defer_quiet(text)
         return
     if not host.isVisible():
-        # 桌宠隐藏：非交互提醒（无按钮）改道灵动岛反馈面；交互气泡与
-        # 设置页抑制期维持原丢弃行为。
-        if not buttons and not bubble_blocked(host) and redirect_hidden_bubble(
-                host, text, subtitle=subtitle, duration_ms=duration_ms or 3200):
-            return
+        # 桌宠隐藏：提醒丢弃（D52 起灵动岛改道面已退役）。
         return
     if bubble_blocked(host) and not alert_survives_suppression(
             alert_type, sticky=sticky, buttons=buttons, priority=priority):

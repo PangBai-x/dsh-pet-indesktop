@@ -38,11 +38,7 @@ EXPECTED_IDS = {
     "vision",
     "proactive",
     "agent_link",
-    "dynamic_island",
-    "quick_launch",
     "system_tools",
-    "stream_capture",
-    "cross_screen",
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -140,9 +136,9 @@ class TestInventory:
             1: {"weather", "divination", "todo", "festival"},
             2: {"voice"},
             # M3.3：voice_input（语音输入）随第三批进清单（requires chat）
-            3: {"chat", "file_interpret", "vision", "proactive", "agent_link", "dynamic_island",
+            3: {"chat", "file_interpret", "vision", "proactive", "agent_link",
                 "voice_input"},
-            4: {"quick_launch", "system_tools", "stream_capture", "cross_screen"},
+            4: {"system_tools"},
         }
         for batch, ids in declared.items():
             assert {fid for fid, spec in FEATURES.items() if spec.batch == batch} == ids
@@ -156,7 +152,6 @@ class TestInventory:
         for fid in ("divination", "todo", "festival"):
             assert FEATURES[fid].requires == ()
             assert FEATURES[fid].optional_deps == ("voice",)
-        assert FEATURES["dynamic_island"].optional_deps == ("chat", "agent_link")
 
 
 class TestQuerySurface:
@@ -277,15 +272,10 @@ class TestResolveDependencies:
 
     def test_optional_deps_do_not_block(self):
         # 可选增强缺了只是少一块能力：抽签/待办/节日没有语音照样激活。
-        for fid in ("divination", "todo", "festival", "dynamic_island"):
+        for fid in ("divination", "todo", "festival"):
             resolved = features.resolve_dependencies([fid])
             assert resolved.active == frozenset({fid}), fid
             assert resolved.blocked == {}, fid
-
-    def test_optional_deps_do_not_change_active_set(self):
-        without = features.resolve_dependencies(["dynamic_island"])
-        with_deps = features.resolve_dependencies(["dynamic_island", "chat", "agent_link"])
-        assert without.active <= with_deps.active
 
     def test_every_hard_edge_blocks_when_opened_alone(self):
         for spec in FEATURES.values():

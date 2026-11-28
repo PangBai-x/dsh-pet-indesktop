@@ -108,10 +108,8 @@ def _start_shell(tmp_path, monkeypatch, *, dsh=False, topology="legacy",
     shell = AppShell(app, config)
     if ui_stub:
         shell.instance._create_ui = ui_create or (lambda cid: None)
-        shell.instance._apply_spawn_offset = lambda: None
         shell.instance._sync_animation_prewarm = lambda: None
         shell.instance._refresh_chat_windows = lambda: None
-        shell._apply_balance_timer = lambda: None
         shell._sync_dynamic_island = lambda: None
         shell._install_session_watcher = lambda: None
         shell._sync_todo_service = lambda: None
@@ -303,47 +301,6 @@ def test_overlay_topology_would_restore_spawned_pets(tmp_path, monkeypatch):
     assert len(shell._instances) == 1  # 子肥鱼由壳负责（sprite），不走 AppShell._instances
 
 
-def test_capture_mode_refuses_manual_spawn(tmp_path, monkeypatch):
-    """审查修复 2：捕获模式（单窗）下右键「生小肥鱼」被拒 + 冒泡，不新建任何窗。
-
-    走真接线：``PetInstance._wire_window``（app.py:529）把菜单的 ``on_spawn_pet``
-    挂到 ``AppShell.spawn_pet``，这里直接触发那个回调。显式 env legacy（dev 逃生
-    门）与配置捕获开关同拓扑同语义，同一个门一起拒（见 ``spawn_pet`` 的判定）。
-    """
-    from pet import overlay_settings_command as cmd_mod
-    from pet.app import AppShell
-
-    win = _RecorderWin()
-    shell = _start_shell(
-        tmp_path, monkeypatch, topology=None, win=win,
-        prepare=lambda cfg: cfg.set("stream_capture_mode", True))
-    spawned: list[int] = []
-    monkeypatch.setattr(AppShell, "spawn_in_process_window",
-                        lambda self, index=1: spawned.append(index))
-    try:
-        assert cmd_mod.is_overlay_topology() is False, "用例前置：捕获模式已生效"
-        shell.instance._wire_window(win)
-        assert callable(win.on_spawn_pet)
-        win.on_spawn_pet()                     # 菜单的真实回调
-        assert spawned == [], "单窗形态下不得再拉进程内窗口"
-        assert len(shell._instances) == 1
-        assert win.bubbles == ["直播捕获兼容模式仅主宠物"], "必须给用户一句解释"
-    finally:
-        cmd_mod.reset_topology_snapshot()
-
-
-def test_overlay_topology_still_spawns_on_menu_action(tmp_path, monkeypatch):
-    """对照：默认 overlay 拓扑下同一回调照常生小肥鱼（证明上一条不是空转）。"""
-
-    monkeypatch.setattr(overlay_shell_mod, "OverlayShell", _StubOverlayShell)
-    win = _RecorderWin()
-    shell = _start_shell(tmp_path, monkeypatch, topology="overlay", win=win)
-    spawned: list[int] = []
-    shell._overlay_shell.spawn_pet = lambda: spawned.append(1)
-    shell.instance._wire_window(win)
-    win.on_spawn_pet()
-    assert spawned == [1]
-    assert win.bubbles == []
 
 
 # ---------------------------------------------------------------- 一次保存一次应用

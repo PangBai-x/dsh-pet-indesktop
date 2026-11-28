@@ -153,7 +153,7 @@ def test_tray_single_pet_has_per_pet_close_entry(tmp_path):
     try:
         menu = _tray_menu(shell)
         labels = _labels(menu)
-        for expected in ("显示 / 隐藏", "回到右下角", "生小肥鱼", "退出子肥鱼",
+        for expected in ("显示 / 隐藏", "回到右下角", "生成 / 恢复 slot0",
                          "桌宠设置", "退出"):
             assert expected in labels, f"托盘缺项 {expected}；实际: {labels}"
         sub = _submenus(menu).get(MAIN_LABEL)
@@ -337,9 +337,6 @@ def test_tray_aggregate_entries_and_quit(tmp_path):
     try:
         _spawn_two(shell)
         shell.overlay.show()
-        _action(_tray_menu(shell), "退出子肥鱼").trigger()
-        assert shell._spawned != [], "菜单还开着，退出子肥鱼不许内联执行"
-        assert _wait_until(lambda: shell._spawned == []), "菜单关闭后必须清空子肥鱼"
 
         toggle = _action(_tray_menu(shell), "显示 / 隐藏")
         toggle.trigger()

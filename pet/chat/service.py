@@ -59,6 +59,20 @@ class ChatService(QObject):
         if callback in cls._global_finished_listeners:
             cls._global_finished_listeners.remove(callback)
 
+    @classmethod
+    def notify_global_finished(cls, text):
+        """把一条**不经本对象**产出的 AI 回复送进同一个「回复完成」订阅。
+
+        识屏问答 / 看看屏幕这类回复走的是视觉管线（``pet/vision.py``）而不是
+        ``send()``，但用户看到的就是「AI 回复」——「念出回复」等进程级消费者必须
+        一视同仁，否则开关只对聊天窗有效。调用方须在 GUI 线程调用。
+        """
+        for cb in list(cls._global_finished_listeners):
+            try:
+                cb(text)
+            except Exception:
+                pass
+
     def __init__(self,provider=None,parent=None):
         super().__init__(parent); self.provider=provider or OpenAICompatibleProvider(); self._request_id=None; self._cancel=None; self._worker=None; self._workers=set()
         self._detached=False
@@ -132,9 +146,7 @@ class ChatService(QObject):
     def _finished(self,rid,text):
         if self._current(rid):
             self.finished.emit(rid,text)
-            for cb in list(type(self)._global_finished_listeners):
-                try: cb(text)
-                except Exception: pass
+            type(self).notify_global_finished(text)
     def _error(self,rid,text):
         if self._current(rid): self.error.emit(rid,text)
     def _stopped(self,rid):

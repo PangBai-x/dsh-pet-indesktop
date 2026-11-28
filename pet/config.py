@@ -7,7 +7,6 @@ import copy
 import errno
 import json
 import logging
-import math
 import os
 import re
 import shutil
@@ -17,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from . import catalog
-from .island import segments as island_segments
 
 
 DEFAULT_ANIMATION_GAP_SECONDS = 0.0
@@ -101,9 +99,6 @@ DEFAULT_MENU_EASTER_EGG = {
     "avatar": "assets/big_blue_fat_fish/ojingjing.jpg",
     "image_dir": "assets/big_blue_fat_fish",
 }
-DEFAULT_QUICK_LAUNCH_APPS = [
-    {"name": "默认浏览器", "path": "", "kind": "default_browser"},
-]
 
 
 # 2026-09-23：右键菜单去掉「鼠标穿透」（该开关的唯一入口收敛到桌宠设置 + 托盘菜单），
@@ -213,23 +208,6 @@ def _clean_menu_easter_egg(value):
         "avatar": avatar,
         "image_dir": image_dir,
     }
-
-
-def _clean_quick_launch_apps(value):
-    if not isinstance(value, list):
-        return [dict(item) for item in DEFAULT_QUICK_LAUNCH_APPS]
-    cleaned = []
-    for item in value[:20]:
-        if not isinstance(item, dict):
-            continue
-        kind = str(item.get("kind") or "application")
-        path = str(item.get("path") or "").strip()
-        name = str(item.get("name") or "").strip()[:60]
-        if kind == "default_browser":
-            cleaned.append({"name": name or "默认浏览器", "path": "", "kind": "default_browser"})
-        elif path and name:
-            cleaned.append({"name": name, "path": path, "kind": "application"})
-    return cleaned
 
 
 def _default_proactive_screen_data() -> dict:
@@ -584,253 +562,6 @@ def _clean_self_talk_texts(value):
     return texts or list(DEFAULT_SELF_TALK_TEXTS)
 
 
-def _default_dynamic_island_data() -> dict:
-    """灵动岛默认配置：默认开启常驻，位置留空由首次显示时自动定位。"""
-    return {
-        "enabled": True,
-        "show_icon": True,
-        "show_name": True,
-        "show_info": True,
-        "info_mode": "time",  # time / balance_tier / balance / custom
-        "custom_text": "",
-        "show_status": True,
-        "style": "dark",  # dark / light / glass
-        "opacity": 1.0,  # 背景不透明度 0.4~1.0
-        "accent": "blue",  # 主题色：blue / green / purple / pink / orange
-        # 图标：auto=鱼本体头像图片（默认，不碰 emoji 字体栈）；img:<路径>=自定义
-        # 图片；其余字符串=文字/emoji（用户主动选择，愿意付首次绘制的一次性税额）
-        "icon": "auto",
-        "click_action": "expand",  # expand（展开卡片）/ toggle_pet（切换显隐，旧行为）
-        "hidden_chat": True,  # 桌宠隐藏时：单击岛弹对话气泡；AI 回复到达时岛上弹预览
-        "event_effects": True,  # 事件动效：AI 回复/余额刷新/峰谷切换弹跳
-        "edge_dock": True,  # 拖到屏幕边缘收成细条，鼠标靠近滑出
-        "dock_edge": "none",  # none / top / bottom / left / right（拖拽落点写入）
-        "collision_enabled": True,  # 果冻墙：岛注册为静态碰撞体，肥鱼撞到会弹开
-        "x": None,
-        "y": None,
-    }
-
-
-#: 灵动岛坐标（x/y）的合法绝对值上限：真实屏幕坐标远小于此，超界即为脏数据
-#: （手改配置 / 跨版本回滚 / 外部工具写盘）。消费方 ``QPoint(int(x), int(y))``
-#: 对 10**100 这类合法 JSON 大整数抛 OverflowError、对 nan/inf 抛
-#: ValueError/OverflowError——上限与有限性一起在清洗层收口。
-_ISLAND_POS_LIMIT = 100000
-
-
-def _clean_island_coordinate(value):
-    """灵动岛 x/y 归一化：有限 int/float 且在 ±``_ISLAND_POS_LIMIT`` 内则原样返回，否则 None。
-
-    None = 未定位（``dynamic_island._apply_position`` 走自动定位分支）。bool 是
-    int 的子类，不算坐标。消费方复用本函数做第二道闸（同一个「合法坐标」判据，
-    不再抄一份），因为 ``math.isfinite(10**100)`` 为真但 ``int()`` 仍会溢出——
-    只看有限性挡不住大整数。
-
-    两次判定顺序是有意的：**先在整数域比上限**，再对浮点判有限性。反过来写
-    （``math.isfinite(10**400)``）会在大整数上先抛 OverflowError——那正是
-    "合法 JSON 脏值阻断启动"的一族（10**400 是 json 接受的数字字面量）。
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    if abs(value) > _ISLAND_POS_LIMIT:
-        return None
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
-
-
-def _clean_dynamic_island_data(value) -> dict:
-    defaults = _default_dynamic_island_data()
-    if not isinstance(value, dict):
-        return defaults
-    result = dict(defaults)
-    result.update({k: v for k, v in value.items() if k in defaults})
-    result["enabled"] = bool(result["enabled"])
-    result["show_icon"] = bool(result["show_icon"])
-    result["show_name"] = bool(result["show_name"])
-    result["show_info"] = bool(result["show_info"])
-    result["show_status"] = bool(result["show_status"])
-    mode = str(result.get("info_mode") or "time").strip()
-    result["info_mode"] = mode if mode in {"time", "balance_tier", "balance", "custom"} else "time"
-    result["custom_text"] = str(result.get("custom_text") or "")[:80]
-    style = str(result.get("style") or "dark").strip()
-    result["style"] = style if style in {"dark", "light", "glass"} else "dark"
-    # 同族脏值统一走 _float_or_default：手写 float() 只接 TypeError/ValueError，
-    # 而 10**400 抛 OverflowError（json 接受的数字字面量），NaN/±inf 也会被
-    # max/min 静默留下（两个方向的比较都假，结果取决于参数顺序）。
-    result["opacity"] = _float_or_default(result.get("opacity"), 1.0, 0.4, 1.0)
-    accent = str(result.get("accent") or "blue").strip()
-    result["accent"] = accent if accent in {"blue", "green", "purple", "pink", "orange"} else "blue"
-    # 图标归一化：auto 原样；img:<路径> 按路径保留（限长 260）；其余当文字/emoji
-    # 截到 8 字符；空值回 "auto"（默认走头像图片，不回退 emoji——首次 emoji 绘制
-    # 会触发 DirectWrite 彩色字体栈加载，实测定案一次性 +33.6MB 私有内存）
-    icon = str(result.get("icon") or "auto").strip()
-    if icon == "auto":
-        result["icon"] = "auto"
-    elif icon.startswith("img:"):
-        result["icon"] = icon[:260]
-    else:
-        result["icon"] = icon[:8] or "auto"
-    click_action = str(result.get("click_action") or "expand").strip()
-    result["click_action"] = click_action if click_action in {"expand", "toggle_pet"} else "expand"
-    # 布尔键必须用 _bool_or_default：bool("false") is True，字符串/None
-    # 会被误翻（同文件既有规则）；int 0/1 是旧配置的合法布尔编码，先归一
-    for _key in ("event_effects", "edge_dock", "collision_enabled", "hidden_chat"):
-        _v = result[_key]
-        if isinstance(_v, int) and not isinstance(_v, bool):
-            _v = bool(_v)
-        result[_key] = _bool_or_default(_v, defaults[_key])
-    edge = str(result.get("dock_edge") or "none").strip()
-    result["dock_edge"] = edge if edge in {"none", "top", "bottom", "left", "right"} else "none"
-    for _axis in ("x", "y"):
-        result[_axis] = _clean_island_coordinate(result.get(_axis))
-    # 至少保留一个组件：全部关闭时强制显示信息槽，避免空胶囊。
-    if not (result["show_icon"] or result["show_name"] or result["show_info"] or result["show_status"]):
-        result["show_info"] = True
-    return result
-
-
-#: 灵动岛附加指标的合法 id（P1 三员 + P3 的 GPU + 游戏帧率的 FPS）。唯一来源是
-#: ``island_segments`` 的常量——这里再抄一份字面量迟早与段注册表漂移。第三方组件的 id **不在这里**：
-#: 它们来自由 ``pet/island_extension_host.py`` 读出的**声明清单**（见
-#: :func:`_clean_island_metrics`），那是主进程与设置进程读的同一份静态 metadata。
-_ISLAND_METRIC_IDS = frozenset({
-    island_segments.NETWORK, island_segments.CPU, island_segments.MEM,
-    island_segments.GPU, island_segments.FPS,
-})
-
-
-def _clean_island_metrics(value) -> list:
-    """``island_metrics`` 归一化：非 list → ``[]``；非 str 丢弃；去重保首次序；未知 id 丢弃。
-
-    **合法成员 = 内置段 ∪ 已声明的第三方组件**（``island_extension_host.allowed_metric_ids``）：
-    组件的准入由**声明清单**决定，而不是"谁在运行期注册过谁就自动合法"——后者会让
-    这份配置的合法性取决于进程内的注册顺序，主进程与设置进程可能各存一份结果。
-    声明清单是标准库 JSON（设置进程只读静态 metadata，不执行组件代码），两个进程
-    因此读的是同一份真值。
-
-    组件**暂缺**（清单在、provider 文件不在）时 id **照旧合法**：用户的偏好留着，
-    只是不采样、不在岛上呈现（见 ``dynamic_island`` 的不可用段机制）。卸载 = 清单
-    消失 = 下一次归一化把 id 过滤掉（不留第二真值）。
-
-    **不设上限**（产品决策）：段数不设上限，超出屏宽的由布局层收缩流水线兜
-    （``island_segments`` 的折叠契约），这里截断只会把用户的选择悄悄吃掉。
-    返回**新列表**：迁移会就地追加 network，别名共享会改到调用方的对象。
-    """
-    if not isinstance(value, list):
-        return []
-    # 清单扫描失败不能连累配置加载（读目录/解析是外部输入面）：拿不到就只认内置段，
-    # 已声明组件的 id 会在下一次（扫描恢复后）重新被接受——宁可这一拍收紧，不炸启动。
-    try:
-        from .island import extension_host as island_extension_host
-
-        allowed = island_extension_host.allowed_metric_ids()
-    except Exception:  # pragma: no cover - 目录不可读等极端环境
-        logging.getLogger(__name__).warning(
-            "灵动岛组件声明清单不可读，本次只认内置段 id", exc_info=True)
-        allowed = _ISLAND_METRIC_IDS
-    cleaned: list[str] = []
-    for item in value:
-        # bool/int 不是 str（isinstance 天然把 True 挡在外面，不做字符串化）
-        if not isinstance(item, str) or item not in allowed:
-            continue
-        if item not in cleaned:  # 去重保首次序 = 保用户优先级
-            cleaned.append(item)
-    return cleaned
-
-
-#: 游戏帧率段（``island_metrics`` 的 fps 成员）的采集目标模式：``foreground`` = 跟随
-#: 前台程序（默认），``process`` = 只认 ``game_fps_process`` 里那个程序名。两种都是
-#: **偏好**，不是"当前前台是谁"——运行期的目标解析（含切换去抖）归采集链路，配置层
-#: 只存用户的选择。
-GAME_FPS_TARGET_MODES = ("foreground", "process")
-GAME_FPS_DEFAULT_TARGET_MODE = "foreground"
-#: 指定程序名的字符上限（进程镜像名的实际长度远小于它，限长只是护栏）。
-GAME_FPS_PROCESS_MAX_CHARS = 120
-#: 进程镜像名里允许出现的标点（字母数字走 :meth:`str.isalnum`，非 ASCII 名字照收）。
-#: 这张表是"这个值永不当命令行用"的**机器化落点**——路径分隔符 ``\ /``、引号、
-#: 控制字符与命令元字符 ``; & | $ ` < > ^ % * ? :`` 全都不在表内（也不 isalnum），
-#: 所以归一化后的值不可能是命令、不可能是路径、不可能带参数。
-_GAME_FPS_PROCESS_PUNCT = "._-+()[]#@!~"
-#: 名字**内部**允许的空格：``My Game.exe`` 是合法的 Windows 进程镜像名，而 argv 是
-#: list 传、``shell=False``，没有任何地方按空白切它。首尾空间与连续空格由
-#: :func:`_clean_game_fps_process` 收掉。
-_GAME_FPS_PROCESS_SPACE = " "
-
-
-def _game_fps_name_char(char: str) -> bool:
-    """该字符能不能出现在进程镜像名里（归一化的**唯一判据**，测试直接对账这条）。"""
-    return (char.isalnum() or char in _GAME_FPS_PROCESS_PUNCT
-            or char == _GAME_FPS_PROCESS_SPACE)
-
-
-def _clean_game_fps_target_mode(value) -> str:
-    """``game_fps_target_mode`` 归一化：枚举外的值一律回落 ``foreground``。
-
-    ``str()`` 必须在前（同 ``chat_ui_style`` 的写法）：json 合法脏值可以是 list/dict，
-    直接 ``value in {...}`` 抛 ``TypeError: unhashable type`` —— 那会让 ``Config()``
-    构造失败，启动直接崩、连独立设置页都进不去。
-    """
-    mode = str(value or "").strip()
-    return mode if mode in GAME_FPS_TARGET_MODES else GAME_FPS_DEFAULT_TARGET_MODE
-
-
-def _clean_game_fps_process(value) -> str:
-    """``game_fps_process`` 归一化：只留**一个纯 exe 名**（路径/引号/参数/元字符剥掉）。
-
-    "纯 exe 名"是**安全契约**而不是排版洁癖：这个值只被拿去和进程的镜像名比对，
-    永不拼进命令行、永不 shell、永不作为程序启动。归一化四步（**幂等**：把输出再喂
-    一次得到同一个值，所以"存进去的值每次加载都被收敛"不会滚雪球）：
-
-    ① **取最后一段路径**（``C:\\Games\\My Game\\game.exe`` → ``game.exe``）——用户直接
-       粘整条路径（含带空格的目录名）是常态，不是错误；
-    ② **剥首尾引号**（``"My Game.exe"`` → ``My Game.exe``）；
-    ③ **明显参数串整段丢掉**：从第一个以 ``-`` 开头的空白段起（含它）全部不要
-       （``game.exe --fullscreen`` → ``game.exe``、``My Game.exe -windowed`` →
-       ``My Game.exe``）。**只有这一条**按空白分段，而且只按**普通空格**分——制表符/
-       换行是控制字符，走第 ④ 步截断，不许被"合并成一个空格"粘进名字里；名字内部的
-       空格是真名字的一部分，留着（连续空格收敛成一个）；
-    ④ **从第一个非法字符处截断**（``game.exe; calc.exe`` → ``game.exe``、
-       ``$(whoami).exe`` → ``""``）——截断而不是"删掉非法字符"，免得拼出一个既不是
-       用户输入、也不对应任何进程的缝合名字；最后按 :data:`GAME_FPS_PROCESS_MAX_CHARS`
-       限长（截断后再剥一次首尾空格，否则截在空格上会让归一化不幂等）。
-
-    **为什么不按空白切 token**：这个值永不当命令行用（argv 是 list、``shell=False``），
-    而 Windows 的进程镜像名**允许空格**——分空白会把合法名字 ``My Game.exe`` 截成
-    ``My``（曾经如此），那是对用户输入的破坏，不是收紧。
-
-    非 str / 空 / 截断后不含任何字母数字 → ``""``：**空 = 没有指定**，不是"随便挑一个
-    帧率最高的程序"（不猜目标是产品口径，见设置页文案）。
-
-    **已知边界**：参数在前、名字在后（``-windowed My Game.exe``）会被整条拒成 ``""``
-    ——没有引号语法可用时，前导连字符段只能是参数；宁可让用户重填，也不把参数留在值里。
-    带非 ASCII 字母的名字（``游戏.exe``）照收（判据是 isalnum，不是 ASCII 表）。
-    """
-    if not isinstance(value, str):
-        return ""
-    text = value.strip()
-    for separator in ("/", "\\"):
-        text = text.rsplit(separator, 1)[-1]
-    text = text.strip().strip("\"'")
-    kept: list[str] = []
-    for token in text.split(_GAME_FPS_PROCESS_SPACE):
-        if not token:
-            continue
-        if token.startswith("-"):
-            break
-        kept.append(token)
-    text = _GAME_FPS_PROCESS_SPACE.join(kept)
-    cleaned = ""
-    for char in text:
-        if not _game_fps_name_char(char):
-            break
-        cleaned += char
-    cleaned = cleaned[:GAME_FPS_PROCESS_MAX_CHARS].strip()
-    if not any(char.isalnum() for char in cleaned):
-        return ""
-    return cleaned
-
-
 def _clean_character_profiles(value) -> dict:
     """角色档案：当前先承载 click_talk_bindings，后续可扩展头像/人设字段。"""
     if not isinstance(value, dict):
@@ -1083,9 +814,6 @@ class Config:
             "screen_name": None,
             "facing": "left",
             "scale": catalog.DEFAULT_SCALE,
-            "spawn_inherit_size": True,  # 生小肥鱼继承主肥鱼大小（False 用 spawn_scale）
-            "spawn_scale": catalog.DEFAULT_SCALE,  # 关闭继承时生小肥鱼使用的尺寸
-            "spawn_inherit_dynamic_island": False,  # 生小肥鱼继承主肥鱼灵动岛（默认关=不开灵动岛）
             "user_customized": False,  # 批 C：仅当用户在该子肥鱼自己的设置界面保存过才置真
             "on_top": True,
             "show_dock_icon": True,
@@ -1120,7 +848,6 @@ class Config:
             # 菜单不再挡住桌宠。想连点多个动作连播的用户手改成 true（菜单行为类
             # 偏好，与 mem_* 同口径：不进设置页，config.json 里改）。
             "anim_menu_stay_open": False,
-            "quick_launch_apps": [dict(item) for item in DEFAULT_QUICK_LAUNCH_APPS],
             "auto_hide_fullscreen": True,  # 全屏应用自动隐藏（Windows）
             # 全屏应用出现时**不隐藏、改为整窗鼠标穿透**（D48，2026-11-26）：
             # 与 auto_hide_fullscreen 同时开时本项优先；两项都关 = 全屏时什么都不做。
@@ -1144,18 +871,9 @@ class Config:
             "throw_strength": "standard",  # gentle / standard / strong / crazy
             "idle_low_fps_enabled": False,  # 闲置降帧（灰度默认关）：长时间无交互时动画隔帧呈现
             "idle_low_fps_threshold": 30.0,  # 闲置阈值（秒）：超过该时长无交互且窗口可见才降帧
-            "click_show_balance": False,  # 点击显示 DeepSeek 余额
             "click_show_self_talk": False,  # 点击随机显示自定义自言自语
             "self_talk_speak_enabled": False,  # 点击自言自语同句朗读（复用语音报时音频通道，默认关）
             "self_talk_voice_precache_enabled": False,  # 台词/点击绑定本地语音预缓存（需本机 TTS 服务，默认关）
-            "balance_refresh_minutes": 0,  # DeepSeek 余额自动刷新间隔（分钟，0=关闭）
-            "balance_tier_labels_mode": "default",  # 峰谷提示文案：default / liangwen / custom
-            "balance_tier_label_peak": "",  # 自定义“高峰”文本（custom 模式）
-            "balance_tier_label_idle": "",  # 自定义“空闲”文本（custom 模式）
-            "balance_tier_color_enabled": True,  # 峰谷提示颜色：高峰红/低谷绿
-            "agent_cost_enabled": False,  # Agent 本轮结束时显示消费金额（用余额差值估算）
-            "golden_spin_on_click": False,  # 点击回应动画结束后自动接一段黄金回旋
-            "golden_spin_direct": False,  # 点击触发黄金回旋时跳过点击动画，直接回旋并逐圈加速
             "edge_probe_enabled": False,  # 拖到屏幕左右边缘后自动进入探头姿态
             # 「回收内存」菜单动作（#210）：只作用于**别的**进程（自己/前台/自己
             # 的子进程/系统关键进程一律不碰，见 pet/memory_trim.py）。菜单动作类
@@ -1163,13 +881,10 @@ class Config:
             "mem_skip_foreground": True,  # 跳过当前前台进程（不抖用户正在用的窗口）
             "mem_min_size_mb": 50.0,  # 工作集小于该值(MB)的进程不折腾
             "autostart_wanted": False,  # 用户曾开启过开机自启（用于启动自检：被安全软件清理时提醒）
-            "harness_autostart": False,  # 随桌宠启动自动拉起（auto/service/web；auto 与 service 都只起服务不开浏览器）
-            # 自启目标：auto=只拉起 dsh 服务（不开浏览器、不开界面），与 service 同义；
-            # web 是显式要界面的选择（2026-11-24 统一 `dsh web`，桌面端目标已删除，
-            # 存量 desktop 归一化回 auto）。
-            # **只作用于「随桌宠启动」**：右键菜单/托盘的启动入口是显式选择，不受它影响；
-            # 「重启/停止服务」始终只作用于 dsh web 服务进程。
-            "harness_launch_target": "auto",
+            # D56：以管理员权限运行（防误杀开关，默认关，重启生效）。诚实口径：提权
+            # 改变部分安全软件对进程的自动处置，但不等于防误杀白名单；启动时若用户
+            # 拒绝 UAC 则本次显式降级为普通权限（见 pet/elevation.py）。
+            "run_elevated": False,
             # 手动指定 pnpm 入口（文件 / 目录 / 包装脚本都行，语义同 DSH_PNPM_BIN）。
             # 默认空 = 走内置的自动发现（PATH/注册表/各版本管理器/多布局）；
             # 面向"环境特殊又不想改环境变量"的用户，属于开发者向高级键，不进设置页。
@@ -1186,39 +901,6 @@ class Config:
             "character_aliases": {},  # 角色显示名别名 {角色id: 自定义名}，空名=恢复默认
             "character_profiles": {},  # 角色档案：{角色id: {click_talk_bindings: {动画id: [台词]}}}
             "chat_always_on_top": False,  # 聊天窗置顶
-            "dynamic_island": _default_dynamic_island_data(),
-            # —— 灵动岛附加指标（P1 Slice C）——
-            # 岛胶囊上附加指标段的**有序列表**（段 id 字符串）。**列表序 = 用户
-            # 优先级 = 收缩时尾部先被折叠**；合法 id = 内置段（network / cpu /
-            # mem / gpu / fps，见 ``island_segments.BUILTIN_SEGMENT_IDS``）∪ 声明清单
-            # 里的组件（``_clean_island_metrics`` 是准入口径；这里刻意不写死个数——
-            # 每加一个内置段就要改一遍注释的那种计数迟早变假）。常量在
-            # island_segments，不在这里写第二份字面量。默认空 = 只要主信息，
-            # 升级用户不会突然多出指标。
-            "island_metrics": [],
-            # —— 游戏帧率段（island_metrics 的 fps 成员，默认关）——
-            # 采集目标：foreground（默认）= 跟随前台程序；process = 只认下面那个程序名。
-            # 只存用户的**偏好**：当前前台是谁由采集链路自己解析（含切换去抖），
-            # 配置层不记录"现在正在采谁"——那是运行状态，不是设置。
-            "game_fps_target_mode": GAME_FPS_DEFAULT_TARGET_MODE,
-            # 指定程序名（仅 process 模式消费）：**纯 exe 名**（如 game.exe）。归一化会
-            # 剥掉路径 / 参数 / 引号并按镜像名合法字符收紧（见 _clean_game_fps_process），
-            # 它永远只用来比对进程镜像名，**不会被执行**（不拼命令行、不 shell、不启动）。
-            # 空 = 没有指定（process 模式下等于"没有目标"，不是"随便挑一个"）。
-            "game_fps_process": "",
-            # —— 网络信息（issue #172）——
-            # 灵动岛信息槽改显「延迟 + 上下行网速」。默认关：延迟探测每秒要发一次
-            # 小包（单次往返在网约 160 字节，含 IP/UDP 头），属"要花流量"的能力，
-            # 必须用户显式开启；网速读网卡计数器本身零流量，但它和延迟同槽展示，
-            # 故同一个开关。
-            # **已废弃为写入来源**（P1 Slice C）：真值搬到 island_metrics 的 network
-            # 成员，本键只在**归一化阶段单向迁移**一次（判真 → 追加 network，然后
-            # 自己置回 False；加载与 set() 都会跑归一化）。保留键名只为降级读取
-            # 不炸档：旧版仍按它判断。
-            "island_network_enabled": False,
-            # 延迟探测间隔（秒），由 net_monitor.clamp_interval 夹到 [0.5, 60]。
-            "network_probe_interval_seconds": 1.0,
-            # 右键菜单「网络信息」入口显隐（弹窗只在打开时取一次数据，不轮询）。
             "network_info_menu_enabled": True,
             "proactive_screen": _default_proactive_screen_data(),
             "agent_link": _default_agent_link_data(),
@@ -1244,22 +926,17 @@ class Config:
             "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空回退内置库）
             "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空回退内置库）
             "chat_reply_voice_enabled": False,  # 助手回复朗读（默认关：主动打扰型；复用报时服务的音频通道）
-            # 合成后端：edge（edge-tts，免 Key）/ mimo（小米 MiMo TTS，OpenAI 兼容接口，
-            # API Key 存系统钥匙串）/ sapi（Windows 本地语音）/ doubao（豆包 2.0）；
-            # 主后端失败时按 fallback 自动回退另一个。
-            # 默认 edge（2026-10-13 改，原为 mimo）：面向公众发包时，陌生人装上就要能听见
-            # 声音——mimo / doubao 都要用户自备 API Key，拿它们当默认等于新装即静音；
-            # edge 不需要任何凭据，且失败照走既有自动回退。只改仓库默认值，不动任何人
-            # 本机 config.json 里的显式取值。
-            "voice_chime_tts_backend": "edge",  # edge / mimo / sapi / doubao
+            # 合成后端（D54 用户口径收窄）：本地引擎只留 edge（edge-tts，免 Key）与
+            # sapi（Windows 本地语音）；插件侧合成（dsh）不占引擎下拉，由下面的开关
+            # 与链序逻辑安排——供应商/凭据/音色全在 DSH 插件 tts row（红线 8）。
+            # 默认 edge：免凭据，陌生人开箱即有声；失败照走既有自动回退。
+            "voice_chime_tts_backend": "edge",  # edge / sapi
+            # 插件合成开关：开 = DSH 已连接时优先插件合成、失败退本地；关 = 只用本地
+            # 引擎（DSH 再可用也不发请求）。
+            "voice_chime_use_plugin_tts": True,
             "voice_chime_tts_fallback": True,  # 主后端失败自动回退 edge
-            "voice_chime_mimo_model": "mimo-v2.5-tts",  # 或 mimo-v2.5-tts-voicedesign
-            "voice_chime_mimo_voice": "冰糖",  # 内置音色 id（中文名即 id）
-            "voice_chime_mimo_style": "",  # 风格指令（自然语言，留空用模型默认）
             "voice_chime_sapi_voice": "",  # SAPI5 本地音色（留空＝自动挑中文音色）
             "voice_chime_sapi_rate": 0,  # SAPI5 语速 −10..10（0 为系统默认）
-            "voice_chime_doubao_speaker": "zh_female_peiqi_uranus_bigtts",  # 豆包 2.0 音色
-            "voice_chime_doubao_pitch": 15,  # 豆包本地变调百分比（0–30）
             # 节日提醒（农历/24 节气/西方节日；命中当日用气泡告知并附氛围匹配文案）。
             # 总开关默认关闭：属"主动打扰"型功能，升级后不应突然冒出来，由用户显式开启。
             "festival_reminder_enabled": False,  # 节日提醒总开关
@@ -1457,9 +1134,6 @@ class Config:
             "show_dock_icon",
             "no_move",
             "character",
-            "spawn_inherit_size",
-            "spawn_scale",
-            "spawn_inherit_dynamic_island",
             "user_customized",
             "playback_speed",
             "animation_gap_seconds",
@@ -1484,7 +1158,6 @@ class Config:
             "shift_drag",
             "pet_opacity",
             "context_menu_appearance",
-            "quick_launch_apps",
             "menu_easter_egg",
             "anim_menu_stay_open",
             "auto_hide_fullscreen",
@@ -1499,27 +1172,17 @@ class Config:
             "throw_strength",
             "idle_low_fps_enabled",
             "idle_low_fps_threshold",
-            "click_show_balance",
             "click_show_self_talk",
             "self_talk_speak_enabled",
             "self_talk_voice_precache_enabled",
-            "balance_refresh_minutes",
             "autostart_wanted",
-            "harness_autostart",
-            "harness_launch_target",
+            "run_elevated",
             "stream_capture_mode",
             "allow_cross_screen",
             "pnpm_bin",
-            "agent_cost_enabled",
-            "golden_spin_on_click",
-            "golden_spin_direct",
             "edge_probe_enabled",
             "mem_skip_foreground",
             "mem_min_size_mb",
-            "balance_tier_labels_mode",
-            "balance_tier_label_peak",
-            "balance_tier_label_idle",
-            "balance_tier_color_enabled",
             "chat_background",
             "modern_chat_background",
             "chat_background_opacity",
@@ -1548,13 +1211,9 @@ class Config:
             "voice_chime_custom_quotes_en",
             "voice_chime_tts_backend",
             "voice_chime_tts_fallback",
-            "voice_chime_mimo_model",
-            "voice_chime_mimo_voice",
-            "voice_chime_mimo_style",
+            "voice_chime_use_plugin_tts",
             "voice_chime_sapi_voice",
             "voice_chime_sapi_rate",
-            "voice_chime_doubao_speaker",
-            "voice_chime_doubao_pitch",
             "festival_reminder_enabled",
             "festival_reminder_cn",
             "festival_reminder_solar_terms",
@@ -1579,12 +1238,6 @@ class Config:
             "character_aliases",
             "character_profiles",
             "chat_always_on_top",
-            "dynamic_island",
-            "island_metrics",
-            "game_fps_target_mode",
-            "game_fps_process",
-            "island_network_enabled",
-            "network_probe_interval_seconds",
             "network_info_menu_enabled",
             "collision_enabled",
             "collision_restitution",
@@ -1909,8 +1562,6 @@ class Config:
                     stack.append(value)
 
     def _normalize_pet_settings(self):
-        target = str(self.data.get("harness_launch_target") or "auto").strip().lower()
-        self.data["harness_launch_target"] = target if target in ("auto", "service", "web") else "auto"
         dialogue_mode = str(self.data.get("dialogue_mode") or "legacy").lower()
         self.data["dialogue_mode"] = dialogue_mode if dialogue_mode in {"legacy", "whale_maid", "custom"} else "legacy"
         raw_phrases = self.data.get("dialogue_phrases")
@@ -1941,9 +1592,6 @@ class Config:
         self.data["fullscreen_passthrough"] = _bool_or_default(self.data.get("fullscreen_passthrough"), False)
         self.data["hide_from_capture"] = _bool_or_default(self.data.get("hide_from_capture"), False)
         self.data["allow_cross_screen"] = _bool_or_default(self.data.get("allow_cross_screen"), False)
-        self.data["spawn_inherit_size"] = _bool_or_default(self.data.get("spawn_inherit_size"), True)
-        self.data["spawn_scale"] = _float_or_default(self.data.get("spawn_scale"), catalog.DEFAULT_SCALE, 0.1, 4.0)
-        self.data["spawn_inherit_dynamic_island"] = _bool_or_default(self.data.get("spawn_inherit_dynamic_island"), False)
         self.data["show_dock_icon"] = bool(self.data.get("show_dock_icon", True))
         self.data["context_menu_layout"] = _clean_menu_layout_override(self.data.get("context_menu_layout"))
         self.data["context_menu_appearance"] = _clean_menu_appearance(self.data.get("context_menu_appearance"))
@@ -1951,7 +1599,6 @@ class Config:
         # 动画菜单连播（#221）：布尔走 _bool_or_default（防手写 "false" 被当开）
         self.data["anim_menu_stay_open"] = _bool_or_default(
             self.data.get("anim_menu_stay_open"), False)
-        self.data["quick_launch_apps"] = _clean_quick_launch_apps(self.data.get("quick_launch_apps"))
         # 全局快捷键：收成规范形式（顺序/大小写统一），不认识/残缺 → 空串。
         # 归一化放在这里而不是只靠设置页，是因为配置文件可能被手改。
         from . import hotkey_spec as _hotkey_spec
@@ -1973,35 +1620,9 @@ class Config:
         self.data["chat_ui_style"] = ui_style if ui_style in {"modern", "classic"} else "modern"
         self.data["character_profiles"] = _clean_character_profiles(self.data.get("character_profiles"))
         self.data["chat_always_on_top"] = bool(self.data.get("chat_always_on_top", False))
-        self.data["dynamic_island"] = _clean_dynamic_island_data(self.data.get("dynamic_island"))
-        # 网络信息（issue #172）三键：布尔同规防字符串布尔误开；探测间隔走
-        # net_monitor 的区间口径（0.5~60 秒）——真值与消费方共用一处实现，
-        # 不在这里另写一份 0.5/60 字面量（两份迟早漂移）。
-        from . import net_monitor as net_monitor_mod
-
-        self.data["island_network_enabled"] = _bool_or_default(
-            self.data.get("island_network_enabled"), False)
-        self.data["network_probe_interval_seconds"] = net_monitor_mod.clamp_interval(
-            self.data.get("network_probe_interval_seconds"))
+        # 「网络信息」右键菜单入口（issue #172）：布尔同规防字符串布尔误开/误关。
         self.data["network_info_menu_enabled"] = _bool_or_default(
             self.data.get("network_info_menu_enabled"), True)
-        # 灵动岛附加指标（P1 Slice C）：列表归一化 + 旧键 island_network_enabled
-        # 的**单向迁移**。迁移只在旧键判真时发生一次（把 network 追加到尾部，列表序
-        # 是用户优先级，不插队），随后旧键置回 False——列表成为唯一真值，旧键不再是
-        # 第二写入来源；判假时列表原样（新用户与已迁移用户零影响）。
-        metrics = _clean_island_metrics(self.data.get("island_metrics"))
-        if self.data["island_network_enabled"]:
-            if island_segments.NETWORK not in metrics:
-                metrics.append(island_segments.NETWORK)
-            self.data["island_network_enabled"] = False
-        self.data["island_metrics"] = metrics
-        # 游戏帧率段（island_metrics 的 fps 成员）两键：枚举键同 chat_ui_style 的写法
-        # （先 str() 再判成员，list/dict 脏值不抛），程序名走"纯 exe 名"归一化
-        # （路径/参数/引号剥掉，见 _clean_game_fps_process）。
-        self.data["game_fps_target_mode"] = _clean_game_fps_target_mode(
-            self.data.get("game_fps_target_mode"))
-        self.data["game_fps_process"] = _clean_game_fps_process(
-            self.data.get("game_fps_process"))
         for prefix in ("chat_background", "modern_chat_background"):
             opacity_key = f"{prefix}_opacity"
             fill_key = f"{prefix}_fill"
@@ -2034,9 +1655,7 @@ class Config:
         self.data["quiet_also_on_fullscreen"] = _bool_or_default(
             self.data.get("quiet_also_on_fullscreen"), DEFAULT_QUIET_ALSO_ON_FULLSCREEN
         )
-        # 黄金回旋 / 边缘探头：与其它布尔键同规，防手改字符串布尔误开。
-        self.data["golden_spin_on_click"] = _bool_or_default(self.data.get("golden_spin_on_click"), False)
-        self.data["golden_spin_direct"] = _bool_or_default(self.data.get("golden_spin_direct"), False)
+        # 边缘探头：与其它布尔键同规，防手改字符串布尔误开。
         self.data["edge_probe_enabled"] = _bool_or_default(self.data.get("edge_probe_enabled"), False)
         # 「回收内存」(#210)：布尔走 _bool_or_default 防字符串布尔误开；阈值夹到
         # [0, 8192]（上限与 pet/memory_trim.py::MIN_SIZE_MB_MAX 同值，由
@@ -2060,10 +1679,6 @@ class Config:
         self.data["weather_city_list"] = normalize_city_list(self.data.get("weather_city_list"))
         self.data["weather_city_codes"] = normalize_city_codes(self.data.get("weather_city_codes"))
         self.data["agent_link"] = _clean_agent_link_data(self.data.get("agent_link"))
-        # 消费统计（#129）：此前只在默认值与 reload 白名单里登记、没进归一化——
-        # 手改成脏值后字符串布尔键被 bool() 误开（bool('false') is True）。
-        # 布尔走 _bool_or_default，与其它键同规（音乐关联 9 键已随 fork D27 摘除）。
-        self.data["agent_cost_enabled"] = _bool_or_default(self.data.get("agent_cost_enabled"), False)
         prewarm = str(self.data.get("media_prewarm", "balanced") or "balanced").strip().lower()
         self.data["media_prewarm"] = prewarm if prewarm in {"full", "balanced", "minimal"} else "balanced"
         # 批10-A3：默认 32→8（预测式预热使能）；32 是批9 引入仅一天的旧默认，
@@ -2171,7 +1786,6 @@ class Config:
             "self_talk_voice_precache_enabled",
             "context_menu_appearance",
             "context_menu_layout",
-            "quick_launch_apps",
             "menu_easter_egg",
             "anim_menu_stay_open",
             "click_sound_enabled",
@@ -2190,37 +1804,27 @@ class Config:
             "first_frame_cache_max_mb",
             "predict_prewarm_lead_ms",
             "ffmpeg_recycle_minutes",
-            "spawn_inherit_size",
-            "spawn_scale",
-            "spawn_inherit_dynamic_island",
             "todo_reminder_enabled",
             "todo_reminder_lead_minutes",
             "todo_reminder_speak",
             "quiet_minutes_default",
             "quiet_also_on_fullscreen",
-            "agent_cost_enabled",
             "mem_skip_foreground",
             "mem_min_size_mb",
             "character_profiles",
             "chat_always_on_top",
-            "dynamic_island",
             "weather_enabled",
             "weather_city",
             "weather_city_list",
             "weather_city_codes",
-            "island_metrics",
-            "game_fps_target_mode",
-            "game_fps_process",
-            "island_network_enabled",
-            "network_probe_interval_seconds",
             "network_info_menu_enabled",
             "voice_input_max_seconds",
         }:
             self._normalize_pet_settings()
             # 本次显式赋的键是**整值替换**，不是"用户删了里面的子键"：把它的规范化
-            # 结果放回 local 再比对，否则 `set("dynamic_island", {"enabled": True})`
-            # 这类部分 dict 会被当成删键，规范化刚补上的默认子键被整片摘掉（内存态
-            # 丢 icon/style…，写盘即固化）。其它键的删除语义照旧保留。
+            # 结果放回 local 再比对，否则 `set("weather", {"city": "北京"})`
+            # 这类部分 dict 会被当成删键，规范化刚补上的默认子键被整片摘掉。
+            # 其它键的删除语义照旧保留。
             staged = dict(before_normalize)
             staged[key] = self.data.get(key)
             _keep_config_deletions(self._save_baseline, staged, self.data)

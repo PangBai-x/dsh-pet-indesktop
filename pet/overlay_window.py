@@ -798,7 +798,7 @@ class OverlayWindow(QWidget):
         参数为 overlay 局部坐标（= 全局 - 本窗原点；多屏下每块屏一张窗，
         各自的局部坐标互不相通）。Windows 穿透轮询与鼠标路由共用此判据。
 
-        粗筛用 ``paint_bounds()`` 而非 ``rect()``：45° 探头 / 黄金回旋式的
+        粗筛用 ``paint_bounds()`` 而非 ``rect()``：45° 探头 / 抛掷旋转式的
         抛掷旋转会把可见像素画到帧绘制矩形之外，只用 ``rect()`` 粗筛会在细判
         之前把它们排除（"画在哪点不到哪"）。无旋转时 paint_bounds() 恒等于
         rect()（pet_sprite.paint_bounds），该路径无额外计算。
