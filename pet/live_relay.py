@@ -15,26 +15,29 @@
   同一机制双向成立（§14.3 item5 裁定 2），桌宠不需要额外心跳端点。
 * **聊天窗不动**（红线 6）：桌宠聊天窗只做"当前会话"，live 回复只走头顶气泡，
   绝不写进任何本地历史（本地零回写）。
-* **呈现归桌宠、配置归插件**：是否朗读由插件 live 配置 ``speak`` 决定
-  （``GET /pet/v1/live/status`` 每轮顺带取，fail-soft 保持上次值）；分源样式
-  三套出厂配色写死本模块（样式配置面后置）。
+* **呈现归桌宠、配置归插件**：是否朗读（``speak``）与呈现样式（D69：
+  弹幕气泡合并 ``bubbleMerge`` / 合并窗毫秒 / 分源配色 ``accents``）由插件
+  live 配置决定，``GET /pet/v1/live/status`` 的 ``presentation`` 每轮顺带取
+  （fail-soft 保持上次值；读不到 = D67 旧行为 + 出厂配色）。
 
-线程模型：``LiveRelay``（QObject，住 GUI 线程）持有轮询逻辑与仲裁器；
-``_LivePollWorker``（QThread）只做「周期调 ``poll_cycle()``」，产出经
-``LiveArbiter``（锁保护的堆）交接，GUI 线程 ``drain()`` 消费——气泡与朗读
-必须在主线程，仲裁顺序在消费侧成立。
+线程模型：``LiveRelay``（QObject，住 GUI 线程）持有轮询逻辑、仲裁器与 p2
+合并窗（D69）；``_LivePollWorker``（QThread）只做「周期调 ``poll_cycle()``」，
+产出经 ``LiveArbiter``（锁保护的堆）交接，GUI 线程 ``drain()`` 消费——气泡
+与朗读必须在主线程，仲裁顺序在消费侧成立。
 """
 
 from __future__ import annotations
 
 import heapq
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from PySide6.QtWidgets import QApplication
 
 from .chat.dsh_backend import DshBackendError, DshProvider
 
@@ -43,7 +46,8 @@ logger = logging.getLogger(__name__)
 #: 三窗 → 优先级与来源徽标（§14.3 item5：礼物 P0 > 主人 P1 > 弹幕 P2）。
 PRIORITY_BY_WINDOW = {"p0": 0, "p1": 1, "p2": 2}
 SOURCE_LABEL_BY_WINDOW = {"p0": "礼物·谢礼", "p1": "主人弹幕", "p2": "弹幕·回复"}
-#: 三套出厂分源配色（写死桌宠；hex 直接进气泡边框/徽标样式，样式配置面后置）。
+#: 三套出厂分源配色（D69 起为**出厂默认**：插件 presentation.accents 可逐键
+#: 覆盖，非法/缺席回退这里；hex 直接进气泡边框/徽标样式）。
 ACCENT_BY_WINDOW = {"p0": "#e8a33d", "p1": "#6fb7ff", "p2": "#8fd07a"}
 
 #: 轮询周期（秒）。设计裁定 3s：比弹幕节奏快、比"在线门 30s"富余一个数量级。
@@ -54,6 +58,19 @@ PAGE_LIMIT = 50
 GAP_FILL_MAX_PAGES = 5
 #: 退避上限（乘数）；基础周期 × 乘数，封顶 10 分钟。
 BACKOFF_MAX_MULTIPLIER = 200.0
+
+# ── D69 弹幕合并窗（p2-only；设计稿 §14.3 item5 D69 小节裁定 2）──────────────
+#: 合并缓冲条数上限：满即冲刷（单条 maxReplyChars 50 已天然限 150 字，无需字符 cap）。
+MERGE_MAX_ITEMS = 3
+#: 出厂合并窗（毫秒；插件 presentation.bubbleMergeWindowMs 可覆盖，clamp 0..1万）。
+MERGE_WINDOW_MS_DEFAULT = 2000.0
+MERGE_WINDOW_MS_MAX = 10000.0
+#: 合法色值（插件侧同口径）：#rgb / #rrggbb。
+_HEX_COLOR_RE = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\Z")
+
+
+def _is_hex_color(value: str) -> bool:
+    return _HEX_COLOR_RE.match(value) is not None
 
 
 def window_of(entry: str) -> str | None:
@@ -152,6 +169,13 @@ class LiveRelay(QObject):
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
+        # D68 家族纪律：relay 身上挂着跨线程 queued 事件（worker.arrived→drain）
+        # 与子 QTimer，无父子时最后一个 Python 引用清零 = shiboken 立即删 C++，
+        # 在途排队事件转瞬悬垂。过继 QApplication（C++ 持有），释放走调用方的
+        # deleteLater（DeferredDelete FIFO，时序安全）。
+        app = QApplication.instance()
+        if parent is None and app is not None:
+            self.setParent(app)
         self._on_reply = on_reply
         self._settings_source = settings_source or (lambda: None)
         self._provider_factory = provider_factory  # 测试注入；None = 按 settings 建 DshProvider
@@ -164,6 +188,17 @@ class LiveRelay(QObject):
         self._provider_key: tuple[str, str] | None | object = object()  # 强制首轮建
         self._cursors: dict[str, int] = {}
         self._speak = True
+        # ── D69 呈现面（插件 presentation 快照；初值 = D67 旧行为 + 出厂配色，
+        # 首轮读到 presentation 前保持不变 = 回归锁的保守口径）。
+        self._bubble_merge = False
+        self._merge_window_ms = MERGE_WINDOW_MS_DEFAULT
+        self._accents: dict[str, str] = dict(ACCENT_BY_WINDOW)
+        # p2 合并缓冲（GUI 线程私有：drain 与计时器回调都住主线程）。
+        self._merge_buffer: list[LiveReplyEvent] = []
+        # QTimer 必须带父（D68 家族纪律：无父子 QObject 生命周期悬空）。
+        self._merge_timer = QTimer(self)
+        self._merge_timer.setSingleShot(True)
+        self._merge_timer.timeout.connect(self._flush_merge)
         self._worker: _LivePollWorker | None = None
 
     # ------------------------------------------------------------- 生命周期
@@ -176,6 +211,8 @@ class LiveRelay(QObject):
         worker.start()
 
     def stop(self) -> None:
+        # 缓冲中的合并窗事件停机前冲掉（不静默丢，红线 7）。
+        self._flush_merge()
         worker = self._worker
         self._worker = None
         if worker is None:
@@ -184,19 +221,65 @@ class LiveRelay(QObject):
         worker.wait(3000)
         worker.deleteLater()
 
+    def accents(self) -> dict[str, str]:
+        """当前分源配色快照（出厂默认 ∪ 插件 presentation 覆盖；呈现面消费）。"""
+        return dict(self._accents)
+
     def drain(self) -> int:
-        """消费仲裁队列直到空（GUI 线程）：每条交给 on_reply，单条失败不丢队列。"""
+        """消费仲裁队列直到空（GUI 线程）：每条交给 on_reply，单条失败不丢队列。
+
+        D69：merge 开 ∧ 窗 > 0 时，p2（弹幕）事件进合并缓冲（首条起 singleShot
+        窗、满 3 条立即冲刷），窗到点折叠成一个事件走 on_reply；p0/p1 与
+        merge 关闭路径零特殊处理（D67 行为）。
+        """
         count = 0
         while True:
             event = self._arbiter.pop_next()
             if event is None:
                 break
             count += 1
-            try:
-                self._on_reply(event)
-            except Exception:
-                logger.exception("live 回复呈现失败：%s", event.text[:40])
+            if self._merge_enabled() and window_of(event.entry) == "p2":
+                self._buffer_merge(event)
+                continue
+            self._deliver(event)
         return count
+
+    def _deliver(self, event: LiveReplyEvent) -> None:
+        try:
+            self._on_reply(event)
+        except Exception:
+            logger.exception("live 回复呈现失败：%s", event.text[:40])
+
+    # ------------------------------------------------------------- D69 合并窗
+    def _merge_enabled(self) -> bool:
+        return self._bubble_merge and self._merge_window_ms > 0
+
+    def _buffer_merge(self, event: LiveReplyEvent) -> None:
+        first = not self._merge_buffer
+        self._merge_buffer.append(event)
+        if first:
+            self._merge_timer.start(int(self._merge_window_ms))
+        if len(self._merge_buffer) >= MERGE_MAX_ITEMS:
+            self._flush_merge()
+
+    def _flush_merge(self) -> None:
+        """窗到点/满条数/停机：缓冲折叠成一个合并事件走原 on_reply（元数据取最后一条）。"""
+        if not self._merge_buffer:
+            return
+        self._merge_timer.stop()
+        buffered = self._merge_buffer
+        self._merge_buffer = []
+        last = buffered[-1]
+        merged = LiveReplyEvent(
+            entry=last.entry,
+            session_id=last.session_id,
+            text="\n".join(e.text for e in buffered),
+            seq=last.seq,
+            priority=last.priority,
+            source_label=last.source_label,
+            speak=last.speak,
+        )
+        self._deliver(merged)
 
     # ------------------------------------------------------------- 轮询
     def poll_cycle(self) -> bool:
@@ -233,7 +316,7 @@ class LiveRelay(QObject):
         if provider is None:
             return  # DSH 未启用：静默等待（门没开，不是故障）
         sessions = provider.list_sessions()
-        self._refresh_speak(provider)
+        self._refresh_presentation(provider)
         for row in sessions:
             entry = str(row.get("entry") or "")
             window = window_of(entry)
@@ -296,8 +379,13 @@ class LiveRelay(QObject):
             all_rows.extend(rows)
         return all_rows
 
-    def _refresh_speak(self, provider) -> None:
-        """插件 live 配置 speak 快照（fail-soft：读不到保持上次值——偏好不是数据）。"""
+    def _refresh_presentation(self, provider) -> None:
+        """插件 live 配置呈现面快照（fail-soft：读不到/非法保持上次值——偏好不是数据）。
+
+        ``speak`` 是 D67 旧字段（status 顶层）；D69 起 ``presentation`` 对象带
+        ``bubbleMerge`` / ``bubbleMergeWindowMs`` / ``accents``（accents 逐键校验，
+        非法回退出厂色，键缺席不动）。
+        """
         live_status = getattr(provider, "live_status", None)
         if not callable(live_status):
             return
@@ -310,3 +398,18 @@ class LiveRelay(QObject):
         speak = status.get("speak")
         if isinstance(speak, bool):
             self._speak = speak
+        presentation = status.get("presentation")
+        if not isinstance(presentation, dict):
+            return
+        merge = presentation.get("bubbleMerge")
+        if isinstance(merge, bool):
+            self._bubble_merge = merge
+        window_ms = presentation.get("bubbleMergeWindowMs")
+        if isinstance(window_ms, (int, float)) and not isinstance(window_ms, bool) and window_ms >= 0:
+            self._merge_window_ms = min(float(window_ms), MERGE_WINDOW_MS_MAX)
+        accents = presentation.get("accents")
+        if isinstance(accents, dict):
+            for key, factory in ACCENT_BY_WINDOW.items():
+                value = accents.get(key)
+                if isinstance(value, str) and _is_hex_color(value):
+                    self._accents[key] = value

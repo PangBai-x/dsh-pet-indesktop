@@ -1679,13 +1679,19 @@ class AppShell:
         return self.live_relay
 
     def _release_live_relay(self) -> None:
-        """停轮询线程并置空：功能门关/退出收口都走这里。"""
+        """停轮询线程并置空：功能门关/退出收口都走这里。
+
+        D69/D68 家族纪律：relay 已过继 QApplication（C++ 持有），置空 Python 引用
+        不会删它；真删走 ``deleteLater``（DeferredDelete 排在该对象全部已排队事件
+        之后 FIFO 送达——worker.arrived 的在途排队事件绝不悬垂）。
+        """
         relay = getattr(self, "live_relay", None)
         if relay is None:
             return
         self.live_relay = None
         try:
             relay.stop()
+            relay.deleteLater()
         except Exception:
             logging.exception("停止 live 轮询器失败")
 
@@ -1713,7 +1719,8 @@ class AppShell:
         """一条 live 回复的呈现（GUI 线程）：头顶气泡 + 按需朗读投喂。
 
         聊天窗不动（红线 6）：live 回复不进任何聊天窗、不写本地历史。
-        气泡 = 来源徽标（subtitle）+ 分源配色（accent）；朗读 = 插件 live 配置
+        气泡 = 来源徽标（subtitle）+ 分源配色（accent，D69 起取 relay 的
+        插件 presentation 覆盖快照，relay 缺席回退出厂）；朗读 = 插件 live 配置
         ``speak`` 快照 ∧ 桌宠「念出回复」开关（``ChatReplyReader.enabled``）双闸，
         优先级由 reader 的多源队列排序（礼物 P0 > 主人 > 弹幕 P2）。
         """
@@ -1722,7 +1729,12 @@ class AppShell:
         overlay = self._hotkey_overlay()
         show = getattr(overlay, "show_bubble", None)
         if callable(show):
-            accent = ACCENT_BY_WINDOW.get(window_of(event.entry) or "")
+            relay = getattr(self, "live_relay", None)
+            try:
+                accents = relay.accents() if relay is not None else ACCENT_BY_WINDOW
+            except Exception:
+                accents = ACCENT_BY_WINDOW
+            accent = accents.get(window_of(event.entry) or "")
             show(event.text, duration_ms=8000,
                  subtitle=event.source_label, accent=accent)
         if not event.speak:
