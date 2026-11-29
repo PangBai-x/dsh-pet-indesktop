@@ -38,6 +38,8 @@ EXPECTED_IDS = {
     "vision",
     "proactive",
     "agent_link",
+    # D67（M6 桌宠半）：直播弹幕表达侧（气泡 + 朗读投喂；插件半在 pet-suite live row）
+    "live",
     "system_tools",
 }
 
@@ -114,7 +116,12 @@ class TestInventory:
         assert features.MENU_LESS_FEATURES <= set(FEATURES)
 
     def test_config_keys_not_empty(self):
+        # live（D67）是刻意的例外：连接寄生在 chat 的 `chat.dsh`，直播房间/谢礼/
+        # 朗读开关全在插件 live row 配置页——桌宠写一个假键只会制造两份真相。
         for spec in FEATURES.values():
+            if spec.id == "live":
+                assert spec.config_keys == ()
+                continue
             assert spec.config_keys, f"{spec.id} 没登记配置键"
 
     def test_text_fields(self):
@@ -136,8 +143,9 @@ class TestInventory:
             1: {"weather", "divination", "todo", "festival"},
             2: {"voice"},
             # M3.3：voice_input（语音输入）随第三批进清单（requires chat）
+            # D67：live（直播弹幕表达侧）随第三批进清单（requires chat）
             3: {"chat", "file_interpret", "vision", "proactive", "agent_link",
-                "voice_input"},
+                "voice_input", "live"},
             4: {"system_tools"},
         }
         for batch, ids in declared.items():
@@ -148,6 +156,7 @@ class TestInventory:
         assert FEATURES["file_interpret"].requires == ("chat",)
         assert FEATURES["proactive"].requires == ("chat",)
         assert FEATURES["vision"].requires == ("chat",)
+        assert FEATURES["live"].requires == ("chat",)  # D67：轮询器复用 chat 的 DSH 连接面
         assert FEATURES["chat"].requires == ()
         for fid in ("divination", "todo", "festival"):
             assert FEATURES[fid].requires == ()
@@ -185,11 +194,14 @@ class TestQuerySurface:
 
     def test_migration_baseline_is_all_ids_in_order(self):
         # 注意：这张表刻意写死（老用户升级继承历史全集，新模块默认关）。
-        # 以后新增模块时本断言会红——那时必须显式决定它不进基线，并把这里
-        # 改成 `set(MIGRATION_BASELINE) <= set(FEATURES)`。
-        assert MIGRATION_BASELINE == tuple(spec.id for spec in features.all_features())
+        # D67 起第一次出现「显式不进基线」的模块（live：升级用户不静默获得
+        # 直播轮询）——本断言按当年预案改成子集关系，live 必须缺席。
+        ids_in_order = [spec.id for spec in features.all_features()]
+        assert set(MIGRATION_BASELINE) <= set(FEATURES)
         assert len(set(MIGRATION_BASELINE)) == len(MIGRATION_BASELINE)
-        assert set(MIGRATION_BASELINE) == set(FEATURES)
+        baseline_positions = [ids_in_order.index(fid) for fid in MIGRATION_BASELINE]
+        assert baseline_positions == sorted(baseline_positions), "基线保持清单顺序"
+        assert "live" not in MIGRATION_BASELINE, "D67 裁定：live 不进升级继承基线"
 
 
 # ---------------------------------------------------------------- 启用集合归一化

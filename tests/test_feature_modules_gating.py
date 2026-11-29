@@ -604,13 +604,14 @@ def test_freeze_for_settings_process_reads_global_config(tmp_path):
     fa.freeze_for_settings_process(slot_cfg)
     assert fa.is_active("weather") is True
     assert fa.is_active("todo") is False
-    # 未判定的安装：基线（全激活）
+    # 未判定的安装：基线（全激活；live 自 D67 起显式不进基线 → 默认关）
     fa.reset_snapshot_for_tests()
     raw = json.loads(main_cfg.path.read_text(encoding="utf-8"))
     raw.pop("feature_activation")
     main_cfg.path.write_text(json.dumps(raw), encoding="utf-8")
     fa.freeze_for_settings_process(main_cfg)
-    assert all(fa.is_active(fid) for fid in FEATURES)
+    assert all(fa.is_active(fid) for fid in MIGRATION_BASELINE)
+    assert fa.is_active("live") is False, "D67 裁定：live 不进升级继承基线"
 
 
 # ---------------------------------------------------------------- 期 3a：voice 模块

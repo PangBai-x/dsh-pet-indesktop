@@ -968,6 +968,7 @@ class PetInstance:
             # Phase 1/2：设置保存后按配置同步可选服务（todo 懒启停）与动画预热
             shell._sync_todo_service()
             shell._sync_chime_service()
+            shell._sync_live_relay()
             shell._sync_festival_service()
             shell._sync_divination_service()
             self._sync_animation_prewarm()
@@ -1205,6 +1206,11 @@ class AppShell:
         self.chat_reply_reader = None
         if self._chat_reply_voice_wanted():
             self._ensure_chat_reply_reader()
+        # live 桌宠半（D67）：三窗轮询器（气泡 + 朗读投喂）。默认关（新装纯核心
+        # + 不进 MIGRATION_BASELINE）；模块激活 ∧ DSH 启用才启动（双闸）。
+        self.live_relay = None
+        if self._live_relay_wanted():
+            self._ensure_live_relay()
         # 节日提醒：进程级单例（多窗共用调度器）。**默认关闭** → 不创建服务；
         # 由用户在设置里开启后 _sync_festival_service 才创建并跑 30s tick。
         self.festival_service = None
@@ -1643,6 +1649,92 @@ class AppShell:
         except Exception:
             logging.exception("停止助手回复朗读失败")
 
+    # ------------------------------------------------- live 桌宠半（D67）
+    def _live_relay_wanted(self) -> bool:
+        """live 轮询器的功能门：``live`` 模块激活 ∧ DSH 启用（双闸）。
+
+        模块关 = 轮询不启动（轮询即在线心跳，轮询停 = 插件在线门关闭 = 暂停
+        直播生成，同一机制双向成立）；DSH 关 = 无处可轮询，静默等待。
+        """
+        if not feature_activation_mod.is_active("live"):
+            return False
+        try:
+            dsh = self.config.chat_settings().dsh
+        except Exception:
+            logging.exception("live：读取 DSH 连接配置失败")
+            return False
+        return bool(getattr(dsh, "enabled", False))
+
+    def _ensure_live_relay(self):
+        """懒创建 live 三窗轮询器（进程级单例：三窗共用一个仲裁队列）。"""
+        if getattr(self, "live_relay", None) is None:
+            from .live_relay import LiveRelay
+
+            relay = LiveRelay(
+                on_reply=self._present_live_reply,
+                settings_source=self._dsh_settings_for_relay,
+            )
+            relay.start()
+            self.live_relay = relay
+        return self.live_relay
+
+    def _release_live_relay(self) -> None:
+        """停轮询线程并置空：功能门关/退出收口都走这里。"""
+        relay = getattr(self, "live_relay", None)
+        if relay is None:
+            return
+        self.live_relay = None
+        try:
+            relay.stop()
+        except Exception:
+            logging.exception("停止 live 轮询器失败")
+
+    def _sync_live_relay(self) -> None:
+        """按配置启停 live 轮询器（设置保存路径 + 启动各调一次）。"""
+        if self._live_relay_wanted():
+            self._ensure_live_relay()
+        else:
+            self._release_live_relay()
+
+    def _dsh_settings_for_relay(self):
+        """读当前 DSH 连接配置（轮询线程每轮现读；DSH 关 = None → 静默等待）。
+
+        不缓存连接对象：relay 侧发现 base_url/token 变了会就地重建 provider
+        （保存连接后 3s 内生效，与「保存连接后重建 provider」同一口径）。
+        """
+        try:
+            dsh = self.config.chat_settings().dsh
+        except Exception:
+            logging.exception("live：读取 DSH 连接配置失败")
+            return None
+        return dsh if getattr(dsh, "enabled", False) else None
+
+    def _present_live_reply(self, event) -> None:
+        """一条 live 回复的呈现（GUI 线程）：头顶气泡 + 按需朗读投喂。
+
+        聊天窗不动（红线 6）：live 回复不进任何聊天窗、不写本地历史。
+        气泡 = 来源徽标（subtitle）+ 分源配色（accent）；朗读 = 插件 live 配置
+        ``speak`` 快照 ∧ 桌宠「念出回复」开关（``ChatReplyReader.enabled``）双闸，
+        优先级由 reader 的多源队列排序（礼物 P0 > 主人 > 弹幕 P2）。
+        """
+        from .live_relay import ACCENT_BY_WINDOW, window_of
+
+        overlay = self._hotkey_overlay()
+        show = getattr(overlay, "show_bubble", None)
+        if callable(show):
+            accent = ACCENT_BY_WINDOW.get(window_of(event.entry) or "")
+            show(event.text, duration_ms=8000,
+                 subtitle=event.source_label, accent=accent)
+        if not event.speak:
+            return
+        reader = getattr(self, "chat_reply_reader", None)
+        if reader is None:
+            return
+        try:
+            reader.feed(event.text, source=event.entry, priority=event.priority)
+        except Exception:
+            logging.exception("live 回复投喂朗读失败")
+
     def _chat_reply_channel_idle(self) -> bool:
         """注入给朗读器的通道占用判据。
 
@@ -1928,6 +2020,7 @@ class AppShell:
         # Phase 1/2：设置保存后按配置同步可选服务（todo 懒启停）与动画预热
         self._sync_todo_service()
         self._sync_chime_service()
+        self._sync_live_relay()
         self._sync_festival_service()
         # 抽签的预合成也随配置收敛：音色/语速一变，缓存键就变了，必须重合。
         self._sync_divination_service()
@@ -2478,6 +2571,9 @@ class AppShell:
         # "本分钟是否让位"。顺序反了会出现"报时先响、节日后响"从而两者都出声。
         self._sync_festival_service()
         self._sync_chime_service()
+        # live 轮询器（D67）：启动就按双闸同步（模块 ∧ DSH），开着则 3s 轮询开始——
+        # 轮询即在线心跳，插件在线门由此常开。
+        self._sync_live_relay()
         # 每日一签：**启动就同步**，让「抽签中...」与今天那段签文在后台先合好。
         # 挂在点击那一刻已经晚了一拍——实测她点下去之后 1.2 秒合成才完成，
         # 那 1.2 秒就是她说的"合成还是太慢"。必须排在 _sync_chime_service 之后：
@@ -2966,6 +3062,9 @@ class AppShell:
         # 回复朗读先摘订阅再随通道一起收（它自己还挂着 ChatService 的类级订阅表，
         # 不摘就是退出期往已析构对象上回调）。
         self._release_chat_reply_reader()
+        # live 轮询器（D67）同为常驻线程：退出必须一并停（sleep 是 0.2s 小片，
+        # stop() 秒级返回），不摘就是退出期还在出网轮询。
+        self._release_live_relay()
         if self.voice_chime_service is not None:
             self.voice_chime_service.stop()
         # 节日提醒同为进程级懒服务，退出必须一并停（理由同 voice_chime_service）。

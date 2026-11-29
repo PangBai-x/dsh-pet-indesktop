@@ -205,7 +205,8 @@ class SpriteBubbleFollower:
 
     def show(self, text: str, duration_ms: int = 3200, *, subtitle: str = "",
              sticky: bool = False, buttons: list | None = None,
-             title_first: bool = False, width_locked: bool = False) -> bool:
+             title_first: bool = False, width_locked: bool = False,
+             accent: str | None = None) -> bool:
         """按 ``PetWindow.show_bubble`` 的形参面呈现一句气泡。
 
         ``sticky`` / ``buttons`` 原样透传给 ``PetSpeechBubble.show_text``——
@@ -223,6 +224,7 @@ class SpriteBubbleFollower:
                 buttons=list(buttons) if buttons else None,
                 title_first=bool(title_first),
                 width_locked=bool(width_locked),
+                accent=accent,
                 pet_scale=getattr(self._sprite, "scale", None))
             return True
         except Exception:

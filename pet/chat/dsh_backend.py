@@ -302,6 +302,37 @@ class DshProvider:
             })
         return rows
 
+    def list_sessions(self) -> list[dict[str, Any]]:
+        """枚举 pet 会话映射（GET /pet/v1/sessions，D67 live 轮询用面）。
+
+        返回 [{entry, slotId, sessionId, createdAt, cardId}]——按映射全量投影，
+        调用方（live_relay）按 entry 前缀自滤三窗。HTTP 错误照常抛
+        :class:`DshBackendError`（轮询线程留痕退避）。
+        """
+        response = self._open("/pet/v1/sessions")
+        with response:
+            body = json.loads(response.read().decode("utf-8"))
+        rows = (body or {}).get("sessions")
+        if not isinstance(rows, list):
+            return []
+        return [row for row in rows if isinstance(row, dict)]
+
+    def live_status(self) -> dict[str, Any] | None:
+        """GET /pet/v1/live/status（live 组件关 = HTTP 404 → None，不算错误）。
+
+        D67 消费面只有 ``speak`` 一个键（是否朗读由插件配置决定、桌宠执行）；
+        其余状态键是插件排查面，这里不解释。
+        """
+        try:
+            response = self._open("/pet/v1/live/status")
+        except DshBackendError as exc:
+            if getattr(getattr(exc, "__cause__", None), "code", None) == 404:
+                return None
+            raise
+        with response:
+            body = json.loads(response.read().decode("utf-8"))
+        return body if isinstance(body, dict) else None
+
     # ── 附件上传（M3.1 协议：{kind, data:<base64>, name?} → 宿主 ref 原样） ──
 
     def upload_attachment(self, mime: str, data: bytes, name: str | None = None) -> dict[str, Any]:

@@ -23,13 +23,21 @@ from __future__ import annotations
 import logging
 import re
 from collections import deque
-from typing import Callable, Iterable
+from typing import Callable, Iterable, NamedTuple
 
 logger = logging.getLogger(__name__)
 
 #: 单句硬上限：边念边等合成（每句一次网络往返），超过这个长度用户会明显感到"卡"，
 #: 也不会是自然断句。超长的按标点就近切，切不出来才硬切。
 MAX_SENTENCE_CHARS = 80
+
+#: 主人桌宠聊天的来源标识（feed 不带参 = 主人路径，行为与 D67 前逐位一致）。
+SOURCE_MAIN = ""
+#: 主人路径的队列优先级：与礼物 P0 同级（排序稳定 = 同级 FIFO，先到先念）；
+#: 不给它最高位是刻意的——不能让主人的新回复作废已排队的礼物谢礼。
+MASTER_PRIORITY = 0
+#: 远端来源（live 三窗）未显式给优先级时的兜底 = 弹幕 P2（最低）。
+DEFAULT_REMOTE_PRIORITY = 2
 
 #: 排队重试间隔：通道忙（合成在飞 / 正在出声）时多久再问一次。与报时的 20s tick
 #: 无关——朗读要尽快接上下一句，但不能空转。
@@ -136,6 +144,14 @@ def notify_reply_finished(text: str) -> None:
     ChatService.notify_global_finished(body)
 
 
+class _QueuedSentence(NamedTuple):
+    """队列元素：句子带来源与优先级（D67 live 多源共队的数据面）。"""
+
+    source: str
+    priority: int
+    text: str
+
+
 class ChatReplyReader:
     """把一条条 AI 回复拆成句子，串行送进音频通道。
 
@@ -165,7 +181,7 @@ class ChatReplyReader:
         self._schedule_impl = schedule or self._qt_schedule
         self._interval_ms = interval_ms
         self._max_chars = max_chars
-        self._queue: deque[str] = deque()
+        self._queue: deque[_QueuedSentence] = deque()
         self._subscribed = False
         self._pump_scheduled = False
         self._generation = 0
@@ -217,17 +233,37 @@ class ChatReplyReader:
         self._queue.clear()
 
     # ---------------------------------------------------------------- 数据流
-    def feed(self, text: str) -> None:
-        """收到一条完整回复：拆句、替换队列、开始念。"""
+    def feed(self, text: str, *, source: str = SOURCE_MAIN, priority: int | None = None) -> None:
+        """收到一条完整回复：拆句、替换**同源**未播句、按优先级入队、开始念。
+
+        主人桌宠聊天路径（不带参）：队列里只有主人句子时整队替换 = 与 D67 前行为
+        逐位一致（回归锁）；live 来源（D67，§14.3 item5 裁定 3）：
+
+        * 跨源按优先级共存（礼物 P0 > 主人 > 弹幕 P2），同一优先级保持先到先念；
+        * 同源连发替换**该源**未播句，绝不作废更高优先级的排队；
+        * 正在播的句子不打断（``pump`` 通道空闲才送下一句，既有语义）。
+        """
         if not self.enabled:
             return
         sentences = split_sentences(text, max_chars=self._max_chars)
         if not sentences:
             return
-        # 新回复覆盖旧队列：上一轮还没念完的内容直接作废（与通道"新覆盖旧"同口径，
-        # 免得用户听到的是两轮对话交叉的句子）。
+        if source == SOURCE_MAIN:
+            effective_priority = MASTER_PRIORITY if priority is None else int(priority)
+        elif priority is None:
+            effective_priority = DEFAULT_REMOTE_PRIORITY
+        else:
+            effective_priority = int(priority)
+        # 只替换同源的未播句：主人新回复作废主人旧排队；live 同窗连发作废同窗旧排队。
+        kept = [item for item in self._queue if item.source != source]
+        replacement = [
+            _QueuedSentence(source=source, priority=effective_priority, text=sentence)
+            for sentence in sentences
+        ]
+        # 稳定排序：同级保持原相对顺序（先到先念），跨源按优先级穿插。
+        merged = sorted(kept + replacement, key=lambda item: item.priority)
         self._queue.clear()
-        self._queue.extend(sentences)
+        self._queue.extend(merged)
         self.pump()
 
     def pump(self) -> None:
@@ -243,9 +279,9 @@ class ChatReplyReader:
             return
         sentence = self._queue.popleft()
         try:
-            self._speak(sentence)
+            self._speak(sentence.text)
         except Exception:
-            logger.exception("送朗读句失败：%s", sentence[:20])
+            logger.exception("送朗读句失败：%s", sentence.text[:20])
         if self._queue:
             self._schedule_pump()
 

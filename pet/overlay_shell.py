@@ -1094,6 +1094,7 @@ class OverlayShell(QObject):
         self._sticky_text = ""
         self._sticky_subtitle = ""
         self._sticky_buttons: list | None = None
+        self._sticky_accent: str | None = None
         self._bubble_busy_until = 0.0
         self._bubble_suppressed = False
         self._last_sticky_restore = 0.0
@@ -2552,12 +2553,16 @@ class OverlayShell(QObject):
     def show_bubble(self, text: str, duration_ms: int = 3200,
                     subtitle: str | None = None, *, sticky: bool = False,
                     buttons: list | None = None, title_first: bool = False,
-                    width_locked: bool = False, reserve: bool = True, **_ignored) -> bool:
+                    width_locked: bool = False, reserve: bool = True,
+                    accent: str | None = None, **_ignored) -> bool:
         """向主 sprite 头顶冒泡（window.py:3850-3886 的 sprite 等价语义）。
 
         返回是否真上了屏：不可见/飞行期/正挂提醒让路时为 False。免打扰结束的
         汇报走 ``window_alerts.report_quiet_summary`` 的回退气泡面，它按这个
         返回值确认交付——丢弃却报成功会把暂存排空（用户什么都没看到）。
+
+        ``accent``（D67 live 分源样式）：hex 颜色，覆盖气泡边框与来源徽标色；
+        None = 跟随样式预设（既有调用方零变化）。
         """
         if not self.isVisible() or self._bubble_blocked():
             return False
@@ -2570,9 +2575,11 @@ class OverlayShell(QObject):
             self._sticky_text = str(text)
             self._sticky_subtitle = str(subtitle or "")
             self._sticky_buttons = list(buttons) if buttons else None
+            self._sticky_accent = accent
             return self._show_bubble_text(self._sticky_text, 0,
                                           subtitle=self._sticky_subtitle,
-                                          sticky=True, buttons=self._sticky_buttons)
+                                          sticky=True, buttons=self._sticky_buttons,
+                                          accent=accent)
         self._apply_bubble_interactive()
         # Passive lyrics may be preempted by Agent status. Existing chat/alert
         # reservations are never cleared or shortened by a lyric refresh.
@@ -2581,7 +2588,8 @@ class OverlayShell(QObject):
         return self._show_bubble_text(str(text), duration_ms,
                                       subtitle=str(subtitle or ""),
                                       title_first=title_first,
-                                      width_locked=width_locked)
+                                      width_locked=width_locked,
+                                      accent=accent)
 
     def alert_target_sprite(self):
         if not self._any_host_visible():
@@ -2872,6 +2880,7 @@ class OverlayShell(QObject):
         self._sticky_text = ""
         self._sticky_subtitle = ""
         self._sticky_buttons = None
+        self._sticky_accent = None
 
     # ---- 自言自语族（window.py:3686-3708 的 sprite 等价 host 面）----
     def _schedule_self_talk(self, *, after_display: bool = False) -> None:
@@ -6040,7 +6049,8 @@ class OverlayShell(QObject):
             return
         self._show_bubble_text(self._sticky_text, 0,
                               subtitle=self._sticky_subtitle, sticky=True,
-                              buttons=self._sticky_buttons)
+                              buttons=self._sticky_buttons,
+                              accent=getattr(self, "_sticky_accent", None))
 
     def _toggle_pet_visible(self) -> None:
         self.set_pet_visible(not self._any_host_visible())

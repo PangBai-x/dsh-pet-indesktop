@@ -1100,3 +1100,32 @@ def test_word_joiner_does_not_change_budget_or_normalization():
     dwell = "字" * 50
     assert page_dwell_ms(_WORD_JOINER.join(dwell)) == page_dwell_ms(dwell)
     assert page_dwell_ms("字\n字") == page_dwell_ms("字字")
+
+
+# ----------------------------------------------------- D67 分源强调色（accent）
+def test_show_text_accent_styles_badge_and_resets():
+    _get_app()
+    bubble = PetSpeechBubble()
+    anchor = QRect(0, 0, 200, 200)
+    bubble.show_text("谢谢老板的礼物", anchor, 1000, subtitle="礼物·谢礼", accent="#e8a33d")
+    assert bubble._accent == "#e8a33d"
+    assert "#e8a33d" in bubble._subtitle_label.styleSheet(), "来源徽标用强调色上色"
+    bubble.show_text("普通气泡", anchor, 1000, subtitle="普通副标题")
+    assert bubble._accent is None, "不带 accent 的下一次 show_text 必须复位（既有调用方零变化）"
+    assert "#e8a33d" not in bubble._subtitle_label.styleSheet()
+
+
+def test_show_text_accent_without_subtitle_only_tints_border():
+    _get_app()
+    bubble = PetSpeechBubble()
+    anchor = QRect(0, 0, 200, 200)
+    bubble.show_text("纯正文", anchor, 1000, accent="#6fb7ff")
+    assert bubble._accent == "#6fb7ff", "accent 独立于徽标：无边框样式表断言也要生效"
+
+
+def test_accent_paint_smoke():
+    _get_app()
+    bubble = PetSpeechBubble()
+    anchor = QRect(0, 0, 200, 200)
+    bubble.show_text("弹幕回复", anchor, 1000, subtitle="弹幕·回复", accent="#8fd07a")
+    assert not bubble.grab().isNull(), "带 accent 走 paintEvent 不崩（边框改色是绘制路径上的改动）"

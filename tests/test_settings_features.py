@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 import pet.modern_settings_dialog as settings_mod  # noqa: E402
 from pet.config import Config  # noqa: E402
 from pet.feature_activation import CURRENT_VERSION, pending_enabled  # noqa: E402
-from pet.features import CATEGORY_ORDER, FEATURES, all_features  # noqa: E402
+from pet.features import CATEGORY_ORDER, FEATURES, MIGRATION_BASELINE, all_features  # noqa: E402
 from pet.settings_features import RECOMMENDED_SUITE, FeaturesPage  # noqa: E402
 from pet.settings_widgets import SettingsSection  # noqa: E402
 
@@ -68,12 +68,16 @@ def dialog(tmp_path, monkeypatch):
 def test_page_builds_all_feature_cards_grouped_by_category(dialog):
     page = _page(dialog)
     specs = all_features()
-    assert len(specs) == 12, "清单变了（本用例按 12 模块钉住，变了请同步；music 已随 D27、灵动岛/直播捕获/跨屏/快捷启动已随 D51 摘除）"
+    assert len(specs) == 13, "清单变了（本用例按 13 模块钉住，变了请同步；music 已随 D27、灵动岛/直播捕获/跨屏/快捷启动已随 D51 摘除；live 随 D67 新增）"
     for spec in specs:
         card = page.findChild(settings_mod.QFrame, f"featureCard_{spec.id}")
         assert card is not None, f"缺卡片：{spec.id}"
         assert card.label.text() == spec.name
         assert card.hint_label.text() == spec.desc
+        if spec.id == "live":
+            # D67：live 显式不进升级继承基线——未判定安装首次打开默认不激活。
+            assert card.toggle.isChecked() is False
+            continue
         assert card.toggle.isChecked() is True, "老用户首次打开 pending 即全激活"
     sections = [s for s in page.findChildren(SettingsSection)]
     titles = [s.findChild(settings_mod.QLabel, "sectionTitle").text() for s in sections]
@@ -156,7 +160,9 @@ def test_write_to_config_sets_only_when_pending_differs(dialog, monkeypatch):
     writes = [value for key, value in calls if key == "feature_activation"]
     assert len(writes) == 1
     assert writes[0]["version"] == CURRENT_VERSION
-    assert set(writes[0]["enabled"]) == {s.id for s in all_features()} - {"weather"}
+    assert set(writes[0]["enabled"]) == set(MIGRATION_BASELINE) - {"weather"}, (
+        "待写集 = 升级继承基线减去被关的卡（live 不在基线，D67）"
+    )
     # 再写一次（状态未再变）：不重复 set
     page.write_to_config(dialog.config)
     assert len([key for key, _ in calls if key == "feature_activation"]) == 1
@@ -248,7 +254,7 @@ def test_discard_on_close_without_save_keeps_disk(dialog):
     page._cards["weather"].toggle.setChecked(False)
     page._cards["chat"].toggle.setChecked(False)
     app.processEvents()
-    assert set(page.pending()) == {s.id for s in all_features()} - {"weather", "chat"}
+    assert set(page.pending()) == set(MIGRATION_BASELINE) - {"weather", "chat"}
     assert _read_disk(dialog.config) == before, "未走保存链就落盘（取消丢弃语义被破坏）"
 
 

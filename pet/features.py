@@ -112,6 +112,9 @@ MENU_LESS_FEATURES = frozenset({
     # 语音输入（M3.3，D17）：唯一触发面是三热键（F9 录音 / F10 发送 / F11 截图
     # 并发送，可改键）——不进右键菜单，菜单动作 id 无从登记。
     "voice_input",
+    # 直播弹幕（D67）：唯一形态是后台轮询三窗 → 头顶气泡 + 朗读——没有可点
+    # 的动作，菜单动作 id 无从登记；开关在功能页卡片 + 插件 live 配置页。
+    "live",
 })
 
 
@@ -475,6 +478,31 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=True,  # 装桥走 pnpm 子进程（agent_link.py:2622-2711）
         batch=BATCH_THIRD,
         entry_names=("「Agent 联动」与状态气泡",),
+    ),
+    # 直播弹幕 live —— D67（M6 桌宠半表达侧；插件半 = D66 pet-suite live row）
+    #   菜单：**无**（唯一入口是后台轮询 DSH 三窗 → 头顶气泡 + 朗读，见
+    #   MENU_LESS_FEATURES；设计稿 §14.3 item5 D67 小节：呈现归桌宠、配置归插件）。
+    #   配置：**没有自己的键**——连接寄生在 chat 的 `chat.dsh`（DshSettings），
+    #         直播房间/谢礼开关/敏感词/朗读开关全在插件 live row 配置页
+    #         （Plugins → dsh-pet-suite → pet-suite-live），桌宠只做呈现。
+    #   硬依赖 chat：轮询器复用 DshProvider 的连接面（token/base_url/
+    #   x-pet-client-id），DSH 未启用时静默等待（不是错误）。
+    "live": FeatureSpec(
+        id="live",
+        name="直播弹幕",
+        desc="直播间的谢礼/主人/弹幕回复送到桌宠头顶（气泡 + 朗读），聊天窗不动。",
+        category=CATEGORY_LINK,
+        search_aliases=("直播", "弹幕", "B站", "bilibili", "谢礼", "live", "danmaku"),
+        requires=("chat",),
+        optional_deps=(),
+        menu_action_ids=(),
+        config_keys=(),
+        needs_network=True,  # 3s 轮询 DSH /pet/v1（弹幕源在插件侧的 B 站 ws）
+        needs_brain=True,    # 回复是 DSH 侧生成的（模型/会话/记忆都在那边）
+        needs_paid=True,     # 每条弹幕回复是一次模型调用（成本在 DSH 侧供应商）
+        needs_external_process=False,
+        batch=BATCH_THIRD,
+        entry_names=("直播回复的头顶气泡与朗读（配置在 DSH 插件 live 页）",),
     ),
     # 系统工具 system_tools —— ENTRY-INVENTORY §系统工具（D1 回收内存 + D2 Harness）
     #   菜单：registry.py:346（memory_trim，非 Windows 整条不出现）、

@@ -189,3 +189,104 @@ def test_vision_replies_reach_the_same_subscription():
     finally:
         ChatService.unregister_global_finished(heard.append)
     assert heard == ["识屏的回答。"]
+
+
+# ----------------------------------------------------- D67 多源优先级队列
+def _drain_until_done(channel, clock, expected_extra: int) -> None:
+    """把队列送完：通道每空闲一拍念一句，直到新增句数念够。"""
+    for _ in range(expected_extra):
+        channel.idle = True
+        clock.tick()
+    channel.idle = True
+    clock.tick()
+
+
+def test_master_path_no_args_replaces_only_master_pending():
+    """无参 feed（主人路径）替换主人未播句——队列里只有主人句时与 D67 前逐位一致。"""
+    channel = FakeChannel(idle=True)
+    clock = FakeClock()
+    reader = _reader(channel, clock)
+    reader.feed("甲一句。甲二句。")  # 立即泵出第一句；通道转忙
+    assert channel.heard == ["甲一句。"]
+    reader.feed("乙一句。")  # 甲二句作废（主人同源替换）
+    _drain_until_done(channel, clock, 1)
+    assert channel.heard == ["甲一句。", "乙一句。"], "主人新回复替换主人旧排队"
+
+
+def test_master_feed_keeps_other_sources_pending():
+    """主人的整队替换收窄到同源内：礼物的未播句绝不因主人插话作废（D67 裁定 3）。"""
+    channel = FakeChannel(idle=True)
+    clock = FakeClock()
+    reader = _reader(channel, clock)
+    reader.feed("谢礼一。谢礼二。", source="live:1:p0", priority=0)
+    assert channel.heard == ["谢礼一。"]
+    reader.feed("主人甲。主人乙。")  # 无参 = 主人路径，priority 0 同级 FIFO
+    channel.idle = True
+    clock.tick()
+    assert channel.heard[-1] == "谢礼二。", "礼物未播句存活"
+    channel.idle = True
+    clock.tick()
+    assert channel.heard[-1] == "主人甲。"
+    channel.idle = True
+    clock.tick()
+    assert channel.heard[-1] == "主人乙。"
+
+
+def test_higher_priority_jumps_queued_lower():
+    channel = FakeChannel(idle=True)
+    clock = FakeClock()
+    reader = _reader(channel, clock)
+    reader.feed("弹幕甲。弹幕乙。", source="live:1:p2", priority=2)
+    assert channel.heard == ["弹幕甲。"]
+    reader.feed("谢礼甲。", source="live:1:p0", priority=0)
+    channel.idle = True
+    clock.tick()
+    assert channel.heard[-1] == "谢礼甲。", "P0 插到已排队的 P2 前"
+    channel.idle = True
+    clock.tick()
+    assert channel.heard[-1] == "弹幕乙。"
+
+
+def test_same_source_refire_replaces_its_pending():
+    channel = FakeChannel(idle=True)
+    clock = FakeClock()
+    reader = _reader(channel, clock)
+    reader.feed("弹幕甲。弹幕乙。", source="live:1:p2", priority=2)
+    reader.feed("弹幕丙。", source="live:1:p2", priority=2)
+    channel.idle = True
+    clock.tick()
+    assert channel.heard == ["弹幕甲。", "弹幕丙。"], "同源连发只替换该源未播句"
+
+
+def test_same_priority_keeps_fifo_across_sources():
+    channel = FakeChannel(idle=True)
+    clock = FakeClock()
+    reader = _reader(channel, clock)
+    reader.feed("弹幕A。", source="live:1:p2")  # 无显式 priority → 兜底 P2
+    reader.feed("谢礼B。", source="live:1:p0", priority=0)
+    reader.feed("主人C。", source="live:1:p1", priority=1)
+    channel.idle = True
+    clock.tick()
+    channel.idle = True
+    clock.tick()
+    channel.idle = True
+    clock.tick()
+    assert channel.heard == ["弹幕A。", "谢礼B。", "主人C。"], "首句即时念出，其余按 P0>P1>P2"
+
+
+def test_speaking_sentence_is_never_interrupted():
+    """正在播的句子不被插队打断；新事件排在当前句之后按优先级出队。"""
+    channel = FakeChannel(idle=True)
+    clock = FakeClock()
+    reader = _reader(channel, clock)
+    reader.feed("谢礼一。谢礼二。", source="live:1:p0", priority=0)
+    assert channel.heard == ["谢礼一。"] and channel.channel_idle() is False
+    reader.feed("弹幕一。", source="live:1:p2", priority=2)
+    clock.tick()  # 通道忙：pump 只重排，不送句
+    assert channel.heard == ["谢礼一。"], "正在播的句子不被打断"
+    channel.idle = True
+    clock.tick()
+    assert channel.heard[-1] == "谢礼二。"
+    channel.idle = True
+    clock.tick()
+    assert channel.heard[-1] == "弹幕一。"

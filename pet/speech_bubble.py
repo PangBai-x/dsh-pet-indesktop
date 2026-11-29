@@ -400,6 +400,9 @@ class PetSpeechBubble(QFrame):
         self._pos_anim: QPropertyAnimation | None = None
         self._style_id = ""
         self._preset = BUBBLE_STYLE_PRESETS["classic_top"]
+        # 分源强调色（D67 live）：None = 跟随样式预设；show_text(accent=...) 时
+        # 覆盖边框与来源徽标色（三套出厂配色，写死桌宠）。
+        self._accent: str | None = None
         self._anchor_rect = QRect()
         self._surface_rect = QRect()
         self._surface_path = QPainterPath()
@@ -884,6 +887,7 @@ class PetSpeechBubble(QFrame):
         buttons: list[tuple[str, object]] | None = None,
         title_first: bool = False,
         width_locked: bool = False,
+        accent: str | None = None,
     ) -> None:
         """显示文本气泡。
         ``title_first`` 会把 ``subtitle`` 放到正文上方并使用正文字号——
@@ -914,6 +918,7 @@ class PetSpeechBubble(QFrame):
         self._multi_line = bool(str(subtitle or "").strip())
         self._title_first = bool(title_first)
         self._width_locked = bool(width_locked) and self._title_first
+        self._accent = (str(accent).strip() or None) if accent else None
         self._source_pixmap = QPixmap()
         self._pet_scale = pet_scale
         self._reset_paging()
@@ -932,7 +937,7 @@ class PetSpeechBubble(QFrame):
                 )
                 self._subtitle_label.setStyleSheet(
                     "QLabel#pet-speech-subtitle { background: transparent; border: none; "
-                    f"padding: 0; color: {self._preset['foreground']}; "
+                    f"padding: 0; color: {self._accent or self._preset['foreground']}; "
                     f"font-size: {scale_bubble_font_px(BUBBLE_TITLE_FONT_PX, self._text_scale)}px; }}"
                 )
                 # 短标题不换行：气泡宽度会被歌词带窄，若标题跟着折行就会断成
@@ -949,6 +954,13 @@ class PetSpeechBubble(QFrame):
             else:
                 self._layout.removeWidget(self._subtitle_label)
                 self._layout.addWidget(self._subtitle_label)
+                # 徽标态：强调色优先（D67 分源样式的可见面）；无 accent 时复位回
+                # 预设前景色——盖掉上一条 accent 气泡的残留样式表。
+                self._subtitle_label.setStyleSheet(
+                    "QLabel#pet-speech-subtitle { background: transparent; border: none; "
+                    f"padding: 0; color: {self._accent or self._preset['foreground']}; "
+                    f"font-size: {scale_bubble_font_px(BUBBLE_SUBTITLE_FONT_PX, self._text_scale)}px; }}"
+                )
         else:
             self._subtitle_label.setText("")
             self._subtitle_label.hide()
@@ -1696,7 +1708,7 @@ class PetSpeechBubble(QFrame):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         background = QColor(self._preset["background"])
-        border = QColor(self._preset["border"])
+        border = QColor(self._accent) if self._accent else QColor(self._preset["border"])
         if self._preset.get("shape") == "breath_bubble":
             self._paint_breath_bubble(painter, background, border)
             return
