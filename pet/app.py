@@ -3317,7 +3317,16 @@ class AppShell:
         if target is not None:
             target.show_bubble("正在检查更新…", duration_ms=6000)
         bridge = _UpdateBridge(target, owner=self)
+        # D68：bridge 过继给 QApplication（C++ 持有）+ 旧 bridge 显式
+        # deleteLater——跨线程排队 done 事件的接收者不再由 Python 引用计数
+        # 决定生死（与 service._Worker 同族治理，台账 D68）。
+        qt_app = QApplication.instance()
+        if qt_app is not None:
+            bridge.setParent(qt_app)
+        old_bridge = getattr(self, "_update_bridge", None)
         self._update_bridge = bridge
+        if old_bridge is not None:
+            old_bridge.deleteLater()
         # 完成后放行下一次检查（无论成败）
         bridge.done.connect(lambda *_: setattr(self, "_update_checking", False))
 

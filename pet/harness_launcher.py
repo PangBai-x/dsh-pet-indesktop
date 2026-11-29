@@ -1084,13 +1084,20 @@ def launch_harness_gui(parent=None, action: str = "start", target: str = "auto")
     「要终止谁」再动手。
     """
     from PySide6.QtCore import QObject, QTimer
-    from PySide6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QApplication, QMessageBox
 
     result: dict = {}
     # 创建于 GUI 线程，作为 singleShot 的 context：保证回调回到 GUI 线程。
     # 必须经闭包链持活到 _show 投递完成（worker 结束后若 bridge 被 GC，
     # 已排队的回调会随 C++ 对象销毁被静默丢弃）。
+    # D68：bridge **过继给 QApplication**（C++ 持有）。旧写法在 _show 的
+    # 派发栈内 holders.clear() 清零最后一个 Python 引用——无父 QObject 被
+    # shiboken 立即删 C++，连带删掉**正在派发它 timer 事件的 QSingleShotTimer
+    # 子对象**（UAF，返回 QObject::event 即访问已释放内存，台账 D68）。
     bridge = QObject()
+    qt_app = QApplication.instance()
+    if qt_app is not None:
+        bridge.setParent(qt_app)
     holders = [bridge]
 
     def _bubble(text: str, duration: int = 6000) -> None:
@@ -1099,7 +1106,8 @@ def launch_harness_gui(parent=None, action: str = "start", target: str = "auto")
             show(text, duration)
 
     def _show() -> None:
-        holders.clear()  # 已投递：解除持活，bridge 随闭包链断开回收
+        bridge.deleteLater()  # D68：先排 DeferredDelete（下轮事件环安全销毁），再解持活
+        holders.clear()  # C++ 已归 app 持有：清 Python 引用只丢 wrapper，不再触发析构
         status = result.get("status")
         info = result.get("info", "")
         if status in ("already", "started"):

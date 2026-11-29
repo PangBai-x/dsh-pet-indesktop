@@ -10,8 +10,8 @@ class _Worker(QThread):
     delta_received=Signal(str); completed=Signal(str); failed=Signal(str); stopped_by_user=Signal()
     # 非正文事件：(kind, text)，kind 为 'reasoning'（思考过程）或 'status'（工具活动）
     activity_received=Signal(str,str)
-    def __init__(self,provider,messages,config,cancel):
-        super().__init__()
+    def __init__(self,provider,messages,config,cancel,parent=None):
+        super().__init__(parent)
         self.provider=provider; self.messages=messages; self.config=config; self.cancel=cancel; self.parts=[]
         self._responses = []
     def cancel_response(self):
@@ -116,7 +116,13 @@ class ChatService(QObject):
         self._detached = True
         self.stop()
     def send(self,messages:list[dict[str,Any]],config:ProviderConfig,request_id=None):
-        self.stop(); rid=request_id or uuid.uuid4().hex; cancel=threading.Event(); worker=_Worker(self.provider,messages,config,cancel); self._request_id=rid; self._cancel=cancel; self._worker=worker
+        self.stop(); rid=request_id or uuid.uuid4().hex; cancel=threading.Event()
+        # D68：worker **过继给 QApplication**（C++ 持有，agent_link 的
+        # _adopt_to_app_for_gc 同款）。它身上挂着 6 条 queued 回调、还有一条
+        # 刚收尾的线程——无父子时 shiboken 会随最后一个 Python 引用直接删
+        # C++ QThread，指向它的排队 QMetaCallEvent 转瞬悬垂（全量套件在
+        # quick_chat close/processEvents 处崩原生的同族根因，台账 D68）。
+        worker=_Worker(self.provider,messages,config,cancel,parent=QApplication.instance()); self._request_id=rid; self._cancel=cancel; self._worker=worker
         self._workers.add(worker)
         # 全部显式 QueuedConnection：worker 线程 emit 的信号若直连 lambda
         # 会在 worker 线程执行 _delta/_cleanup 等，与 GUI 线程的 busy()/
@@ -127,8 +133,24 @@ class ChatService(QObject):
         worker.failed.connect(lambda text,rid=rid:self._error(rid,text), Qt.QueuedConnection)
         worker.stopped_by_user.connect(lambda rid=rid:self._stopped(rid), Qt.QueuedConnection)
         worker.finished.connect(lambda rid=rid:self._cleanup(rid), Qt.QueuedConnection)
-        worker.finished.connect(lambda w=worker: self._workers.discard(w), Qt.QueuedConnection)
+        worker.finished.connect(lambda w=worker: self._release_worker(w), Qt.QueuedConnection)
         self.started.emit(rid); worker.start(); return rid
+    def _release_worker(self, worker) -> None:
+        """worker 收尾后的引用释放（D68）：先摘 set，再 deleteLater。
+
+        deleteLater 的 DeferredDelete 排在该对象**全部已排队事件之后**按 FIFO
+        送达——delta/completed/stopped/_cleanup 都先于销毁投递，绝不会把排队
+        事件派发给已删对象。旧写法直接 discard：最后一个 Python 引用在 discard
+        的派发栈内清零，无父 worker 被立即删 C++，同源排队事件随之悬垂。
+        """
+        if worker.isRunning():
+            # finished 已发、线程仍在收尾的微小窗口：有界等一次；等不完就留在
+            # _workers 里交给 shutdown()/退出兜底——绝不销毁还在运行的 QThread。
+            worker.wait(300)
+            if worker.isRunning():
+                return
+        self._workers.discard(worker)
+        worker.deleteLater()
     def stop(self):
         if self._worker is not None:
             if hasattr(self._worker, "cancel_response") and callable(self._worker.cancel_response):
