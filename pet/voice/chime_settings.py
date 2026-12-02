@@ -368,10 +368,6 @@ class VoiceChimeSettingsPage(QWidget):
             "voice_select": "voice_chime_voice",
             "rate_spin": "voice_chime_rate",
             "pitch_spin": "voice_chime_pitch",
-            "mimo_model_select": "voice_chime_mimo_model",
-            "mimo_voice_select": "voice_chime_mimo_voice",
-            "mimo_style_edit": "voice_chime_mimo_style",
-            "mimo_key_edit": "voice_chime_mimo_api_key",
         }
         for name, key in aliases.items():
             # 密钥类字段的容器是「输入框 + 清除按钮」，别名要指向输入框本身
@@ -383,10 +379,6 @@ class VoiceChimeSettingsPage(QWidget):
             "edge_voice_row": ("edge", "voice"),
             "edge_rate_row": ("edge", "rate"),
             "edge_pitch_row": ("edge", "pitch"),
-            "mimo_model_row": ("mimo", "model"),
-            "mimo_voice_row": ("mimo", "voice"),
-            "mimo_style_row": ("mimo", "style"),
-            "mimo_key_row": ("mimo", "api_key"),
         }.items():
             row = self._field_rows.get((provider_id, field_name))
             if row is not None:

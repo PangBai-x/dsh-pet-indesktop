@@ -257,7 +257,9 @@ FEATURES: dict[str, FeatureSpec] = {
     #   点击朗读的「使能半边」click_show_self_talk 本体属互动域的核心行为，
     #   朗读部分归本模块（SPEC §5.2 点名的那类拆行）；预缓存名单第二来源是
     #   character_profiles.<角色>.click_talk_bindings（每宠嵌套，不登记为配置键）。
-    #   needs_paid：默认引擎 edge 免费，MiMo/豆包要用户自备凭据——按主路径记 False。
+    #   needs_paid：D54/dsh 收口后引擎只剩 dsh（DSH 插件链）/ edge / sapi，全部
+    #   不需要本机 API Key（dsh 的凭据在 DSH 侧，edge 免费，sapi 系统自带）。
+    #   按主路径记 False。
     "voice": FeatureSpec(
         id="voice",
         name="语音",

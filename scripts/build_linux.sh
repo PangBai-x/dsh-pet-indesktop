@@ -122,9 +122,10 @@ for variant in "${variant_list[@]}"; do
     # tests/test_application_icon.py 的打包契约测试守着。
     #
     # keyring（2026-10-17）：四个变体都收集。no-chat 变体排掉了 pet.chat，静态分析因此
-    # 摸不到 keyring（chat 的 SecretStore 是它原来的唯一入口），而语音报时的收费后端
-    # （pet/tts/mimo、pet/tts/doubao）照旧收 API Key——少了它，凭据只能留在写它的进程
-    # 内存里，设置页（独立进程）报「已保存」而主程序永远读不到。
+    # 摸不到 keyring（chat 的 SecretStore 是它原来的唯一入口）；D54 后内置 TTS 引擎
+    # 全部免凭据，keyring 仍保留是给凭据机制本身（pet/tts_secrets，第三方 provider
+    # 即插即拔）与 chat.dsh.token 钥匙串。少了它，凭据只能留在写它的进程内存里，
+    # 设置页（独立进程）报「已保存」而主程序永远读不到。
     #
     # LICENSE / THIRD_PARTY_NOTICES.md：assets/sounds 下的内置点击音是 MeteorNOX 的
     # MIT 素材，许可正文写在仓根 THIRD_PARTY_NOTICES.md 第 1 节。只打素材不打声明，

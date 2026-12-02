@@ -39,7 +39,7 @@ COLLAPSE_TEXT = "收起"
 #: 非当前后端的标题后缀
 DISABLED_SUFFIX = "（未启用）"
 
-#: provider.label 形如「小米 MiMo（需 API Key）」：括号里那段是下拉用的补充说明。
+#: provider.label 形如「Edge TTS（微软在线朗读 ・ 免费）」：括号里那段是下拉用的补充说明。
 _LABEL_HEAD = re.compile(r"[（(]")
 _LABEL_DETAIL = re.compile(r"[（(]([^（()）]*)[）)]\s*$")
 
