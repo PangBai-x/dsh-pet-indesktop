@@ -60,11 +60,13 @@ class _FakePet:
 def test_projection_hides_inactive_module_actions():
     from pet.context_menus.registry import MENU_ACTIONS
 
-    _freeze_all_but("weather")
+    # D86：天气/抽签/节日/语音 pinned 恒激活，不能再拿它们当「未激活」样本；
+    # 用剩下的可停用模块 vision（look_screen / screen_capture）。
+    _freeze_all_but("vision")
     ids = MENU_ACTIONS.available_ids(_FakePet())
-    assert "weather" not in ids
-    assert "weather_cities" not in ids
-    assert "divination_draw" in ids  # 同批其它模块不受影响
+    assert "look_screen" not in ids
+    assert "screen_capture" not in ids
+    assert "weather" in ids and "weather_cities" in ids, "pinned 模块的菜单动作恒可用"
     assert "modern_settings" in ids and "quit" in ids  # 核心动作不受门控
 
 
@@ -75,7 +77,7 @@ def test_projection_hides_feature_when_hard_dependency_missing():
     fa.freeze_snapshot_for_tests(["file_interpret"])
     ids = MENU_ACTIONS.available_ids(_FakePet())
     assert "chat" not in ids
-    assert "weather" not in ids
+    assert "todo_panel" in ids  # D88：待办 pinned 恒激活，不再受模块停用影响
     fa.freeze_snapshot_for_tests(["file_interpret", "chat"])
     assert "chat" in MENU_ACTIONS.available_ids(_FakePet())
 
@@ -96,16 +98,16 @@ def test_menu_build_drops_empty_submenu_and_never_writes_layout_back(tmp_path):
         "schema_version": 1,
         "nodes": [
             {"type": "action", "id": "modern_settings", "visible": True},
-            {"type": "submenu", "id": "wm", "label": "天气玩意", "visible": True,
+            {"type": "submenu", "id": "wm", "label": "看屏玩意", "visible": True,
              "children": [
-                 {"type": "action", "id": "weather", "visible": True},
-                 {"type": "action", "id": "weather_cities", "visible": True},
+                 {"type": "action", "id": "look_screen", "visible": True},
+                 {"type": "action", "id": "screen_capture", "visible": True},
              ]},
             {"type": "separator", "id": "s1", "visible": True},
             {"type": "action", "id": "quit", "visible": True},
         ],
     }
-    _freeze_all_but("weather")
+    _freeze_all_but("vision")
     result = resolve_menu_layout(
         layout,
         registered_actions=MENU_ACTIONS.ids,
@@ -118,12 +120,12 @@ def test_menu_build_drops_empty_submenu_and_never_writes_layout_back(tmp_path):
             yield from _ids(node.get("children", ()))
 
     flat = list(_ids(result.nodes))
-    assert "weather" not in flat and "weather_cities" not in flat
+    assert "look_screen" not in flat and "screen_capture" not in flat
     assert "wm" not in flat  # 空子菜单整体丢弃
     assert flat and flat[-1] != "s1"  # 尾部分隔线被规整
     assert "modern_settings" in flat and "quit" in flat
     # 写回禁令：输入布局一个字节都不许动（深比较）
-    assert layout["nodes"][1]["children"][0]["id"] == "weather"
+    assert layout["nodes"][1]["children"][0]["id"] == "look_screen"
     assert layout["nodes"][2] == {"type": "separator", "id": "s1", "visible": True}
 
 
@@ -153,14 +155,17 @@ def _interaction_tab_labels(dialog):
     return [tabs.tabText(i) for i in range(tabs.count())]
 
 
-def test_weather_and_divination_tabs_absent_when_inactive(dialog):
+def test_pinned_weather_and_divination_tabs_present_even_when_snapshot_excludes(dialog):
+    """D86：天气/抽签 pinned 恒激活——快照里没有也照样出标签页。
+
+    开关归「互动 · 天气」「互动 · 趣味」内部的行为开关，不再受模块停用影响。
+    """
     _freeze_all_but("weather", "divination")
     import pet.settings_interaction as si
 
     tabs = si.build_interaction_domain(dialog)
     labels = tabs.labels()
-    assert "天气" not in labels
-    assert "趣味" not in labels
+    assert "天气" in labels and "趣味" in labels
     assert "点击与音效" in labels  # 核心标签不受影响
 
 
@@ -172,8 +177,8 @@ def test_weather_and_divination_tabs_present_by_default(dialog):
     assert "天气" in labels and "趣味" in labels
 
 
-def test_inactive_module_settings_are_not_written_back(tmp_path, monkeypatch):
-    """未激活模块：_write_config 不执行其 save（控件未构造，写了就是回默认值）。"""
+def test_pinned_module_settings_are_written_even_when_snapshot_excludes(tmp_path, monkeypatch):
+    """D86：天气/抽签 pinned 恒激活——快照里没有也照常构造页并保存其设置。"""
     import pet.modern_settings_dialog as settings_mod
     from pet.config import Config
 
@@ -191,26 +196,14 @@ def test_inactive_module_settings_are_not_written_back(tmp_path, monkeypatch):
         monkeypatch.setattr(settings_mod.settings_divination, "save_divination_settings",
                             lambda _d: calls.append("divination"))
         assert dlg._write_config()
-        assert calls == []
-        assert dlg.config.get("weather_city") == "北京"  # 原配置不被回写
+        assert calls == ["weather", "divination"]
+        assert dlg.config.get("weather_city") == "北京"
     finally:
         dlg.close()
         app.processEvents()
 
 
 # ---------------------------------------------------------------- 执行层
-def test_show_weather_inactive_creates_no_service(monkeypatch):
-    """绕过菜单直达回调：未激活时不建 WeatherService、不起网络线程。"""
-    import pet.app as app_mod
-
-    _freeze_all_but("weather")
-    shell = object.__new__(app_mod.AppShell)
-    shell._weather_service = None
-    monkeypatch.setattr(app_mod, "WeatherService", None, raising=False)
-    app_mod.AppShell.show_weather(shell, parent=None)
-    assert shell._weather_service is None
-
-
 def test_show_weather_active_lazy_creates_service(monkeypatch):
     import pet.app as app_mod
 
@@ -254,8 +247,8 @@ def _shell(**attrs):
     return app_mod, shell
 
 
-def test_divination_sync_inactive_creates_no_service(monkeypatch):
-    """未激活：即使 ``divination_enabled`` 开着也不建服务（不装跨天定时器、不预合成）。"""
+def test_divination_sync_pinned_active_even_when_snapshot_excludes(monkeypatch):
+    """D86：抽签 pinned 恒激活——快照里没有，行为开关开着照样建服务。"""
     import pet.divination.service as ds_mod
 
     created = []
@@ -271,50 +264,24 @@ def test_divination_sync_inactive_creates_no_service(monkeypatch):
     _freeze_all_but("divination")
     app_mod, shell = _shell(config=_Cfg(divination_enabled=True), divination_service=None)
     app_mod.AppShell._sync_divination_service(shell)
-    assert created == []
-    assert shell.divination_service is None
+    assert created[0] == "new" and "apply_config" in created
+    assert shell.divination_service is not None
 
 
-def test_divination_sync_inactive_stops_service_with_generation_guard():
-    """已建的服务必须走 ``shutdown()``（停跨天定时器 + 代次作废在飞闭包），不是丢对象。"""
+def test_divination_sync_off_stops_service_with_generation_guard():
+    """行为开关关闭：已建的服务必须走 ``shutdown()``（停跨天定时器 + 代次作废
+    在飞闭包），不是丢对象。"""
     events = []
 
     class _Svc:
         def shutdown(self):
             events.append("shutdown")
 
-    _freeze_all_but("divination")
     app_mod, shell = _shell(
-        config=_Cfg(divination_enabled=True), divination_service=_Svc())
+        config=_Cfg(divination_enabled=False), divination_service=_Svc())
     app_mod.AppShell._sync_divination_service(shell)
     assert events == ["shutdown"]
     assert shell.divination_service is None
-
-
-def test_divination_draw_inactive_returns_before_lazy_create(monkeypatch):
-    """菜单落点兜底：本方法会懒创建服务 + apply_config，闸必须在其之前。"""
-    import pet.divination.service as ds_mod
-
-    created = []
-    bubbles = []
-
-    class _Svc:
-        def __init__(self, _app):
-            created.append("new")
-
-    class _Win:
-        def show_bubble(self, *_args, **_kwargs):
-            bubbles.append("bubble")
-
-    monkeypatch.setattr(ds_mod, "DivinationService", _Svc)
-    _freeze_all_but("divination")
-    app_mod, shell = _shell(
-        config=_Cfg(divination_enabled=True), divination_service=None, win=_Win())
-    app_mod.AppShell.trigger_divination_draw(shell)
-    assert created == []
-    assert shell.divination_service is None
-    # 也不冒「去设置里打开」的提示：那是行为开关层的文案，模块层拒绝时无落点可指。
-    assert bubbles == []
 
 
 def test_divination_draw_active_lazy_creates_service(monkeypatch):
@@ -342,7 +309,8 @@ def test_divination_draw_active_lazy_creates_service(monkeypatch):
     assert isinstance(shell.divination_service, _Svc)
 
 
-def test_todo_sync_inactive_creates_no_service(monkeypatch):
+def test_todo_sync_switch_off_creates_no_service(monkeypatch):
+    """D88：模块恒激活后，行为开关 todo_reminder_enabled 是唯一执行闸。"""
     import pet.app as app_mod
 
     created = []
@@ -352,48 +320,44 @@ def test_todo_sync_inactive_creates_no_service(monkeypatch):
             created.append("new")
 
     monkeypatch.setattr(app_mod, "TodoReminderService", _Svc)
-    _freeze_all_but("todo")
     app_mod, shell = _shell(
-        config=_Cfg(todo_reminder_enabled=True), todo_service=None, todo_panel=None)
+        config=_Cfg(todo_reminder_enabled=False), todo_service=None, todo_panel=None)
     app_mod.AppShell._sync_todo_service(shell)
     assert created == []
     assert shell.todo_service is None
 
 
-def test_todo_sync_inactive_stops_service_and_frees_it():
+def test_todo_sync_switch_off_stops_service_and_frees_it():
     events = []
 
     class _Svc:
         def stop(self):
             events.append("stop")
 
-    _freeze_all_but("todo")
     app_mod, shell = _shell(
-        config=_Cfg(todo_reminder_enabled=True), todo_service=_Svc(), todo_panel=None)
+        config=_Cfg(todo_reminder_enabled=False), todo_service=_Svc(), todo_panel=None)
     app_mod.AppShell._sync_todo_service(shell)
     assert events == ["stop"]
     assert shell.todo_service is None
 
 
-def test_open_todo_panel_inactive_refuses_before_lazy_create(monkeypatch):
-    """面板打开即懒创建服务（「总开关关着也要服务对象」）：模块闸必须在它之前。"""
+def test_open_todo_panel_still_works_when_reminder_switch_off(monkeypatch):
+    """D88：模块恒激活——提醒开关关着，用户主动开面板仍要能管理条目。"""
     import pet.app as app_mod
 
-    created = []
+    ensured = []
+    shown = []
 
-    class _Svc:
-        def __init__(self, _app):
-            created.append("new")
-
-    monkeypatch.setattr(app_mod, "TodoReminderService", _Svc)
-    _freeze_all_but("todo")
-    app_mod, shell = _shell(config=_Cfg(), todo_service=None, todo_panel=None)
+    monkeypatch.setattr(
+        app_mod.AppShell, "_ensure_todo_service",
+        lambda shell: ensured.append(True))
+    app_mod, shell = _shell(
+        config=_Cfg(todo_reminder_enabled=False), todo_service=None,
+        todo_panel=type("Panel", (), {"show": lambda self: shown.append(True)})(),
+        instance=None)
     app_mod.AppShell.open_todo_panel(shell)
-    assert created == []
-    assert shell.todo_service is None
-    assert shell.todo_panel is None
-
-
+    assert ensured == [True], "提醒开关关了也必须懒创建服务（面板要读写条目）"
+    assert shown == [True], "面板要真的展示"
 def test_todo_sync_active_lazy_creates_and_starts_service(monkeypatch):
     import pet.app as app_mod
 
@@ -447,41 +411,28 @@ def _install_festival_fake(monkeypatch, events, *, running=False):
     return _Svc
 
 
-def test_festival_sync_inactive_creates_no_service(monkeypatch):
-    """未激活：总开关开着也不建服务——它连带整套节日文案表（实测 2.95MB 堆）。"""
+def test_festival_sync_pinned_active_even_when_snapshot_excludes(monkeypatch):
+    """D86：节日提醒 pinned 恒激活——快照里没有，行为开关开着照样建服务。"""
     events = []
     _install_festival_fake(monkeypatch, events)
     _freeze_all_but("festival")
     app_mod, shell = _shell(
         config=_Cfg(festival_reminder_enabled=True), festival_service=None)
     shell._sync_chime_service = lambda: None
-    assert app_mod.AppShell._festival_wanted(shell) is False
+    assert app_mod.AppShell._festival_wanted(shell) is True
     app_mod.AppShell._sync_festival_service(shell)
-    assert events == []
-    assert shell.festival_service is None
+    assert events == ["new", "start"]
 
 
-def test_festival_sync_inactive_stops_service(monkeypatch):
+def test_festival_sync_off_stops_service(monkeypatch):
+    """行为开关关闭：已建服务显式 stop 并释放（整套文案表不常驻）。"""
     events = []
     fake_cls = _install_festival_fake(monkeypatch, events)
-    _freeze_all_but("festival")
     app_mod, shell = _shell(
-        config=_Cfg(festival_reminder_enabled=True), festival_service=fake_cls(None))
+        config=_Cfg(festival_reminder_enabled=False), festival_service=fake_cls(None))
     shell._sync_chime_service = lambda: None
     app_mod.AppShell._sync_festival_service(shell)
     assert events == ["new", "stop"]
-    assert shell.festival_service is None
-
-
-def test_trigger_festival_now_inactive_blocks_the_bypass(monkeypatch):
-    """本入口明确**绕过提醒总开关**（试听语义），模块闸必须单独挡在这里。"""
-    events = []
-    _install_festival_fake(monkeypatch, events)
-    _freeze_all_but("festival")
-    app_mod, shell = _shell(
-        config=_Cfg(festival_reminder_enabled=False), festival_service=None)
-    app_mod.AppShell.trigger_festival_now(shell)
-    assert events == []
     assert shell.festival_service is None
 
 
@@ -495,22 +446,36 @@ def test_trigger_festival_now_active_lazy_creates_service(monkeypatch):
     assert events == ["new", "remind_now"]
 
 
-def test_inactive_modules_do_not_keep_the_shared_chime_channel_alive():
-    """三个 speak 键都挂在共用报时通道上：模块停用后不许再凭它们把通道拉起来。"""
-    app_mod, shell = _shell(config=_Cfg(
+def test_voice_master_off_does_not_keep_the_shared_chime_channel_alive():
+    """D86：语音总开关关 = 所有 speak 键都失效，不许再把共用报时通道拉起来。
+
+    这取代了旧「模块停用」门（pinned 后不再有模块停用态）；行为层的三个
+    speak 键仍各自独立，总开关一关全部让位。
+    """
+    off = _Cfg(
+        voice_enabled=False,
         festival_reminder_enabled=True,
         festival_reminder_speak=True,
         todo_reminder_enabled=True,
         todo_reminder_speak=True,
         divination_enabled=True,
         divination_speak=True,
-    ))
-    _freeze_all_but("festival", "todo", "divination")
+    )
+    app_mod, shell = _shell(config=off)
     assert app_mod.AppShell._festival_speak_wanted(shell) is False
     assert app_mod.AppShell._todo_speak_wanted(shell) is False
     assert app_mod.AppShell._divination_speak_wanted(shell) is False
 
-    fa.freeze_snapshot_for_tests(["festival", "todo", "divination"])
+    on = _Cfg(
+        voice_enabled=True,
+        festival_reminder_enabled=True,
+        festival_reminder_speak=True,
+        todo_reminder_enabled=True,
+        todo_reminder_speak=True,
+        divination_enabled=True,
+        divination_speak=True,
+    )
+    app_mod, shell = _shell(config=on)
     assert app_mod.AppShell._festival_speak_wanted(shell) is True
     assert app_mod.AppShell._todo_speak_wanted(shell) is True
     assert app_mod.AppShell._divination_speak_wanted(shell) is True
@@ -527,16 +492,19 @@ def _build_dialog(tmp_path, monkeypatch):
     return app, dlg
 
 
-def test_todo_group_unmounted_when_inactive(tmp_path, monkeypatch):
+def test_todo_group_stays_mounted_when_snapshot_excludes(tmp_path, monkeypatch):
+    """D88：todo pinned——快照里没有也照常挂出（开关在「功能 · 待办提醒」）。"""
     _freeze_all_but("todo")
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
         from pet.modern_settings_dialog import SettingRow
 
         row = dlg.findChild(SettingRow, "settingRow_todo_reminder_enabled")
-        assert row is not None  # 控件保留（重新激活原样回来）
-        pages = [dlg.pages.widget(i) for i in range(dlg.pages.count())]
-        assert not any(page.isAncestorOf(row) for page in pages)  # 但不挂在任何域页
+        assert row is not None
+        features_page = next(
+            dlg.pages.widget(i) for i in range(dlg.pages.count())
+            if dlg.sidebar.item(i).text() == "功能")
+        assert features_page.isAncestorOf(row)
         from PySide6.QtWidgets import QLabel
 
         labels = [lb.text() for lb in dlg.findChildren(QLabel)]
@@ -547,7 +515,7 @@ def test_todo_group_unmounted_when_inactive(tmp_path, monkeypatch):
         monkeypatch.setattr(dlg.config, "set",
                             lambda k, v: (writes.append(k), orig_set(k, v))[1])
         assert dlg._write_config()
-        assert not [k for k in writes if k.startswith("todo_reminder")]
+        assert [k for k in writes if k.startswith("todo_reminder")], "恒激活后照常写回"
     finally:
         dlg.close()
         app.processEvents()
@@ -566,12 +534,13 @@ def test_todo_group_mounted_by_default(tmp_path, monkeypatch):
         app.processEvents()
 
 
-def test_festival_page_not_constructed_when_inactive(tmp_path, monkeypatch):
+def test_festival_page_pinned_present_even_when_snapshot_excludes(tmp_path, monkeypatch):
+    """D86：节日提醒 pinned 恒激活——快照里没有也构造设置页（开关在页内）。"""
     _freeze_all_but("festival")
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        assert dlg.festival_page is None
-        assert dlg._write_config()  # 不碰不存在的页，保存照常
+        assert dlg.festival_page is not None
+        assert dlg._write_config()
     finally:
         dlg.close()
         app.processEvents()
@@ -597,13 +566,15 @@ def test_freeze_for_settings_process_reads_global_config(tmp_path):
     # 主实例设置进程
     fa.freeze_for_settings_process(main_cfg)
     assert fa.is_active("weather") is True
-    assert fa.is_active("todo") is False
+    assert fa.is_active("todo") is True  # D88：pinned 恒激活
+    assert fa.is_active("file_interpret") is False
     # slot 实例设置进程（全局键真值在主文件）
     fa.reset_snapshot_for_tests()
     slot_cfg = Config(tmp_path, instance_id="slot-3")
     fa.freeze_for_settings_process(slot_cfg)
     assert fa.is_active("weather") is True
-    assert fa.is_active("todo") is False
+    assert fa.is_active("todo") is True  # D88：pinned 恒激活
+    assert fa.is_active("file_interpret") is False
     # 未判定的安装：基线（全激活；live 自 D67 起显式不进基线 → 默认关）
     fa.reset_snapshot_for_tests()
     raw = json.loads(main_cfg.path.read_text(encoding="utf-8"))
@@ -624,29 +595,30 @@ def _voice_shell(config):
     return shell
 
 
-def test_chime_wanted_off_when_voice_inactive(tmp_path):
+def test_chime_wanted_off_when_voice_master_disabled(tmp_path):
     import pet.app as app_mod
     from pet.config import Config
 
     cfg = Config(tmp_path)
     cfg.set("voice_chime_enabled", True)
+    cfg.set("voice_enabled", False)
     shell = _voice_shell(cfg)
-    fa.freeze_snapshot_for_tests([fid for fid in MIGRATION_BASELINE if fid != "voice"])
     assert app_mod.AppShell._chime_wanted(shell) is False
-    fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
+    cfg.set("voice_enabled", True)
     assert app_mod.AppShell._chime_wanted(shell) is True
 
 
-def test_ensure_audio_channel_returns_none_when_voice_inactive(tmp_path):
+def test_ensure_audio_channel_returns_none_when_voice_master_disabled(tmp_path):
     import pet.app as app_mod
     from pet.config import Config
 
-    _freeze_all_but("voice")
-    shell = _voice_shell(Config(tmp_path))
+    cfg = Config(tmp_path)
+    cfg.set("voice_enabled", False)
+    shell = _voice_shell(cfg)
     assert app_mod.AppShell.ensure_audio_channel(shell) is None
 
 
-def test_self_talk_speak_wanted_off_when_voice_inactive(tmp_path, monkeypatch):
+def test_self_talk_speak_wanted_off_when_voice_master_disabled(tmp_path, monkeypatch):
     import pet.app as app_mod
     from pet.config import Config
 
@@ -654,16 +626,17 @@ def test_self_talk_speak_wanted_off_when_voice_inactive(tmp_path, monkeypatch):
         def get(self, key, default=None):
             return True  # 两键都开（仅本测试的鸭子视图）
 
-    shell = _voice_shell(Config(tmp_path))
+    cfg = Config(tmp_path)
+    shell = _voice_shell(cfg)
     monkeypatch.setattr(app_mod.AppShell, "_self_talk_voice_configs",
                         lambda _self: [_Cfg()])
-    _freeze_all_but("voice")
+    cfg.set("voice_enabled", False)
     assert app_mod.AppShell._self_talk_speak_wanted(shell) is False
-    fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
+    cfg.set("voice_enabled", True)
     assert app_mod.AppShell._self_talk_speak_wanted(shell) is True
 
 
-def test_precache_not_started_when_voice_inactive(tmp_path, monkeypatch):
+def test_precache_not_started_when_voice_master_disabled(tmp_path, monkeypatch):
     import pet.app as app_mod
     from pet.config import Config
     from pet.voice import self_talk
@@ -672,52 +645,43 @@ def test_precache_not_started_when_voice_inactive(tmp_path, monkeypatch):
     started = []
     monkeypatch.setattr(self_talk, "start_precache",
                         lambda *a, **k: started.append(1) or True)
-    shell = _voice_shell(Config(tmp_path))
-    _freeze_all_but("voice")
+    cfg = Config(tmp_path)
+    cfg.set("voice_enabled", False)
+    shell = _voice_shell(cfg)
     assert app_mod.AppShell.precache_self_talk_voice(shell, "test") is False
     assert started == []
 
 
-def test_voice_settings_pages_absent_when_inactive(tmp_path, monkeypatch):
+def test_pinned_voice_settings_pages_present_even_when_snapshot_excludes(
+        tmp_path, monkeypatch):
+    """D86：语音/节日 pinned 恒激活——快照里没有也构造页、朗读行照常挂载。
+
+    「关掉语音」现在由页内总开关（voice_enabled）负责，不再走模块停用。
+    """
     _freeze_all_but("voice", "festival")
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        assert dlg.voice_chime_page is None
-        assert dlg.festival_page is None
-        # 语音域整域隐藏
+        assert dlg.voice_chime_page is not None
+        assert dlg.festival_page is not None
         labels = [dlg.sidebar.item(i).text() for i in range(dlg.sidebar.count())]
-        assert "语音" not in labels
-        # 朗读两行不出现，核心行在
+        assert "语音" in labels
         from pet.modern_settings_dialog import SettingRow
 
         assert dlg.findChild(SettingRow, "settingRow_click_self_talk") is not None
         pages = [dlg.pages.widget(i) for i in range(dlg.pages.count())]
-        for key in ("click_self_talk_speak", "click_self_talk_precache", "chat_reply_voice_enabled"):
+        for key in ("click_self_talk_speak", "click_self_talk_precache",
+                    "chat_reply_voice_enabled"):
             row = dlg.findChild(SettingRow, f"settingRow_{key}")
             if row is not None:
-                assert not any(page.isAncestorOf(row) for page in pages), key
-        # 保存不写回这两键
+                assert any(page.isAncestorOf(row) for page in pages), key
+        # 保存会写回这些键（页在、行在，就不能假装没看见）
         writes = []
         orig_set = dlg.config.set
         monkeypatch.setattr(dlg.config, "set",
                             lambda k, v: (writes.append(k), orig_set(k, v))[1])
         assert dlg._write_config()
-        assert "self_talk_speak_enabled" not in writes
-        assert "self_talk_voice_precache_enabled" not in writes
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
-def test_voice_domain_present_when_only_festival_off(tmp_path, monkeypatch):
-    """语音开 + 节日关：语音域在，且只有语音报时组。"""
-    _freeze_all_but("festival")
-    app, dlg = _build_dialog(tmp_path, monkeypatch)
-    try:
-        labels = [dlg.sidebar.item(i).text() for i in range(dlg.sidebar.count())]
-        assert "语音" in labels
-        assert dlg.voice_chime_page is not None
-        assert dlg.festival_page is None
+        assert "self_talk_speak_enabled" in writes
+        assert "self_talk_voice_precache_enabled" in writes
     finally:
         dlg.close()
         app.processEvents()
@@ -731,6 +695,12 @@ def _cfg_obj(**values):
             return values.get(key, default)
 
     return _Cfg()
+
+
+def settings_row_type():
+    from pet.modern_settings_dialog import SettingRow
+
+    return SettingRow
 
 
 def _row_mounted(dlg, key: str) -> bool:
@@ -807,13 +777,22 @@ def test_file_interpret_domain_absent_when_inactive(tmp_path, monkeypatch):
 
 
 def test_file_interpret_domain_present_by_default(tmp_path, monkeypatch):
+    """D87：文件识别不再是侧栏域，而是「功能」域里的一个页内标签。"""
+    from pet.settings_widgets import SettingsTabContainer
+
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
         labels = [dlg.sidebar.item(i).text() for i in range(dlg.sidebar.count())]
-        assert "文件识别" in labels
+        assert "文件识别" not in labels
+        assert "功能" in labels
         assert dlg.file_interpret_enabled_check is not None
         assert _row_mounted(dlg, "file_interpret_enabled")
         assert _row_mounted(dlg, "file_interpret_progress_interval")
+        page = dlg.pages.widget(labels.index("功能"))
+        tabs = page.findChild(SettingsTabContainer, "settingsTaskTabs")
+        assert tabs is not None and "file_interpret" in tabs.keys()
+        row = dlg.findChild(settings_row_type(), "settingRow_file_interpret_enabled")
+        assert row is not None and tabs.key_for_descendant(row) == "file_interpret"
     finally:
         dlg.close()
         app.processEvents()
@@ -1117,31 +1096,19 @@ def test_screen_capture_entry_is_noop_when_inactive():
     assert calls == ["window", "run", "overlay", "run"]
 
 
-def test_vision_group_unmounted_when_inactive(tmp_path, monkeypatch):
-    """AI 域「视觉能力」组：行照常 claim（防待分类）但不挂出；其余 AI 行照旧。"""
-    _freeze_all_but("vision")  # chat 仍激活：AI 域在，只有视觉组收起
+def test_vision_rows_retired_d83(tmp_path, monkeypatch):
+    """D83：视觉能力组整组退役——不 claim、不挂载，也不掉进「待分类」；AI 域其余行照旧。"""
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
         from pet.modern_settings_dialog import SettingRow
 
         for key in ("vision_same", "vision_model", "vision_url", "vision_key"):
-            assert dlg.findChild(SettingRow, f"settingRow_{key}") is not None, key
+            assert dlg.findChild(SettingRow, f"settingRow_{key}") is None, key
             assert not _row_mounted(dlg, key), key
         labels = _domain_page_labels(dlg)
         assert "视觉能力" not in labels
         assert "待分类（开发期）" not in labels
         assert _row_mounted(dlg, "dsh_enabled")  # AI 域其余行不受影响
-    finally:
-        dlg.close()
-        app.processEvents()
-
-
-def test_vision_group_mounted_by_default(tmp_path, monkeypatch):
-    app, dlg = _build_dialog(tmp_path, monkeypatch)
-    try:
-        assert _row_mounted(dlg, "vision_same")
-        assert _row_mounted(dlg, "vision_key")
-        assert "视觉能力" in _domain_page_labels(dlg)
     finally:
         dlg.close()
         app.processEvents()
@@ -1636,7 +1603,6 @@ def test_cross_screen_allowed_follows_config_only(tmp_path):
 def test_every_action_and_key_has_single_owner():
     """菜单动作与配置键的归属必须唯一——同一入口归两个模块是门控漂移的开始。"""
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.features import FEATURES
 
     action_owners: dict[str, str] = {}
     for spec in FEATURES.values():
@@ -1670,7 +1636,6 @@ def test_every_menu_action_is_owned_or_pinned_core():
     """每个菜单动作要么归某个功能模块、要么在核心白名单——新功能动作漏登记
     features.py 时会静默变成永不被门控（这条守卫堵的就是这个洞）。"""
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.features import FEATURES
 
     owned = {a for spec in FEATURES.values() for a in spec.menu_action_ids}
     stray = [a for a in MENU_ACTIONS.ids if a not in owned and a not in CORE_MENU_ACTION_IDS]

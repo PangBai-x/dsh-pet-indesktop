@@ -7,7 +7,7 @@
   单例 ``shared_quiet_state()``）。多宠时"免打扰"是用户对整个应用的意图，不是
   逐只偏好——所以既不挂 PetWindow/sprite，也不落盘（运行态）。
 - **两种进入方式、一个判据**：手动（右键菜单四档时长）与"全屏应用等效免打扰"
-  （``quiet_also_on_fullscreen``）。是否处于免打扰只由 ``suppression_active()``
+  （D88：跟随 ``auto_hide_fullscreen``，不再有独立的免打扰设置行）。是否处于免打扰只由 ``suppression_active()``
   一处回答，消费方（``window_alerts.quiet_blocked``）不再各自读标志——这就是
   issue 要求的"单点收口"。
 - **状态是纯逻辑、模块是 Qt 层**：倒计时 / 档位 / 暂存队列都在 ``QuietState`` 上，
@@ -152,8 +152,9 @@ class QuietState:
     def set_fullscreen(self, on: bool) -> None:
         """全屏状态翻转（唯一来源 = 既有全屏 watcher，不另起探测）。
 
-        只记标志：是否**等效免打扰**由 ``suppression_active`` 结合配置键判断，
-        本方法不替调用方决定（``quiet_also_on_fullscreen`` 关掉时全屏不该抑制）。
+        只记标志：是否**等效免打扰**由 ``suppression_active`` 结合调用方给的
+        ``also_on_fullscreen`` 判断（D88 起该值由 ``auto_hide_fullscreen`` 提供；
+        关掉全屏自动隐藏时全屏不该抑制）。
 
         进入全屏时立刻锁定边沿（同 ``start``）：首个轮询拍之前就退出全屏，
         暂存的提醒也必须汇报得出去。
@@ -269,7 +270,7 @@ def note_fullscreen(hit: bool) -> None:
 
     唯一调用点 = 既有全屏避让的两条消费路径（``AppShell._on_shared_fullscreen`` /
     ``OverlayShell._on_fullscreen_changed``）——刻意不另起探测，也不在这里判定
-    ``quiet_also_on_fullscreen``（那是读判据时的事，见 ``suppression_active``）。
+    ``auto_hide_fullscreen``（D88；读判据时的事，见 ``suppression_active``）。
     """
     shared_quiet_state().set_fullscreen(hit)
 

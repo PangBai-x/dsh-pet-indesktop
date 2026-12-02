@@ -2381,10 +2381,21 @@ class DshMonitor(BaseAgentMonitor):
         return window, (start + self._DEAD_WRITER_PROBE_LIMIT) % total
 
     def _probe_online(self) -> None:
-        """worker 线程内同步端口探活（关着的端口 Windows 回环可能等 ~250ms，
-        在本线程阻塞无碍——这正是双读方合并省掉旧探测线程的原因）。"""
+        """worker 线程内同步端口探活。
+
+        D82（2026-12-01）：单端口探测改为有界短窗（``harness_launcher.is_running``
+        非阻塞 connect + select，本机回环丢包形态最多白等 100ms），四个候选全关
+        ≈0.4s，远小于停止时的 join 截止（``_STOP_JOIN_TIMEOUT_S=2.0``）；此前
+        create_connection 各 500ms ⇒ 2.0s 正好撞线，D78 加第 4 个候选后稳定
+        复现「worker 退出超时」。探活本身不做停止判断：这是被 worker 与测试直接
+        调用的纯探测（停止语义由调用方/join 截止保证）。
+        """
         try:
-            online = any(harness_launcher.is_running(p) for p in _dsh_state_candidate_ports())
+            online = False
+            for candidate in _dsh_state_candidate_ports():
+                if harness_launcher.is_running(candidate):
+                    online = True
+                    break
             if not online:
                 # 桌面端旁路（D58 恢复上游语义）：desktop host 端口随版本硬编码
                 # （本机实测 19387，已在候选里），不赌死——端口全 miss 时以

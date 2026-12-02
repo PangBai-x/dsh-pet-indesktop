@@ -340,17 +340,20 @@ def test_approval_latch_timeout_releases_to_working():
 
 
 def test_candidate_ports_include_desktop_host_first():
-    """D58 恢复上游语义：联动默认联动电脑版 DSH（19387），web（3080/38080）兜底。
+    """D58 恢复上游语义：联动默认联动电脑版 DSH（19387），web 端口兜底。
 
+    D78（2026-12-01）起项目默认端口 3001；3080/38080 保留为存量兼容
+    （上游 `dsh web` 原生默认 / 旧版桌宠避让端口）。
     D41 的「桌面端出局」只限 DSH 连接侧；联动域的在线判定必须看得到桌面端端口，
     否则「桌面端在跑、web 没跑」的常态（个人电脑）会被误判成离线。
     """
     ports = candidate_ports()
     assert 19387 in ports, "桌面端固定端口必须在候选里（联动默认联动电脑版）"
-    assert 3080 in ports
-    assert 38080 in ports
+    assert 3001 in ports, "项目默认端口（D78）必须在候选里"
+    assert 3080 in ports, "上游原生默认/旧项目默认，存量兼容"
+    assert 38080 in ports, "旧版桌宠避让端口，存量兼容"
     env = candidate_ports(9000)
-    assert 9000 in env and len(env) == 4, "显式端口与环境变量端口都并入候选"
+    assert 9000 in env and len(env) == 5, "显式端口与环境变量端口都并入候选"
 
 
 # ---------------------------------------------------------------------------

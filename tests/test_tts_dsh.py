@@ -2,9 +2,9 @@
 """DSH 语音合成 provider（D53/D54）：连接判定、请求形状、错误透出、链首与开关。
 
 D54 用户口径后的形状：provider **没有任何本地配置字段**（in_settings=False）——
-供应商/凭据/音色全在 DSH 插件 tts row（红线 8）；桌宠唯一的控制面是
-「使用插件的语音合成」开关（``voice_chime_use_plugin_tts``）：开 = DSH 已连接时
-排链首、失败退本地；关 = 只发本地链。
+供应商/凭据/音色全在 DSH 插件 tts row（红线 8）；桌宠唯一的控制面是语音总开关
+（``voice_enabled``，D86）：开 = DSH 已连接时排链首、失败退本地；关 = 所有 TTS
+静音（服务层断路，不走链序）。
 
 全部用替身，不打网络、不建 Qt：provider 的价值在「什么时候发什么请求、失败怎么
 说清楚」，这两件事应当能脱离 HTTP 栈被验证。
@@ -161,25 +161,24 @@ def test_chain_keeps_local_first_when_dsh_not_connected():
     assert "dsh" not in [a.provider for a in attempts]
 
 
-def test_plugin_switch_off_uses_local_only():
-    """开关关着：DSH 再可用也不发链首（用户口径 D54）。"""
+def test_chain_always_prefers_plugin_when_connected():
+    """D86：链序不再有「只用本地」分支——总开关开着就是插件优先、本地兜底。
+
+    总开关关着时不会走到链序（服务层直接静音），因此 `synth_attempts` 不再
+    接受 `use_plugin` 这个半开半关的中间态。
+    """
     dsh_mod.configure(_Config(_Dsh()))
-    attempts = synth_attempts(
-        {"backend": "edge", "fallback": True, "use_plugin": False, "providers": {}}
-    )
-    assert "dsh" not in [a.provider for a in attempts]
+    for cfg in (
+        {"backend": "edge", "fallback": True, "providers": {}},
+        {"backend": "edge", "fallback": True, "use_plugin": False, "providers": {}},
+    ):
+        attempts = synth_attempts(cfg)
+        assert attempts[0].provider == "dsh"
+        assert "edge" in [a.provider for a in attempts]
 
 
-def test_plugin_switch_on_keeps_dsh_first():
-    dsh_mod.configure(_Config(_Dsh()))
-    attempts = synth_attempts(
-        {"backend": "edge", "fallback": True, "use_plugin": True, "providers": {}}
-    )
-    assert attempts[0].provider == "dsh"
-
-
-def test_normalize_carries_the_switch_default_on():
+def test_normalize_carries_voice_master_default_on():
     from pet.voice_chime import normalize_chime_config
 
-    assert normalize_chime_config({})["use_plugin"] is True
-    assert normalize_chime_config({"voice_chime_use_plugin_tts": False})["use_plugin"] is False
+    assert normalize_chime_config({})["voice_enabled"] is True
+    assert normalize_chime_config({"voice_enabled": False})["voice_enabled"] is False

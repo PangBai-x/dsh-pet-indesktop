@@ -44,7 +44,8 @@ DEFAULT_PROACTIVE_CONFIG: dict[str, Any] = {
     "daily_cap": 15,
     "min_request_interval_seconds": 60,
     "change_threshold": 8,
-    "prefer_free_provider": True,
+    # D83：`prefer_free_provider` 随「视觉配置归 DSH」退役（D54 退役纪律）：
+    # 键不再出厂、不再进有效配置，存量残值读出即丢弃（见 effective_proactive_config）。
     "pre_cue": True,
 }
 
@@ -134,7 +135,10 @@ def effective_proactive_config(raw: dict | None) -> dict[str, Any]:
     result["dry_run"] = bool(result.get("dry_run", False))
     result["allow_when_mouse_through"] = bool(result.get("allow_when_mouse_through", True))
     result["require_idle"] = bool(result.get("require_idle", False))
-    result["prefer_free_provider"] = bool(result.get("prefer_free_provider", True))
+    # D83：`prefer_free_provider`（识屏用独立看图模型）已退役——视觉模型配置归
+    # DSH 插件（设置 → 鲸鱼娘 → 聊天配置 → 聊天模型 → 视觉模型）；存量配置里的
+    # 残值在这里丢弃，不再进有效配置（防下游误读成一个还有语义的开关）。
+    result.pop("prefer_free_provider", None)
     result["pre_cue"] = bool(result.get("pre_cue", True))
 
     whitelist = result.get("whitelist")

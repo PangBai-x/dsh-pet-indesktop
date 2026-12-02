@@ -275,6 +275,13 @@ def test_scroll_area_has_no_horizontal_scrolling_at_the_compact_width(tmp_path, 
         page = dialog.pages.widget(next(
             i for i in range(dialog.sidebar.count())
             if dialog.sidebar.item(i).text() == "常规"))
+        # D87：直播捕获是「常规」域的第三个页内标签，先切过去再量可见几何。
+        from pet.settings_widgets import SettingsTabContainer
+
+        tabs = page.findChild(SettingsTabContainer, "settingsTaskTabs")
+        assert tabs is not None
+        tabs.setCurrentKey("capture")
+        app.processEvents()
         scroll = page.findChild(QScrollArea, "settingsScroll")
         section = _capture_section(dialog)
         section.toggle.setChecked(True)

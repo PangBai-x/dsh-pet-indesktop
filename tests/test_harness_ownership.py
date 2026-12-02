@@ -192,7 +192,11 @@ def _real_shell(tmp_path, monkeypatch, *, dsh_link: bool, autostart: bool = True
 
 # ---------------------------------------------------------------- K1：门控
 def test_manual_menu_start_ignores_the_link_gate(tmp_path, monkeypatch, spawn_probe):
-    """手动「启动 dsh web 界面」不受门控影响：用户明示要开就开。"""
+    """手动启动 API（launch_harness_gui start）不受门控影响：用户明示要开就开。
+
+    D78 起桌面菜单的「启动 dsh web 界面」已改为「打开 DSH 界面」（不拉本机服务），
+    本用例钉的是手动拉起 API 的门控契约（重启服务路径内部仍走 start）。
+    """
     calls: list[dict] = []
     monkeypatch.setattr(
         hl, "launch_harness",

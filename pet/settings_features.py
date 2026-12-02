@@ -25,16 +25,15 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QVBoxLayout, QWidget)
 
 from .feature_activation import CURRENT_VERSION, pending_enabled
-from .features import (CATEGORY_ORDER, FEATURES, all_features,
-                       normalize_enabled, resolve_dependencies)
+from .features import (CATEGORY_ORDER, FEATURES, normalize_enabled,
+                       resolve_dependencies, toggleable_features)
 from .settings_widgets import SettingsSection, ToggleSwitch
 
 log = logging.getLogger(__name__)
 
 #: 「推荐套件」：一键勾上的模块（纯 UI 捷径，改的就是 pending 集）。
-RECOMMENDED_SUITE: tuple[str, ...] = (
-    "weather", "todo", "divination", "festival", "voice", "chat",
-)
+#: D86/D88：天气/抽签/节日/语音/待办已恒激活并移出功能页，推荐只剩对话。
+RECOMMENDED_SUITE: tuple[str, ...] = ("chat",)
 
 #: 顶部说明条（如实写：本页改动重启才生效，本次运行不受影响）。
 #: 语音热键单独点名：用户关掉「语音输入」后按 F9 仍然录音，是这条语义最容易被误判成
@@ -135,7 +134,10 @@ class FeaturesPage(QWidget):
         super().__init__(dialog)
         self.setObjectName("settingsFeaturesPage")
         self._dialog = dialog
-        self._pending: list[str] = list(pending_enabled(dialog.config))
+        self._pending: list[str] = [
+            fid for fid in pending_enabled(dialog.config)
+            if fid in FEATURES and not FEATURES[fid].pinned
+        ]
         #: 打开本页时的启用集：卡片标记「待重启生效」的基准（页面开着的期间，
         #: 只有用户真的拨动过、且与基准不同的卡片才点亮）。
         self._baseline: set[str] = set(self._pending)
@@ -176,7 +178,8 @@ class FeaturesPage(QWidget):
         layout.addWidget(info)
 
         by_category: dict[str, list] = {}
-        for spec in all_features():
+        # D86/D88：pinned 模块（天气/抽签/节日/语音/待办）不再出卡——开关在各自设置页。
+        for spec in toggleable_features():
             card = FeatureCard(spec, self)
             card.toggle.setChecked(spec.id in self._pending)
             card.toggle.toggled.connect(
@@ -213,7 +216,10 @@ class FeaturesPage(QWidget):
         self._refresh_dep_hints()
 
     def _set_pending(self, enabled: list[str]) -> None:
-        self._pending = [fid for fid in enabled if fid in FEATURES]
+        self._pending = [
+            fid for fid in enabled
+            if fid in FEATURES and not FEATURES[fid].pinned
+        ]
         for fid, card in self._cards.items():
             card.toggle.blockSignals(True)
             card.toggle.setChecked(fid in self._pending)
@@ -225,7 +231,8 @@ class FeaturesPage(QWidget):
         self._set_pending(list(RECOMMENDED_SUITE))
 
     def _enable_all(self) -> None:
-        self._set_pending([spec.id for spec in all_features()])
+        # 只写功能页看得见的卡；pinned 模块恒激活，不占 pending。
+        self._set_pending([spec.id for spec in toggleable_features()])
 
     def _disable_all(self) -> None:
         self._set_pending([])
@@ -259,7 +266,11 @@ class FeaturesPage(QWidget):
         （SPEC §4「未知 ID 不执行但保留」）；形状损坏的值在用户**未改动**时一字不动，
         用户改了就按用户的明确选择整值提交。
         """
-        if set(self._pending) == set(pending_enabled(config)):
+        disk_pending = {
+            fid for fid in pending_enabled(config)
+            if fid in FEATURES and not FEATURES[fid].pinned
+        }
+        if set(self._pending) == disk_pending:
             return
         unknown: list[str] = []
         raw = config.data.get("feature_activation")

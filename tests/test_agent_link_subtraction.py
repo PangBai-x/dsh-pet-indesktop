@@ -127,9 +127,9 @@ def test_dsh_state_module_is_pure_logic():
             bases = {_ast.unparse(b) for b in node.bases}
             assert not any("QObject" in b for b in bases), "dsh_state.py 不得再有 QObject 子类"
     # 端口候选钉住（offline 判定的唯一来源）：D58 恢复上游语义——桌面端 19387 +
-    # web 的 3080/38080（默认联动电脑版，没有电脑版才探测 web）
-    assert "ports: set[int] = {19387, 3080, 38080}" in (REPO_ROOT / "pet" / "agent_link" / "dsh_state.py").read_text(encoding="utf-8"), \
-        "D58 后探测候选必须含桌面端 19387 与 web 两端口"
+    # web（D78 起项目默认 3001；3080/38080 为存量兼容）
+    assert "ports: set[int] = {19387, 3001, 3080, 38080}" in (REPO_ROOT / "pet" / "agent_link" / "dsh_state.py").read_text(encoding="utf-8"), \
+        "D58/D78 后探测候选必须含桌面端 19387 与 web 三端口"
 
 
 def test_dsh_monitor_has_single_tailer_no_extra_timers(tmp_path, monkeypatch):

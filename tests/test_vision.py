@@ -27,14 +27,12 @@ def test_multimodal_chat_model_used_as_is():
     assert resolve_vision_model(_p('kimi-k3')) == 'kimi-k3'
 
 
-def test_manual_override_wins():
+def test_d83_legacy_vision_overrides_are_ignored():
+    """D83：桌宠本地视觉兜底恒跟随聊天模型；旧 vision_* 字段仅兼容往返，不参与解析。"""
     p = _p('deepseek-v4-flash', vision_same_as_chat=False, vision_model='my-vl-model')
-    assert resolve_vision_model(p) == 'my-vl-model'
-
-
-def test_manual_empty_falls_back_to_derivation():
-    p = _p('deepseek-v4-flash', vision_same_as_chat=False, vision_model='  ')
     assert resolve_vision_model(p) == 'deepseek-v4-flash-vision-exp'
+    p2 = _p('kimi-k3', vision_same_as_chat=False, vision_model='glm-4.6v-flash')
+    assert resolve_vision_model(p2) == 'kimi-k3'
 
 
 def test_capture_screen_bytes_in_memory(tmp_path):
@@ -77,12 +75,14 @@ def test_endpoint_bare_host_appends_default_path():
         'https://api.deepseek.com/v1/chat/completions'
 
 
-def test_vision_overrides_ignored_when_same_as_chat():
-    """同聊天模型时，视觉独立端点/密钥一律不得生效（防残留 GLM 地址配 ds 模型名）。"""
+def test_vision_overrides_always_ignored_d83():
+    """D83：本地兜底恒用聊天端点/凭据，旧 vision_* 覆盖一律不参与请求。"""
     import inspect
     from pet import vision
     src = inspect.getsource(vision._post_vision_request)
-    assert 'if p.vision_same_as_chat' in src
+    assert 'vision_same_as_chat' not in src
+    assert 'base_url = p.base_url' in src
+    assert 'api_key = p.api_key' in src
 
 
 class _FakeResponse:
@@ -97,36 +97,31 @@ class _FakeResponse:
         return json.dumps(self._payload).encode('utf-8')
 
 
-def test_independent_vision_empty_key_never_uses_chat_key(monkeypatch):
-    """安全回归：独立视觉端点 + 视觉 Key 为空时，绝不把聊天 Key 带过去。
-
-    应直接抛出明确的「未配置 API Key」错误，且根本不应发起任何 HTTP 请求
-    （聊天 Key 因此绝不会被发送到独立视觉端点）。
-    """
-    import pytest
+def test_legacy_vision_fields_never_divert_chat_key(monkeypatch):
+    """D83：旧独立端点/空视觉 Key 不得把聊天 Key 带去别的厂商；本地兜底恒走聊天面。"""
     from pet import vision
     from pet.chat.models import ProviderConfig
 
-    calls = []
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: calls.append(a) or _FakeResponse({}))
+    captured = {}
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, **kw: captured.update(
+        url=req.full_url, headers=dict(req.header_items()),
+    ) or _FakeResponse({"choices": [{"message": {"content": "好"}, "finish_reason": "stop"}]}))
 
     p = ProviderConfig.from_dict("test", {
         "model": "deepseek-v4-flash",
         "api_key": "sk-chat-secret",
         "vision_same_as_chat": False,
         "vision_base_url": "https://open.bigmodel.cn/api/paas/v4",
-        # 视觉 Key 为空且无钥匙串引用
         "vision_api_key": "",
         "vision_api_key_ref": "",
     })
-    with pytest.raises(vision.VisionError) as exc_info:
-        vision._post_vision_request(b"fake-jpeg", "code.exe | t", "sys", p)
-    assert "独立视觉服务未配置 API Key" in str(exc_info.value)
-    assert calls == [], "视觉 Key 缺失时绝不应发起请求（聊天 Key 不得外发）"
+    assert vision._post_vision_request(b"fake-jpeg", "code.exe | t", "sys", p) == "好"
+    assert captured["url"].startswith("https://api.deepseek.com/"), "旧视觉地址不参与组包"
+    assert captured["headers"].get("Authorization") == "Bearer sk-chat-secret"
 
 
-def test_independent_vision_prefers_own_key_over_chat_key(monkeypatch):
-    """独立视觉端点有视觉 Key 时，应携带视觉 Key 而非聊天 Key。"""
+def test_legacy_vision_key_never_replaces_chat_key(monkeypatch):
+    """D83：旧视觉 Key 仅兼容往返，不参与鉴权；本地兜底仍用聊天 Key。"""
     from pet import vision
     from pet.chat.models import ProviderConfig
 
@@ -148,11 +143,11 @@ def test_independent_vision_prefers_own_key_over_chat_key(monkeypatch):
     })
     reply = vision._post_vision_request(b"fake-jpeg", "code.exe | t", "sys", p)
     assert reply == "好呀"
-    assert called_with["url"] == "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+    assert called_with["url"] == "https://api.deepseek.com/v1/chat/completions"
     auth = called_with["headers"].get("Authorization")
     assert called_with["headers"].get("User-agent", "").startswith("Mozilla/")
-    assert auth == "Bearer sk-vision-secret"
-    assert "sk-chat-secret" not in str(auth)
+    assert auth == "Bearer sk-chat-secret"
+    assert "sk-vision-secret" not in str(auth)
 
 
 def test_vision_request_includes_self_recognition_hint(monkeypatch):
@@ -208,7 +203,9 @@ def test_look_worker_receives_snapshot_and_does_not_mutate_shared_config(monkeyp
 
     assert len(threads) == 1
     passed_args = threads[0]["args"]
-    passed_provider, passed_system_prompt, passed_pet_name = passed_args
+    # D81：四个位置参数——provider 快照 / 系统提示 / 角色名 / DSH 连接（本用例为 None）
+    passed_provider, passed_system_prompt, passed_pet_name, passed_dsh = passed_args
+    assert passed_dsh is None  # DSH 未启用 → 仍走本地视觉
     # 传递给 worker 的 provider 是快照，含有已解析的 key
     assert passed_provider.api_key == "sk-resolved-secret"
     assert passed_provider is not shared_provider
@@ -218,17 +215,11 @@ def test_look_worker_receives_snapshot_and_does_not_mutate_shared_config(monkeyp
     assert shared_provider.api_key == "unresolved_or_empty"
 
 
-def test_post_vision_messages_keeps_the_endpoint_and_key_discipline(monkeypatch):
-    """messages 自带的入口（截图问答的多轮浮窗）走同一条路：端点解析、Key 纪律、
-    重试全共用，只有组包权交给调用方。
-
-    两半都验：配了独立视觉端点/视觉 Key 时带对端点和 Key；**没配视觉 Key 时一次
-    请求都不发**（聊天 Key 绝不能被带到独立视觉端点上）。组好的 messages 原样发出
-    ——这条入口的整个意义就在"整条由调用方提供"。
+def test_post_vision_messages_keeps_endpoint_and_messages(monkeypatch):
+    """messages 自带入口（截图问答多轮浮窗）与单轮共用同一条本地兜底路径：
+    D83 后恒走聊天端点/凭据；旧视觉 Key 为空也不再拦请求，组好的 messages 原样发出。
     """
     import json
-
-    import pytest
 
     from pet import vision
     from pet.chat.models import ProviderConfig
@@ -260,23 +251,8 @@ def test_post_vision_messages_keeps_the_endpoint_and_key_discipline(monkeypatch)
     })
 
     assert vision.post_vision_messages(messages, p) == "像是日报模板"
-    assert captured["url"] == "https://open.bigmodel.cn/api/paas/v4/chat/completions"
-    assert captured["headers"].get("Authorization") == "Bearer sk-vision-secret"
+    assert captured["url"] == "https://api.deepseek.com/v1/chat/completions"
+    assert captured["headers"].get("Authorization") == "Bearer sk-chat-secret"
     assert captured["body"]["messages"] == messages, "调用方组好的整条 messages 必须原样发出"
     assert captured["body"]["stream"] is False
-
-    # 另一半：独立视觉端点 + 空视觉 Key ⇒ 直接报错，一个请求都不发
-    captured.clear()
-    bare = ProviderConfig.from_dict("test", {
-        "model": "deepseek-v4-flash",
-        "api_key": "sk-chat-secret",
-        "vision_same_as_chat": False,
-        "vision_base_url": "https://open.bigmodel.cn/api/paas/v4",
-        "vision_api_key": "",
-        "vision_api_key_ref": "",
-    })
-    with pytest.raises(vision.VisionError) as exc_info:
-        vision.post_vision_messages(messages, bare)
-    assert "独立视觉服务未配置 API Key" in str(exc_info.value)
-    assert captured == {}, "视觉 Key 缺失时绝不应发起请求（聊天 Key 不得外发）"
 

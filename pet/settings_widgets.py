@@ -78,7 +78,6 @@ SETTINGS_DOMAIN_NAV = (
     ("AI 与对话", "chat"),
     ("自动化与联动", "automation"),
     ("语音", "sound"),
-    ("文件识别", "file"),
     ("更新", "update"),
 )
 
@@ -1441,7 +1440,13 @@ def reveal_settings_row(row: SettingRow, page: QWidget) -> None:
 
 
 class _CurrentPageStack(QStackedWidget):
-    """Do not let a hidden tab impose its minimum width on the active task."""
+    """Hidden tabs must not impose their size on the active task.
+
+    D87 起多数域都是页内标签，这条从「宽度」扩到「高度」：``QStackedLayout`` 的
+    ``heightForWidth`` 会取所有页的最大值，QScrollArea 照它定滚动范围——切到短的
+    标签后仍留着长标签那么高的空白滚动条（实测「功能／文件识别」147px 的页被撑到
+    1777px）。尺寸提示一律只问当前页。
+    """
 
     def sizeHint(self) -> QSize:  # noqa: N802
         current = self.currentWidget()
@@ -1453,6 +1458,17 @@ class _CurrentPageStack(QStackedWidget):
             return QSize()
         hint = current.minimumSizeHint()
         return QSize(0, hint.height())
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        current = self.currentWidget()
+        return bool(current is not None and current.hasHeightForWidth())
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        current = self.currentWidget()
+        if current is None:
+            return -1
+        height = current.heightForWidth(width)
+        return height if height >= 0 else current.sizeHint().height()
 
 class SettingsTabContainer(QWidget):
     """Keyboard-accessible in-page tabs for peer tasks within one domain."""
@@ -1507,6 +1523,27 @@ class SettingsTabContainer(QWidget):
 
     def labels(self) -> tuple[str, ...]:
         return tuple(self._labels)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        """当前标签页 + 标签栏的高度，绕开 QVBoxLayout 缓存的旧 hfw。
+
+        D87 实测：QVBoxLayout 的 ``heightForWidth`` 在某页变短后仍返回上一个长页的
+        高度（invalidating/activate 都不刷新），QScrollArea 于是保留一大段空白滚动条。
+        容器自己按当前页拼高度，切页后 QScrollArea 立刻拿到新值。
+        """
+        width = super().sizeHint().width()
+        return QSize(width, self.heightForWidth(width))
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        layout = self.layout()
+        spacing = layout.spacing() if layout is not None else 0
+        page_height = self.stack.heightForWidth(width) if self.stack.count() else 0
+        if page_height < 0:
+            page_height = self.stack.sizeHint().height()
+        return self.tab_bar.sizeHint().height() + spacing + max(0, page_height)
 
     def currentKey(self) -> str:  # noqa: N802
         index = self.stack.currentIndex()
@@ -1597,11 +1634,10 @@ CONTENT_READING_MAX_WIDTH = 800
 SIDEBAR_MIN_WIDTH = 200
 
 #: 侧栏导航图标与行高：图标按当前主题渲染一次、切主题时重画（见 :func:`refresh_settings_icons`）。
-#: 行高 31：能力域 10→11（2026-10-21 新增「功能」域）后，34 在默认 800×560 窗口里装不下
-#: 11 行（实测余量 −16px）；31 装得下且余量（17px）与 10 域 × 34 时（19px）相当——
-#: 间距与行距一个都没动，只按新预算校准行高。
+#: 行高 34：D87 把「文件识别」并入「功能」后，能力域回到 9 个；实测 9 × 34 在默认
+#: 800×560 窗口里仍有余量（约 19px），恢复更大的点击目标（为塞 10 域曾压到 31）。
 SIDEBAR_ICON_SIZE = 16
-SIDEBAR_ROW_HEIGHT = 31
+SIDEBAR_ROW_HEIGHT = 34
 
 #: 项里的矢量图标请求：``(名字, 尺寸)``。侧栏导航行与快捷启动行都存这一格——列表项不是
 #: 控件，没法走 ``themedIconRequest`` 动态属性，只能记在数据角色上。取 ``UserRole`` 之后的

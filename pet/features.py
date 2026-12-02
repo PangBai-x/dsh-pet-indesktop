@@ -96,6 +96,12 @@ class FeatureSpec:
     #: 是否依赖桌宠大脑（DSH）。True 时功能页徽标写「对接」——它不是普通联网，
     #: 而是把请求交给 DSH（会话/人格/模型/记忆/STT/TTS 都在那边）。
     needs_brain: bool = False
+    #: 功能页是否隐藏这张卡（D86/D88）。pinned 模块**恒激活**（`is_active` 直接返回
+    #: True），开关归各自设置页：天气→互动·天气、抽签→互动·趣味、节日→语音·节日
+    #: 提醒、语音→语音·总开关、待办→功能·待办提醒（`todo_reminder_enabled`）。
+    #: 保留在 FEATURES 里是因为菜单动作/配置键的归属
+    #: 仍由它登记（一键一主），只是不再给用户第二套「模块停用」开关。
+    pinned: bool = False
 
 
 #: 没有右键菜单动作的模块（`menu_action_ids` 刻意为空，不是抄漏）。
@@ -149,6 +155,8 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=False,
         batch=BATCH_FIRST,
         entry_names=("「查看天气」「天气城市」",),
+        # D86：功能页不再给第二套模块开关；开关在「互动 · 天气」。
+        pinned=True,
     ),
     # 抽签 divination —— ENTRY-INVENTORY §抽签
     #   菜单：registry.py:389-391（divination_draw）
@@ -175,6 +183,8 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=False,
         batch=BATCH_FIRST,
         entry_names=("「抽支签」",),
+        # D86：开关在「互动 · 趣味」。
+        pinned=True,
     ),
     # 待办 todo —— ENTRY-INVENTORY §待办
     #   菜单：registry.py:374-376（todo_panel）
@@ -198,6 +208,9 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=False,
         batch=BATCH_FIRST,
         entry_names=("「待办提醒」面板与到点通知",),
+        # D88：功能页不再出第二套模块卡；行为开关在「功能 · 待办提醒」
+        # （`todo_reminder_enabled`），模块恒激活。
+        pinned=True,
     ),
     # 节日 festival —— ENTRY-INVENTORY §节日
     #   菜单：registry.py:383-388（festival_now / festival_toggle，默认布局 visible:false）
@@ -233,6 +246,8 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=False,
         batch=BATCH_FIRST,
         entry_names=("「节日提醒」设置组与提醒气泡",),
+        # D86：开关在「语音 · 节日提醒」。
+        pinned=True,
     ),
     # ============================================================ 第二批：声音
     # 语音 voice —— ENTRY-INVENTORY §语音报时 + §点击朗读 + §TTS 注册表
@@ -268,7 +283,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "voice_chime_pitch",
             "voice_chime_sapi_voice",
             "voice_chime_sapi_rate",
-            "voice_chime_use_plugin_tts",
+            "voice_enabled",
             "self_talk_speak_enabled",
             "click_show_self_talk",
             "self_talk_voice_precache_enabled",
@@ -280,6 +295,8 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=False,
         batch=BATCH_SECOND,
         entry_names=("「语音报时」「点击台词朗读」「助手回复朗读」",),
+        # D86：开关在「语音 · 语音」总开关（voice_enabled）。
+        pinned=True,
     ),
     # 语音输入 voice_input —— ENTRY-INVENTORY §语音输入（M3.3，设计稿 D17）
     #   菜单：无（三热键是唯一入口：F9 录音开关 / F10 发送 / F11 截图并发送，可改键）
@@ -430,7 +447,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "proactive_screen.daily_cap",
             "proactive_screen.min_request_interval_seconds",
             "proactive_screen.change_threshold",
-            "proactive_screen.prefer_free_provider",
+            # D83：`proactive_screen.prefer_free_provider` 随视觉配置归 DSH 退役（行已删）
             "proactive_screen.pre_cue",
         ),
         needs_network=True,
@@ -574,12 +591,18 @@ def _sort_key(spec: FeatureSpec) -> tuple[int, int]:
 
 
 def all_features() -> tuple[FeatureSpec, ...]:
-    """全部可停用模块，按批次、分组稳定排序（组内保持清单声明顺序）。
+    """全部模块（含 pinned），按批次、分组稳定排序（组内保持清单声明顺序）。
 
-    排序只服务呈现（功能页卡片的分栏与实施顺序）。它**不**表达可运行性——
-    「这个模块现在能不能跑」是 :func:`resolve_dependencies` 的事。
+    排序只服务呈现。它**不**表达可运行性——「这个模块现在能不能跑」是
+    :func:`resolve_dependencies` 的事。功能页**不要**直接用本函数：用
+    :func:`toggleable_features`（pinned 已并入各自设置页，不再出卡）。
     """
     return tuple(sorted(FEATURES.values(), key=_sort_key))
+
+
+def toggleable_features() -> tuple[FeatureSpec, ...]:
+    """功能页可见、可停用的模块（D86 起 pinned 模块不再出卡）。"""
+    return tuple(spec for spec in all_features() if not spec.pinned)
 
 
 _ACTION_TO_FEATURE: dict[str, str] | None = None

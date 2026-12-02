@@ -75,7 +75,7 @@ def test_decided_subset_is_frozen_verbatim(tmp_path):
     frozen = fa.decide_and_freeze(cfg)
     assert frozen == frozenset({"weather"})
     assert fa.is_active("weather") is True
-    assert fa.is_active("todo") is False
+    assert fa.is_active("file_interpret") is False
 
 
 def test_legal_empty_list_never_falls_back_to_all(tmp_path):
@@ -83,7 +83,10 @@ def test_legal_empty_list_never_falls_back_to_all(tmp_path):
     cfg.set("feature_activation", {"version": 1, "enabled": []})
     frozen = fa.decide_and_freeze(cfg)
     assert frozen == frozenset()
-    assert all(fa.is_active(fid) is False for fid in FEATURES)
+    # D86/D88：pinned 模块（天气/抽签/节日/语音/待办）不再参与模块停用，恒激活；
+    # 其余可停用模块在空启用集下必须全部不可用（合法空集不回落全激活）。
+    for fid, spec in FEATURES.items():
+        assert fa.is_active(fid) is spec.pinned, fid
 
 
 def test_unknown_ids_stay_on_disk_but_not_in_snapshot(tmp_path):

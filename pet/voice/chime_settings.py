@@ -54,7 +54,7 @@ from ..voice_chime import (
     DEFAULT_SHOW_BUBBLE,
     DEFAULT_SHOW_QUOTE,
     DEFAULT_TTS_FALLBACK,
-    DEFAULT_USE_PLUGIN_TTS,
+    DEFAULT_VOICE_ENABLED,
     DEFAULT_VOLUME,
     SCHEDULE_KEYS,
     SCHEDULE_LABELS,
@@ -105,7 +105,7 @@ class VoiceChimeSettingsPage(QWidget):
         # ---- 合成后端（provider 驱动）----
         self.backend_select = ModernSelect(self, width=230)
         # D54：设置页只出现「设置页可配」的本地引擎（edge / sapi）；插件合成不占
-        # 引擎下拉（in_settings=False），由下面的「使用插件的语音合成」开关安排。
+        # 引擎下拉（in_settings=False），由上面的语音总开关（voice_enabled）安排。
         for provider in tts.settings_providers():
             self.backend_select.addItem(provider.label, provider.id)
         self.backend_select.setCurrentData(
@@ -120,13 +120,14 @@ class VoiceChimeSettingsPage(QWidget):
                 DEFAULT_TTS_FALLBACK,
             )
         )
-        # 「使用插件的语音合成」开关（D54）：开 = 插件合成排链首、失败退本地；
-        # 关 = 只用下面的本地引擎。插件侧没有本地配置面（供应商/凭据/音色全在插件）。
-        self.use_plugin_check = ToggleSwitch(self)
-        self.use_plugin_check.setChecked(
+        # 语音总开关（D86，取代 D54 的「使用插件的语音合成」）：开 = 插件合成排链首、
+        # 失败退本地引擎；关 = 所有 TTS 静音。插件侧没有本地配置面（供应商/凭据/
+        # 音色全在插件）。
+        self.voice_enabled_check = ToggleSwitch(self)
+        self.voice_enabled_check.setChecked(
             clean_flag(
-                self.config.get("voice_chime_use_plugin_tts", DEFAULT_USE_PLUGIN_TTS),
-                DEFAULT_USE_PLUGIN_TTS,
+                self.config.get("voice_enabled", DEFAULT_VOICE_ENABLED),
+                DEFAULT_VOICE_ENABLED,
             )
         )
 
@@ -225,18 +226,19 @@ class VoiceChimeSettingsPage(QWidget):
             local_engine_rows.append(self.credential_group_row)
         root.addWidget(
             SettingsSection(
-                "语音合成",
+                "语音",
                 [
                     SettingRow(
-                        "voice_chime_use_plugin_tts",
-                        "使用插件的语音合成",
-                        "开启后优先用鲸鱼娘插件的语音合成（音色在插件里配）；连不上或插件"
-                        "没配供应商时自动退回下面的本地引擎。关闭则只用本地引擎。",
-                        self.use_plugin_check,
+                        "voice_enabled",
+                        "语音",
+                        "开启后所有语音都优先用鲸鱼娘插件的语音合成（音色在插件里配），"
+                        "连不上或插件没配供应商时自动退回下面的本地引擎；关闭后所有语音"
+                        "都不发声。",
+                        self.voice_enabled_check,
                     ),
                 ],
                 self,
-                description="两个发声渠道：插件合成（配置在插件设置里）与本地引擎（下面）。",
+                description="总开关：开 = 插件优先、本地兜底；关 = 全部语音静音（音效不受影响）。",
             )
         )
         root.addWidget(
@@ -250,7 +252,7 @@ class VoiceChimeSettingsPage(QWidget):
 
         root.addWidget(
             SettingsSection(
-                "语音",
+                "报时音与气泡",
                 [
                     SettingRow("voice_chime_volume", "音量", "报时的声音大小。", self.volume_spin),
                     SettingRow("voice_chime_show_bubble", "报时气泡", "报时时在头顶显示文字。", self.bubble_check),
@@ -487,7 +489,7 @@ class VoiceChimeSettingsPage(QWidget):
         self.config.set("voice_chime_custom_quotes_en", self.custom_en_edit.toPlainText().strip())
         self.config.set("voice_chime_tts_backend", clean_backend(self.backend_select.currentData()))
         self.config.set("voice_chime_tts_fallback", self.fallback_check.isChecked())
-        self.config.set("voice_chime_use_plugin_tts", self.use_plugin_check.isChecked())
+        self.config.set("voice_enabled", self.voice_enabled_check.isChecked())
         for provider in tts.settings_providers():
             for spec in provider.fields:
                 if spec.kind == "secret":

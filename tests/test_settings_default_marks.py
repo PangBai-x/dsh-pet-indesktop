@@ -53,12 +53,14 @@ _SUPPORTED_TYPES = (ToggleSwitch, ModernSelect, BrowserSpinBox, QLineEdit)
 #: 「四类控件 + 没有可比默认值」的行快照（逐服务商字段 / 列表成员 / UI 记忆）。
 #: 现状文档化：新增这类行会让覆盖率用例变红，逼一次显式归类（不是静默漏掉）。
 NO_DEFAULT_ROWS = frozenset({
-    # 视觉（本地例外）是逐服务商字段：每个服务商一套值，没有单一默认值可比
-    "vision_same", "vision_model", "vision_url", "vision_key",
+    # D83：视觉模型/端点/Key 行已退役（配置唯一来源在 DSH 插件），不再列入白名单
     # DSH 连接口令是凭据字段（M2.3 连接区），没有可比默认值
     "dsh_token",
     # 台词编辑器的「上次打开的层」是 UI 记忆，不是偏好
     "dialogue_scope",
+    # D87：翻译密钥/清除按钮是复合控件（钥匙串，无「默认值」可比较），本身不是
+    # 四类受支持控件，因此不进本表；AppID / AccessKeyId / 主用服务 / 失败换家
+    # 四行有映射，照常参与标记。
 })
 
 

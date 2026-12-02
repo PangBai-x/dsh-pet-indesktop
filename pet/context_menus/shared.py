@@ -1017,15 +1017,16 @@ def confirm_destructive_action(pet, *, title: str, text: str, informative: str =
 
 
 def add_harness(menu: QMenu, pet, *, icons: bool = True):
-    """DeepSeek Harness 子菜单：启动 / 重启 / 停止。
+    """DeepSeek Harness 子菜单：打开界面 / 重启 / 停止。
 
     为什么用子菜单而不是三个平级项：菜单默认布局（pet/menu_templates/
     modern-default-v1.json）与用户自己编排过的布局里只有 ``harness`` 这一个 id，
     新增 id 对老布局不生效；子菜单挂在既有 id 上，老用户的菜单立刻拿到完整生命周期
     入口。
 
-    重启/停止是破坏性动作（可能结束你自己在终端里跑着的 dsh），带确认框；启动
-    保持原语义（复用本机实例并打开页面）。
+    「打开 DSH 界面」= 打开桌宠所连接的 DSH 地址（``chat.dsh.base_url``，D78：
+    2026-12-01 用户裁定），不再拉起本机 web 服务；重启/停止仍是本机服务生命周期
+    （破坏性动作，带确认框）。
     """
     start_icon = "harness" if icons else None
     submenu = add_submenu(menu, "DeepSeek Harness", start_icon)
@@ -1038,10 +1039,10 @@ def add_harness(menu: QMenu, pet, *, icons: bool = True):
     # 所有动作都 close_on_trigger：菜单先关闭、回调延迟到菜单关闭后执行——
     # 重启/停止的确认框是模态框，macOS 原生菜单跟踪会话中弹模态框会被
     # AppKit 抑制（与设置对话框首次点击无反应同源）。
-    # 启动只有 web 界面（2026-11-24 统一 `dsh web`，桌面端目标删除）；
-    # 重启/停止只作用于 web 服务进程。
-    add_action(submenu, "启动 dsh web 界面", start_icon,
-               lambda: _launch("start", "web"),
+    # 打开界面 = 桌宠连接的 DSH 地址（D78；可能是远端宿主，绝不再拉起本机服务）；
+    # 重启/停止只作用于本机 web 服务进程。
+    add_action(submenu, "打开 DSH 界面", start_icon,
+               lambda: open_connected_dsh(pet),
                close_on_trigger=True)
     add_action(
         submenu, "重启服务", "play" if icons else None,
@@ -1159,6 +1160,63 @@ def add_memory_trim(menu: QMenu, pet, *, icons: bool = True):
         menu, "回收内存", "clear" if icons else None,
         lambda: trigger_memory_trim(pet), close_on_trigger=True,
     )
+
+
+#: 打开 DSH 界面时的显式提示（红线 7：连接未启用 / 浏览器打不开都不静默）。
+DSH_DISABLED_HINT = "DSH 连接未启用（设置 → DSH 连接）。"
+DSH_OPEN_FAILED_HINT = "无法打开浏览器：{url}"
+
+
+def _open_external_url(url: str) -> bool:
+    """打开外部 URL（与 open_deepseek_web 同款）；独立成函数 = 测试替换点。"""
+    return bool(QDesktopServices.openUrl(QUrl(url)))
+
+
+def _dsh_settings_for(pet):
+    """从 ``pet`` 所属配置读 DSH 连接设置（与聊天服务同一条读取链）。"""
+    cfg = getattr(pet, "cfg", None)
+    getter = getattr(cfg, "chat_settings", None)
+    if callable(getter):
+        return getter().dsh
+    chat = cfg.get("chat") if callable(getattr(cfg, "get", None)) else None
+    from ..chat.models import DshSettings
+
+    return DshSettings.from_dict(chat.get("dsh") if isinstance(chat, dict) else None)
+
+
+def _dsh_bubble(pet, text: str) -> None:
+    show = getattr(pet, "show_bubble", None)
+    if callable(show):
+        show(text, 6000)
+
+
+def open_connected_dsh(pet) -> bool:
+    """「打开 DSH 界面」：打开桌宠所连接的 DSH 地址（``chat.dsh.base_url``）。
+
+    D78（2026-12-01 用户裁定）：托盘/右键这一项的语义是「打开连接目标」，不是
+    「启动本机 dsh web 服务」——桌宠是瘦客户端，DSH 可能在 WinServer / 非默认
+    端口，拉起本机服务只会开出一个无关实例。连接未启用、地址缺失、浏览器打不开
+    都显式提示（红线 7），返回是否成功发起打开。
+    """
+    try:
+        settings = _dsh_settings_for(pet)
+    except Exception:
+        log.exception("打开 DSH 界面：读取连接配置失败")
+        _dsh_bubble(pet, "读取 DSH 连接配置失败（详见日志）。")
+        return False
+    if not getattr(settings, "enabled", False):
+        _dsh_bubble(pet, DSH_DISABLED_HINT)
+        return False
+    url = str(getattr(settings, "base_url", "") or "").strip()
+    if not url:
+        _dsh_bubble(pet, DSH_DISABLED_HINT)
+        return False
+    if not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    if not _open_external_url(url):
+        _dsh_bubble(pet, DSH_OPEN_FAILED_HINT.format(url=url))
+        return False
+    return True
 
 
 def open_deepseek_web() -> bool:

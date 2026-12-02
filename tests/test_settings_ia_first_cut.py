@@ -224,35 +224,23 @@ def test_v2_pet_domain_group_order_is_per_tab_with_advanced_last(tmp_path, monke
 
 
 def test_v2_general_domain_keeps_only_autostart_on_the_first_screen(tmp_path, monkeypatch):
-    """常规域首屏：应用启动只剩「开机自启」；长文案的高级项默认收起。
-
-    两组高级项垫底：「直播捕获（高级）」（只在 Windows 构造，其它平台整组不存在，
-    按实际构造结果驱动断言）与「启动项（高级）」。「光标隐藏时自动穿透」已回
-    「窗口与系统」主组——它是普通窗口旗标偏好，不该被折叠埋着。
-    """
+    """D87 起「常规」分三个页内标签：启动首屏只剩应用启动；窗口/捕获各自成页。"""
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
-        _page_widget, sections = _page_sections(dialog, "常规")
-        titles = [_section_title(section) for section in sections]
-        expected = ["应用启动", "窗口与系统"]
-        if any(title == "直播捕获（高级）" for title in titles):
-            expected.append("直播捕获（高级）")
-        assert titles == expected
+        _page_widget, startup = _page_sections(dialog, "常规", "startup")
+        assert [_section_title(section) for section in startup] == ["应用启动"]
         # D56：应用启动组 = 开机自启 + 以管理员权限运行（win32-only；无 win32
         # 行时退回只剩自启的旧行数，按实际构造结果驱动）。
-        launch_rows = [row.objectName() for row in sections[0].rows]
+        launch_rows = [row.objectName() for row in startup[0].rows]
         if sys.platform == "win32":
             assert launch_rows == ["settingRow_autostart", "settingRow_run_elevated"]
         else:
             assert launch_rows == ["settingRow_autostart"]
-        # 高级组垫底且默认收起；「窗口与系统」仍在主视线里（主组，不是折叠）。
-        assert sections[1].advanced is False
-        for section in sections[2:]:
-            assert section.advanced is True and section.card.isHidden(), (
-                f"「{_section_title(section)}」必须是一层高级折叠且默认收起")
-        if len(sections) == 2:
-            assert not any(section.advanced for section in sections)
-        window_group = sections[1]
+
+        _page_widget, window = _page_sections(dialog, "常规", "window")
+        assert [_section_title(section) for section in window] == ["窗口与系统"]
+        window_group = window[0]
+        assert window_group.advanced is False, "「窗口与系统」是主组，不是折叠"
         window_rows = [row.objectName() for row in window_group.rows]
         assert "settingRow_on_top" in window_rows, "置顶仍在主组"
         assert window_rows[-1] == "settingRow_cross_screen", (
@@ -261,8 +249,13 @@ def test_v2_general_domain_keeps_only_autostart_on_the_first_screen(tmp_path, mo
             assert window_rows[-2] == "settingRow_hide_from_capture", (
                 "全屏隐私两行要在「窗口与系统」里（Windows 专属行，非 Windows 无此行）")
 
-        capture = next((s for s in sections if _section_title(s) == "直播捕获（高级）"), None)
-        if capture is not None:
+        tabs = _page(dialog, "常规")[1].findChild(SettingsTabContainer, "settingsTaskTabs")
+        assert tabs is not None
+        if "capture" in tabs.keys():
+            _page_widget, capture_sections = _page_sections(dialog, "常规", "capture")
+            capture = capture_sections[0]
+            assert _section_title(capture) == "直播捕获（高级）"
+            assert capture.advanced is True and capture.card.isHidden(), "高级折叠默认收起"
             assert [row.objectName() for row in capture.rows] == ["settingRow_stream_capture"]
             # 行文案一字未改：重启级与平台限制都还在行内（分层只换位置）。
             row = capture.rows[0]
@@ -354,7 +347,7 @@ def test_v3_agent_box_is_collapsed_and_only_holds_the_chime_rows(tmp_path, monke
         for key in chime_keys:
             assert box.isAncestorOf(_row(dialog, key)), f"{key} 必须留在提示音组里"
 
-        page, _sections = _page_sections(dialog, "自动化与联动")
+        page, _sections = _page_sections(dialog, "自动化与联动", "agent")
         for key in chime_keys:
             assert _row(dialog, key).isVisibleTo(page) is False, "收起时内容不该可见"
 

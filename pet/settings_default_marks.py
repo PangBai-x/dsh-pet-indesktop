@@ -4,7 +4,7 @@
 **为什么单独一个模块**：``modern_settings_dialog.py`` 的行数预算（``tests/
 test_architecture.py``）没有余量，而本功能的主体是一张「设置行 → Config 键路径」
 映射表加一组控件值适配器，与框体结构无关——按本仓库既有口径（settings_network /
-settings_quiet / settings_file_interpret / settings_reset_defaults
+settings_file_interpret / settings_reset_defaults
 都是同一个原因拆出来的）落在这里，对话框只留三行接线。
 
 口径（主代理裁决 + ``docs/SETTINGS-CHANGE-GATES.md``）：
@@ -41,6 +41,11 @@ from .settings_widgets import ModernSelect, SettingRow, ToggleSwitch
 #: 表示控件与配置不同量纲（配置存 0~1、控件按百分比显示）。
 _ROW_DEFAULT_PATHS: dict[str, str | tuple[str, float]] = {
     "file_interpret_enabled": "file_interpret.enabled",
+    # D87：截图翻译（嵌套 dict；密钥走钥匙串，本表只比非敏感项）
+    "translation_provider": "translation.provider",
+    "translation_fallback": "translation.fallback",
+    "translation_baidu_appid": "translation.baidu_appid",
+    "translation_aliyun_access_key_id": "translation.aliyun_access_key_id",
     # 主动识屏（嵌套 dict；preset 会在保存时按数值自动落为 custom）
     "proactive_enabled": "proactive_screen.enabled",
     "proactive_dry_run": "proactive_screen.dry_run",
@@ -52,7 +57,7 @@ _ROW_DEFAULT_PATHS: dict[str, str | tuple[str, float]] = {
     "proactive_idle_seconds": "proactive_screen.min_idle_seconds",
     "proactive_through": "proactive_screen.allow_when_mouse_through",
     "proactive_pre_cue": "proactive_screen.pre_cue",
-    "proactive_free": "proactive_screen.prefer_free_provider",
+    # D83：`proactive_free`（识屏用单独的看图模型）随视觉配置归 DSH 退役，行已删
     # Agent 联动音效（嵌套 dict）
     "agent_sound_enabled": "agent_link.sound_enabled",
     "agent_sound_volume": ("agent_link.sound_volume", 100),

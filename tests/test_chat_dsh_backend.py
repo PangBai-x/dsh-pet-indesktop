@@ -148,16 +148,32 @@ def test_extract_user_text_none_when_absent():
 def test_dsh_settings_defaults_and_roundtrip():
     settings = DshSettings.from_dict({})
     assert settings.enabled is False
-    assert settings.base_url == "http://127.0.0.1:3080"
+    assert settings.base_url == "http://127.0.0.1:3001", "D78：项目默认端口 3001"
     assert settings.entry == "pet-ai"
     assert settings.token == ""
     assert DshSettings.from_dict(settings.to_dict()).to_dict() == settings.to_dict()
 
 
 def test_dsh_settings_normalizes_url():
-    settings = DshSettings.from_dict({"base_url": "http://127.0.0.1:3080/", "entry": "PET-AI"})
-    assert settings.base_url == "http://127.0.0.1:3080"
+    settings = DshSettings.from_dict({"base_url": "http://127.0.0.1:3001/", "entry": "PET-AI"})
+    assert settings.base_url == "http://127.0.0.1:3001"
     assert settings.entry == "pet-ai"
+
+
+def test_dsh_settings_migrates_the_legacy_default_port():
+    """D78：存量配置恰为旧默认 ``http://127.0.0.1:3080`` 时一次性迁移到 3001。
+
+    只认旧默认的精确值（含尾斜杠归一后）：显式改过的 host/端口原样保留，不做
+    端口级全量改写（3080 仍是上游 `dsh web` 原生默认，用户可能明确要用）。
+    """
+    assert DshSettings.from_dict(
+        {"base_url": "http://127.0.0.1:3080"}).base_url == "http://127.0.0.1:3001"
+    assert DshSettings.from_dict(
+        {"base_url": "http://127.0.0.1:3080/"}).base_url == "http://127.0.0.1:3001"
+    assert DshSettings.from_dict(
+        {"base_url": "http://192.168.1.5:3080"}).base_url == "http://192.168.1.5:3080"
+    assert DshSettings.from_dict(
+        {"base_url": "http://127.0.0.1:38080"}).base_url == "http://127.0.0.1:38080"
 
 
 # ── 测试 HTTP 服务器：/pet/v1 三路由的最小实现 ──────────────────────────────
@@ -178,6 +194,8 @@ class _FakeDshServer:
         self.voice_status = 200  # M3.3：/voice 的 HTTP 状态桩（502/403/422 → 显式报错）
         self.voice_code = "stt-failed"
         self.voice_message = "STT 全链失败：openai-chat-audio: 401"
+        # D80：/pet/v1/sessions 回传的会话标题（旧插件无此字段 = None）
+        self.session_title: str | None = "鲸鱼娘｜default｜桌宠·对话"
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -237,7 +255,10 @@ class _FakeDshServer:
                     return
                 if self.path == "/pet/v1/sessions":
                     outer.session_posts += 1
-                    self._json({"ok": True, "sessionId": "session-stub-1", "created": False})
+                    payload = {"ok": True, "sessionId": "session-stub-1", "created": False}
+                    if outer.session_title is not None:
+                        payload["title"] = outer.session_title
+                    self._json(payload)
                     return
                 if self.path.endswith("/attachments"):
                     body = json.loads(raw.decode("utf-8") or "{}")
@@ -350,6 +371,35 @@ def test_dsh_provider_reuses_session_cache(dsh_server):
     list(provider.stream([{"role": "user", "content": "一"}], None, threading.Event()))
     list(provider.stream([{"role": "user", "content": "二"}], None, threading.Event()))
     assert dsh_server.session_posts == 1
+
+
+# ── D80：会话标题（插件回传 → provider 记忆，供聊天窗头部与 DSH 一致） ──────
+
+
+def test_dsh_provider_parses_session_title(dsh_server):
+    provider = _provider(dsh_server)
+    assert provider.session_title() == ""  # 未解析前为空
+    provider.resolve_session()
+    assert provider.session_title() == "鲸鱼娘｜default｜桌宠·对话"
+
+
+def test_dsh_provider_title_refreshes_on_force_resolve_only(dsh_server):
+    provider = _provider(dsh_server)
+    provider.resolve_session()
+    dsh_server.session_title = "用户在 DSH 里改的名字"
+    # 缓存命中不再打网络：标题保持上次值
+    assert provider.resolve_session() == "session-stub-1"
+    assert provider.session_title() == "鲸鱼娘｜default｜桌宠·对话"
+    provider.resolve_session(force=True)
+    assert provider.session_title() == "用户在 DSH 里改的名字"
+
+
+def test_dsh_provider_missing_title_keeps_previous_value(dsh_server):
+    provider = _provider(dsh_server)
+    provider.resolve_session()
+    dsh_server.session_title = None  # 旧插件：响应不带 title
+    provider.resolve_session(force=True)
+    assert provider.session_title() == "鲸鱼娘｜default｜桌宠·对话"
 
 
 # ── M3.2：多模态接缝（data-URL → 附件上传 → 引用随 messages） ────────────────

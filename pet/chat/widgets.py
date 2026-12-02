@@ -1161,8 +1161,9 @@ class ChatWindow(QDialog):
         self._build()
         self._connect()
         self._apply_character_theme()
-        self._refresh_sessions()
+        # D80：先拉 DSH（含会话标题）再刷会话列表 —— 头部/侧栏首帧就显示 DSH 名
         self._refresh_history_from_dsh()
+        self._refresh_sessions()
         self._load()
         self._style()
         self.set_follow_pet(self.follow_pet, persist=False)
@@ -1261,6 +1262,10 @@ class ChatWindow(QDialog):
         真相在 DSH（设计稿 §6）；本地 session 文件降级为只读缓存——只展示、只
         缓存，绝不回写 DSH。拉取失败显式降级：保留本地缓存展示并在空态标注
         （红线 7 不静默；离线兜底 = 设计稿 §6"DSH 掉线时展示上次对话"）。
+
+        D80：会话名同样以 DSH 为准——插件回传的标题写进本地 ``custom_title``
+        缓存，头部/侧栏随 ``_refresh_sessions`` 显示同一串（如「鲸鱼娘｜default
+        ｜桌宠·对话」）；读不到标题时保留原缓存，不伪造名字。
         """
         dsh = getattr(self.settings, "dsh", None)
         if dsh is None or not bool(getattr(dsh, "enabled", False)):
@@ -1271,17 +1276,24 @@ class ChatWindow(QDialog):
         provider = chat_provider_for(self.settings)
         if not isinstance(provider, DshProvider):
             return
+        rows = None
         try:
             rows = provider.fetch_history(limit=_PAGE_SIZE)
         except DshBackendError as exc:
             log.warning("DSH 历史拉取失败，降级本地缓存展示：%s", exc)
             self._dsh_offline_hint = str(exc)
-            return
-        self._dsh_offline_hint = None
+        else:
+            self._dsh_offline_hint = None
+        title = provider.session_title()
+        title_changed = bool(title) and title != self.session.custom_title
+        if title_changed:
+            self.session.custom_title = title
         if rows:
             self.session.messages = [
                 ChatMessage(role=row["role"], content=row["text"]) for row in rows
             ]
+        # 历史或标题任一更新都落一次缓存；纯失败且标题未变时不写（保留原缓存）
+        if rows or title_changed:
             self.store.save(self.session)
 
     def _new_session(self):

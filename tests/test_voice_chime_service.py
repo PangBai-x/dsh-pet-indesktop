@@ -500,12 +500,12 @@ def test_fullscreen_equivalent_quiet_silences_voice(tmp_path, monkeypatch):
 
 
 def test_fullscreen_quiet_switched_off_by_config_plays(tmp_path, monkeypatch):
-    """`quiet_also_on_fullscreen` 关掉时全屏不是免打扰 → 照常出声（判据同源，不各自读标志）。"""
+    """全屏自动隐藏关掉时全屏不是免打扰 → 照常出声（D88：判据同源，不各自读标志）。"""
     from pet import quiet_mode
 
     service, app, _cfg = _service(tmp_path, monkeypatch)
     service.apply_config()
-    app.win.cfg = {"quiet_also_on_fullscreen": False}
+    app.win.cfg = {"auto_hide_fullscreen": False}
     quiet_mode.note_fullscreen(True)
 
     service.say_now("现在是上午九点整。")
@@ -864,6 +864,23 @@ def test_speak_plays_from_cache_and_never_bubbles(tmp_path, monkeypatch):
     assert app.win.bubbles == [], "外部播报的气泡由调用方自己展示，本服务不得再插一条"
 
 
+def test_cached_speech_reports_finished(tmp_path, monkeypatch):
+    """D86：缓存命中的外部播报同样登记归属——播完要回报（否则气泡只能等兜底）。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    text = "你好，这是缓存的回答。"
+    _cache_mp3(service, text)
+    service._terminal_statuses = ("END", "BAD")
+    reports = []
+    service.on_speech_finished = reports.append
+
+    assert service.speak(text) is True
+    assert service._player.plays == 1
+    service._on_media_status("END")
+
+    assert reports == [text]
+
+
 def test_speak_queues_instead_of_interrupting_when_channel_is_busy(tmp_path, monkeypatch):
     service, app, cfg = _service(tmp_path, monkeypatch)
     service.apply_config()
@@ -913,6 +930,79 @@ def test_media_status_ignores_non_terminal_states(tmp_path, monkeypatch):
     service._on_media_status("LOADING")  # 非终止态
 
     assert service._pending_speech == "排队中", "加载中不得提前消费待播"
+    assert service._player.plays == 0
+
+
+def test_speech_finished_reports_text_after_media_end(tmp_path, monkeypatch):
+    """D86：外部播报播完 → 回调收到这一段文本（回答气泡据此收起）。
+
+    只在通道彻底空闲时回报；合成在飞 / 有补播排队时不报，避免把「另一段念完」
+    当成「这条回答念完」。
+    """
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    service._terminal_statuses = ("END", "BAD")
+    reports = []
+    service.on_speech_finished = reports.append
+    service._playing_speech_text = "你好，这是回答"
+
+    service._on_media_status("END")
+
+    assert reports == ["你好，这是回答"]
+    assert service._playing_speech_text is None
+
+
+def test_speech_finished_not_reported_while_channel_still_busy(tmp_path, monkeypatch):
+    """有补播在排队/合成在飞：这一段终止不算「彻底念完」，不回报。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    service._terminal_statuses = ("END", "BAD")
+    reports = []
+    service.on_speech_finished = reports.append
+    service._playing_speech_text = "你好"
+    service._busy = True  # 模拟 drain 之后又有合成在飞
+
+    service._on_media_status("END")
+
+    assert reports == []
+
+
+def test_speech_finished_reports_on_player_error(tmp_path, monkeypatch):
+    """播放错误也是「这一段结束」：气泡不能等到兜底时长才收。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    service._terminal_statuses = ("END", "BAD")
+    reports = []
+    service.on_speech_finished = reports.append
+    service._playing_speech_text = "你好"
+
+    service._on_player_error("boom", "device gone")
+
+    assert reports == ["你好"]
+
+
+def test_speak_is_silent_when_voice_master_off(tmp_path, monkeypatch):
+    """D86：总开关关 = 所有 TTS 静音；speak 受理但不合成、不排队。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    cfg.set("voice_enabled", False)
+    service.apply_config()
+
+    assert service.speak("你好") is True
+    assert service._busy is False
+    assert service._pending_speech is None
+    assert service._player.plays == 0
+
+
+def test_say_now_shows_notice_when_voice_master_off(tmp_path, monkeypatch):
+    """手动试听不能静默无反应：总开关关着时明确提示去哪儿打开。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    cfg.set("voice_enabled", False)
+    bubbles = []
+    service._bubble = bubbles.append
+
+    service.say_now()
+
+    assert bubbles and "语音已关闭" in bubbles[-1]
     assert service._player.plays == 0
 
 
@@ -2578,7 +2668,7 @@ def test_quiet_listener_follows_service_lifecycle(tmp_path, monkeypatch):
 
 
 def test_fullscreen_quiet_cut_follows_config(tmp_path, monkeypatch):
-    """全屏等效抑制同样切断在播段，且判据读**配置现值**（``quiet_also_on_fullscreen``）。
+    """全屏等效抑制同样切断在播段，且判据读**配置现值**（D88：``auto_hide_fullscreen``）。
 
     全屏这条边沿只有一个来源（既有全屏 watcher → ``quiet_mode.note_fullscreen``），
     服务必须跟着它走；配置关掉时全屏不是免打扰，同样不许切。
@@ -2592,14 +2682,14 @@ def test_fullscreen_quiet_cut_follows_config(tmp_path, monkeypatch):
         sentence = "现在是上午九点整。"
         _cache_mp3(service, sentence)
 
-        app.win.cfg = {"quiet_also_on_fullscreen": False}
+        app.win.cfg = {"auto_hide_fullscreen": False}
         service.say_now(sentence)
         assert service._player.plays == 1
         quiet_mode.note_fullscreen(True)
         assert service._player.stops == 0, "配置关掉时全屏不触发切断"
         quiet_mode.note_fullscreen(False)
 
-        app.win.cfg = {"quiet_also_on_fullscreen": True}
+        app.win.cfg = {"auto_hide_fullscreen": True}
         service.say_now(sentence)
         assert service._player.plays == 2
         quiet_mode.note_fullscreen(True)
@@ -3162,6 +3252,11 @@ def test_publish_retries_transient_replace_conflicts(tmp_path, monkeypatch):
     real_replace = _os.replace
 
     def flaky_replace(src, dst):
+        # os.replace 是进程级补丁：全量跑时别的后台线程（上一用例遗留的合成/配置
+        # 写盘）也会经过这里。只对本用例的目标路径计数与注入冲突，否则计数被
+        # 外部调用推高（实测全量跑偶发 4 次，单跑恒 3 次）。
+        if Path(dst) != target:
+            return real_replace(src, dst)
         attempts.append((src, dst))
         if len(attempts) <= 2:
             raise PermissionError(13, "Permission denied")     # WinError 5 同族
@@ -3199,6 +3294,10 @@ def test_publish_gives_up_after_retry_budget_and_keeps_failure_path(tmp_path, mo
     )
 
     def always_conflict(src, dst):
+        # 同上一用例：os.replace 是进程级补丁，只拦本用例的目标路径，
+        # 不去干扰其它后台线程的写盘（否则会制造跨用例的连带失败）。
+        if Path(dst) != out_path:
+            return _os.replace(src, dst)
         raise PermissionError(13, "Permission denied")
 
     # 让 provider 真实"合成成功"：往 worker 给的临时路径写满字节，随后的换名必然冲突

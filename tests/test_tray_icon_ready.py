@@ -229,18 +229,19 @@ def test_first_frame_pixmap_is_null_before_any_frame(app, tmp_path):
     win.close()
 
 
-def test_tray_menu_keeps_flat_harness_launch_item(app, tmp_path):
-    """托盘里的 Harness 入口是**一个平铺启动项**，不是右键那个三项子菜单。
+def test_tray_menu_keeps_flat_dsh_open_item(app, tmp_path):
+    """托盘里的 DSH 入口是**一个平铺项**，不是右键那个三项子菜单。
 
-    对齐依据（2026-11-24 统一 `dsh web`）：右键菜单提供 DeepSeek Harness 子菜单
-    （启动 / 重启 / 停止），托盘菜单只平铺「启动 dsh web 界面」。
+    D78（2026-12-01 用户裁定）：该项语义改为「打开 DSH 界面」——打开桌宠所连接的
+    DSH 地址（chat.dsh.base_url），不再拉起本机服务。右键菜单仍提供 DeepSeek
+    Harness 子菜单（打开界面 / 重启服务 / 停止服务），托盘菜单只平铺「打开 DSH 界面」。
     """
     _shell, _win, tray = _build(Config(tmp_path), QPixmap())
     try:
         menu = tray.contextMenu()
         assert menu is not None, "托盘必须挂了上下文菜单"
         labels = [action.text() for action in menu.actions() if not action.isSeparator()]
-        assert "启动 dsh web 界面" in labels
+        assert "打开 DSH 界面" in labels
         assert "启动桌面端界面" not in labels, "桌面端入口已删除"
         assert "DeepSeek Harness" not in labels, "托盘不给 Harness 子菜单，只给平铺启动项"
         for label in ("重启服务", "停止服务"):

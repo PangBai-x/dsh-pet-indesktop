@@ -121,6 +121,12 @@ def _domain(tmp_path, monkeypatch):
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
     voice_page = dialog.pages.widget(labels.index("语音"))
+    # D87：节日提醒在「语音」域的第二个页内标签里；测试量的是可见几何，先切过去。
+    from pet.settings_widgets import SettingsTabContainer
+
+    tabs = voice_page.findChild(SettingsTabContainer, "settingsTaskTabs")
+    assert tabs is not None
+    tabs.setCurrentKey("festival")
     page = dialog.festival_page
     return dialog, voice_page, page, FestivalFoldPanel.card_of(voice_page)
 
@@ -150,10 +156,14 @@ def _flat_keys_of(page, wanted) -> list[str]:
 
 
 def _section_titles(widget) -> list[str]:
-    """域里出现的分段标题（按 QObject 树深度优先顺序）。"""
+    """域里**当前标签页**出现的分段标题（按 QObject 树深度优先顺序）。"""
     from PySide6.QtWidgets import QLabel
 
-    return [label.text() for label in widget.findChildren(QLabel, "sectionTitle")]
+    from pet.settings_widgets import SettingsTabContainer
+
+    tabs = widget.findChild(SettingsTabContainer, "settingsTaskTabs")
+    target = tabs.stack.currentWidget() if tabs is not None else widget
+    return [label.text() for label in target.findChildren(QLabel, "sectionTitle")]
 
 
 # ============================================================ 折叠
@@ -222,7 +232,7 @@ def test_group_titles_and_row_order_follow_the_mental_groups(tmp_path, monkeypat
     """分组标题按心智分；每组行序固定；折叠头与少用项收尾（最后一张卡）。"""
     dialog, voice_page, _page, _card = _domain(tmp_path, monkeypatch)
     try:
-        assert _section_titles(voice_page) == ["语音报时", *SECTION_TITLES]
+        assert _section_titles(voice_page) == list(SECTION_TITLES)
         keys = _flat_keys_of(voice_page, (*FLAT_KEYS, FOLD_KEY, *FOLDED_KEYS))
         assert keys[: len(FLAT_KEYS)] == list(FLAT_KEYS), "常用项必须按心智顺序平铺在最上面"
         assert keys[len(FLAT_KEYS)] == FOLD_KEY, "折叠头紧随常用项"

@@ -90,14 +90,22 @@ class ChatVisionChannel:
     def __init__(self, config, *, prompt: str | None = None) -> None:
         self._config = config
         self._prompt = SELECTION_PROMPT if prompt is None else str(prompt)
+        # D81：DSH 已连接 → 视觉走 DSH（同一大脑/同一密钥）；未连接 → 本地兜底。
+        from .. import vision as vision_mod
+
+        self._dsh = vision_mod.dsh_vision_settings(config.chat_settings())
 
     def __call__(self, image: QImage) -> str:
         from .. import vision as vision_mod
 
-        provider, system_prompt = resolve_chat_context(self._config)
         payload = image_to_jpeg_bytes(
             image, max_edge=vision_mod.MAX_EDGE, quality=vision_mod.JPEG_QUALITY,
         )
+        if self._dsh is not None:
+            return vision_mod.ask_via_dsh(
+                payload, user_text=self._prompt, dsh=self._dsh, entry='pet-shot',
+            )
+        provider, system_prompt = resolve_chat_context(self._config)
         app_info = vision_mod.foreground_app_info()
         return vision_mod.ask_about_screen(
             payload, app_info, system_prompt, provider, user_text=self._prompt,
@@ -120,10 +128,17 @@ class VisionConversation:
     """
 
     def __init__(self, config) -> None:
-        self._provider, self._system_prompt = resolve_chat_context(config)
+        from .. import vision as vision_mod
+
+        self._dsh = vision_mod.dsh_vision_settings(config.chat_settings())
+        self._provider = None
+        self._system_prompt = ""
+        if self._dsh is None:
+            self._provider, self._system_prompt = resolve_chat_context(config)
         self._jpeg: bytes | None = None
         self._context_text = ""
         self._history: list[dict] = []
+        self._first_turn = True
 
     def start(self, image: QImage, context_text: str = "") -> None:
         """开新会话：换图即清空历史（旧历史配新图是语义错乱）。
@@ -138,6 +153,7 @@ class VisionConversation:
         )
         self._context_text = str(context_text or "").strip()[:4000]
         self._history = []
+        self._first_turn = True
 
     @property
     def ready(self) -> bool:
@@ -152,6 +168,19 @@ class VisionConversation:
         if self._jpeg is None:
             raise RuntimeError("会话还没有图（先 start）")
         question = str(text or "").strip() or SELECTION_PROMPT
+        if self._dsh is not None:
+            # D81：DSH 会话自带历史——首轮带图+参考文字，之后只发本轮文字。
+            if self._first_turn and self._context_text:
+                question += f"\n\n（附图的文字识别参考：{self._context_text}）"
+            content: list[dict] = [{"type": "text", "text": question}]
+            if self._first_turn:
+                b64 = base64.b64encode(self._jpeg).decode("ascii")
+                content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+            reply = str(vision_mod.post_messages_via_dsh(
+                [{"role": "user", "content": content}], self._dsh, 'pet-shot',
+            ) or "").strip()
+            self._first_turn = False
+            return reply
         if not self._history:
             if self._context_text:
                 question += f"\n\n（附图的文字识别参考：{self._context_text}）"

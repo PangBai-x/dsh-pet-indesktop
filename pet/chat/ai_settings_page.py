@@ -3,14 +3,14 @@
 
 whale.8：本地 LLM 配置面（API 列表 / 模型与连接 / 深度思考与联网 / 生成参数 /
 记忆 / 场景扮演）已整体摘除——DSH 是唯一大脑，人格/记忆/模型/工具都在 DSH 侧。
-本页只剩四类**非 LLM** 设置：DSH 连接、系统通知、助手回复朗读、视觉能力
-（本地例外）与对话外观（行由 Appearance 页视觉拥有，落盘仍在这里）。
+本页只剩四类**非 LLM** 设置：DSH 连接、系统通知、助手回复朗读与对话外观
+（行由 Appearance 页视觉拥有，落盘仍在这里）。D83 起视觉模型也归 DSH
+（设置 → 鲸鱼娘 → 聊天配置 → 聊天模型），本页不再提供本地视觉开关/覆盖。
 """
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -37,15 +37,13 @@ class _AiSettingsPage(QWidget):
         self.setObjectName("aiSettingsContent")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         # No-chat bundles exclude pet.chat and never construct this optional page.
-        from .models import DEFAULT_DSH_BASE_URL, DshSettings, SecretStore
+        from .models import DEFAULT_DSH_BASE_URL, DshSettings
 
         self._dsh_settings_type = DshSettings
         self._default_dsh_base_url = DEFAULT_DSH_BASE_URL
-        self._secret_store_type = SecretStore
 
         self.config = config
         self.settings = config.chat_settings()
-        provider = self.settings.active_config
 
         # DSH 原生后端（M2.3 连接区；红线 8：这里只有连接面，模型/记忆配置都在 DSH 插件设置）
         self.dsh_enabled = ToggleSwitch()
@@ -76,17 +74,14 @@ class _AiSettingsPage(QWidget):
         # 构造期不会误标。
         self._system_notify_dirty = False
         self.system_notify_check.setChecked(bool(config.get("system_notifications_enabled", True)))
+        # D83：视觉模型配置归 DSH（设置 → 鲸鱼娘 → 聊天配置 → 聊天模型），
+        # 桌宠只保留识图触发；未连 DSH 时本地兜底恒跟随聊天模型，不再有独立
+        # 视觉开关/端点/密钥覆盖。
         self.chat_ui_style = ModernSelect(self, width=190)
         # 展示名与顺序（modern 在前 classic 在后）都取自 themes 的单一来源
         for style_id, style_label in CHAT_UI_STYLE_LABELS.items():
             self.chat_ui_style.addItem(style_label, style_id)
         self.chat_ui_style.setCurrentData(str(config.get("chat_ui_style", "modern")))
-        # 视觉能力（本地例外，明确保留）：复用活动 provider 的 vision_* 字段。
-        self.vision_same = ToggleSwitch()
-        self.vision_same.setChecked(bool(provider.vision_same_as_chat))
-        self.vision_model = _line_edit(provider.vision_model)
-        self.vision_url = _line_edit(provider.vision_base_url)
-        self.vision_key = _line_edit(password=True)
 
         self._background_themes = list(theme_names())
         self._background_values = {
@@ -154,7 +149,8 @@ class _AiSettingsPage(QWidget):
                 "dsh_enabled", "启用 DSH 原生后端",
                 "对话交给 DSH 插件（/pet/v1）：会话、人格、记忆、模型、工具全在 DSH 侧，"
                 "桌宠只是壳。DSH 未连接会显式报错。"
-                "需要先在 DSH 插件设置里配好 workspacePath 与模型。",
+                "需要先在 DSH 插件设置里配好 workspacePath 与模型；识图用的视觉模型在"
+                "「设置 → 鲸鱼娘 → 聊天配置 → 聊天模型 → 视觉模型」里单独配置。",
                 self.dsh_enabled,
             ),
             SettingRow("dsh_base_url", "DSH 地址", "DSH 插件对话接口的地址；留空用同机默认（本机部署不用改）。", self.dsh_base_url),
@@ -176,16 +172,6 @@ class _AiSettingsPage(QWidget):
                 self.chat_reply_voice,
             ),
         ], self))
-        vision_rows = [
-            SettingRow("vision_same", "视觉模型复用聊天模型", "开启后自动选择兼容的视觉模型，用于“看看屏幕”。", self.vision_same, parent=self),
-            SettingRow("vision_model", "视觉模型", "关闭复用后使用的多模态模型标识；留空则自动推导。", self.vision_model, parent=self),
-            SettingRow("vision_url", "视觉 API 地址", "留空复用聊天服务地址。", self.vision_url, parent=self),
-            SettingRow("vision_key", "视觉 API Key", "留空复用聊天服务凭据。", self.vision_key, parent=self),
-        ]
-        root.addWidget(SettingsSection("视觉能力", vision_rows, self))
-        self._vision_override_rows = vision_rows[1:]
-        self.vision_same.toggled.connect(self._update_vision_visibility)
-        self._update_vision_visibility(self.vision_same.isChecked())
         # 用户拨动系统通知开关才置脏；连接晚于构造期 setChecked，程序化赋值不置脏。
         self.system_notify_check.toggled.connect(self._on_system_notify_edited)
         root.addStretch(1)
@@ -281,13 +267,6 @@ class _AiSettingsPage(QWidget):
         self._background_style = str(self.chat_ui_style.currentData() or "modern")
         self._populate_background_options(self._background_style)
 
-    def _update_vision_visibility(self, reuse_chat_model: bool) -> None:
-        for row in self._vision_override_rows:
-            row.setVisible(not reuse_chat_model)
-        card = self._vision_override_rows[0].parentWidget() if self._vision_override_rows else None
-        if isinstance(card, SettingsCard):
-            card.refresh_separators()
-
     def _toggle_token_visibility(self, checked: bool = False) -> None:
         """连接口令明文/密文切换（眼睛按钮）。"""
         self._token_revealed = bool(checked)
@@ -362,22 +341,9 @@ class _AiSettingsPage(QWidget):
         if accepted:
             self._bg_crop_edits[value] = None if reset else [round(float(v), 4) for v in box]
 
-    # ------------------------------------------------------------ 视觉（本地例外）
-    def _apply_vision_to_provider(self, provider) -> None:
-        provider.vision_same_as_chat = bool(self.vision_same.isChecked())
-        provider.vision_model = self.vision_model.text().strip()
-        provider.vision_base_url = self.vision_url.text().strip()
-        key = self.vision_key.text().strip()
-        if key:
-            provider.vision_api_key_ref = provider.vision_api_key_ref or f"provider/{provider.provider_id}/vision"
-            if not self._secret_store_type().set(provider.vision_api_key_ref, key):
-                provider.vision_api_key = key
-                QMessageBox.warning(self, "安全存储不可用", "无法使用系统安全存储，Key 仅本次运行保留，重启需重输。")
-            self.vision_key.clear()
-
     def save(self) -> None:
         # 保存前基于磁盘最新配置重取快照：另一个设置窗口可能在本窗口打开期间改过
-        # provider 结构；先保留本窗口的视觉字段，再与磁盘快照合并。
+        # provider 结构；本页不再写任何视觉字段（D83：配置唯一来源在 DSH 插件）。
         old_settings = self.settings
         self.settings = self.config.chat_settings()
         for pid, provider in old_settings.providers.items():
@@ -385,7 +351,6 @@ class _AiSettingsPage(QWidget):
                 self.settings.providers[pid] = provider
         if self.settings.active_provider not in self.settings.providers and self.settings.providers:
             self.settings.active_provider = next(iter(self.settings.providers))
-        self._apply_vision_to_provider(self.settings.active_config)
         self.config.set("chat_ui_style", self.chat_ui_style.currentData())
         self._capture_background_value()
         # 按风格脏标记合并：只回写本窗口编辑过的风格，未触风格保持磁盘最新值

@@ -39,7 +39,7 @@ app = QApplication.instance() or QApplication([])
 #: overlay 单合成窗下只能整窗生效的窗口级键（T3）。
 WINDOW_SCOPE_IDS = (
     "on_top",
-    "mouse_through",
+    # D87：mouse_through 设置行删除（唯一入口 = 托盘右键），不再有设置行标注。
     "pet_opacity",
     "lock_position",
     "shift_drag",
@@ -238,7 +238,7 @@ def test_standalone_settings_process_marks_scope_note(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("setting_id", WINDOW_SCOPE_IDS)
 def test_window_scope_note_survives_readers(tmp_path, monkeypatch, setting_id):
-    """窗口级注入不许漏：七行都在、都可见、搜索也还找得回这一行。
+    """窗口级注入不许漏：每一行都在、都可见、搜索也还找得回这一行。
 
     这条盯的是"拆成独立标注"最容易踩的坑——原注入（``_apply_window_scope_rows``）
     是运行期按 objectName 补的，改成标注之后就多了一个"标注没挂上"的失败面。

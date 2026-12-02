@@ -34,7 +34,12 @@ def _choice(v, choices, default):
     v=str(v or '').strip().lower()
     return v if v in choices else default
 
-DEFAULT_DSH_BASE_URL='http://127.0.0.1:3080'
+# D78（2026-12-01 用户裁定）：项目默认端口 3080→3001——上游 `dsh web` 原生默认
+# 3080 常被 DSH 桌面端/其他服务抢占（实测抢到后桌宠连接吃 405）。
+DEFAULT_DSH_BASE_URL='http://127.0.0.1:3001'
+#: 旧项目默认（whale.21 及以前）——存量配置恰好写它时一次性迁移到新默认（D78）；
+#: 显式改过的地址原样保留。只认这一个精确值，不做端口级全量改写。
+LEGACY_DSH_BASE_URL='http://127.0.0.1:3080'
 #: DSH 连接口令的系统钥匙串条目（whale.8：口令不再明文落盘）
 DSH_TOKEN_REF='dsh/token'
 DEFAULT_DSH_ENTRY='pet-ai'
@@ -51,6 +56,7 @@ class DshSettings:
     def from_dict(cls,raw):
         raw=raw if isinstance(raw,dict) else {}
         base_url=str(raw.get('base_url') or DEFAULT_DSH_BASE_URL).strip().rstrip('/')
+        if base_url==LEGACY_DSH_BASE_URL: base_url=DEFAULT_DSH_BASE_URL  # D78：旧默认端口迁移
         entry=str(raw.get('entry') or DEFAULT_DSH_ENTRY).strip().lower()
         # 口令优先读系统钥匙串；旧配置里的明文 token 只作为一次性迁移来源
         token=SecretStore().get(DSH_TOKEN_REF) or str(raw.get('token') or '')

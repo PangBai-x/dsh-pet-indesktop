@@ -589,7 +589,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
     harness_menu = harness_action.menu()
     assert harness_menu is not None
     assert [action.text() for action in harness_menu.actions()] == [
-        "启动 dsh web 界面",
+        "打开 DSH 界面",
         "重启服务",
         "停止服务",
     ]
@@ -855,15 +855,17 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
-    expected = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    # D87：「文件识别」并进「功能」页内标签，侧栏回到 10 个域。
+    expected = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected
 
     def owner(setting_id):
         row = dialog.findChild(SettingRow, f"settingRow_{setting_id}")
         return next(expected[index] for index in range(dialog.pages.count()) if dialog.pages.widget(index).isAncestorOf(row))
 
-    assert owner("mouse_through") == "互动"
+    # D87：「鼠标穿透」设置行删除（开关唯一入口 = 托盘右键）；「锁定位置」移入互动·定位。
+    assert dialog.findChild(SettingRow, "settingRow_mouse_through") is None
+    assert owner("lock_position") == "互动"
     # 台词自动预缓存必须留在「互动」域的「点击反馈」组：它的 setting_id 用 click_
     # 前缀才会被 claim_prefix("click_") 认领，否则掉进「待分类（开发期）」——这正是
     # 本功能第一版踩过的坑（全量测试因此红了一条）。
@@ -873,7 +875,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     assert owner("menu_theme") == "菜单"
     assert owner("dsh_base_url") == "AI 与对话"
     assert owner("voice_chime_enabled") == "语音"
-    assert owner("file_interpret_enabled") == "文件识别"
+    assert owner("file_interpret_enabled") == "功能"
     assert "待分类（开发期）" not in [
         label.text() for label in dialog.findChildren(settings_mod.QLabel)
     ]
@@ -1038,8 +1040,21 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
         # 节日提醒整组由 festival_settings.build_domain_page 现造卡片收走
         # （何时提醒/提醒哪些日子/怎么提醒/你的生日/少用项）。本域不再按「一组行」
         # 拼小分组——那样页面容器会散架、分组标题会丢。
-        assert section_titles == [
-            "语音报时",
+        # D87 起两页是页内标签：各自标签里只列自己的卡。
+        from pet.settings_widgets import SettingsTabContainer  # noqa: PLC0415
+
+        voice_tabs = voice_page.findChild(SettingsTabContainer, "settingsTaskTabs")
+        assert voice_tabs is not None
+        per_tab = {}
+        for key in voice_tabs.keys():
+            voice_tabs.setCurrentKey(key)
+            per_tab[key] = [
+                label.text()
+                for label in voice_tabs.stack.currentWidget().findChildren(
+                    settings_mod.QLabel, "sectionTitle")
+            ]
+        assert per_tab["chime"] == ["语音报时"]
+        assert per_tab["festival"] == [
             "何时提醒",
             "提醒哪些日子",
             "怎么提醒",
@@ -1261,7 +1276,7 @@ def test_menu_domain_uses_in_page_task_tabs_without_changing_sidebar(tmp_path, m
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_sidebar
     tabs = dialog.pages.widget(3).findChild(SettingsTabContainer, "settingsTaskTabs")
     assert tabs is not None
@@ -1655,6 +1670,14 @@ def test_compact_agent_sound_controls_reflow_inside_their_setting_row(tmp_path, 
         if dialog.sidebar.item(index).text() == "自动化与联动"
     )
     dialog.sidebar.setCurrentRow(automation_index)
+    # D87：Agent 联动在「自动化与联动」的页内标签里，先切过去再量几何。
+    from pet.settings_widgets import SettingsTabContainer  # noqa: PLC0415
+
+    tabs = dialog.pages.widget(automation_index).findChild(
+        SettingsTabContainer, "settingsTaskTabs")
+    assert tabs is not None
+    tabs.setCurrentKey("agent")
+    app.processEvents()
     for control in (
         dialog.agent_sound_start_picker,
         dialog.agent_sound_start_preview,
@@ -1701,7 +1724,6 @@ def test_settings_domains_use_semantic_sidebar_icons():
         ("AI 与对话", "chat"),
         ("自动化与联动", "automation"),
         ("语音", "sound"),
-        ("文件识别", "file"),
         ("更新", "update"),
     )
 

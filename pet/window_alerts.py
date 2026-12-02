@@ -211,7 +211,7 @@ def quiet_blocked(host) -> bool:
     """免打扰（手动 **或** 全屏等效）是否拦下**普通**提醒/气泡。
 
     全应用唯一判据是 ``quiet_mode.QuietState.suppression_active()``；本函数只
-    负责取 host 的配置（``quiet_also_on_fullscreen``，默认开）并转发。
+    负责取 host 的配置（``auto_hide_fullscreen``，D88 起兼任全屏免打扰总闸）并转发。
 
     **穿透类不读它**（issue #208 规格）：审批/提问/错误等状态类事件走
     ``alert_survives_suppression``；自言自语/点击台词走 ``bubble_blocked``；
@@ -223,7 +223,7 @@ def quiet_blocked(host) -> bool:
     if callable(getter):
         try:
             also_on_fullscreen = bool(
-                getter("quiet_also_on_fullscreen", also_on_fullscreen)
+                getter("auto_hide_fullscreen", also_on_fullscreen)
             )
         except Exception:
             pass
@@ -365,7 +365,7 @@ def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
         #
         # 这一段刻意放在 isVisible 判定**之前**：全屏避让会把桌宠藏起来，若先走
         # 「不可见」分支，普通提醒会被改道/丢弃，暂存队列就永远收不到东西——
-        # 而"全屏时攒着、退出后一次性告知"正是 quiet_also_on_fullscreen 的价值。
+        # 而"全屏时攒着、退出后一次性告知"正是全屏自动隐藏兼任免打扰（D88）的价值。
         defer_quiet(text)
         return
     if not host.isVisible():

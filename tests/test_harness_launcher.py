@@ -25,6 +25,30 @@ def test_harness_port_probe():
     assert is_running(port) is False
 
 
+def test_closed_port_probe_is_bounded():
+    """D82：关着的端口探测必须走有界短窗，不能吃满旧实现的 500ms 超时。
+
+    背景：本机 Windows 回环对没人听的端口不回 RST 而是丢包，旧实现
+    ``create_connection(timeout=0.5)`` 每次白等 500ms；联动探活一次探 4 个
+    候选 = 2.0s，正好撞上监视器 worker 停止的 join 截止（``_STOP_JOIN_TIMEOUT_S``），
+    全量跑稳定复现「worker 退出超时」。这条锁住单次探测的预算量级。
+    """
+    import time
+
+    from pet import harness_launcher as hl
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+    server.close()  # 端口已关闭（大概率没人听；即便被抢也只影响判定不影响预算）
+    started = time.monotonic()
+    hl.is_running(port)
+    elapsed = time.monotonic() - started
+    assert elapsed < hl._KO_PROBE_TIMEOUT_S * 3, (
+        f"单端口探测耗时 {elapsed:.3f}s，超出有界短窗预算"
+    )
+
+
 def test_find_launch_command_resolves_web(monkeypatch):
     from pet import harness_launcher as hl
 
@@ -136,7 +160,7 @@ def test_supports_no_open_disk_cache(monkeypatch, tmp_path):
 
 
 def test_launch_harness_reuses_existing_instance_on_default_port(monkeypatch):
-    """已有 dsh web 跑在官方默认 3080 时，直接复用打开，不再新起第二个实例。
+    """已有 dsh web 跑在项目默认端口（3001）时，直接复用打开，不再新起第二个实例。
 
     ``target="web"`` 显式给出：默认的 auto 已改为 service（只起服务、不开浏览器），
     本用例钉的是 web 目标「复用并打开」这条契约。
@@ -145,8 +169,9 @@ def test_launch_harness_reuses_existing_instance_on_default_port(monkeypatch):
 
     opened = []
     monkeypatch.setattr(hl.webbrowser, "open", lambda url: opened.append(url))
-    # 兼容口 38080 无监听，默认口 3080 有
-    monkeypatch.setattr(hl, "is_running", lambda port=None: int(port or hl.DEFAULT_PORT) == 3080)
+    monkeypatch.setattr(
+        hl, "is_running",
+        lambda port=None: int(port or hl.DEFAULT_PORT) == hl.DEFAULT_PORT)
 
     def _no_spawn(command):  # 不应走到启动分支
         raise AssertionError("已有实例运行时不应再 spawn")
@@ -154,8 +179,34 @@ def test_launch_harness_reuses_existing_instance_on_default_port(monkeypatch):
     monkeypatch.setattr(hl, "_spawn", _no_spawn)
     status, url = hl.launch_harness(target="web")
     assert status == "already"
-    assert url == "http://127.0.0.1:3080"
-    assert opened == ["http://127.0.0.1:3080"]
+    assert url == f"http://127.0.0.1:{hl.DEFAULT_PORT}"
+    assert opened == [f"http://127.0.0.1:{hl.DEFAULT_PORT}"]
+    assert hl.DEFAULT_PORT == 3001, "D78：项目默认端口 3001"
+
+
+def test_launch_harness_ignores_foreign_3080_listener(monkeypatch):
+    """D78：3080 有监听（典型 = DSH 桌面端/外部服务）不算「我们的实例」。
+
+    不探测 3080、不复用、不开浏览器——否则会把「打开 DSH 界面」指到别人的服务上
+    （实测桌面端占 3080 后桌宠 /pet/v1 吃 405）。
+    """
+    from pet import harness_launcher as hl
+
+    opened: list[str] = []
+    probed: list[int] = []
+    monkeypatch.setattr(hl.webbrowser, "open", lambda url: opened.append(url))
+
+    def _probe(port=None):
+        probed.append(int(port or hl.DEFAULT_PORT))
+        return int(port or hl.DEFAULT_PORT) == 3080  # 只有外部服务在 3080
+
+    monkeypatch.setattr(hl, "is_running", _probe)
+    monkeypatch.setattr(hl, "_find_launch_command", lambda port=None: None)
+    status, url = hl.launch_harness(target="web")
+    assert status == "not-found", "3080 的监听者不得被当成可复用的 dsh web"
+    assert probed == [hl.DEFAULT_PORT], "只探测项目默认端口，不再探测 3080"
+    assert opened == []
+    assert url == f"http://127.0.0.1:{hl.DEFAULT_PORT}"
 
 
 def test_launch_harness_prefers_configured_port(monkeypatch):

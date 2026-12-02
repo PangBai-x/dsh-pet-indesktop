@@ -8,8 +8,8 @@
 2. **抑制真值表**（真实 PetWindow + 真实提醒队列）：免打扰 × 事件类型 × 全屏，
    含"穿透类一律不抑制"与"自言自语/联动气泡不受影响"。
 3. **接线**（真实菜单树 / 设置对话框 / 进程级广播 / 真实事件循环）：菜单子菜单
-   行为、设置页两行的落位与保存 round trip、``AppShell`` 全屏广播把等效免打扰
-   打开、到期后轮询表汇报暂存提醒。
+   行为、免打扰设置行的退役（D88：全屏等效免打扰跟随 ``auto_hide_fullscreen``）、
+   ``AppShell`` 全屏广播把等效免打扰打开、到期后轮询表汇报暂存提醒。
 """
 
 from __future__ import annotations
@@ -220,7 +220,7 @@ def test_expiry_before_the_first_tick_still_reports():
 
 
 def test_fullscreen_does_not_queue_when_flag_disabled():
-    """``quiet_also_on_fullscreen`` 关掉时全屏不抑制，也就没有暂存与汇报。"""
+    """全屏免打扰总闸关掉时全屏不抑制，也就没有暂存与汇报。"""
     state = quiet_mode.QuietState()
     state.set_fullscreen(True)
     assert state.suppression_active(also_on_fullscreen=False) is False
@@ -249,7 +249,7 @@ class RecordingBubble:
 
             def show_text(inner, text, anchor, duration_ms, *, pet_scale=None,
                           subtitle="", sticky=False, buttons=None,
-                          title_first=False, width_locked=False):
+                          title_first=False, width_locked=False, accent=None):
                 inner.shown.append({
                     "text": str(text), "sticky": bool(sticky),
                     "duration_ms": int(duration_ms), "buttons": buttons,
@@ -360,7 +360,7 @@ def test_agent_link_hard_failure_alert_passes_through_quiet(win):
 
 
 def test_fullscreen_equivalent_queues_ordinary_alert(win):
-    """全屏等效免打扰（``quiet_also_on_fullscreen`` 默认开）同样暂存普通提醒。"""
+    """全屏等效免打扰（D88：``auto_hide_fullscreen`` 默认开）同样暂存普通提醒。"""
     quiet_mode.shared_quiet_state().set_fullscreen(True)
 
     win.show_alert("硬失败", duration_ms=6000, sticky=False, alert_type="watchdog")
@@ -370,7 +370,8 @@ def test_fullscreen_equivalent_queues_ordinary_alert(win):
 
 
 def test_fullscreen_equivalent_respects_disabled_flag(win):
-    win.cfg.set("quiet_also_on_fullscreen", False)
+    # D88：全屏等效免打扰跟随「全屏时自动隐藏」；关掉它就不抑制。
+    win.cfg.set("auto_hide_fullscreen", False)
     quiet_mode.shared_quiet_state().set_fullscreen(True)
 
     win.show_alert("卡住了", duration_ms=6000, sticky=False, alert_type="watchdog")
@@ -994,37 +995,26 @@ def _spin(qapp, done, *, timeout: float = 5.0) -> None:
     assert done(), "等待超时：条件在预算内未满足"
 
 
-def test_settings_rows_live_in_automation_domain_and_round_trip(qapp, tmp_path):
-    from pet import settings_quiet
+def test_quiet_settings_rows_retired_and_auto_hide_is_the_gate(qapp, tmp_path):
+    """D88：免打扰设置两行退役；全屏免打扰跟随 auto_hide_fullscreen。"""
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
 
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=False)
     try:
-        labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        page = dialog.pages.widget(labels.index("自动化与联动"))
-        for key in settings_quiet.ROW_KEYS:
-            row = dialog.findChild(SettingRow, f"settingRow_{key}")
-            assert row is not None, f"缺少设置行 {key}"
-            assert page.isAncestorOf(row), f"{key} 不在「自动化与联动」域里"
-
-        dialog.quiet_minutes_select.setCurrentIndex(
-            dialog.quiet_minutes_select.findData(120)
-        )
-        dialog.quiet_also_on_fullscreen_check.setChecked(False)
-        settings_quiet.save_quiet_settings(dialog)
-
-        assert dialog.config.get("quiet_minutes_default") == 120
-        assert dialog.config.get("quiet_also_on_fullscreen") is False
-        dialog.config.save()
-        assert Config(base=tmp_path).get("quiet_minutes_default") == 120
+        for key in ("quiet_minutes_default", "quiet_also_on_fullscreen"):
+            assert dialog.findChild(SettingRow, f"settingRow_{key}") is None, key
+        assert "quiet_also_on_fullscreen" not in dialog.config.data
+        assert dialog.config.get("quiet_minutes_default") == config_mod.DEFAULT_QUIET_MINUTES
     finally:
         dialog.close()
         qapp.processEvents()
 
 
 def test_config_normalizes_dirty_quiet_values(tmp_path):
-    """手改 config.json：档位归一到合法档、字符串布尔不得误开（#129 同规）。"""
+    """手改 config.json：档位归一到合法档（#129 同规）；退役的全屏键不再读入。"""
+    import json
+
     from pet.config import Config
 
     cfg = Config(base=tmp_path)
@@ -1032,53 +1022,19 @@ def test_config_normalizes_dirty_quiet_values(tmp_path):
     assert cfg.data["quiet_minutes_default"] == config_mod.DEFAULT_QUIET_MINUTES
     cfg.set("quiet_minutes_default", 45)
     assert cfg.data["quiet_minutes_default"] in config_mod.QUIET_MINUTE_CHOICES
-    cfg.set("quiet_also_on_fullscreen", "false")
-    assert cfg.data["quiet_also_on_fullscreen"] is False
+    assert cfg.save() is True
+
+    raw = json.loads(cfg.path.read_text(encoding="utf-8"))
+    raw["quiet_also_on_fullscreen"] = "false"
+    cfg.path.write_text(json.dumps(raw), encoding="utf-8")
+    assert cfg.reload() is True
+    assert "quiet_also_on_fullscreen" not in cfg.data, "退役键不得再被读回内存"
 
 
 def test_config_defaults_match_quiet_mode_constants(tmp_path):
-    """默认值 dict 的免打扰两键与 feature 常量必须一致（防止两处漂移）。"""
+    """默认档与 quiet_mode 常量一致；全屏联动键已退役（D88）。"""
     from pet.config import Config
 
     cfg = Config(base=tmp_path)
     assert cfg.get("quiet_minutes_default") == config_mod.DEFAULT_QUIET_MINUTES
-    assert cfg.get("quiet_also_on_fullscreen") is config_mod.DEFAULT_QUIET_ALSO_ON_FULLSCREEN
-
-
-# ---------------------------------------------------------------- 子宠页作用域
-def test_quiet_controls_are_editable_on_the_child_page(qapp, tmp_path):
-    """子宠页：免打扰两键可编辑，保存落**主配置**（消费方读的就是它）。
-
-    这两个键不在 ``PER_SLOT_SETTING_KEYS`` 里（子宠页曾经置灰：写了 slot 文件、
-    运行期读主配置 = 死开关）。独立设置进程现在按 key 分流到主配置，故恢复可用。
-    """
-    import json
-
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog
-
-    master = ModernSettingsDialog(Config(tmp_path), include_ai=False)
-    child = ModernSettingsDialog(Config(base=tmp_path, instance_id="slot-1"),
-                                 include_ai=False)
-    try:
-        for control in (master.quiet_minutes_select,
-                        master.quiet_also_on_fullscreen_check,
-                        child.quiet_minutes_select,
-                        child.quiet_also_on_fullscreen_check):
-            assert control.isEnabled() is True
-            assert control.toolTip() != "仅主桌宠可设置"
-
-        child.quiet_minutes_select.setCurrentIndex(
-            child.quiet_minutes_select.findData(120))
-        child.quiet_also_on_fullscreen_check.setChecked(True)
-        assert child._write_config() is True
-        # #271：空身份会话的配置面指向 config-slot-0.json（SlotRoutedConfig 的 path），
-        # 免打扰两键是全局键、落主配置——读盘要用主配置路径。
-        on_disk = json.loads(master.config._main.path.read_text(encoding="utf-8"))
-        assert on_disk["quiet_minutes_default"] == 120, "子宠页改的键必须真正生效"
-        assert on_disk["quiet_also_on_fullscreen"] is True
-    finally:
-        for dialog in (master, child):
-            dialog.close()
-            dialog.deleteLater()
-        qapp.processEvents()
+    assert "quiet_also_on_fullscreen" not in cfg.data

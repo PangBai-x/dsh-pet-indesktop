@@ -47,9 +47,8 @@ from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
 from .context_menus.icons import vector_menu_icon
 from .context_menus.menu_styles.common import install_outside_click_dismiss
-from .context_menus.shared import add_tray_action, open_deepseek_web
+from .context_menus.shared import add_tray_action, open_connected_dsh, open_deepseek_web
 from .desktop_notify import DesktopNotification, position_stack
-from .harness_launcher import launch_harness_gui
 from .library import MovieLibrary
 from .window import PetWindow
 from .fun_image_popup import restore_ojingjing_windows
@@ -1123,6 +1122,26 @@ class PetInstance:
         self.shell._on_window_exit_requested(self)
 
 
+def _voice_master_enabled(config) -> bool:
+    """语音总开关（D86）：关 = 所有 TTS 静音，音效不受影响。
+
+    读取口径与 `normalize_chime_config` 同源（缺键/非法回落默认开）。
+    独立成模块级函数，供只有 ``config`` 的鸭子壳（测试/门控判据）共用——
+    这些判据不依赖 AppShell 实例方法。
+    """
+    try:
+        value = config.get("voice_enabled", True)
+    except Exception:
+        logging.exception("读取语音总开关失败，按开启处理")
+        return True
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in ("0", "false", "no", "off", "关", "关闭"):
+        return False
+    return True
+
+
 class AppShell:
     """进程级外壳 —— 托盘、dock 菜单、更新、系统通知、碰撞会话、broker。
 
@@ -1523,7 +1542,8 @@ class AppShell:
         否则模块停用后光凭 speak 键就能把报时服务拉起来。
         """
         return bool(
-            self._festival_wanted()
+            _voice_master_enabled(self.config)
+            and self._festival_wanted()
             and self.config.get("festival_reminder_speak", False)
         )
 
@@ -1538,6 +1558,8 @@ class AppShell:
         """
         # 语音模块未激活：朗读是语音提供的增强，文字台词不受影响
         if not feature_activation_mod.is_active("voice"):
+            return False
+        if not _voice_master_enabled(self.config):
             return False
         for cfg in self._self_talk_voice_configs():
             try:
@@ -1561,6 +1583,8 @@ class AppShell:
         """
         if not feature_activation_mod.is_active("divination"):
             return False
+        if not _voice_master_enabled(self.config):
+            return False
         from .divination import normalize_divination_config
 
         cfg = normalize_divination_config(self.config)
@@ -1575,7 +1599,8 @@ class AppShell:
         VoiceChimeService（20s tick + edge-tts 线程）拉起来（`_todo_wanted` 已含模块闸）。
         """
         return bool(
-            self._todo_wanted()
+            _voice_master_enabled(self.config)
+            and self._todo_wanted()
             and self.config.get("todo_reminder_speak", False)
         )
 
@@ -1586,6 +1611,9 @@ class AppShell:
         # 语音模块未激活：整条通道不建——其它模块的「念出来」是语音提供的可选
         # 增强，模块没了增强自然失效（文字照出）。
         if not feature_activation_mod.is_active("voice"):
+            return False
+        # D86：总开关关 = 通道不存在，所有发声路径随之静音。
+        if not _voice_master_enabled(self.config):
             return False
         return (
             bool(self.config.get("voice_chime_enabled", False))
@@ -1603,6 +1631,8 @@ class AppShell:
             # 让位钩子：报时每次到点前先问节日提醒这一分钟要不要说话。
             # 用钩子而非让节日去"抢"通道，是为了与两个 QTimer 的触发先后解耦。
             service.yield_slot = self._chime_should_yield
+            # D86：语音输入的回答气泡要在这一段真的念完后收起。
+            service.on_speech_finished = self._on_voice_speech_finished
             self.voice_chime_service = service
         return self.voice_chime_service
 
@@ -1621,6 +1651,8 @@ class AppShell:
         # 层的 ensure_audio_channel 另有一闸）。
         if not (feature_activation_mod.is_active("voice")
                 and feature_activation_mod.is_active("chat")):
+            return False
+        if not _voice_master_enabled(self.config):
             return False
         return bool(self.config.get("chat_reply_voice_enabled", False))
 
@@ -1726,8 +1758,8 @@ class AppShell:
         """
         from .live_relay import ACCENT_BY_WINDOW, window_of
 
-        overlay = self._hotkey_overlay()
-        show = getattr(overlay, "show_bubble", None)
+        host = self._bubble_host()
+        show = getattr(host, "show_bubble", None)
         if callable(show):
             relay = getattr(self, "live_relay", None)
             try:
@@ -1788,6 +1820,10 @@ class AppShell:
         """
         if not feature_activation_mod.is_active("voice"):
             # 语音模块未激活：通道不存在（调用方全部按 None 降级：只出文字/气泡）
+            return None
+        if not _voice_master_enabled(self.config):
+            # D86 语音总开关：关 = 一切 TTS 静音；调用方（节日/待办/抽签/朗读）
+            # 全部按 None 降级成文字/气泡，不合成、不出声。
             return None
         channel = self._ensure_chime_service()
         if channel is not None and not channel.is_running():
@@ -1876,6 +1912,9 @@ class AppShell:
             return False
         if not feature_activation_mod.is_active("voice"):
             # 语音模块未激活：不发起任何后台合成
+            return False
+        if not _voice_master_enabled(self.config):
+            # D86：语音总开关关着，预合成出来也不会播——一个请求都不发。
             return False
         try:
             started = self_talk_voice.start_precache(
@@ -2733,6 +2772,26 @@ class AppShell:
     def _hotkey_overlay(self):
         return getattr(self, "_overlay_shell", None)
 
+    def _bubble_host(self):
+        """热键/通道反馈的气泡宿主（拓扑无关，2026-12-02 用户实测修复）。
+
+        ``_hotkey_overlay()`` 只覆盖 overlay 拓扑；legacy（任务栏捕获兼容 /
+        ``stream_capture_mode=true``）下它恒为 None，直接拿它冒泡会让
+        F9/F10/F11 的录音提示与 live 回复气泡**静默消失**（用户侧表现为"按了
+        没反应"，日志里无痕）。这里退回 ``self.win`` 的跨拓扑访问器：legacy
+        返回主窗 PetWindow、overlay 返回合成壳，两者 ``show_bubble`` 同契约
+        （含 duration_ms / subtitle / accent 关键字）。两者都不可用时由
+        ``self.win`` 的 ``_EmptyPetHost`` 兜底（``show_bubble`` 恒 False，安全
+        no-op，不抛）。
+        """
+        overlay = self._hotkey_overlay()
+        if callable(getattr(overlay, "show_bubble", None)):
+            return overlay
+        host = self.win
+        if callable(getattr(host, "show_bubble", None)):
+            return host
+        return None
+
     def _hotkey_open_chat(self) -> None:
         """AI 对话：与右键「AI 对话」同一条入口（内部已处理 overlay 拓扑的回退）。"""
         opener = getattr(self.instance, "open_chat", None)
@@ -2809,6 +2868,9 @@ class AppShell:
                 bubble_hold=self._voice_bubble_hold,
                 max_seconds=float(self._voice_max_seconds()),
             )
+            # D86：voice_input 预留的 reply_ready 此前无人消费——语音发送后的回复
+            # 只有（默认关着的）朗读，没有可见气泡。
+            controller.reply_ready.connect(self._voice_reply_bubble)
             self._voice_input_controller = controller
         return controller
 
@@ -2839,22 +2901,80 @@ class AppShell:
         """回复朗读：跟「助手回复朗读」的门（默认关），共用音频通道不新起。"""
         if not self._chat_reply_voice_wanted():
             return
-        service = self._ensure_chime_service()
+        # ensure_audio_channel 含语音总开关（D86）：关着时返回 None，直接静音。
+        service = self.ensure_audio_channel()
         speak = getattr(service, "speak", None)
         if callable(speak):
             # 交互应答口径（回应用户刚做的动作，与点击自言自语同）。
             speak(text, log_tag="语音输入回复", respect_quiet=False)
 
+    # ------------------------------------------------ 语音输入回答气泡（D86）
+    def _voice_reply_bubble(self, text: str) -> None:
+        """语音发送后的回答气泡（``VoiceInputController.reply_ready`` 的消费者）。
+
+        此前这条信号没有任何消费者：语音发送后的回复只进朗读（``chat_reply_voice``
+        默认关），用户什么都看不到。气泡与朗读解耦——朗读关着也照样上屏。
+
+        时长按字数估一个**上限**：4s + 300ms/字（8s–180s）。TTS 正常时由
+        :meth:`_on_voice_speech_finished` 在真正念完后提前收起；合成失败 / 未开
+        朗读 / 系统无播放器时，这段时长保证气泡不会比语音先消失（红线 7 的
+        可见面），也不会永久挂着。
+        """
+        text = str(text or "").strip()
+        if not text:
+            return
+        host = self._bubble_host()
+        show = getattr(host, "show_bubble", None)
+        if not callable(show):
+            return
+        duration_ms = max(8000, min(180000, int((4.0 + len(text) * 0.30) * 1000)))
+        try:
+            shown = bool(show(text, duration_ms=duration_ms))
+        except Exception:
+            logging.exception("语音输入回答气泡展示失败")
+            return
+        if shown:
+            # 只在真的上屏时记账：被提醒让路丢弃时不能留下“假活动气泡”，
+            # 否则播报结束会去误收当前提醒。
+            self._voice_reply_bubble_text = text
+
+    def _on_voice_speech_finished(self, text: str) -> None:
+        """音频通道回报「这一段 speak 念完了」（D86）：收起对应的回答气泡。
+
+        安全收起三道闸：① 文本必须与当前回答气泡一致（报时/点击朗读/更新的一条
+        播报念完不会误收）；② 提醒正在占用气泡位时不动（审批/问题不能被收走）；
+        ③ 当前气泡仍是这条回答（``_raw_text`` 相同）才 ``hide_bubble``——气泡已被
+        新内容覆盖时只清记账，不关别人的气泡。
+        """
+        current = getattr(self, "_voice_reply_bubble_text", "")
+        text = str(text or "").strip()
+        if not current or text != current:
+            return
+        host = self._bubble_host()
+        if getattr(host, "_alert_current", None) is not None:
+            return
+        bubble = getattr(host, "_speech_bubble", None)
+        if str(getattr(bubble, "_raw_text", "") or "") != current:
+            self._voice_reply_bubble_text = ""
+            return
+        self._voice_reply_bubble_text = ""
+        hide = getattr(host, "hide_bubble", None)
+        if callable(hide):
+            try:
+                hide()
+            except Exception:
+                logging.exception("收起语音输入回答气泡失败")
+
     def _voice_bubble(self, text: str) -> None:
-        overlay = self._hotkey_overlay()
-        show = getattr(overlay, "show_bubble", None)
+        host = self._bubble_host()
+        show = getattr(host, "show_bubble", None)
         if callable(show):
             show(text)
 
     def _voice_bubble_hold(self, text: str) -> None:
         """录音期间的气泡常驻（不自动消失；取消/发送/到上限由结果提示替换）。"""
-        overlay = self._hotkey_overlay()
-        show = getattr(overlay, "show_bubble", None)
+        host = self._bubble_host()
+        show = getattr(host, "show_bubble", None)
         if not callable(show):
             return
         show(text, int((self._voice_max_seconds() + 5) * 1000))
@@ -3218,8 +3338,8 @@ class AppShell:
         # - 退场（hit=False）必须等各窗**恢复显示之后**再结算——结束汇报经
         #   ``MultiWindowProxy`` 只投向可见窗，窗口还没回来就结算等于把攒下的
         #   提醒汇报给空气（交付确认兜底会让它下一拍重试，但正序才是常态路径）。
-        # 也刻意不走下面那个按 auto_hide_fullscreen 的逐窗过滤：那是自动隐藏的
-        # 开关，与 quiet_also_on_fullscreen 是两个独立偏好。
+        # 也刻意不走下面那个按 auto_hide_fullscreen 的逐窗过滤：那是"要不要隐藏"
+        # 的开关；免打扰总闸虽然同源（D88），但两者执行面不同（隐藏 vs 抑制提醒）。
         from . import quiet_mode
 
         if hit:
@@ -4167,8 +4287,8 @@ class AppShell:
         menu.addSeparator()
         if self.enable_chat:
             if feature_activation_mod.is_active("system_tools"):
-                # dsh 服务管理属系统工具模块（与 chat 无关，只挂构建能力分支）
-                menu.addAction('启动 dsh web 界面', lambda: launch_harness_gui(win, target="web"))
+                # D78：打开桌宠所连接的 DSH 地址（可能是远端宿主），不拉起本机服务
+                menu.addAction('打开 DSH 界面', lambda: open_connected_dsh(win))
         else:
             # 纯桌宠版本不提供本地 DSH 启动入口，只保留网页版入口
             menu.addAction('打开网页版 DeepSeek', open_deepseek_web)

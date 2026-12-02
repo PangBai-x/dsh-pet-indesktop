@@ -78,9 +78,9 @@ def _local_backend_ids() -> frozenset:
 # 值非法」时的落点，两者分叉会让「默认」出现两种含义。
 DEFAULT_BACKEND = BACKEND_EDGE
 DEFAULT_TTS_FALLBACK = True
-#: 「使用插件的语音合成」开关（D54）：开 = DSH 已连接时插件合成排链首，失败退本地；
-#: 关 = 只用本地引擎（DSH 再可用也不发请求）。默认开，与 D53「DSH 优先」一致。
-DEFAULT_USE_PLUGIN_TTS = True
+#: 语音总开关（D86，取代 D54 的「使用插件的语音合成」）：开 = DSH 已连接时插件
+#: 合成排链首、失败退本地引擎；关 = 所有 TTS 静音。默认开。
+DEFAULT_VOICE_ENABLED = True
 
 # edge-tts 中英文音色下拉列表（value=音色名，label=友好中文标签）。
 # 2026-09-22 按微软在线音色表（``edge_tts.list_voices()``，322 款）重建：老清单里
@@ -189,7 +189,7 @@ def default_chime_config() -> dict:
         "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空用内置库）
         "voice_chime_tts_backend": DEFAULT_BACKEND,  # 本地引擎（设置页下拉里的 id）
         "voice_chime_tts_fallback": DEFAULT_TTS_FALLBACK,  # 主后端失败自动回退后备后端
-        "voice_chime_use_plugin_tts": DEFAULT_USE_PLUGIN_TTS,  # 插件合成优先（D54）
+        "voice_enabled": DEFAULT_VOICE_ENABLED,  # 语音总开关（D86）
     }
     for provider in tts.providers():
         for spec in provider.fields:
@@ -216,7 +216,7 @@ def clean_flag(value, default: bool = True) -> bool:
 def clean_backend(value) -> str:
     """清洗合成后端 id：必须是设置页可配的本地引擎（edge / sapi），非法回落默认。
 
-    dsh（插件链路）不在本地引擎之列：它由「使用插件的语音合成」开关与链序逻辑
+    dsh（插件链路）不在本地引擎之列：它由语音总开关（voice_enabled）与链序逻辑
     安排（``synth_attempts``），用户配置里出现 "dsh" 也回落默认——引擎下拉里
     根本没有它（D54）。
     """
@@ -246,9 +246,10 @@ def synth_attempts(cfg: dict, secrets: dict | None = None) -> tuple[tts.TtsAttem
     values_map = cfg.get("providers") or {}
     secret_map = secrets or {}
     attempts: list[tts.TtsAttempt] = []
-    # 插件合成优先（D54）：开关开着且 DSH 已连接时把 dsh 放链首，失败由本地链兜底；
-    # 开关关着时只发本地链（DSH 再可用也不发请求）。配置只在 DSH 插件（红线 8）。
-    if clean_flag(cfg.get("use_plugin", DEFAULT_USE_PLUGIN_TTS), DEFAULT_USE_PLUGIN_TTS)             and tts.dsh.ready() and backend != "dsh":
+    # 插件合成优先（D86 语音总开关的「开」语义）：DSH 已连接时把 dsh 放链首，
+    # 失败由本地链兜底。总开关关着时服务层根本不会走到这里（全部静音）。
+    # 配置只在 DSH 插件（红线 8）。
+    if tts.dsh.ready() and backend != "dsh":
         order = ["dsh", *order]
     for provider_id in order:
         provider = tts.get(provider_id)
@@ -373,9 +374,9 @@ def normalize_chime_config(config) -> dict:
         "fallback": clean_flag(
             config.get("voice_chime_tts_fallback", DEFAULT_TTS_FALLBACK), DEFAULT_TTS_FALLBACK
         ),
-        "use_plugin": clean_flag(
-            config.get("voice_chime_use_plugin_tts", DEFAULT_USE_PLUGIN_TTS),
-            DEFAULT_USE_PLUGIN_TTS,
+        "voice_enabled": clean_flag(
+            config.get("voice_enabled", DEFAULT_VOICE_ENABLED),
+            DEFAULT_VOICE_ENABLED,
         ),
         "providers": providers,
         # —— 历史平铺键（兼容既有调用点）——

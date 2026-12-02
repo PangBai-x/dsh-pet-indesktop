@@ -115,13 +115,15 @@ def test_find_harness_process_skips_foreign_listener(monkeypatch):
 
 def test_find_harness_process_accepts_dsh_web(monkeypatch):
     cmdline = r'"D:\NODEJS\node.exe" C:\Users\x\AppData\Roaming\npm/node_modules/@deepseek-ai/dsh/lib/bin.js web'
-    monkeypatch.setattr(hl, "is_running", lambda port: port == 3080)
-    monkeypatch.setattr(hl, "listener_pids", lambda port: [13320] if port == 3080 else [])
+    # D78：项目默认端口 3001（3080 不再被探测——可能是桌面端等外部服务）
+    monkeypatch.setattr(hl, "is_running", lambda port: port == hl.DEFAULT_PORT)
+    monkeypatch.setattr(hl, "listener_pids",
+                        lambda port: [13320] if port == hl.DEFAULT_PORT else [])
     monkeypatch.setattr(hl, "process_command_line", lambda pid: cmdline)
     monkeypatch.setattr(hl, "_pid_image_path", lambda pid: r"D:\NODEJS\node.exe")
     target = hl.find_harness_process()
     assert target is not None
-    assert (target.port, target.pid) == (3080, 13320)
+    assert (target.port, target.pid) == (hl.DEFAULT_PORT, 13320)
     assert "dsh" in target.command_line
 
 
@@ -430,17 +432,23 @@ def _harness_submenu(menu):
     return action.menu()
 
 
-def test_harness_submenu_wires_three_lifecycle_actions(tmp_path, monkeypatch):
-    """子菜单齐全，且各自绑到正确的 (action, target)（启动/重启/停止 不能串线）。
+def test_harness_submenu_wires_open_and_lifecycle_actions(tmp_path, monkeypatch):
+    """子菜单齐全：打开界面走连接地址（不拉本机服务），重启/停止按 (action, target) 串线。
 
-    启动只有 web 界面一个入口（2026-11-24 统一 `dsh web`）；重启/停止仍是
-    一套（只作用于 web 服务进程，不跟随拉起目标）。
+    D78（2026-12-01 用户裁定）：启动项改「打开 DSH 界面」——打开桌宠所连接的
+    DSH 地址（chat.dsh.base_url），不再复用/拉起本机实例；重启/停止仍只作用于
+    本机 web 服务进程。
     """
     from PySide6.QtWidgets import QApplication, QMenu
 
     app = QApplication.instance() or QApplication([])
     from pet.context_menus.shared import add_harness
 
+    opened: list = []
+    monkeypatch.setattr(
+        "pet.context_menus.shared.open_connected_dsh",
+        lambda pet: opened.append(pet) or True,
+    )
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(
         "pet.context_menus.shared.launch_harness_gui",
@@ -454,16 +462,15 @@ def test_harness_submenu_wires_three_lifecycle_actions(tmp_path, monkeypatch):
     add_harness(menu, _Pet())
     submenu = _harness_submenu(menu)
     assert _menu_labels(submenu) == [
-        "启动 dsh web 界面", "重启服务", "停止服务",
+        "打开 DSH 界面", "重启服务", "停止服务",
     ]
     for action in submenu.actions():
         action.trigger()
     # 菜单可见时的回调会被推迟到关闭后执行；这里直接驱动菜单关闭路径
     menu.close()
     app.processEvents()
-    assert calls == [
-        ("start", "web"), ("restart", "auto"), ("stop", "auto"),
-    ]
+    assert len(opened) == 1, "「打开 DSH 界面」必须走 open_connected_dsh（不拉本机服务）"
+    assert calls == [("restart", "auto"), ("stop", "auto")]
     del app, tmp_path
 
 
@@ -503,12 +510,12 @@ def test_lite_build_hides_the_harness_submenu(tmp_path, monkeypatch):
     menu = QMenu()
     add_harness(menu, _Pet())
     assert "DeepSeek Harness" in _menu_labels(menu)
-    assert "启动 dsh web 界面" not in _menu_labels(menu)
+    assert "打开 DSH 界面" not in _menu_labels(menu)
     assert "启动桌面端界面" not in _menu_labels(menu), "桌面端入口已随桌面端出局删除"
     assert "停止服务" not in _menu_labels(menu)
     submenu = _harness_submenu(menu)
     assert _menu_labels(submenu) == [
-        "启动 dsh web 界面", "重启服务", "停止服务",
+        "打开 DSH 界面", "重启服务", "停止服务",
     ]
     menu.close()
     app.processEvents()
@@ -531,7 +538,7 @@ def test_harness_submenu_actions_close_on_trigger(tmp_path, monkeypatch):
     add_harness(menu, _Pet())
     submenu = _harness_submenu(menu)
     assert _menu_labels(submenu) == [
-        "启动 dsh web 界面", "重启服务", "停止服务",
+        "打开 DSH 界面", "重启服务", "停止服务",
     ]
     for action in submenu.actions():
         assert bool(action.property("closeOnTrigger")), action.text()

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""设置页「互动」域：页内任务标签（点击与音效 / 自言自语 / 天气 / 趣味）+ 本域全部设置行。
+"""设置页「互动」域：页内任务标签（点击与音效 / 定位 / 自言自语 / 天气 / 趣味 / 快捷键）。
 
 **为什么单独一个模块**：``modern_settings_dialog.py`` 是"上帝对话框"（行数预算
 反复触顶），本域的行定义与页装配搬到这里，收益是双向的——既让互动域长得像
@@ -7,10 +7,14 @@
 
 **为什么用页内标签而不是再拆一个侧栏域**：侧栏域清单是外部契约
 （``SETTINGS_DOMAIN_NAV``，多处测试与截图脚本按索引/名称依赖）；同一个能力域内的
-多个**同级任务**适合页内标签（先例：菜单域的 菜单编排 / 快捷启动 / 外观）。本域四个
-标签就是四个同级任务：**点击与音效**（输入 + 点击反馈）、**自言自语**（周期气泡的
-节奏，加上两条链路共用的台词与配图）、**天气**、**趣味**（卡片名仍是「抽签」）——后两个都是"用户主动
-拉一次、桌宠给一个结果"的互动面，行与控件由各自模块构建（本模块只挂页）。
+多个**同级任务**适合页内标签（先例：菜单域的 菜单编排 / 外观）。本域标签就是同级
+任务：**点击与音效**（点击反馈）、**定位**（D87 从桌宠·动作与碰撞移入的锁定位置）、
+**自言自语**（周期气泡的节奏，加上两条链路共用的台词与配图）、**天气**、**趣味**
+（卡片名仍是「抽签」）、**快捷键**——后三个都是"用户主动拉一次、桌宠给一个结果"的
+互动面（快捷键是"怎么唤出它"），行与控件由各自模块构建（本模块只挂页）。
+
+D87 起「输入」组随「鼠标穿透」行删除（该开关的唯一入口 = 托盘右键，避免两套
+开关）；配置键 ``mouse_through`` 与平台穿透逻辑保持不变。
 
 **接线契约**（与 ``settings_file_interpret`` 同口径）：
 
@@ -28,8 +32,8 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from .settings_widgets import SettingRow, SettingsSection, SettingsTabContainer
 
-TAB_KEYS = ("click", "self_talk", "weather", "divination", "hotkeys")
-TAB_LABELS = ("点击与音效", "自言自语", "天气", "趣味", "快捷键")
+TAB_KEYS = ("click", "position", "self_talk", "weather", "divination", "hotkeys")
+TAB_LABELS = ("点击与音效", "定位", "自言自语", "天气", "趣味", "快捷键")
 
 
 def _page(dialog, title: str, sections: list[tuple[str, list[SettingRow]]]) -> QWidget:
@@ -124,12 +128,16 @@ def build_self_talk_rows(dialog) -> list[SettingRow]:
     ]
 
 
-def build_interaction_domain(dialog) -> QWidget:
-    """「互动」域整页：一个页内任务标签容器（四个标签各含自己的组）。
+def build_interaction_domain(dialog, *, position_rows: list[SettingRow] | None = None) -> QWidget:
+    """「互动」域整页：一个页内任务标签容器（六个标签各含自己的组）。
 
-    组名 ``输入`` / ``点击反馈`` / ``自言自语`` / ``天气`` / ``抽签`` 保持不变——
+    组名 ``点击反馈`` / ``位置`` / ``自言自语`` / ``天气`` / ``抽签`` 保持不变——
     它们是对外契约，既有用例（test_menu_layout / test_desktop_pet_features /
     test_requested_regressions / test_settings_interaction_tabs）按组名硬编码断言。
+
+    ``position_rows``：D87 从「桌宠 · 动作与碰撞」移过来的既有 ``lock_position``
+    行（由 ``_rebuild_domain_navigation`` 先 claim 再传入）；独立调用/测试不传时
+    现场建一行，保证标签页本身可单测。
     """
     tabs = SettingsTabContainer(dialog)
     tabs.addTab(
@@ -138,28 +146,31 @@ def build_interaction_domain(dialog) -> QWidget:
         _page(
             dialog,
             TAB_LABELS[0],
-            [
-                (
-                    "输入",
-                    [
-                        SettingRow(
-                            "mouse_through",
-                            "鼠标穿透",
-                            "开启后桌宠不接收鼠标事件，点击穿透到下层窗口。",
-                            dialog.mouse_through_check,
-                        )
-                    ],
-                ),
-                ("点击反馈", build_click_rows(dialog)),
-            ],
+            [("点击反馈", build_click_rows(dialog))],
         ),
     )
+    # D87：定位（锁定位置）从桌宠·动作与碰撞移入互动；鼠标穿透行删除后，
+    # 原「输入」组不再存在（开关唯一入口 = 托盘右键）。
+    if not position_rows:
+        position_rows = [
+            SettingRow(
+                "lock_position",
+                "锁定位置",
+                "桌宠固定不动，无法拖动（点击互动仍有效）。",
+                dialog.lock_position_check,
+            )
+        ]
     tabs.addTab(
         TAB_KEYS[1],
         TAB_LABELS[1],
-        _page(dialog, TAB_LABELS[1], [("自言自语", build_self_talk_rows(dialog))]),
+        _page(dialog, TAB_LABELS[1], [("位置", list(position_rows))]),
     )
-    # 第三个同级任务：天气（"桌宠替你看一眼外部数据"，与「点击显示余额」同族）。
+    tabs.addTab(
+        TAB_KEYS[2],
+        TAB_LABELS[2],
+        _page(dialog, TAB_LABELS[2], [("自言自语", build_self_talk_rows(dialog))]),
+    )
+    # 第四个同级任务：天气（"桌宠替你看一眼外部数据"）。
     # 行与控件都由 settings_weather 构建（本模块只挂页，与 file_interpret 同口径）。
     # 模块未激活：标签整页不构造（其 save 在 _write_config 里同样被跳过，
     # 配置与数据保持原样，重新激活后原样回来）。
@@ -168,8 +179,8 @@ def build_interaction_domain(dialog) -> QWidget:
     if _fa.is_active("weather"):
         from .weather.settings import build_weather_tab
 
-        tabs.addTab(TAB_KEYS[2], TAB_LABELS[2], build_weather_tab(dialog))
-    # 第四个同级任务：每日一签（"用户主动拉一次、桌宠给一个结果"，同天气一族）。
+        tabs.addTab(TAB_KEYS[3], TAB_LABELS[3], build_weather_tab(dialog))
+    # 第五个同级任务：每日一签（"用户主动拉一次、桌宠给一个结果"，同天气一族）。
     # **标签名用「趣味」**：她 2026-10-15 的归类要求是「抽签这个功能…归类为趣味」；
     # 卡片/分组名仍是「抽签」。落地形态是**页内标签而不是一级域**——只有一组的
     # 「趣味」一级域按 docs/SETTINGS-CHANGE-GATES.md 的准入不合格（新域须 ≥2 稳组，
@@ -178,13 +189,13 @@ def build_interaction_domain(dialog) -> QWidget:
     from .divination.settings import build_divination_tab
 
     if _fa.is_active("divination"):
-        tabs.addTab(TAB_KEYS[3], TAB_LABELS[3], build_divination_tab(dialog))
-    # 第五个同级任务：全局快捷键（"用户怎么唤出它"）。默认全不绑，见 settings_hotkeys。
+        tabs.addTab(TAB_KEYS[4], TAB_LABELS[4], build_divination_tab(dialog))
+    # 第六个同级任务：全局快捷键（"用户怎么唤出它"）。默认全不绑，见 settings_hotkeys。
     from .settings_hotkeys import build_hotkey_rows
 
     tabs.addTab(
-        TAB_KEYS[4],
-        TAB_LABELS[4],
-        _page(dialog, TAB_LABELS[4], [("快捷键", build_hotkey_rows(dialog))]),
+        TAB_KEYS[5],
+        TAB_LABELS[5],
+        _page(dialog, TAB_LABELS[5], [("快捷键", build_hotkey_rows(dialog))]),
     )
     return tabs

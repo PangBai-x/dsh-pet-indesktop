@@ -1,13 +1,17 @@
 # -*- coding: utf-8 -*-
-"""截图翻译引擎：OCR 原文 → 聊天模型的文本翻译（自动中英互译）。
+"""截图翻译引擎：OCR 原文 → 官方翻译 API（D87），未配置时回退聊天模型。
 
-为什么走聊天模型而不是专用翻译 API：用户在设置里已经配好了聊天服务，
-多接一个翻译服务就是多一份配置、多一把 Key——短文本翻译是聊天模型的
-基本功。这里只发**纯文本**（不碰图像、不碰视觉端点），端点/Key 纪律与
-``pet/vision.py`` 同口径：文本翻译只用聊天配置自己的 base_url 与 Key。
+为什么先走官方翻译 API：D15 定的是「百度/阿里云官方机器翻译」，D87 落地为
+百度通用文本翻译 + 阿里云机器翻译通用版。截图 OCR 文本量小、手动触发，
+通用文本接口的免费额度足够；只发**纯文本**（不碰图像、不碰视觉端点），
+原图不出本机（隐私口径与本地 OCR 一致）。
 
-同步阻塞（超时按 provider 配置，默认 60s 起）；调用方（``actions``）负责
-放后台线程，GUI 线程不许直接调。
+**兜底规则（D15）**：官方 API 一家都没配置 → 沿用既有聊天模型直调；
+已配置但调用失败 → 显式报错，**不**回退聊天模型（用户选了翻译这条路，
+失败是这条路的失败）。官方接口的实现与签名在 ``translate_api``。
+
+同步阻塞（官方 API 20s 超时；聊天回退按 provider 配置，默认 60s 起）；
+调用方（``actions``）负责放后台线程，GUI 线程不许直接调。
 """
 
 from __future__ import annotations
@@ -56,6 +60,17 @@ def translate_text(text: str, config, *, target: str | None = None) -> str:
     source = str(text or "").strip()
     if not source:
         raise TranslateError("没有可翻译的文字")
+
+    # D87：已配置官方 API → 走官方链；一家都没配置才回退下面的聊天模型。
+    from .translate_api import TranslateApiError, translate_with_api
+
+    try:
+        api_result = translate_with_api(source, config, target=target)
+    except TranslateApiError as exc:
+        # 已配置但失败：显式报错不换路（D15）。不把底层 URL/密钥带进用户文案。
+        raise TranslateError(str(exc)) from exc
+    if api_result is not None:
+        return api_result
 
     from .vision_bridge import resolve_chat_context
 

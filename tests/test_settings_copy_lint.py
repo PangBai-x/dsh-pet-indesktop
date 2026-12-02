@@ -67,8 +67,8 @@ _ROW_WHITELIST: dict[str, frozenset[str]] = {
     # `voice_chime_voice` / `festival_custom_quotes_west` 四条豁免已随文案重写而失效
     # ——新文案不再出现 HH/MM、API、KJV 这些 token，所以按本文件「白名单不是垃圾桶」
     # 的口径把它们**删掉**（防腐烂用例会盯着失效条目）。
-    # 免费视觉模型名：用户要按这个名字去服务商侧配置，删掉就无法照做。
-    "proactive_free": frozenset({"GLM"}),
+    # D83：`proactive_free` 的 GLM 豁免随「识屏用单独的看图模型」行退役（视觉模型
+    # 配置归 DSH 插件）；白名单不是垃圾桶——行没了，豁免同步删。
     # 自定义台词模板是 JSON：用户要复制/粘贴的就是它。
     "dialogue_mode": frozenset({"JSON"}),
     "dialogue_template_actions": frozenset({"AI", "JSON"}),

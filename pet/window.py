@@ -3413,10 +3413,13 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         # 在主线程解析好快照，避免后台 worker 线程改写共享配置对象
         import copy
         settings = self.cfg.chat_settings()
-        provider = copy.copy(settings.active_config)
-        provider.api_key = self.cfg.resolve_api_key(provider)
-        # whale.8：本地默认人格文案已摘除（人格由 DSH 注入），视觉请求不再带人设段。
+        # D81：DSH 已连接 → 视觉走 DSH（shared brain）；未连接 → 本地视觉兜底。
+        dsh = settings.dsh if getattr(settings, 'dsh', None) is not None and settings.dsh.enabled else None
+        provider = None
         system_prompt = ""
+        if dsh is None:
+            provider = copy.copy(settings.active_config)
+            provider.api_key = self.cfg.resolve_api_key(provider)
         # 自我识别提示用的角色显示名（截图里的桌宠就是它自己）；别名优先
         pet_name = self.cfg.character_display_name(
             str(self.cfg.get('character', catalog.DEFAULT_CHARACTER))
@@ -3424,7 +3427,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
 
         threading.Thread(
             target=self._look_worker,
-            args=(provider, system_prompt, pet_name),
+            args=(provider, system_prompt, pet_name, dsh),
             daemon=True,
             name="pet-look-screen",
         ).start()
@@ -3433,15 +3436,21 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         """公开转发：触发一次"看看屏幕"识别（等价 _on_look_screen）。"""
         self._on_look_screen()
 
-    def _look_worker(self, provider: Any, system_prompt: str, pet_name: str = "") -> None:
+    def _look_worker(self, provider: Any, system_prompt: str, pet_name: str = "", dsh: Any = None) -> None:
         # 延迟导入：无 Chat / 不使用「看看屏幕」的实例启动时不加载 PIL
         from . import vision as vision_mod
         try:
             shot = vision_mod.capture_screen_bytes()
             app_info = vision_mod.foreground_app_info()
-            reply = vision_mod.ask_about_screen(
-                shot, app_info, system_prompt, provider, pet_name=pet_name
-            )
+            if dsh is not None:
+                # D81：DSH 视觉（附件协议）——与聊天同一个大脑、同一套密钥
+                reply = vision_mod.ask_about_screen_via_dsh(
+                    shot, app_info, dsh, pet_name=pet_name, entry='pet-screen',
+                )
+            else:
+                reply = vision_mod.ask_about_screen(
+                    shot, app_info, system_prompt, provider, pet_name=pet_name
+                )
             if shiboken6.isValid(self) is False:
                 return  # 窗口已销毁（退出/切角色），不再触碰信号
             user_text = f"[看看屏幕] 前台窗口：{app_info}" if app_info else "[看看屏幕]"
@@ -3717,7 +3726,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
     def show_bubble(self, text: str, duration_ms: int = 3200, subtitle: str | None = None,
                     *, sticky: bool = False, buttons: list[tuple[str, object]] | None = None,
                     title_first: bool = False, width_locked: bool = False,
-                    reserve: bool = True) -> bool:
+                    reserve: bool = True, accent: str | None = None) -> bool:
         """向桌宠头顶冒泡提示（app 层反馈用，非侵入）。重要气泡会占用气泡位。
 
         ``sticky=True`` 显示「一直挂到主动关闭」的气泡（审批等）：不启动自动
@@ -3727,6 +3736,9 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         ``buttons=[(label, callback), ...]`` 进入「交互气泡」模式（审批同意/拒绝、
         问题 A/B/C）：按钮内嵌在气泡里，点击即回调（上层据此回写 DSH），
         且自动 sticky（点选前一直挂着）。
+
+        ``accent``（D85）：hex 颜色，覆盖气泡边框与来源徽标色——与 overlay 壳
+        同名参数同契约（D67 live 分源样式在 legacy 拓扑下也能上色）。
 
         提醒消息队列激活期间（有审批/问题/硬失败/卡住提醒在展示），普通气泡
         直接让路丢弃，不覆盖提醒弹窗。
@@ -3748,7 +3760,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             self._speech_bubble.show_text(
                 self._sticky_text, window_placement.bubble_anchor_rect(self), 0,
                 pet_scale=self.scale, subtitle=self._sticky_subtitle, sticky=True,
-                buttons=self._sticky_buttons,
+                buttons=self._sticky_buttons, accent=accent,
             )
             return True
         _set_speech_bubble_interactive(self)
@@ -3757,7 +3769,8 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             self.hold_bubble(duration_ms / 1000.0 + 2.0)
         self._speech_bubble.show_text(
             str(text), window_placement.bubble_anchor_rect(self), duration_ms, pet_scale=self.scale,
-            subtitle=str(subtitle or ""), title_first=title_first, width_locked=width_locked)
+            subtitle=str(subtitle or ""), title_first=title_first, width_locked=width_locked,
+            accent=accent)
         return True
 
     def hide_bubble(self, *args, **kwargs):

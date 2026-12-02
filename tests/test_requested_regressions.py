@@ -1327,8 +1327,8 @@ def test_modern_settings_finished_refreshes_even_on_rejected(tmp_path, monkeypat
     assert refreshed == [1], "Rejected 关闭也必须刷新桌宠"
 
 
-def test_ai_page_warns_when_keyring_unavailable(tmp_path, monkeypatch):
-    """keyring 不可用时保存视觉凭据必须提示，且 key 仅保留内存（不落盘明文）。"""
+def test_ai_page_d83_has_no_vision_config_rows(tmp_path, monkeypatch):
+    """D83：设置窗不再出现视觉模型/端点/Key 行，配置唯一来源在 DSH 插件。"""
     from PySide6.QtWidgets import QApplication
 
     import pet.modern_settings_dialog as settings_mod
@@ -1336,24 +1336,10 @@ def test_ai_page_warns_when_keyring_unavailable(tmp_path, monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-
-    class FakeStore:
-        def get(self, _ref):
-            return ""
-
-        def set(self, _ref, _value):
-            return False
-
-    warnings = []
-    monkeypatch.setattr(settings_mod.QMessageBox, "warning", lambda *a, **k: warnings.append(a))
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    monkeypatch.setattr(dialog.ai_page, "_secret_store_type", FakeStore)
-    dialog.ai_page.vision_same.setChecked(False)
-    dialog.ai_page.vision_key.setText("sk-new")
-    dialog.ai_page.save()
-    assert len(warnings) == 1
-    assert "系统安全存储" in str(warnings[0][2])
-    assert dialog.ai_page.settings.active_config.vision_api_key == "sk-new"
+    for key in ("vision_same", "vision_model", "vision_url", "vision_key"):
+        assert dialog.findChild(settings_mod.SettingRow, f"settingRow_{key}") is None, key
+    assert not hasattr(dialog.ai_page, "vision_same")
     dialog.close()
     app.processEvents()
 

@@ -2354,41 +2354,23 @@ def test_connection_test_reports_certificate_hint(monkeypatch):
     assert "证书" in msg
 
 
-def test_ai_settings_page_warns_when_keyring_unavailable(tmp_path, monkeypatch):
-    """视觉 API Key 在 keyring 不可用时须提示，且 key 仅保留内存（不落盘明文）。
-
-    whale.8 删除旧 AI 设置对话框后，这条纪律的落点是设置页的「视觉能力」组
-    （视觉是本地例外，唯一还会写本地凭据的地方）。
-    """
+def test_ai_settings_page_d83_never_writes_vision_config(tmp_path, monkeypatch):
+    """D83：AI 设置页不再提供/写入本地视觉配置（视觉模型唯一来源在 DSH 插件）。"""
     from PySide6.QtWidgets import QApplication
 
     import pet.chat.ai_settings_page as page_mod
-    import pet.chat.models as models_mod
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    warnings = []
-
-    class FakeStore:
-        def get(self, _ref):
-            return ""
-
-        def set(self, _ref, _value):
-            return False
-
-        def delete(self, _ref):
-            return False
-
-    monkeypatch.setattr(models_mod, "SecretStore", FakeStore)
-    monkeypatch.setattr(page_mod.QMessageBox, "warning", lambda *a, **k: warnings.append(a))
     cfg = Config(tmp_path)
     page = page_mod._AiSettingsPage(cfg)
-    page.vision_same.setChecked(False)
-    page.vision_key.setText("sk-new")
+    assert not hasattr(page, "vision_same")
+    assert not hasattr(page, "vision_key")
+    before = cfg.chat_settings().active_config
+    snapshot = (before.vision_same_as_chat, before.vision_model, before.vision_base_url, before.vision_api_key)
     page.save()
-    assert len(warnings) == 1
-    assert "系统安全存储" in str(warnings[0][2])
-    assert page.settings.active_config.vision_api_key == "sk-new"
+    after = cfg.chat_settings().active_config
+    assert (after.vision_same_as_chat, after.vision_model, after.vision_base_url, after.vision_api_key) == snapshot
     app.processEvents()
 
 

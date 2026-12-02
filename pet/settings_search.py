@@ -4,7 +4,7 @@
 **为什么单独一个模块**：``modern_settings_dialog.py`` 的行数预算（``tests/
 test_architecture.py``）只剩 3 行余量，而本功能的主体是一张「口语词 → 行键」别名表
 加一段组标题归纳逻辑，与对话框框体无关——按本仓库既有口径（``settings_default_marks``
-``settings_network`` / ``settings_quiet`` 都是同一个原因拆出来的）
+``settings_network`` 都是同一个原因拆出来的）
 落在这里，对话框只留一行接线。
 
 第一刀遗留的两个 0 命中问题，本模块一次解决：
@@ -74,8 +74,8 @@ ROW_ALIASES: dict[str, tuple[str, ...]] = {
     "冷却": ("proactive_cooldown",),
     # 「最小请求间隔（秒）」→「两次识屏最短间隔（秒）」
     "最小请求": ("proactive_min_interval",),
-    # 「识屏优先用独立视觉配置」→「识屏用单独的看图模型」（「独立视觉」还在 hint 里）
-    "视觉配置": ("proactive_free",),
+    # 「视觉配置」别名随「识屏用单独的看图模型」行退役（D83：视觉模型配置归 DSH
+    # 插件设置）——旧词没有去向，搜「视觉配置」0 候选是正确行为（与「菜单模式」同口径）。
     # 「菜单模式」别名随「菜单版本」行一起退役（2026-10-08 旧版菜单删除）：
     # 设置页不再有菜单模式这一项，别名留着只会给一个不存在的行空转。
     # 「质量倍率」→「体重倍率」（hint 写的是「质量加权倍率」，连不成词）
@@ -102,15 +102,19 @@ ROW_ALIASES: dict[str, tuple[str, ...]] = {
     #    域名里的「对话」半边由「对话窗口」行兜住。
     #    键写小写：查询在 ``find_matches`` 里已 lowered，别名表按小写比对（同 ``dry-run``）。
     "ai 与对话": ("dsh_enabled", "chat_ui_style"),
-    #    自动化与联动 = 「开启主动识屏」（该域里最大的一块自动化，也是它的主开关；
-    #    待办提醒、免打扰、编程助手提示音都是并列的配角，选谁当落点都不如它代表"自动"）。
-    #    **但「主动识屏」页只在 Windows 建**（`modern_settings_dialog.py` 的
-    #    `sys.platform == "win32" and include_ai` 闸门），macOS/Linux 上那一行根本不存在、
-    #    查询会 0 命中。所以并列补上该域第一组「待办提醒」作跨平台落点。
-    "自动化与联动": ("proactive_enabled", "todo_reminder_enabled"),
+    #    自动化与联动（D88 起只剩 Agent 联动 + 文案与台词）= Agent 提示音
+    #    （该域最常用的联动设置）+ 文案风格（文案与台词的首行）。待办/主动识屏
+    #    已移入「功能」域，不再作为本域落点（搜索行为自动跟随行的新所属标签）。
+    "自动化与联动": ("agent_sound_enabled", "dialogue_mode"),
     #    文件识别 = 「拖文件后询问解读」（该域只有 2 行，它就是整个域的功能本体，
     #    「进度汇报间隔」是它的从属参数）。
     "文件识别": ("file_interpret_enabled",),
+    #    截图翻译（D87）：域名不是侧栏域（是「功能」域里的页内标签），照标签名念
+    #    也要能命中——「翻译」指主用服务行，两家具体服务名指到各自的凭据行。
+    "截图翻译": ("translation_provider",),
+    "翻译": ("translation_provider",),
+    "百度翻译": ("translation_baidu_appid",),
+    "阿里云翻译": ("translation_aliyun_access_key_id",),
     # 「检查更新」**有意不收**：它是「更新」页上的按钮（`pet/update_settings.py` 的
     # `check_button`），不是 `SettingRow`——命令类控件不进搜索候选集（与侧栏的
     # 「恢复默认设置 / 保存并退出」同一口径）。要让它可搜得先给按钮建落点，另一件事。

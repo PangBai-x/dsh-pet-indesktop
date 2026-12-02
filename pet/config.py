@@ -224,7 +224,8 @@ def _default_proactive_screen_data() -> dict:
         "daily_cap": 15,
         "min_request_interval_seconds": 60,
         "change_threshold": 8,
-        "prefer_free_provider": True,
+        # D83：`prefer_free_provider` 已退役（视觉配置归 DSH 插件）——不再出厂写这个键；
+        # 存量配置里的残值读出后忽略（不迁移、不报警）。
         "pre_cue": True,
     }
 
@@ -390,6 +391,29 @@ def _merge_file_interpret_data(raw: Any) -> dict:
     return result
 
 
+def _default_translation_data() -> dict:
+    """截图翻译（官方翻译 API）默认值；消费方 pet/screen_capture/translate.py。
+
+    D87：百度/阿里云通用文本翻译，多供应商按顺序降级。密钥不入配置文件：
+    ``translation_secrets`` 固定 ref 写系统钥匙串；这里只存非敏感的
+    AppID / AccessKeyId。未填任何一家（或密钥读不到）= 未配置，走聊天模型兜底；
+    已配置但调用失败 = 显式报错，不再换路（D15）。
+    """
+    return {
+        "provider": "baidu",   # baidu / aliyun：主用服务
+        "fallback": True,      # 主用失败时自动换另一家（另一家已配置才参与）
+        "baidu_appid": "",
+        "aliyun_access_key_id": "",
+    }
+
+
+def _merge_translation_data(raw: Any) -> dict:
+    result = _default_translation_data()
+    if isinstance(raw, dict):
+        result.update(raw)
+    return result
+
+
 def _default_chat_data():
     # whale.8：本地 LLM 配置面（提示词/联网搜索/记忆/场景扮演）已摘除。
     # providers 骨架保留：视觉（本地例外）复用其 vision_* 字段与凭据。
@@ -416,7 +440,7 @@ def _default_chat_data():
         # include_secrets=False 时不落盘，写了反而让「重置→保存→重载」产生差异。
         "dsh": {
             "enabled": False,
-            "base_url": "http://127.0.0.1:3080",
+            "base_url": "http://127.0.0.1:3001",  # D78：项目默认端口（旧默认 3080 让位给桌面端）
             "entry": "pet-ai",
         },
     }
@@ -860,10 +884,9 @@ class Config:
             # 拖动可以跨显示器；关闭时全部桌宠只留在启动时那块屏。默认关 =
             # 单显示器用户与旧行为逐位相同（见 overlay_shell._cross_screen_allowed）。
             "allow_cross_screen": False,
-            # 免打扰（issue #208）：右键菜单四档时长的默认档 + 全屏应用时自动等效
-            # 免打扰。二者只描述**偏好**，当前是否在免打扰是运行态、不落盘。
+            # 免打扰（issue #208 / D88）：右键菜单四档时长的默认档（设置页已无
+            # 免打扰行；全屏等效免打扰跟随 auto_hide_fullscreen，不再单独配置）。
             "quiet_minutes_default": DEFAULT_QUIET_MINUTES,
-            "quiet_also_on_fullscreen": DEFAULT_QUIET_ALSO_ON_FULLSCREEN,
             "click_sound_enabled": True,  # 点击 Q 弹音效
             "click_sound_pack": _default_click_sound_pack(),
             "click_sound_volume": 0.70,
@@ -905,6 +928,8 @@ class Config:
             "proactive_screen": _default_proactive_screen_data(),
             "agent_link": _default_agent_link_data(),
             "file_interpret": _default_file_interpret_data(),
+            # D87：截图翻译官方 API（百度/阿里云通用文本翻译）；密钥在 keyring。
+            "translation": _default_translation_data(),
             "chat_ui_style": "modern",  # modern / classic（仅聊天窗口保留双实现）
             "chat_follow_pet": False,  # 聊天窗口是否跟随桌宠移动
             "system_notifications_enabled": True,  # 对话完成/失败/需要授权时弹桌面系统通知
@@ -931,9 +956,10 @@ class Config:
             # 与链序逻辑安排——供应商/凭据/音色全在 DSH 插件 tts row（红线 8）。
             # 默认 edge：免凭据，陌生人开箱即有声；失败照走既有自动回退。
             "voice_chime_tts_backend": "edge",  # edge / sapi
-            # 插件合成开关：开 = DSH 已连接时优先插件合成、失败退本地；关 = 只用本地
-            # 引擎（DSH 再可用也不发请求）。
-            "voice_chime_use_plugin_tts": True,
+            # 语音总开关（D86）：开 = DSH 已连接时优先插件合成、失败退本地引擎；
+            # 关 = 所有 TTS 静音（报时/朗读/节日/待办/抽签/回复/直播朗读），
+            # 音效（点击/Agent 提示音）不受影响。取代 D54 的「只发本地链」语义。
+            "voice_enabled": True,
             "voice_chime_tts_fallback": True,  # 主后端失败自动回退 edge
             "voice_chime_sapi_voice": "",  # SAPI5 本地音色（留空＝自动挑中文音色）
             "voice_chime_sapi_rate": 0,  # SAPI5 语速 −10..10（0 为系统默认）
@@ -1164,7 +1190,6 @@ class Config:
             "fullscreen_passthrough",
             "hide_from_capture",
             "quiet_minutes_default",
-            "quiet_also_on_fullscreen",
             "click_sound_enabled",
             "click_sound_pack",
             "click_sound_volume",
@@ -1211,7 +1236,7 @@ class Config:
             "voice_chime_custom_quotes_en",
             "voice_chime_tts_backend",
             "voice_chime_tts_fallback",
-            "voice_chime_use_plugin_tts",
+            "voice_enabled",
             "voice_chime_sapi_voice",
             "voice_chime_sapi_rate",
             "festival_reminder_enabled",
@@ -1275,6 +1300,8 @@ class Config:
             self.data["agent_link"] = _merge_agent_link_data(raw["agent_link"])
         if "file_interpret" in raw:
             self.data["file_interpret"] = _merge_file_interpret_data(raw["file_interpret"])
+        if "translation" in raw:
+            self.data["translation"] = _merge_translation_data(raw["translation"])
         self._migrate_click_sound_config(raw)
         self._migrate_decode_broker_config(raw)
         self._migrate_menu_template_config(raw)
@@ -1647,13 +1674,11 @@ class Config:
         self.data["todo_reminder_enabled"] = _bool_or_default(self.data.get("todo_reminder_enabled"), True)
         self.data["todo_reminder_lead_minutes"] = int(_float_or_default(self.data.get("todo_reminder_lead_minutes"), 5.0, 0.0, 60.0))
         self.data["todo_reminder_speak"] = _bool_or_default(self.data.get("todo_reminder_speak"), False)
-        # 免打扰（issue #208）：默认时长归一到一个合法档位（手改成 7 分钟不该让
-        # 菜单里一个勾选项都对不上）；布尔键同族同规，防手改字符串布尔误开。
+        # 免打扰（issue #208 / D88）：默认时长归一到一个合法档位（手改成 7 分钟
+        # 不该让菜单里一个勾选项都对不上）。全屏等效免打扰跟随 auto_hide_fullscreen，
+        # 旧 quiet_also_on_fullscreen 键退役、不再读盘。
         self.data["quiet_minutes_default"] = normalize_quiet_minutes(
             self.data.get("quiet_minutes_default", DEFAULT_QUIET_MINUTES)
-        )
-        self.data["quiet_also_on_fullscreen"] = _bool_or_default(
-            self.data.get("quiet_also_on_fullscreen"), DEFAULT_QUIET_ALSO_ON_FULLSCREEN
         )
         # 边缘探头：与其它布尔键同规，防手改字符串布尔误开。
         self.data["edge_probe_enabled"] = _bool_or_default(self.data.get("edge_probe_enabled"), False)
@@ -1699,6 +1724,18 @@ class Config:
             fi["progress_interval_seconds"] = _float_or_default(
                 fi.get("progress_interval_seconds"), 15.0, 5.0, 120.0
             )
+        # 截图翻译（D87）：嵌套键归一化；非法 provider 回落 baidu，凭据只做
+        # 去空白/长度收敛，不在这里校验格式（官方后台才知道格式对不对）。
+        tr = self.data.get("translation")
+        if not isinstance(tr, dict):
+            tr = {}
+        tr["provider"] = (
+            "aliyun" if str(tr.get("provider", "baidu")).strip().lower() == "aliyun" else "baidu"
+        )
+        tr["fallback"] = _bool_or_default(tr.get("fallback", True), True)
+        tr["baidu_appid"] = str(tr.get("baidu_appid", "") or "").strip()[:64]
+        tr["aliyun_access_key_id"] = str(tr.get("aliyun_access_key_id", "") or "").strip()[:128]
+        self.data["translation"] = {**_default_translation_data(), **tr}
         self.data.update(_clean_collision_data(self.data))
 
     def get(self, key, default=None):
@@ -1798,6 +1835,7 @@ class Config:
             "drop_gravity",
             "agent_link",
             "file_interpret",
+            "translation",
             "idle_low_fps_enabled",
             "idle_low_fps_threshold",
             "media_prewarm",
@@ -1808,7 +1846,6 @@ class Config:
             "todo_reminder_lead_minutes",
             "todo_reminder_speak",
             "quiet_minutes_default",
-            "quiet_also_on_fullscreen",
             "mem_skip_foreground",
             "mem_min_size_mb",
             "character_profiles",

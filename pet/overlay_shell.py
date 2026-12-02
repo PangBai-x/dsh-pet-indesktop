@@ -3165,29 +3165,37 @@ class OverlayShell(QObject):
         self._look_bubble("让我看看…", 6000)
         # 主线程解析快照，后台 worker 只做网络/识图（同 window.py 的线程纪律）
         settings = self._config.chat_settings()
-        provider = copy.copy(settings.active_config)
-        provider.api_key = self._config.resolve_api_key(provider)
-        # whale.8：本地默认人格文案已摘除（人格由 DSH 注入），视觉请求不再带人设段。
+        # D81：DSH 已连接 → 视觉走 DSH；未连接 → 本地视觉兜底。
+        dsh = settings.dsh if getattr(settings, 'dsh', None) is not None and settings.dsh.enabled else None
+        provider = None
         system_prompt = ""
+        if dsh is None:
+            provider = copy.copy(settings.active_config)
+            provider.api_key = self._config.resolve_api_key(provider)
         # 角色展示名按**发起者**的身份取（子宠可以有自己的角色）
         pet_name = self._config.character_display_name(str(
             self._sprite_config(self._look_sprite).get(
                 "character", catalog.DEFAULT_CHARACTER)))
         threading.Thread(
             target=self._look_worker,
-            args=(provider, system_prompt, pet_name),
+            args=(provider, system_prompt, pet_name, dsh),
             daemon=True,
             name="overlay-look-screen",
         ).start()
 
-    def _look_worker(self, provider, system_prompt, pet_name: str = "") -> None:
+    def _look_worker(self, provider, system_prompt, pet_name: str = "", dsh=None) -> None:
         from . import vision as vision_mod
 
         try:
             shot = vision_mod.capture_screen_bytes()
             app_info = vision_mod.foreground_app_info()
-            reply = vision_mod.ask_about_screen(
-                shot, app_info, system_prompt, provider, pet_name=pet_name)
+            if dsh is not None:
+                reply = vision_mod.ask_about_screen_via_dsh(
+                    shot, app_info, dsh, pet_name=pet_name, entry='pet-screen',
+                )
+            else:
+                reply = vision_mod.ask_about_screen(
+                    shot, app_info, system_prompt, provider, pet_name=pet_name)
             if shiboken6.isValid(self) is False:
                 return  # 壳已销毁：不再触碰信号
             user_text = f"[看看屏幕] 前台窗口：{app_info}" if app_info else "[看看屏幕]"

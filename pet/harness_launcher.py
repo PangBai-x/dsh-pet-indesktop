@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""一键启动 DeepSeek Harness（统一 `dsh web`，默认端口 3080）。
+"""一键启动 DeepSeek Harness（统一 `dsh web`，项目默认端口 3001）。
 
 单目标（2026-11-24 最终口径）：桌宠系统只认 `dsh web`；**DSH 桌面端不纳入**
 （即使机器上装了桌面版，也不探测、不拉起、不终止、不向它装插件）。``target``
@@ -25,8 +25,10 @@ Windows：Explorer / 开机自启的进程环境块是登录时的旧值，除�
 from __future__ import annotations
 
 import json
+import errno
 import logging
 import os
+import select
 import signal
 import socket
 import struct
@@ -42,32 +44,71 @@ from .node_runtime import global_node_modules_roots
 from .node_runtime import static_node_modules_roots
 from .node_runtime import which as _which
 
-# 3080 是 `dsh web` 的原生默认端口（与 chat.models.DEFAULT_DSH_BASE_URL 一致）：
-# 桌宠一键拉起的实例就落在连接地址上，不再"拉一个 38080、连一个 3080"。
-# 如遇 EACCES（Windows winnat/Hyper-V 动态保留段），用 DSH_PORT 环境变量覆盖。
-DEFAULT_PORT = int(os.environ.get("DSH_PORT") or 3080)
+# 3001 是本项目默认端口（D78，2026-12-01 用户裁定：3080→3001；与
+# chat.models.DEFAULT_DSH_BASE_URL 一致）：上游 `dsh web` 原生默认 3080 常被
+# DSH 桌面端/其他服务抢占（实测抢到后桌宠连接吃 405），项目默认端口另起炉灶。
+# 桌宠一键拉起的实例就落在连接地址上，不再"拉一个 38080、连一个 3001"。
+# 如遇端口冲突/EACCES（Windows winnat/Hyper-V 动态保留段），用 DSH_PORT 覆盖。
+DEFAULT_PORT = int(os.environ.get("DSH_PORT") or 3001)
 # npx 首次拉取 @deepseek-ai/dsh 可能较慢，预留 90 秒就绪窗口
 _READY_TIMEOUT_SECONDS = 90.0
+# 单个端口探活的等待窗（D82）：非阻塞 connect + select 单轮，立得拒绝秒回，
+# 本机回环丢包形态最多白等这么久。联动每轮要探 4 个候选，必须远小于监视器
+# worker 停止时的 join 截止（_STOP_JOIN_TIMEOUT_S=2.0）。
+_KO_PROBE_TIMEOUT_S = 0.1
 
 def is_running(port: int = DEFAULT_PORT) -> bool:
-    """探测 127.0.0.1:port 是否有服务监听。"""
+    """探测 127.0.0.1:port 是否有服务监听。
+
+    两步探测（D82 修复，2026-12-01）：本机 Windows 回环对**没人听**的端口不
+    回 RST 而是丢包，``create_connection(timeout=0.5)`` 每次走满 500ms（栈内
+    文档实测 509–512ms）。联动探活一次要探 4 个候选端口 ⇒ 单轮 ~2.0s，正好
+    撞上监视器 worker 的 ``_STOP_JOIN_TIMEOUT_S=2.0``（D78 加 3001 第 4 个
+    候选后稳定复现「worker 退出超时」）。这里用**非阻塞 connect + select**
+    单轮等一个短窗：立得 RST（绝大多数平台/系统）瞬间给出结论，本机丢包形态
+    也只白等 ``_KO_PROBE_TIMEOUT_S``（100ms），而不是 500ms。超时 = 还在
+    握手中（本机丢包形态下没人听也是这个结果），与旧实现「超时即视为未监听」
+    同口径；peek 到 POLLOUT 时用 connect_ex 复核（收到 RST 变成 ECONNREFUSED）。
+    """
+    port = int(port)
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.5):
+        probe.setblocking(False)
+        try:
+            result = probe.connect_ex(("127.0.0.1", port))
+        except OSError:
+            return False  # 非预期形态：按"未监听"落
+        if result == 0:
             return True
-    except OSError:
-        return False
+        # "仍在握手中"的平台差异：POSIX = EINPROGRESS；Windows 非阻塞 = WSAEWOULDBLOCK。
+        pending = {errno.EINPROGRESS, errno.EALREADY, errno.EWOULDBLOCK}
+        wsa_block = getattr(errno, "WSAEWOULDBLOCK", None)
+        if wsa_block is not None:
+            pending.add(wsa_block)
+        if result not in pending:
+            return False  # 立得拒绝（RST）：没人听，立刻收工
+        # 握出结果才判：可写/异常列表任一命中 = 连接已完成或已拒绝。SO_ERROR
+        # 是权威（0 = 连上；ECONNREFUSED 等 = 拒绝）。注意本机 Windows 对对端
+        # 丢包的握手要等满预算，而连上则立刻可写；不能只看 getpeername——
+        # Windows 在握手未完成时它也会返回目标地址（实测，不可用作判定）。
+        _readable, writable, failed = select.select([], [probe], [probe], _KO_PROBE_TIMEOUT_S)
+        if not writable and not failed:
+            # 超时 = 仍在握手（本机回环丢包形态下没人听也是这个结果，与旧实现
+            # create_connection 超时即判未监听同口径）。
+            return False
+        return probe.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0
+    finally:
+        probe.close()
 
 
 def _candidate_ports(port: int = DEFAULT_PORT) -> list[int]:
-    """复用已有实例的候选端口：配置端口优先，其次官方默认 3080。
+    """复用已有实例的候选端口：只有配置端口（D78 起不再探测上游原生默认 3080）。
 
-    用户可能已自行跑着一个 dsh web（官方默认 3080；若用 DSH_PORT 起在别的端口，
-    那一项也会被探测）。先复用再新起，避免用户机器上同时跑两个 dsh web 互相不认识。"""
-    ports: list[int] = []
-    for p in (int(port), 3080):
-        if p not in ports:
-            ports.append(p)
-    return ports
+    D78（2026-12-01 用户裁定）：3080 让位给 DSH 桌面端等外部服务——那里有监听
+    并不等于「我们的 dsh web 已在跑」，误认会把「复用并打开浏览器」指到别人的
+    服务上（实测桌面端占 3080 后桌宠 /pet/v1 吃 405）。DSH_PORT 在 DEFAULT_PORT
+    处已并入配置端口，无需另探测。"""
+    return [int(port)]
 
 
 # ------------------------------------------------------------------ 桌面端进程检测（只读）
@@ -488,7 +529,7 @@ def launch_harness(port: int = DEFAULT_PORT, *, open_browser: bool = True,
     菜单手动启动不传（用户明示动作永远可用）。
 
     返回 (status, url)：
-    - already   已有实例在运行（配置端口或官方默认 3080）；service 目标不开浏览器，
+    - already   已有实例在运行（配置端口）；service 目标不开浏览器，
                 其余 open_browser=True 时已打开浏览器
     - started   已后台启动；open_browser 且命令带 --no-open 时由桌宠等待就绪后
                 打开浏览器，否则由 dsh 自己开浏览器（桌宠不重复打开）
@@ -771,7 +812,7 @@ def _looks_like_harness(pid: int, command_line: str | None,
 
 
 def find_harness_process(port: int = DEFAULT_PORT) -> HarnessProcess | None:
-    """找出本机正在运行的 dsh web（配置端口优先，其次官方默认 3080）。"""
+    """找出本机正在运行的 dsh web（只认配置端口；D78 起不再探测 3080）。"""
     for candidate in _candidate_ports(port):
         if not is_running(candidate):
             continue

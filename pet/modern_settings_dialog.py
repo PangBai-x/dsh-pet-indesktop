@@ -169,6 +169,7 @@ from .persona_template import (
 )
 from . import settings_default_marks
 from .file_interpret import settings as settings_file_interpret
+from .screen_capture import translation_settings as settings_translation
 from . import settings_interaction
 from . import feature_activation as _fa
 from . import settings_network
@@ -177,7 +178,6 @@ from .divination import settings as settings_divination
 from . import settings_hotkeys
 from .weather import settings as settings_weather
 from . import settings_pet_controls
-from . import settings_quiet
 from . import settings_reset_defaults
 from . import settings_search
 
@@ -365,6 +365,8 @@ class ModernSettingsDialog(QDialog):
         self._build_pet_controls()
         # 「文件识别」域控件在本模块构建（行数预算原因），见 settings_file_interpret。
         self._build_file_interpret_controls()
+        # D87：截图翻译官方 API 配置（功能 → 截图翻译）
+        self._build_translation_controls()
 
         if include_ai:
             # 延迟 import：no-chat 打包变体 excludes=['pet.chat']，顶层导入会在
@@ -409,7 +411,11 @@ class ModernSettingsDialog(QDialog):
         if sys.platform == "win32":
             window_rows.extend(
                 [
-                    SettingRow("auto_hide_fullscreen", "全屏时自动隐藏", "全屏游戏或视频期间自动隐藏桌宠。", self.auto_hide_fullscreen_check),
+                    SettingRow("auto_hide_fullscreen", "全屏时自动隐藏",
+                               "全屏游戏或视频期间自动隐藏桌宠，并同时进入免打扰："
+                               "普通提醒先攒着，退出全屏后统一汇报；审批、提问、报错这类"
+                               "要你回应的提示不受影响，任何时候都会冒出来。",
+                               self.auto_hide_fullscreen_check),
                     # D48（2026-11-26）：全屏时穿透（与上一项同时开时本项优先）
                     SettingRow("fullscreen_passthrough", "全屏时鼠标穿透", settings_pet_controls.FULLSCREEN_PASSTHROUGH_HINT, self.fullscreen_passthrough_check),
                     # D48：不出现在截屏/录屏（与直播捕获共存只警告，不互斥）
@@ -803,6 +809,10 @@ class ModernSettingsDialog(QDialog):
         """「文件识别」域控件（settings_file_interpret 构建，行数预算原因不在本文件展开）。"""
         settings_file_interpret.create_file_interpret_controls(self)
 
+    def _build_translation_controls(self) -> None:
+        """「截图翻译」控件（screen_capture.translation_settings 构建）。"""
+        settings_translation.create_translation_controls(self)
+
     def _build_proactive_controls(self) -> None:
         """主动识屏页控件（仅 Windows + 有聊天能力时挂载）。"""
         from .proactive import effective_proactive_config
@@ -858,8 +868,9 @@ class ModernSettingsDialog(QDialog):
         self.pro_through_check.setChecked(bool(pro["allow_when_mouse_through"]))
         self.pro_precue_check = ToggleSwitch(self)
         self.pro_precue_check.setChecked(bool(pro["pre_cue"]))
-        self.pro_free_check = ToggleSwitch(self)
-        self.pro_free_check.setChecked(bool(pro["prefer_free_provider"]))
+        # D83：`prefer_free_provider`（识屏用独立看图模型）随视觉配置归 DSH 而退役——
+        # 本地兜底恒跟随聊天模型，DSH 侧看图模型在插件「视觉模型」里配。存量配置里
+        # 残留的该键读即丢弃（D54 退役纪律：键不再有执行面，设置行删除）。
 
         self.pro_whitelist_edit = QPlainTextEdit(self)
         self.pro_whitelist_edit.setPlaceholderText("msedge.exe\ntitle:*会议*")
@@ -1011,12 +1022,6 @@ class ModernSettingsDialog(QDialog):
                     SettingRow("proactive_idle_seconds", "闲置判定秒数", "勾选上方后，闲置该秒数才触发。", self.pro_idle_spin),
                     SettingRow("proactive_through", "鼠标穿透时仍识屏", "桌宠处于鼠标穿透状态时是否继续工作。", self.pro_through_check),
                     SettingRow("proactive_pre_cue", "触发前先兆提示", "触发前先冒一句「让我看看……」。", self.pro_precue_check),
-                    SettingRow(
-                        "proactive_free",
-                        "识屏用单独的看图模型",
-                        "开：服务商配了独立视觉端点（如免费的智谱 GLM-4.6V-Flash）时识屏走它；关：始终跟随聊天模型。",
-                        self.pro_free_check,
-                    ),
                 ],
                 content,
             )
@@ -1145,7 +1150,6 @@ class ModernSettingsDialog(QDialog):
                 "proactive_idle_seconds",
                 "proactive_through",
                 "proactive_pre_cue",
-                "proactive_free",
                 "proactive_whitelist",
                 "proactive_whitelist_add",
                 "proactive_memory_clear",
@@ -1479,21 +1483,40 @@ class ModernSettingsDialog(QDialog):
             layout.addStretch(1)
             return content
 
-        general = page_content(
-            [
+        general = SettingsTabContainer(self)
+        # D87：域内按同级任务分页（与互动/桌宠/菜单同形态）。
+        general.addTab(
+            "startup",
+            "启动",
+            page_content([
                 # D56：提权开关随「应用启动」同组（启动语义相近；win32 才有行）
                 ("应用启动", claim("autostart", "run_elevated")),
+            ]),
+        )
+        general.addTab(
+            "window",
+            "窗口与系统",
+            page_content([
                 # 窗口旗标类偏好（置顶 / 全屏隐藏 / 全屏穿透 / 截屏排除）都在主组：
                 # 用户找它们会先看这一组。whale.10 起「光标隐藏时自动穿透」已退役（D50）。
                 ("窗口与系统", claim("dock_icon", "on_top", "auto_hide_fullscreen", "fullscreen_passthrough",
                                      "hide_from_capture", "cross_screen")),
-                # 「直播捕获兼容」单独进一层折叠：行说明有四段（重启级切换、OBS 捕获方式、
-                # 平台限制、作用域），平铺在首屏就是逼用户读完。组描述只写一句"这一项做什么"，
-                # 重启/平台限制/作用域全部留在行内（展开即见全文），搜索照旧可达。
-                ("直播捕获（高级）", claim("stream_capture"), True),
-                # 「多开」分组已随拓扑收口 Phase A 隐藏（见上方注释）
-            ]
+            ]),
         )
+        stream_capture_rows = claim("stream_capture")
+        if stream_capture_rows:
+            # 非 Windows 没有这一行（平台闸门）：整组不存在就不摆空标签。
+            general.addTab(
+                "capture",
+                "直播捕获",
+                page_content([
+                    # 「直播捕获兼容」单独进一层折叠：行说明有四段（重启级切换、OBS 捕获方式、
+                    # 平台限制、作用域），平铺在首屏就是逼用户读完。组描述只写一句"这一项做什么"，
+                    # 重启/平台限制/作用域全部留在行内（展开即见全文），搜索照旧可达。
+                    ("直播捕获（高级）", stream_capture_rows, True),
+                    # 「多开」分组已随拓扑收口 Phase A 隐藏（见上方注释）
+                ]),
+            )
         # 碰撞音效 2 行按 2026-09-17 定稿口径留在「桌宠」：开关紧跟碰撞开关，
         # 音量随物理参数进「碰撞参数（高级）」。
         collision_primary = claim("collision_enabled", "collision_sound_enabled")
@@ -1525,7 +1548,7 @@ class ModernSettingsDialog(QDialog):
             page_content(
                 [
                     ("动画与移动", claim("playback_speed", "animation_gap", "idle_low_fps", "no_move")),
-                    ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
+                    ("拖拽与弹射", claim("drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled", "shift_drag")),
                     ("边缘探头", claim("edge_probe")),
                     ("多开碰撞", collision_primary),
                     ("碰撞参数（高级）", collision_advanced, True),
@@ -1537,10 +1560,15 @@ class ModernSettingsDialog(QDialog):
         # 「显示与音乐」，不把素材清单顶到最前面。
         from .character_packs_page import build_content as _build_packs_content
         pet.addTab("character_packs", "角色与素材", _build_packs_content(self))
-        # 「互动」域（2026-09-22 分页）：整页在本模块构建（settings_interaction，
-        # 行数预算原因），页内用任务标签分成「点击与音效 / 自言自语」两个同级任务；
+        # 「互动」域（2026-09-22 分页；D87 再拆「定位」）：整页在本模块构建
+        # （settings_interaction，行数预算原因），页内用任务标签分成
+        # 「点击与音效 / 定位 / 自言自语 / 天气 / 趣味 / 快捷键」六个同级任务；
         # 行不进 all_rows 快照，因此不需要 claim，也不会掉进「待分类（开发期）」。
-        interaction = settings_interaction.build_interaction_domain(self)
+        # 「锁定位置」原在桌宠·动作与碰撞，D87 按「点击/定位功能块成页」移入互动·定位。
+        position_rows = claim("lock_position")
+        interaction = settings_interaction.build_interaction_domain(
+            self, position_rows=position_rows,
+        )
         # 点击音效 4 行与 click_self_talk / click_talk_bindings
         # 同享 click_ 前缀，按 2026-09-17 定稿口径整组留在 interaction 域。
         menu = SettingsTabContainer(self)
@@ -1580,25 +1608,34 @@ class ModernSettingsDialog(QDialog):
         if self.ai_page is not None:
             # 照常 claim（防掉「待分类」并保有控件），挂载与否由语音模块决定
             chat_reply_voice_rows = claim("chat_reply_voice_enabled")
-            # 视觉能力组同理：claim 照做，挂载与否由手动视觉模块决定
-            vision_rows = claim("vision_same", "vision_model", "vision_url", "vision_key")
+            # D83：视觉模型/端点/Key 归 DSH 插件设置，本页不再 claim 这些行。
             appearance_rows = claim(
                 "chat_ui_style", "chat_background", "chat_background_file", "chat_background_opacity", "chat_background_fill", "chat_bg_crops", "modern_chat_card_opacity"
             )
-            ai_sections = page_content(
-                [
+            ai_tabs = SettingsTabContainer(self)
+            ai_tabs.addTab(
+                "connection",
+                "连接与通知",
+                page_content([
                     # M2.3：DSH 原生后端连接区（dsh.enabled 时对话走 /pet/v1，无本地回退）
                     ("DSH 连接", claim("dsh_enabled", "dsh_base_url", "dsh_token")),
                     ("系统通知", claim("system_notifications_enabled")),
-                    # 回复朗读依赖语音模块（共用其音频通道）：语音未激活时不挂出
-                    *([("助手回复朗读", chat_reply_voice_rows)]
-                      if _fa.is_active("voice") else []),
-                    # 视觉能力组依赖手动视觉模块：模块停用时不挂出（行已被上面 claim）
-                    *([("视觉能力", vision_rows)] if _fa.is_active("vision") else []),
-                    ("对话窗口", appearance_rows),
-                ]
+                ]),
             )
-            ai_sections.setObjectName("settingsDomain_ai")
+            # 回复朗读依赖语音模块（共用其音频通道）：语音未激活时不出标签
+            if _fa.is_active("voice"):
+                ai_tabs.addTab(
+                    "voice",
+                    "回复朗读",
+                    page_content([("助手回复朗读", chat_reply_voice_rows)]),
+                )
+            ai_tabs.addTab(
+                "window",
+                "对话窗口",
+                page_content([("对话窗口", appearance_rows)]),
+            )
+            ai_tabs.setObjectName("settingsDomain_ai")
+            ai_sections = ai_tabs
             # Keep the control owner alive for save/dependency behavior, but
             # visible rows now belong directly to the shared domain layout.
             self.ai_page.setParent(self)
@@ -1610,7 +1647,7 @@ class ModernSettingsDialog(QDialog):
             ("主动识屏 · 什么时候看", claim("proactive_require_idle", "proactive_idle_seconds", "proactive_through", "proactive_pre_cue")),
             ("主动识屏 · 看哪些软件", claim("proactive_whitelist", "proactive_whitelist_add", "proactive_memory_clear")),
             ("主动识屏 · 细调（高级）", claim("proactive_dry_run", "proactive_dwell", "proactive_cooldown",
-                                       "proactive_min_interval", "proactive_daily_cap", "proactive_free"), True),
+                                       "proactive_min_interval", "proactive_daily_cap"), True),
         ]
         if not _fa.is_active("proactive"):
             # 主动识屏模块停用：四组照常 claim（防掉「待分类」并保有控件），但不挂进
@@ -1662,17 +1699,18 @@ class ModernSettingsDialog(QDialog):
         # 待办模块未激活：行照常被 claim（防掉「待分类」并保有控件），但不挂进
         # 域页、不写回配置——重新激活后原样回来。
         todo_rows = claim("todo_reminder_enabled", "todo_reminder_lead_minutes", "todo_reminder_speak")
-        # Agent 联动模块未激活：折叠框只 claim 不挂出。
-        automation = page_content(
-            [
-                *([("待办提醒", todo_rows)] if _fa.is_active("todo") else []),
-                # 「免打扰」两行在本模块构建（settings_quiet，行数预算原因）。
-                ("免打扰", settings_quiet.build_quiet_rows(self)),
-                *proactive_sections,
-                *([agent_box] if _fa.is_active("agent_link") else []),
+        # D88：待办/主动识屏的设置搬进「功能」域；自动化与联动只剩 Agent 联动
+        # 与文案与台词（免打扰设置整节退役，全屏等效免打扰跟随 auto_hide_fullscreen）。
+        automation = SettingsTabContainer(self)
+        if _fa.is_active("agent_link"):
+            automation.addTab("agent", "Agent 联动", page_content([agent_box]))
+        automation.addTab(
+            "dialogue",
+            "文案与台词",
+            page_content([
                 ("文案风格与模板", ungated_dialogue_rows),
                 phrases_box,
-            ]
+            ]),
         )
 
         # 「语音」总域（2026-09-17 定稿口径）：只收鱼开口说话（TTS）类设置——
@@ -1686,39 +1724,61 @@ class ModernSettingsDialog(QDialog):
         # 语音与节日两个模块都未激活：域内容 None（侧栏整域自动隐藏）。
         voice = None
         if self.voice_chime_page is not None or self.festival_page is not None:
-            voice = QWidget(self)
-            voice_layout = QVBoxLayout(voice)
-            voice_layout.setContentsMargins(0, 0, 0, 0)
-            voice_layout.setSpacing(18)
+            # D87：语音域按任务分页（语音报时 / 节日提醒），不再是一张长平卡。
+            voice = SettingsTabContainer(self)
             if voice_chime_rows:
-                voice_layout.addWidget(SettingsSection("语音报时", voice_chime_rows, voice))
+                voice.addTab(
+                    "chime",
+                    "语音报时",
+                    page_content([("语音报时", voice_chime_rows)]),
+                )
             if self.festival_page is not None:
-                voice_layout.addWidget(self.festival_page.build_domain_page(voice))
-            voice_layout.addStretch(1)
-            # 语音报时的行刚被搬进这张平卡（容器散架、行序即创建序）：让设置页按当前
+                voice.addTab(
+                    "festival",
+                    "节日提醒",
+                    self.festival_page.build_domain_page(voice),
+                )
+            # 语音报时的行刚被搬进标签页（容器散架、行序即创建序）：让设置页按当前
             # 后端重新排一遍——当前后端平铺在最上面，其余后端各占一行折叠头。
             if self.voice_chime_page is not None:
                 self.voice_chime_page.refresh_backend_rows()
             if self.festival_page is not None:
-                # 节日提醒的行同样被搬进这张平卡：摆正「常用项在前 + 少用项折叠」的行序。
+                # 节日提醒的行同样被搬进标签页：摆正「常用项在前 + 少用项折叠」的行序。
                 self.festival_page.refresh_backend_rows()
 
-        # 「文件识别」域（2026-09-19 新增）：拖文件解读的设置集中在此独立页。
+        # 「文件识别」（D87 从独立侧栏域移入功能页）：拖文件解读的两行设置。
         # 行在本模块构建（settings_file_interpret，行数预算原因），不走 claim。
         file_interpret = settings_file_interpret.build_file_interpret_page(self)
 
-        # 「功能」域（2026-10-21 新增）：功能模块的启用/停用卡片，内容本体在
-        # pet/settings_features.py（行数预算原因，本文件只留接线）。staged 语义：
-        # 卡片开关只改内存 pending 集，保存由 _write_config 末尾统一委托。
+        # 「功能」域（2026-10-21 新增）：功能模块卡片 + 文件识别 + 截图翻译。
+        # 卡片 staged 语义：只改内存 pending 集，保存由 _write_config 末尾统一委托。
         from . import settings_features
 
         self._features_page = settings_features.build_content(self)
+        features_tabs = SettingsTabContainer(self)
+        features_tabs.addTab("modules", "功能模块", self._features_page)
+        # D88：功能页是功能设置总入口——待办（pinned，恒激活）与主动识屏的设置
+        # 从自动化域搬来；主动识屏模块停用时不挂标签（控件与行仍 claim 保有）。
+        if _fa.is_active("todo") and todo_rows:
+            features_tabs.addTab(
+                "todo", "待办提醒", page_content([("待办提醒", todo_rows)]),
+            )
+        if proactive_sections:
+            features_tabs.addTab("proactive", "主动识屏", page_content(proactive_sections))
+        if file_interpret is not None:
+            features_tabs.addTab("file_interpret", "文件识别", file_interpret)
+        features_tabs.addTab(
+            "translation", "截图翻译", settings_translation.build_translation_page(self),
+        )
 
         # Preserve any newly added row until it receives an explicit domain decision.
         leftovers = [row for row in all_rows if row not in claimed and (self.ai_page is None or not self.ai_page.isAncestorOf(row))]
         if leftovers:
-            layout = automation.layout()
-            layout.insertWidget(max(0, layout.count() - 1), SettingsSection("待分类（开发期）", leftovers, automation))
+            automation.addTab(
+                "leftovers",
+                "待分类（开发期）",
+                page_content([("待分类（开发期）", leftovers)]),
+            )
 
         while self.pages.count():
             self.pages.removeWidget(self.pages.widget(0))
@@ -1728,11 +1788,10 @@ class ModernSettingsDialog(QDialog):
             "桌宠": pet,
             "互动": interaction,
             "菜单": menu,
-            "功能": self._features_page,
+            "功能": features_tabs,
             "AI 与对话": ai_sections,
             "自动化与联动": automation,
             "语音": voice,
-            "文件识别": file_interpret,
             "更新": self.update_page,
         }
         for label, icon in SETTINGS_DOMAIN_NAV:
@@ -1748,10 +1807,38 @@ class ModernSettingsDialog(QDialog):
         from .settings_about import AuthorRow
 
         live_pages = [self.pages.widget(i) for i in range(self.pages.count())]
-        self._search_rows = [
+        live_rows = [
             row for row in self.findChildren(SettingRow) + self.findChildren(AuthorRow)
             if any(page.isAncestorOf(row) for page in live_pages)
         ]
+        # 候选顺序 = 用户看到的布局顺序（域页 → 页内标签 → 分区）。D87 把域拆成
+        # 页内标签后，findChildren 的创建顺序与界面顺序不再一致（AI 的「对话窗口」
+        # 行先于「DSH 连接」建出来），按创建顺序会把搜索结果落在用户看不见的后面。
+        ordered: list = []
+        seen_rows: set[int] = set()
+        for page in live_pages:
+            scroll = page.findChild(QScrollArea, "settingsScroll")
+            roots = []
+            if scroll is not None:
+                content = scroll.widget()
+                tabs = settings_page_guide.tab_container(content)
+                roots = (
+                    [tabs.stack.widget(i) for i in range(tabs.stack.count())]
+                    if tabs is not None else [content]
+                )
+            for root in roots:
+                if root is None:
+                    continue
+                for row in settings_page_guide.rows_in_layout_order(root):
+                    if id(row) not in seen_rows:
+                        seen_rows.add(id(row))
+                        ordered.append(row)
+            for row in page.findChildren(AuthorRow):
+                if id(row) not in seen_rows:
+                    seen_rows.add(id(row))
+                    ordered.append(row)
+        ordered.extend(row for row in live_rows if id(row) not in seen_rows)
+        self._search_rows = [row for row in ordered if row in live_rows]
         # 未挂载的散落控件全部隐藏：模块停用时没进任何域页布局的控件会以
         # (0,0) 浮窗形式出现在对话框左上角（用户实测「左上角莫名 Agent 按钮」
         # 与若干悬浮开关）。只动对话框的直接子控件；侧栏容器与页面堆栈是对话框
@@ -1935,7 +2022,7 @@ class ModernSettingsDialog(QDialog):
         if self.dock_icon_check is not None:
             self.config.set("show_dock_icon", self.dock_icon_check.isChecked())
         self.config.set("no_move", self.no_move_check.isChecked())
-        self.config.set("mouse_through", self.mouse_through_check.isChecked())
+        # D87：mouse_through 不再由设置页写回（唯一入口 = 托盘右键），原值保持不动。
         self.config.set("drag_physics", self.drag_physics_check.isChecked())
         self.config.set("drop_gravity", self.drop_gravity_check.isChecked())
         self.config.set("throw_strength", str(self.throw_strength_select.currentData() or "standard"))
@@ -2082,8 +2169,8 @@ class ModernSettingsDialog(QDialog):
         if self.ai_page is not None:
             self.ai_page.save()
         settings_file_interpret.save_file_interpret_settings(self)
+        settings_translation.save_translation_settings(self)
         settings_network.save_network_settings(self)
-        settings_quiet.save_quiet_settings(self)
         # 模块未激活时对应标签页未构造（控件不存在），其 save 必须同步跳过：
         # 既不是「藏起来继续全表保存」，也不能碰不存在的控件
         if _fa.is_active("weather"):
@@ -2119,7 +2206,6 @@ class ModernSettingsDialog(QDialog):
                     "min_idle_seconds": self.pro_idle_spin.value(),
                     "allow_when_mouse_through": self.pro_through_check.isChecked(),
                     "pre_cue": self.pro_precue_check.isChecked(),
-                    "prefer_free_provider": self.pro_free_check.isChecked(),
                     "whitelist": [x.strip() for x in self.pro_whitelist_edit.toPlainText().splitlines() if x.strip()],
                 }
             )

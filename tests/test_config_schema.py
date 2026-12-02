@@ -107,7 +107,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "playback_speed",
         "pnpm_bin",
         "predict_prewarm_lead_ms",
-        "quiet_also_on_fullscreen",
         "quiet_minutes_default",
         "bubble_text_scale",
         "rx",
@@ -140,7 +139,7 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "voice_chime_custom_quotes_zh",
         "voice_chime_custom_times",
         "voice_chime_enabled",
-        "voice_chime_use_plugin_tts",
+        "voice_enabled",
         "voice_chime_pitch",
         "voice_chime_rate",
         "voice_chime_sapi_rate",
@@ -176,14 +175,15 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
 
 # 默认值 dict 里不走普通白名单、由 reload() 专门路径处理的键（现状文档化）。
 # 2026-09-19 加入 file_interpret（拖文件解读，嵌套 dict 走 _merge_ 专门路径）。
-SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "chat", "file_interpret"})
+# D87 加入 translation（截图翻译供应商，嵌套 dict 同样走 _merge_）。
+SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "chat", "file_interpret", "translation"})
 
 # 默认值 dict 键集合现状快照 = 白名单 ∪ 特例键。
 # 2026-09-22 加入点击台词朗读 / 台词本地语音预缓存 / 自言自语配图概率 3 键
 # （self_talk_speak_enabled、self_talk_voice_precache_enabled、self_talk_image_chance）。
 # 2026-10-07 深夜批次再加：天气 3（weather_enabled/weather_city/weather_city_list）、
 # 网络 3（island_network_enabled/network_probe_interval_seconds/network_info_menu_enabled）、
-# 免打扰 2（quiet_minutes_default/quiet_also_on_fullscreen）、回收内存 2
+# 免打扰 1（quiet_minutes_default；quiet_also_on_fullscreen 于 D88 退役）、回收内存 2
 # （mem_skip_foreground/mem_min_size_mb）、动画菜单 1（anim_menu_stay_open）。
 # 后实测（2026-10-07 夜间整合后复测）：白名单字面量 139 + 特例 5 = 144。
 # 2026-10-07 P1 Slice C 加灵动岛指标 1（island_metrics，列表序=优先级），白名单 140。
@@ -217,6 +217,8 @@ SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "ch
 # roleplay_cast）：记忆与人格全部归 DSH 侧，桌宠不再持有这些配置面。
 # 2026-11-27 D54 收窄：doubao/mimo 本地引擎 5 键与 D53 的 dsh 本地覆盖 2 键退役；
 # 新增 voice_chime_use_plugin_tts 1 键（插件合成开关，默认开）。
+# 2026-12-02 D86：该键升格为语音总开关并改名 voice_enabled（默认开；关=全部 TTS
+# 静音），键数不变。
 # 2026-11-28 D56 加 1 键（run_elevated，默认关：以管理员权限运行，重启生效）。
 DEFAULTS_SNAPSHOT = RELOAD_WHITELIST_SNAPSHOT | SPECIAL_CASED_KEYS
 

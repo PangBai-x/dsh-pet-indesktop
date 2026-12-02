@@ -13,10 +13,12 @@ import ctypes.wintypes
 import json
 import logging
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 # 注意：不在此处顶层 import PIL —— Image/ImageGrab 只在截屏路径
 # （capture_window_rect / capture_screen_bytes）用到，而本模块随 pet.window
@@ -75,10 +77,10 @@ class VisionError(RuntimeError):
 
 
 def resolve_vision_model(p) -> str:
-    """推导视觉模型：取消「同聊天模型」且手填了就用filled值；
-    否则按聊天模型推导——本身多模态的直接用，ds 文本模型映射到预览版视觉模型。"""
-    if not p.vision_same_as_chat and p.vision_model.strip():
-        return p.vision_model.strip()
+    """本地兜底的视觉模型推导（D83）：恒按聊天模型推导——本身多模态的直接用，
+    ds 文本模型映射到预览版视觉模型。视觉模型的**唯一配置面**在 DSH 插件
+    （设置 → 鲸鱼娘 → 聊天配置 → 聊天模型 → 视觉模型）；连接 DSH 时识图走
+    DSH 会话，桌宠侧 vision_* 旧字段仅为存量配置往返兼容，不再参与解析。"""
     m = (p.model or '').strip()
     low = m.lower()
     if 'vision' in low:
@@ -330,31 +332,14 @@ def _post_vision_request(
     让模型认出截图角落里的桌宠就是自己，而不是陌生程序。"""
     # 延迟导入：无 Chat 变体（pet.chat 被排除）下本函数不会被调用
     from .chat.providers import _make_ssl_context, normalize_chat_endpoint, build_browser_headers
-    # 视觉独立端点仅在「不同聊天模型」时生效；同聊天模型时强制跟随聊天配置，
-    # 否则残留的 GLM 地址会配上 ds 的模型名发出（modelCode 不存在）
-    base_url = p.base_url if p.vision_same_as_chat else (p.vision_base_url or p.base_url)
+    # D83：本地兜底恒跟随聊天端点（视觉独立端点/密钥配置已从桌宠设置删除）；
+    # 连接 DSH 时根本不走这条本地路径，视觉模型在 DSH 插件侧单独配。
+    base_url = p.base_url
     endpoint = normalize_chat_endpoint(base_url, p.chat_path)
     if messages_override is None:
         b64 = base64.b64encode(jpeg_bytes).decode('ascii')
-        note = app_info or '（拿不到前台窗口信息）'
         if user_text is None:
-            user_text = (
-                f'（参考元数据：主人当前前台应用为 {note}）\n'
-                '这是主人当前的屏幕截图。用你的人设口吻回应一两句就好'
-                '（关心、吐槽、好奇都可以）。请主要根据画面里正在发生的事情来回应；'
-                '窗口标题只是参考信息，不要逐字念出，更不要只围绕标题发挥；'
-                '也不要把画面内容逐条罗列出来。'
-            )
-            if memory_context:
-                user_text += f"\n（陪伴记忆：{memory_context}）"
-            # 自我识别：截图里通常也拍到了桌宠本体，不提示的话模型常把自己说成
-            # 「桌面上的陌生动画角色」。点名角色显示名效果更好。
-            name_part = f'「{pet_name}」' if pet_name else ''
-            user_text += (
-                '\n（身份提示：画面边缘或角落里如果有一个动漫风格的桌面宠物形象，'
-                f'那就是你自己{name_part}——你在主人桌面上的化身。请以第一人称自然看待它'
-                '（比如"我在你桌面上呢"），不要说成陌生软件或与己无关的角色。）'
-            )
+            user_text = build_look_user_text(app_info, memory_context, pet_name)
         messages = [
             {'role': 'system', 'content': system_prompt},
             {'role': 'user', 'content': [
@@ -378,19 +363,9 @@ def _post_vision_request(
         # ds 视觉模型默认开推理（思考十几秒才说话），关掉后 1~2 秒直答
         payload['thinking'] = {'type': 'disabled'}
     headers = build_browser_headers({'Content-Type': 'application/json'})
-    # 安全（高优先）：独立视觉端点（vision_same_as_chat=False）绝不能把聊天 Key
-    # 一起发过去。只有与聊天同模型时才允许复用聊天 Key；独立端点只认视觉自己的
-    # Key（含钥匙串解析），缺失时直接报错，绝不回退到聊天 Key。
-    if p.vision_same_as_chat:
-        api_key = p.api_key
-    else:
-        vkey = p.vision_api_key
-        if not vkey and p.vision_api_key_ref:
-            from .chat.models import SecretStore
-            vkey = SecretStore().get(p.vision_api_key_ref)
-        api_key = vkey
-        if not api_key:
-            raise VisionError('独立视觉服务未配置 API Key')
+    # D83：本地兜底只用聊天凭据；旧 vision_api_key(_ref) 字段保留仅为存量配置
+    # 往返兼容，绝不参与鉴权（避免两套配置打架/旧 Key 泄漏到已换的端点）。
+    api_key = p.api_key
     if api_key:
         headers['Authorization'] = f'Bearer {api_key}'
     req = urllib.request.Request(
@@ -477,3 +452,95 @@ def post_vision_messages(messages: list, p) -> str:
     本函数只是"messages 自带来"的那一个入口（截图问答浮窗的多轮对话用）。
     """
     return _post_vision_request(b"", "", "", p, messages_override=messages)
+
+
+# ── D81：视觉管线走 DSH（截图提问 / 看看屏幕） ──────────────────────────────
+#
+# 背景（D44 ④ 的显式后置）：视觉一直是「本地例外」，但 whale.8 删掉本地 LLM
+# 配置后，本地视觉只剩一个空 API Key（实测 401 Authentication Fails）——
+# 截图提问显示「发送失败」、看看屏幕显示「看不清啊…」。DSH 侧同一模型支持
+# 图片输入（实测同一张图答对内容），故当 ``chat.dsh.enabled`` 时视觉改走
+# DSH（附件协议 + 会话 prompt），本地路径保留为未连 DSH 时的兜底。
+
+def build_look_user_text(app_info: str, memory_context: str = "", pet_name: str = "") -> str:
+    """「看看屏幕」的默认用户文本（本地视觉与 DSH 视觉共用同一话术，D81）。
+
+    默认文本是给**整屏**看的陪伴式反应；截图问答走自己的 SELECTION_PROMPT。
+    自我识别提示：截图里通常也拍到了桌宠本体，不提示的话模型常把自己说成
+    「桌面上的陌生动画角色」。
+    """
+    note = app_info or '（拿不到前台窗口信息）'
+    text = (
+        f'（参考元数据：主人当前前台应用为 {note}）\n'
+        '这是主人当前的屏幕截图。用你的人设口吻回应一两句就好'
+        '（关心、吐槽、好奇都可以）。请主要根据画面里正在发生的事情来回应；'
+        '窗口标题只是参考信息，不要逐字念出，更不要只围绕标题发挥；'
+        '也不要把画面内容逐条罗列出来。'
+    )
+    if memory_context:
+        text += f'\n（陪伴记忆：{memory_context}）'
+    name_part = f'「{pet_name}」' if pet_name else ''
+    text += (
+        '\n（身份提示：画面边缘或角落里如果有一个动漫风格的桌面宠物形象，'
+        f'那就是你自己{name_part}——你在主人桌面上的化身。请以第一人称自然看待它'
+        '（比如"我在你桌面上呢"），不要说成陌生软件或与己无关的角色。）'
+    )
+    return text
+
+
+def dsh_vision_settings(settings: Any) -> Any:
+    """从 ChatSettings 取 DSH 连接；未启用/缺连接 → None（调用方回退本地视觉）。"""
+    dsh = getattr(settings, 'dsh', None)
+    if dsh is None or not bool(getattr(dsh, 'enabled', False)):
+        return None
+    return dsh
+
+
+def _dsh_with_entry(dsh: Any, entry: str) -> Any:
+    from dataclasses import replace
+
+    return replace(dsh, entry=entry)
+
+
+def post_messages_via_dsh(messages: list[dict[str, Any]], dsh: Any, entry: str) -> str:
+    """整条 messages 交给 DSH 会话（图片走附件协议）：返回纯文本回复。
+
+    错误显式转成 :class:`VisionError`（红线 7）——调用方原样展示给用户。
+    """
+    from .chat.dsh_backend import DshBackendError, DshProvider
+
+    provider = DshProvider(_dsh_with_entry(dsh, entry))
+    parts: list[str] = []
+    try:
+        for item in provider.stream(messages, None, threading.Event()):
+            if isinstance(item, str):
+                parts.append(item)
+    except DshBackendError as exc:
+        raise VisionError(f'DSH 视觉请求失败：{exc}') from exc
+    text = ''.join(parts).strip()
+    if not text:
+        raise VisionError('DSH 视觉模型没说话（空回复）')
+    return text
+
+
+def ask_via_dsh(jpeg_bytes: bytes, *, user_text: str, dsh: Any, entry: str = 'pet-shot') -> str:
+    """单轮视觉问答走 DSH：选图/截图 bytes + 文本 → DSH 会话回复。"""
+    b64 = base64.b64encode(bytes(jpeg_bytes)).decode('ascii')
+    messages = [{'role': 'user', 'content': [
+        {'type': 'text', 'text': user_text},
+        {'type': 'image_url', 'image_url': {'url': f'data:image/jpeg;base64,{b64}'}},
+    ]}]
+    return post_messages_via_dsh(messages, dsh, entry)
+
+
+def ask_about_screen_via_dsh(
+    image: bytes, app_info: str, dsh: Any, *, pet_name: str = '',
+    memory_context: str = '', entry: str = 'pet-screen',
+) -> str:
+    """「看看屏幕」的 DSH 版本：与 :func:`ask_about_screen` 同话术、不同后端。"""
+    return ask_via_dsh(
+        bytes(image),
+        user_text=build_look_user_text(app_info, memory_context, pet_name),
+        dsh=dsh,
+        entry=entry,
+    )

@@ -554,8 +554,14 @@ class ProactiveScreenWatcher:
                 img.convert("RGB").save(buf, "JPEG", quality=70)
                 jpeg_bytes = buf.getvalue()
 
-            # 解析 Provider（手册 §6：免费优先策略）
-            provider, system_prompt = self._resolve_vision_provider(eff)
+            # 解析 Provider（手册 §6：免费优先策略）；DSH 已连接则走 DSH 视觉
+            # （D82，与「看看屏幕」同一接缝），本地 provider 不再解析
+            dsh = self._dsh_vision_config()
+            system_prompt = ""
+            if dsh is not None:
+                provider = None
+            else:
+                provider, system_prompt = self._resolve_vision_provider(eff)
 
             # 短期陪伴记忆（Phase 5）：分类活动并构造上下文
             proc_name = str(info.get("process", "")).strip()
@@ -569,7 +575,7 @@ class ProactiveScreenWatcher:
             self._request_in_flight = True  # 请求完成前不再派新 pipeline
             threading.Thread(
                 target=self._worker_request_vision,
-                args=(jpeg_bytes, app_str, system_prompt, provider, memory_ctx, proc_name, win_title, current_act, self._generation),
+                args=(jpeg_bytes, app_str, system_prompt, provider, memory_ctx, proc_name, win_title, current_act, self._generation, dsh),
                 daemon=True,
                 name="proactive-vision-requester",
             ).start()
@@ -607,20 +613,38 @@ class ProactiveScreenWatcher:
             str(source.get("character", catalog.DEFAULT_CHARACTER))
         )
 
+    def _dsh_vision_config(self) -> Any:
+        """DSH 连接（`chat.dsh` 已启用）→ 视觉走 DSH；否则 None = 本地兜底。
+
+        D82（2026-12-01 用户口径「主动识屏也做」）：whale.8 删本地 LLM 后本地视觉
+        密钥为空（实测 401），与「看看屏幕/截图提问」同一病根；这里复刻 D81 的
+        接缝——DSH 连接开着就让 DSH 生成，本地 provider 只在未连接时兜底。
+        读的是 ``self.cfg.chat_settings()``（进程级共享配置），与「看看屏幕」
+        同一个 DSH 闸门口径。
+        """
+        try:
+            from .. import vision
+
+            return vision.dsh_vision_settings(self.cfg.chat_settings())
+        except Exception:
+            import logging
+
+            logging.warning("主动识屏读取 DSH 连接失败，回退本地视觉", exc_info=True)
+            return None
+
     def _resolve_vision_provider(self, eff: dict) -> tuple[Any, str]:
         """解析视觉请求的 provider 与 system_prompt（手册 §6）。
 
         provider 做浅拷贝再注入 key，避免与聊天共享的可变对象产生竞态。
-        prefer_free_provider=False 时强制跟随聊天模型（vision_same_as_chat=True），
-        让该开关有真实语义：True=配置了独立视觉端点（如免费 GLM）就用它，False=始终用聊天 provider。
+        D83：本地兜底恒跟随聊天模型（独立视觉端点/密钥已从桌宠设置删除；`prefer_free_provider`
+        开关已随设置行退役，残值由 effective_proactive_config 丢弃）；
+        连接 DSH 时识图直接走 DSH 会话，模型取插件「视觉模型」配置。
         """
         import copy
 
         chat_settings = self.cfg.chat_settings()
         provider = copy.copy(chat_settings.active_config)
         provider.api_key = self.cfg.resolve_api_key(provider)
-        if not eff.get("prefer_free_provider", True):
-            provider.vision_same_as_chat = True
         # whale.8：本地默认人格文案已摘除（人格由 DSH 注入），识屏请求不再带人设段。
         system_prompt = ""
         return provider, system_prompt
@@ -636,16 +660,30 @@ class ProactiveScreenWatcher:
         win_title: str = "",
         current_act: str = "",
         gen: int = -1,
+        dsh: Any = None,
     ) -> None:
-        """后台线程：发起大模型视觉请求，处理重试/熔断，并通过桥接信号在桌宠冒泡。"""
+        """后台线程：发起大模型视觉请求，处理重试/熔断，并通过桥接信号在桌宠冒泡。
+
+        ``dsh`` 非空 = 走 DSH 视觉（D82，``vision.ask_about_screen_via_dsh``，
+        与「看看屏幕」同话术）；此时仍先走 :meth:`ProactiveLimiter.consume_budget`
+        ——主动识屏的每日额度是本地护栏，DSH 只是换后端，额度语义不变。
+        """
         from .. import vision
 
         pet_name = self.pet_name()
         try:
-            reply = vision._post_vision_request(
-                jpeg_bytes, app_str, system_prompt, provider, memory_context=memory_ctx,
-                consume_budget=self.limiter.consume_budget, pet_name=pet_name,
-            )
+            if dsh is not None:
+                if not self.limiter.consume_budget():
+                    raise vision.VisionError("今日主动识屏额度已用完")
+                reply = vision.ask_about_screen_via_dsh(
+                    jpeg_bytes, app_str, dsh,
+                    pet_name=pet_name, memory_context=memory_ctx, entry='pet-screen',
+                )
+            else:
+                reply = vision._post_vision_request(
+                    jpeg_bytes, app_str, system_prompt, provider, memory_context=memory_ctx,
+                    consume_budget=self.limiter.consume_budget, pet_name=pet_name,
+                )
             # 代次隔离：请求在飞期间用户关闭功能/隐藏窗口（pause 翻转代次）时，
             # 迟到答复一律丢弃——不冒泡、不耗额度计数、不写陪伴记忆。
             if gen >= 0 and gen != self._generation:

@@ -265,8 +265,7 @@ def build_pet_controls(host) -> None:
         host.cross_screen_check.setToolTip("仅单合成窗（overlay）拓扑生效")
     host.no_move_check = ToggleSwitch(host)
     host.no_move_check.setChecked(bool(host.config.get("no_move", False)))
-    host.mouse_through_check = ToggleSwitch(host)
-    host.mouse_through_check.setChecked(bool(host.config.get("mouse_through", False)))
+    # D87：「鼠标穿透」设置行删除（开关唯一入口 = 托盘右键），不再建游离控件。
     host.drag_physics_check = ToggleSwitch(host)
     host.drag_physics_check.setChecked(bool(host.config.get("drag_physics", False)))
     # 静止放手下落（#219）：低速松手零初速受重力落地。独立于「拖动物理」——

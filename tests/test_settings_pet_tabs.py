@@ -25,7 +25,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 EXPECTED_SIDEBAR = [
-    "常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新",
+    "常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新",
 ]
 #: 标签键给代码（稳定），标签名给用户（可读）；顺序 = 使用顺序。
 EXPECTED_TABS = (("display", "显示"), ("motion_collision", "动作与碰撞"),
@@ -43,7 +43,7 @@ TAB1_ADVANCED_ROWS = ()
 TAB2_ROWS = (
     "playback_speed", "animation_gap", "idle_low_fps", "no_move",
     "drag_physics", "drop_gravity", "throw_strength", "slingshot_enabled",
-    "lock_position", "shift_drag", "edge_probe",
+    "shift_drag", "edge_probe",
     "collision_enabled", "collision_sound_enabled",
 )
 TAB2_ADVANCED_ROWS = (

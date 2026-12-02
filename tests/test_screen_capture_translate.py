@@ -416,3 +416,35 @@ def test_the_prompt_treats_ocr_line_breaks_as_layout_not_sentence_ends(monkeypat
     assert "只输出译文" in system, "「只输出译文」这条不许被新指令挤掉"
     # 原文仍然逐字照发（不改写用户看到的 OCR 结果）
     assert _user_message(calls[0]["body"]) == "Working\non\ntwo of\nthese"
+
+
+# ---------------------------------------------------------- D87 官方翻译 API 优先
+def test_configured_official_provider_skips_the_chat_model(monkeypatch):
+    """配置了官方翻译 → 直接返回官方译文，不再组聊天请求。"""
+    from pet.screen_capture import translate_api, vision_bridge
+
+    monkeypatch.setattr(
+        translate_api, "translate_with_api",
+        lambda text, config, target=None: "官方译文",
+    )
+    monkeypatch.setattr(
+        vision_bridge, "resolve_chat_context",
+        lambda config: pytest.fail("官方接口可用时不该走聊天模型"),
+    )
+    assert translate_text("Hello", _FakeConfig(_provider())) == "官方译文"
+
+
+def test_configured_provider_failure_is_explicit_and_does_not_fall_back(monkeypatch):
+    """官方接口已配置但失败：显式报错，不偷偷改用聊天模型（D15/D87）。"""
+    from pet.screen_capture import translate_api, vision_bridge
+
+    def fail(*args, **kwargs):
+        raise translate_api.TranslateApiError("百度翻译签名错误（检查 AppID / 密钥）")
+
+    monkeypatch.setattr(translate_api, "translate_with_api", fail)
+    monkeypatch.setattr(
+        vision_bridge, "resolve_chat_context",
+        lambda config: pytest.fail("已配置官方接口时失败不应回退聊天模型"),
+    )
+    with pytest.raises(TranslateError, match="签名错误"):
+        translate_text("Hello", _FakeConfig(_provider()))

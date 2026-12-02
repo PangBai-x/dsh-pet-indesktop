@@ -27,7 +27,8 @@ from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 import pet.modern_settings_dialog as settings_mod  # noqa: E402
 from pet.config import Config  # noqa: E402
 from pet.feature_activation import CURRENT_VERSION, pending_enabled  # noqa: E402
-from pet.features import CATEGORY_ORDER, FEATURES, MIGRATION_BASELINE, all_features  # noqa: E402
+from pet.features import (FEATURES, MIGRATION_BASELINE,  # noqa: E402
+                          toggleable_features)
 from pet.settings_features import RECOMMENDED_SUITE, FeaturesPage  # noqa: E402
 from pet.settings_widgets import SettingsSection  # noqa: E402
 
@@ -67,8 +68,15 @@ def dialog(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ 页面装配
 def test_page_builds_all_feature_cards_grouped_by_category(dialog):
     page = _page(dialog)
-    specs = all_features()
-    assert len(specs) == 13, "清单变了（本用例按 13 模块钉住，变了请同步；music 已随 D27、灵动岛/直播捕获/跨屏/快捷启动已随 D51 摘除；live 随 D67 新增）"
+    specs = toggleable_features()
+    assert len(specs) == 8, (
+        "功能页只列可停用模块：13 - D86 pinned 4（天气/抽签/节日/语音）"
+        " - D88 pinned 1（待办）= 8；"
+        "music 已随 D27、灵动岛/直播捕获/跨屏/快捷启动已随 D51 摘除；live 随 D67 新增"
+    )
+    # D86：pinned 模块不再出卡，开关归各自设置页。
+    for pinned_id in ("weather", "divination", "festival", "voice", "todo"):
+        assert page.findChild(settings_mod.QFrame, f"featureCard_{pinned_id}") is None
     for spec in specs:
         card = page.findChild(settings_mod.QFrame, f"featureCard_{spec.id}")
         assert card is not None, f"缺卡片：{spec.id}"
@@ -81,8 +89,8 @@ def test_page_builds_all_feature_cards_grouped_by_category(dialog):
         assert card.toggle.isChecked() is True, "老用户首次打开 pending 即全激活"
     sections = [s for s in page.findChildren(SettingsSection)]
     titles = [s.findChild(settings_mod.QLabel, "sectionTitle").text() for s in sections]
-    assert titles == list(CATEGORY_ORDER), f"分组不齐或顺序不对：{titles}"
-    # 组内卡片顺序 = all_features() 声明顺序
+    assert titles == list(_grouped_specs()), f"分组不齐或顺序不对：{titles}"
+    # 组内卡片顺序 = toggleable_features() 声明顺序
     for section, (category, group_specs) in zip(
             sections, _grouped_specs().items(), strict=True):
         assert section.rows == [page._cards[s.id] for s in group_specs], category
@@ -90,7 +98,7 @@ def test_page_builds_all_feature_cards_grouped_by_category(dialog):
 
 def _grouped_specs() -> dict[str, list]:
     grouped: dict[str, list] = {}
-    for spec in all_features():
+    for spec in toggleable_features():
         grouped.setdefault(spec.category, []).append(spec)
     return grouped
 
@@ -110,13 +118,11 @@ def test_badges_follow_build_constraints(dialog):
     assert any("对接" in text for text in badges)
     assert not any("联网" in text for text in badges)
     assert any("可能要花钱/凭据" in text for text in badges)
-    weather = page._cards["weather"]
-    weather_text = " ".join(
-        lb.text() for lb in weather.findChildren(settings_mod.QLabel, "settingHint"))
-    # 抽签/查天气这类本地联网即可的功能保持「联网」
-    assert "联网" in weather_text
-    assert "对接" not in weather_text
-    assert "会拉起外部程序" not in weather_text
+    # D86：只做本地联网的天气/抽签已移出功能页，剩余模块的联网能力都经 DSH，
+    # 统一显示「对接」——功能页不再出现「联网」徽标。
+    hints = " ".join(
+        lb.text() for lb in page.findChildren(settings_mod.QLabel, "settingHint"))
+    assert "联网" not in hints
     system = page._cards["system_tools"]
     system_text = " ".join(
         lb.text() for lb in system.findChildren(settings_mod.QLabel, "settingHint"))
@@ -134,13 +140,13 @@ def test_info_bar_states_restart_semantics(dialog):
 def test_toggles_only_change_pending_set_and_never_touch_disk(dialog):
     page = _page(dialog)
     before = _read_disk(dialog.config)
-    page._cards["weather"].toggle.setChecked(False)
+    page._cards["file_interpret"].toggle.setChecked(False)
     app.processEvents()
-    assert "weather" not in page.pending()
+    assert "file_interpret" not in page.pending()
     assert _read_disk(dialog.config) == before, "开关切换落盘了（staged 语义被破坏）"
-    page._cards["weather"].toggle.setChecked(True)
+    page._cards["file_interpret"].toggle.setChecked(True)
     app.processEvents()
-    assert "weather" in page.pending()
+    assert "file_interpret" in page.pending()
     assert _read_disk(dialog.config) == before
 
 
@@ -155,13 +161,15 @@ def test_write_to_config_sets_only_when_pending_differs(dialog, monkeypatch):
     page.write_to_config(dialog.config)
     assert not [key for key, _ in calls if key == "feature_activation"]
     # 有改动：整值提交一次，版本号与内容正确
-    page._cards["weather"].toggle.setChecked(False)
+    page._cards["file_interpret"].toggle.setChecked(False)
     page.write_to_config(dialog.config)
     writes = [value for key, value in calls if key == "feature_activation"]
     assert len(writes) == 1
     assert writes[0]["version"] == CURRENT_VERSION
-    assert set(writes[0]["enabled"]) == set(MIGRATION_BASELINE) - {"weather"}, (
-        "待写集 = 升级继承基线减去被关的卡（live 不在基线，D67）"
+    pinned = {fid for fid, spec in FEATURES.items() if spec.pinned}
+    assert set(writes[0]["enabled"]) == set(MIGRATION_BASELINE) - pinned - {"file_interpret"}, (
+        "待写集 = 升级继承基线减去 pinned（D86 恒激活）与被关的卡"
+        "（live 不在基线，D67）"
     )
     # 再写一次（状态未再变）：不重复 set
     page.write_to_config(dialog.config)
@@ -169,18 +177,18 @@ def test_write_to_config_sets_only_when_pending_differs(dialog, monkeypatch):
 
 
 def test_write_to_config_preserves_unknown_ids(dialog, tmp_path, monkeypatch):
-    raw = {"version": CURRENT_VERSION, "enabled": ["weather", "future_module_x"]}
+    raw = {"version": CURRENT_VERSION, "enabled": ["file_interpret", "future_module_x"]}
     dialog.config.set("feature_activation", raw)
     dialog.config.save()
     # 同目录重开一个对话框：pending 来自盘上值（unknown 不进展示集）
     dialog2 = _dialog(tmp_path, monkeypatch)
     try:
         page2 = _page(dialog2)
-        assert set(page2.pending()) == {"weather"}
-        page2._cards["todo"].toggle.setChecked(True)
+        assert set(page2.pending()) == {"file_interpret"}
+        page2._cards["chat"].toggle.setChecked(True)
         page2.write_to_config(dialog2.config)
         saved = dialog2.config.data["feature_activation"]
-        assert saved["enabled"] == ["weather", "todo", "future_module_x"], (
+        assert saved["enabled"] == ["file_interpret", "chat", "future_module_x"], (
             "未知模块 ID 必须原样保留（降级/再升级恢复）")
     finally:
         dialog2.close()
@@ -207,10 +215,10 @@ def test_enable_all_and_recommended_suite_only_touch_pending(dialog):
     page.findChild(QPushButton, "featurePresetRecommended").click()
     app.processEvents()
     assert page.pending() == list(RECOMMENDED_SUITE)
-    assert set(page.pending()) == {"weather", "todo", "divination", "festival", "voice", "chat"}
+    assert set(page.pending()) == {"chat"}
     page.findChild(QPushButton, "featureEnableAll").click()
     app.processEvents()
-    assert page.pending() == [spec.id for spec in all_features()]
+    assert page.pending() == [spec.id for spec in toggleable_features()]
     assert all(card.toggle.isChecked() for card in page._cards.values())
 
 
@@ -251,10 +259,11 @@ def test_dependency_hint_does_not_block_saving(dialog):
 def test_discard_on_close_without_save_keeps_disk(dialog):
     page = _page(dialog)
     before = _read_disk(dialog.config)
-    page._cards["weather"].toggle.setChecked(False)
+    page._cards["file_interpret"].toggle.setChecked(False)
     page._cards["chat"].toggle.setChecked(False)
     app.processEvents()
-    assert set(page.pending()) == set(MIGRATION_BASELINE) - {"weather", "chat"}
+    pinned = {fid for fid, spec in FEATURES.items() if spec.pinned}
+    assert set(page.pending()) == set(MIGRATION_BASELINE) - pinned - {"file_interpret", "chat"}
     assert _read_disk(dialog.config) == before, "未走保存链就落盘（取消丢弃语义被破坏）"
 
 
@@ -265,9 +274,9 @@ def test_card_shows_entry_names_and_core_note(tmp_path, monkeypatch):
     dlg = _dialog(tmp_path, monkeypatch)
     try:
         page = _page(dlg)
-        weather_card = page._cards["weather"]
-        texts = [lb.text() for lb in weather_card.findChildren(QLabel)]
-        assert any(t.startswith("对应：") and "查看天气" in t for t in texts)
+        file_card = page._cards["file_interpret"]
+        texts = [lb.text() for lb in file_card.findChildren(QLabel)]
+        assert any(t.startswith("对应：") and "拖文件" in t for t in texts)
         page_texts = [lb.text() for lb in page.findChildren(QLabel)]
         assert any("始终开启的核心能力" in t and "动画播放" in t for t in page_texts)
     finally:

@@ -1,0 +1,375 @@
+# -*- coding: utf-8 -*-
+"""截图翻译的官方 API 供应商（D87）：百度通用文本翻译 / 阿里云机器翻译通用版。
+
+只做**纯文本**翻译：截图先由本地 OCR 取字（隐私红线：原图不出本机），再把
+识别出的文字交给官方翻译 API。两家都支持源语言 ``auto``：
+
+- 百度：``POST https://fanyi-api.baidu.com/api/trans/vip/translate``，
+  ``sign = md5(appid + q + salt + secret)``（q 在签名前不做 URL encode）；
+  标准/高级/尊享同一接口，单次上限 1000/6000/6000 字符、QPS 1/10/100。
+- 阿里云：``TranslateGeneral``（2018-10-12，RPC 签名，HMAC-SHA1），
+  ``https://mt.cn-hangzhou.aliyuncs.com/``，单次 <5000 字符、QPS 50。
+
+选择这两家的**通用文本**接口：手动截图翻译的文本量很小，免费额度足够；
+图片翻译会把原图送云（违背本地 OCR 的隐私口径），文档/领域/大模型翻译
+则是长文本/领域/高价场景，不属于本功能。供应商链与兜底规则见 D15 / D87。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+
+from . import translation_secrets
+
+log = logging.getLogger("dsh-pet-standalone")
+
+__all__ = [
+    "TranslateApiError",
+    "configured_provider_ids",
+    "translate_with_api",
+    "split_text",
+    "resolve_target_label",
+    "baidu_sign",
+    "aliyun_signature",
+]
+
+BAIDU_ENDPOINT = "https://fanyi-api.baidu.com/api/trans/vip/translate"
+ALIYUN_ENDPOINT = "https://mt.cn-hangzhou.aliyuncs.com/"
+
+#: 留一点余量：百度标准版单次上限 1000 字符（高级/尊享 6000），阿里云 <5000。
+BAIDU_CHUNK_CHARS = 900
+ALIYUN_CHUNK_CHARS = 4500
+#: 百度标准版 QPS=1；分块时主动让一拍（单块常见路径零等待）。
+BAIDU_CHUNK_INTERVAL_S = 1.05
+#: 翻译是短文本快调用；超过这个时间就明确报错，不无限等。
+HTTP_TIMEOUT_S = 20.0
+
+_TARGET_CODES = {
+    "中文": {"baidu": "zh", "aliyun": "zh"},
+    "English": {"baidu": "en", "aliyun": "en"},
+    "日本語": {"baidu": "jp", "aliyun": "ja"},
+}
+
+_BAIDU_ERRORS = {
+    "52001": "百度翻译请求超时",
+    "52003": "百度翻译未授权（检查 AppID 是否正确、服务是否已开通）",
+    "54001": "百度翻译签名错误（检查 AppID / 密钥）",
+    "54003": "百度翻译访问频率受限（标准版 QPS=1，可认证后切换高级版）",
+    "54004": "百度翻译账户余额不足",
+    "54005": "百度翻译长文本请求过于频繁",
+    "58001": "百度翻译不支持该语言方向",
+    "58002": "百度翻译服务当前已关闭",
+    "58003": "百度翻译此 IP 已被封禁（同一 IP 当日使用多个 APPID）",
+    "90107": "百度翻译认证未通过或未生效",
+    "20003": "百度翻译请求内容存在安全风险",
+}
+
+_ALIYUN_ERRORS = {
+    "10004": "阿里云翻译缺少参数",
+    "10005": "阿里云翻译不支持该语言方向",
+    "10007": "阿里云翻译内部错误",
+    "10008": "阿里云翻译文本过长",
+    "10013": "阿里云翻译服务未开通或账户欠费",
+}
+
+
+class TranslateApiError(RuntimeError):
+    """官方翻译 API 失败（消息是可直接给用户看的人话，不含密钥）。"""
+
+
+def _is_cjk_majority(text: str) -> bool:
+    body = "".join(str(text).split())
+    if not body:
+        return False
+    cjk = sum(1 for ch in body if "\u4e00" <= ch <= "\u9fff")
+    return cjk * 2 >= len(body)
+
+
+def resolve_target_label(source: str, target: str | None) -> str:
+    """把结果面板的语言选择归一成 ``中文 / English / 日本語``。
+
+    ``auto``（或空）沿用既有判定：中日韩占多数 → 英文，否则中文；显式选择
+    只接受面板提供的三项（也宽容中文别名/语言代码，方便程序化调用）。
+    """
+    value = str(target or "").strip()
+    if value in ("", "auto"):
+        return "English" if _is_cjk_majority(source) else "中文"
+    if value in _TARGET_CODES:
+        return value
+    lowered = value.lower()
+    if lowered in ("zh", "zh-cn", "zh-hans", "chinese", "中文（简体）", "简体中文"):
+        return "中文"
+    if lowered in ("en", "en-us", "en-gb", "english", "英文"):
+        return "English"
+    if lowered in ("ja", "jp", "japanese", "日语", "日文"):
+        return "日本語"
+    raise TranslateApiError(f"不支持的目标语言：{value}")
+
+
+def split_text(text: str, limit: int) -> list[str]:
+    """按行把文本切成不超过 ``limit`` 字符的块（保留行边界）。
+
+    单行超限时硬切——OCR 里偶有整段无换行的长文本，不能直接丢给 API。
+    返回块之间用 ``\\n`` 拼接即可还原原文的段落结构。
+    """
+    source = str(text or "")
+    if not source:
+        return []
+    if len(source) <= limit:
+        return [source]
+    chunks: list[str] = []
+    buf: list[str] = []
+    size = 0
+
+    def flush() -> None:
+        nonlocal buf, size
+        if buf:
+            chunks.append("\n".join(buf))
+            buf = []
+            size = 0
+
+    for line in source.split("\n"):
+        if len(line) > limit:
+            flush()
+            for start in range(0, len(line), limit):
+                chunks.append(line[start:start + limit])
+            continue
+        extra = (1 if buf else 0) + len(line)
+        if buf and size + extra > limit:
+            flush()
+        buf.append(line)
+        size += (1 if len(buf) > 1 else 0) + len(line)
+    flush()
+    return chunks
+
+
+def _target_code(provider: str, label: str) -> str:
+    try:
+        return _TARGET_CODES[label][provider]
+    except KeyError as exc:  # pragma: no cover - resolve_target_label 已挡住
+        raise TranslateApiError(f"不支持的目标语言：{label}") from exc
+
+
+def _read_json(request: urllib.request.Request, provider: str) -> dict:
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_S) as response:
+            raw = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read(2048).decode("utf-8", "replace")
+        except Exception:
+            pass
+        raise TranslateApiError(
+            f"{provider} HTTP {exc.code}：{_short(detail) or exc.reason}"
+        ) from exc
+    except TimeoutError as exc:
+        raise TranslateApiError(f"{provider}请求超时：服务没在规定时间回答") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise TranslateApiError(f"{provider}网络连接失败：{reason}") from exc
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise TranslateApiError(f"{provider}返回了无法解析的响应") from exc
+    if not isinstance(data, dict):
+        raise TranslateApiError(f"{provider}返回了意外的响应形状")
+    return data
+
+
+def _short(value: str) -> str:
+    return " ".join(str(value or "").split())[:300]
+
+
+def baidu_sign(appid: str, text: str, salt: str, secret: str) -> str:
+    """百度签名：``md5(appid + q + salt + secret)``，32 位小写。
+
+    注意 q 在拼签名时**不能**先 URL encode（百度文档 FAQ 的高频踩坑）；
+    URL encode 由发送请求时的表单编码统一完成。
+    """
+    raw = f"{appid}{text}{salt}{secret}"
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+
+def _translate_baidu(text: str, config: dict, target_label: str) -> str:
+    appid = str(config.get("baidu_appid", "") or "").strip()
+    secret = translation_secrets.get(translation_secrets.REF_BAIDU)
+    if not appid or not secret:
+        raise TranslateApiError("百度翻译未配置（缺 AppID 或密钥）")
+    to_code = _target_code("baidu", target_label)
+    translated: list[str] = []
+    for index, chunk in enumerate(split_text(text, BAIDU_CHUNK_CHARS)):
+        if index:
+            time.sleep(BAIDU_CHUNK_INTERVAL_S)
+        salt = uuid.uuid4().hex
+        form = {
+            "q": chunk,
+            "from": "auto",
+            "to": to_code,
+            "appid": appid,
+            "salt": salt,
+            "sign": baidu_sign(appid, chunk, salt, secret),
+        }
+        request = urllib.request.Request(
+            BAIDU_ENDPOINT,
+            data=urllib.parse.urlencode(form).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            },
+        )
+        payload = _read_json(request, "百度翻译")
+        error_code = payload.get("error_code")
+        if error_code:
+            message = _BAIDU_ERRORS.get(str(error_code), f"百度翻译错误 {error_code}")
+            raise TranslateApiError(message)
+        results = payload.get("trans_result")
+        if not isinstance(results, list) or not results:
+            raise TranslateApiError("百度翻译没有返回译文")
+        translated.append("\n".join(
+            str(item.get("dst", "")) for item in results if isinstance(item, dict)
+        ))
+    result = "\n".join(part for part in translated if part != "")
+    if not result.strip():
+        raise TranslateApiError("百度翻译没有返回译文")
+    return result
+
+
+def _percent_encode(value) -> str:
+    """阿里云 RPC 签名要求的 RFC3986 编码（空格 %20、* 编码、~ 不编码）。"""
+    return urllib.parse.quote(str(value), safe="~")
+
+
+def aliyun_signature(params: dict[str, str], secret: str, *, method: str = "GET") -> str:
+    """阿里云 RPC 签名：HMAC-SHA1(secret + "&", "<METHOD>&%2F&" + 编码后的规范化查询)。"""
+    canonical = "&".join(
+        f"{_percent_encode(key)}={_percent_encode(value)}"
+        for key, value in sorted(params.items())
+    )
+    string_to_sign = f"{method}&%2F&" + _percent_encode(canonical)
+    digest = hmac.new(
+        (secret + "&").encode("utf-8"),
+        string_to_sign.encode("utf-8"),
+        hashlib.sha1,
+    ).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def _translate_aliyun(text: str, config: dict, target_label: str) -> str:
+    access_key_id = str(config.get("aliyun_access_key_id", "") or "").strip()
+    secret = translation_secrets.get(translation_secrets.REF_ALIYUN)
+    if not access_key_id or not secret:
+        raise TranslateApiError("阿里云翻译未配置（缺 AccessKeyId 或 Secret）")
+    target_code = _target_code("aliyun", target_label)
+    translated: list[str] = []
+    for chunk in split_text(text, ALIYUN_CHUNK_CHARS):
+        params = {
+            "Action": "TranslateGeneral",
+            "Version": "2018-10-12",
+            "Format": "JSON",
+            "AccessKeyId": access_key_id,
+            "SignatureMethod": "HMAC-SHA1",
+            "SignatureVersion": "1.0",
+            "SignatureNonce": uuid.uuid4().hex,
+            "Timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "FormatType": "text",
+            "Scene": "general",
+            "SourceLanguage": "auto",
+            "TargetLanguage": target_code,
+            "SourceText": chunk,
+        }
+        # 长文本走 POST：4500 字符百分号编码后远超常见 URL 长度上限；RPC 签名
+        # 的 method 段随之改为 POST（与参数放在 body 的形态一致）。
+        params["Signature"] = aliyun_signature(params, secret, method="POST")
+        body = urllib.parse.urlencode(params).encode("utf-8")
+        request = urllib.request.Request(
+            ALIYUN_ENDPOINT,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            },
+        )
+        payload = _read_json(request, "阿里云翻译")
+        code = str(payload.get("Code", ""))
+        if code != "200":
+            message = _ALIYUN_ERRORS.get(code, f"阿里云翻译错误 {code or '未知'}")
+            detail = _short(str(payload.get("Message", "")))
+            raise TranslateApiError(message + (f"（{detail}）" if detail else ""))
+        data = payload.get("Data")
+        value = data.get("Translated") if isinstance(data, dict) else None
+        if not isinstance(value, str) or not value.strip():
+            raise TranslateApiError("阿里云翻译没有返回译文")
+        translated.append(value)
+    return "\n".join(translated)
+
+
+def _provider_ready(provider: str, config: dict) -> bool:
+    if provider == "baidu":
+        return bool(
+            str(config.get("baidu_appid", "") or "").strip()
+            and translation_secrets.get(translation_secrets.REF_BAIDU)
+        )
+    if provider == "aliyun":
+        return bool(
+            str(config.get("aliyun_access_key_id", "") or "").strip()
+            and translation_secrets.get(translation_secrets.REF_ALIYUN)
+        )
+    return False
+
+
+def configured_provider_ids(config) -> list[str]:
+    """按「主用 → 另一家」返回已配置齐全的供应商 id（空 = 未配置，走聊天兜底）。
+
+    ``fallback`` 只决定**失败后**要不要换另一家；主用没配、另一家配齐时，那一家
+    就是唯一的可用供应商（不能因为主用缺凭据就退回聊天模型）。
+    """
+    data = config.get("translation") if hasattr(config, "get") else config
+    if not isinstance(data, dict):
+        return []
+    primary = "aliyun" if str(data.get("provider", "baidu")).strip().lower() == "aliyun" else "baidu"
+    other = "baidu" if primary == "aliyun" else "aliyun"
+    return [provider for provider in (primary, other) if _provider_ready(provider, data)]
+
+
+def translate_with_api(text: str, config, *, target: str | None = None) -> str | None:
+    """用官方 API 翻译；返回 ``None`` = 一家都没配置（调用方回退聊天模型）。
+
+    已配置但全部失败 → 抛 :class:`TranslateApiError`，**不**回退聊天模型
+    （D15：用户选了翻译这条路，失败就是这条路的失败，显式报错）。
+    """
+    providers = configured_provider_ids(config)
+    if not providers:
+        return None
+    source = str(text or "").strip()
+    if not source:
+        raise TranslateApiError("没有可翻译的文字")
+    label = resolve_target_label(source, target)
+    data = config.get("translation") if hasattr(config, "get") else config
+    if not isinstance(data, dict):
+        data = {}
+    fallback = bool(data.get("fallback", True))
+    failures: list[str] = []
+    for index, provider in enumerate(providers):
+        if index and not fallback:
+            break
+        try:
+            if provider == "baidu":
+                return _translate_baidu(source, data, label)
+            return _translate_aliyun(source, data, label)
+        except TranslateApiError as exc:
+            log.warning("翻译供应商失败（%s）：%s", provider, exc)
+            failures.append(f"{'百度' if provider == 'baidu' else '阿里云'}：{exc}")
+    raise TranslateApiError("；".join(failures) or "翻译失败")

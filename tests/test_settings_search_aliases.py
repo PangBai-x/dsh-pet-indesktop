@@ -270,18 +270,15 @@ def test_domain_names_land_on_their_representative_rows(tmp_path, monkeypatch):
     侧栏域名是导航标签（``SETTINGS_DOMAIN_NAV``），不在行文案里，因此关键词路径
     永远 0 命中。落点选该域**最有代表性**的那一行（逐条理由写在别名表里）：
     AI 与对话 = 「启用 DSH 原生后端」（域首行 = 对话能力
-    唯一连接入口）+ 对话窗口（域名里「对话」那半边）；自动化与联动 = 主动识屏主开关；
+    唯一连接入口）+ 对话窗口（域名里「对话」那半边）；自动化与联动（D88 起只剩
+    Agent 联动 + 文案与台词）= Agent 提示音 + 表达风格；
     文件识别 = 拖文件后询问解读（该域只有两行，它就是功能本体）。
     """
     expected = {
         "AI 与对话": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
         "ai 与对话": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
-        # 「主动识屏」页只在 Windows 建（`sys.platform == "win32" and include_ai`
-        # 闸门），macOS/Linux 上那一行不存在，只剩该域第一组的「待办提醒」。
-        # 命中顺序按行序，而「待办提醒」组在域里排在前面，所以 Windows 上也先命中它。
-        "自动化与联动": (
-            ["settingRow_todo_reminder_enabled", "settingRow_proactive_enabled"]
-            if sys.platform == "win32" else ["settingRow_todo_reminder_enabled"]),
+        # D88：待办/主动识屏已移入「功能」域；本域名落点改为该域仅存的两块。
+        "自动化与联动": ["settingRow_agent_sound_enabled", "settingRow_dialogue_mode"],
         "文件识别": ["settingRow_file_interpret_enabled"],
     }
     dialog = _dialog(tmp_path, monkeypatch)
@@ -387,8 +384,15 @@ def test_no_chat_build_skips_aliases_whose_rows_are_absent(tmp_path, monkeypatch
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
     try:
         assert dialog.ai_page is None
-        # 「密钥」「壁纸」的目标行都在 AI 页里，这个变体里没有落点 → 照常「未找到」
-        assert _matches(dialog, "密钥") == []
+        # 「密钥」现在有「功能 → 截图翻译」的落点（翻译配置不依赖 AI 包）；
+        # 「壁纸」的目标行仍在 AI 页里，这个变体里没有落点 → 照常「未找到」
+        assert _keys(_matches(dialog, "密钥")) == [
+            "settingRow_translation_fallback",
+            "settingRow_translation_baidu_secret",
+            "settingRow_translation_aliyun_access_key_id",
+            "settingRow_translation_aliyun_secret",
+        ]
+        assert dialog.search_status.text() == "1/4 · 失败后换另一家"
         assert _matches(dialog, "壁纸") == []
         assert dialog.search_status.text() == "未找到匹配的设置"
         # 与 AI 页无关的别名和组标题照常命中

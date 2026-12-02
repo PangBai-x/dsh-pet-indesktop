@@ -489,6 +489,13 @@ class VoiceChimeService:
         # 出声）。与 _pending_speech 同生命周期：入队时随文本一起置位，出队消费后
         # 复位为默认值 True。
         self._pending_respect_quiet = True
+        # D86：当前在播的 `speak()` 文本（None = 当前在播的不是外部播报）。
+        # 媒体终止/播放错误时据此回报「哪一段真的念完了」——语音输入的回答气泡
+        # 靠它决定何时收起；报时（role="play"）不参与。
+        self._playing_speech_text: str | None = None
+        # D86：播报结束回调（AppShell 注入；只传文本，不传服务对象）。
+        # 与报时共用同一媒体终止事件，但不改变任何既有队列语义。
+        self.on_speech_finished = None
         # 媒体终止态枚举；_ensure_player 成功时填充，未创建播放器时为空元组。
         self._terminal_statuses: tuple = ()
         # 「已发出 play、未见终止态」标志：``_player_engaged`` 的第三个子判据。
@@ -639,6 +646,11 @@ class VoiceChimeService:
         不占用调度槽位（与自动报时允许同分钟并存，由用户主动发起）。
         """
         self.apply_config()
+        if not self._cfg.get("voice_enabled", True):
+            # D86 语音总开关关闭：手动试听/立即报时也**不发声**，但要给可见反馈，
+            # 不能让按钮看起来没反应（红线 7）。
+            self._bubble("语音已关闭：设置 → 语音 里打开「语音」")
+            return
         now = datetime.now()
         stripped = text.strip()
         if stripped:
@@ -679,6 +691,11 @@ class VoiceChimeService:
         stripped = (text or "").strip()
         if not stripped:
             return False
+        if not self._cfg.get("voice_enabled", True):
+            # D86 语音总开关：关 = 所有 TTS 静音。返回 True（已受理但按用户意愿静音），
+            # 调用方的气泡/文字照常，不会被当成失败去重试。
+            logger.debug("%s：语音总开关关闭，静音本次播报：%s", log_tag, stripped[:20])
+            return True
         # 唯一占用判据（通道真空闲 = 无合成在飞 ∧ 播放器未接管）：不空闲就排队。
         if not self._channel_idle():
             if self._recording_pause or (respect_quiet and self._quiet_muted()):
@@ -724,6 +741,11 @@ class VoiceChimeService:
         stripped = (text or "").strip()
         if not stripped:
             return False
+        if not self._cfg.get("voice_enabled", True):
+            # 总开关关闭：不合成、不缓存。返回 True 表示「这条不用再试」，
+            # 免得调用方以为通道忙而挂重试链（合成出来也不会出声）。
+            logger.debug("%s：语音总开关关闭，跳过预合成", log_tag)
+            return True
         if self._quiet_muted():
             return False
         # 可用后端＝provider 自己跑过 ``preflight()`` 的尝试序列（音色下架会在那里换成
@@ -819,6 +841,8 @@ class VoiceChimeService:
 
     def _maybe_precache(self, now: datetime) -> None:
         """距下一报时点 ≤ 60s 时，提前在后台合成该次报时音频并写缓存。"""
+        if not self._cfg.get("voice_enabled", True):
+            return  # D86：总开关关着，合成出来也不会出声
         # 过期清理：预合成目标槽位已过（如配置变更/服务长时间暂停后恢复）。
         if self._precache_slot is not None:
             slot_time = self._precache_slot[:16]  # YYYY-MM-DDTHH:MM
@@ -970,6 +994,11 @@ class VoiceChimeService:
         排队入口另有一道**同语义**的闸（免打扰期间不入队，免得免打扰结束后补播一条
         过期提醒），出队时仍走本方法再判一次——免打扰状态是现读的，不是入队快照。
         """
+        if not self._cfg.get("voice_enabled", True):
+            # D86 语音总开关：关 = 一声不出（连缓存都不查）。手动试听的可见反馈
+            # 由 say_now 负责；调度路径在 _chime_wanted 一层就不会建服务。
+            logger.debug("语音总开关关闭，丢弃本次播报：%s", str(sentence)[:20])
+            return
         attempts = self._usable_attempts()
         if not attempts:
             self._notify_missing_tts()
@@ -1001,7 +1030,13 @@ class VoiceChimeService:
             if show_bubble:
                 self._play_and_bubble(str(out_path), sentence, bubble)
             else:
-                self._play_only(str(out_path))
+                # D86：外部播报的缓存命中也要登记归属，播完才能回报（否则回答
+                # 气泡只能等兜底时长）。报时/普通播放不登记。
+                self._playing_speech_text = sentence if role == "speak" else None
+                if not self._play_only(str(out_path)):
+                    if role == "speak":
+                        self._playing_speech_text = None
+                        self._notify_speech_finished(sentence)
             return
         if self._busy:
             # 合成在飞（多为本次报时的预合成）：排队待补，不得直接丢弃——
@@ -1232,7 +1267,12 @@ class VoiceChimeService:
                 self._pending_respect_quiet = respect_quiet
                 return
             self._current_respect_quiet = respect_quiet
-            self._play_only(path)
+            self._playing_speech_text = text
+            if not self._play_only(path):
+                # 播放器不可用：这一段不会有媒体终止事件，立即回报，
+                # 免得调用方（回答气泡）等到兜底时长才收。
+                self._playing_speech_text = None
+                self._notify_speech_finished(text)
             return
         if self._player_engaged():
             # 回队不盖新（同 speak 出口）：_queued_fire 里已有更新的报时排队项时，
@@ -1259,6 +1299,9 @@ class VoiceChimeService:
         调用方（``_handle_synthesized`` 的播放出口、``_fire`` 的缓存命中路径）。
         在这里加判据会变成静默不播，而回队的语义只能由调用方给。
         """
+        # D86：报时/普通播放不是外部播报——清掉上一段 speak 的归属，终止事件
+        # 不再回报成「某条回答念完了」。
+        self._playing_speech_text = None
         if not self._ensure_player():
             self._bubble(f"播放器不可用，音频已缓存：{Path(path).name}")
             return
@@ -1402,6 +1445,21 @@ class VoiceChimeService:
         """
         return not self._busy and not self._player_engaged()
 
+    def _notify_speech_finished(self, text: str) -> None:
+        """回报「这一段 ``speak()`` 已播完/播放失败」（D86）。
+
+        只把文本交给回调；队列是否还有下一段、要不要接着播，全由上面的 drain
+        决定（本方法只在通道彻底空闲后调用）。回调异常只留日志——播报已经结束，
+        气泡收不收不能反过来影响播放通道的状态机。
+        """
+        callback = getattr(self, "on_speech_finished", None)
+        if callback is None:
+            return
+        try:
+            callback(str(text))
+        except Exception:
+            logger.exception("播报结束回调失败：%s", str(text)[:20])
+
     def _on_media_status(self, status) -> None:
         """媒体状态变化：终止态（播完/坏媒体）即"通道空出"，排空两个补播队列。
 
@@ -1420,10 +1478,17 @@ class VoiceChimeService:
         # 这一段真的结束了：复位"已发出 play、未见终止态"与"当前在播段"两个字段。
         # 不复位标志就会被永久判忙（终止态之后 mediaStatus 停在 LoadedMedia，枚举
         # 判据不成立，只剩这个标志撑着）。
+        finished_speech = getattr(self, "_playing_speech_text", None)
+        self._playing_speech_text = None
         self._clear_play_pending()
         self._current_respect_quiet = None
         self._drain_queued_fire()
         self._drain_pending_speech()
+        # D86：终止的是外部播报且通道已彻底空闲（没有补播队列接着出声）时回报。
+        # 若 drain 起了一段新播报，_channel_idle() 为 False → 不回报；那一段的
+        # 终止事件会带着它自己的文本再来一次。
+        if finished_speech is not None and self._channel_idle():
+            self._notify_speech_finished(finished_speech)
 
     def _on_player_error(self, error, error_string: str = "") -> None:
         """播放器报错即"通道空出"：按终止态**同一套**结算，不开第二套语义。
@@ -1438,10 +1503,14 @@ class VoiceChimeService:
         ``_PLAY_PENDING_MAX_S`` 时限（那条覆盖"连错误都不报"的静默滞留）。
         """
         logger.warning("音频播放错误，按通道空出结算：%s（%s）", error, error_string)
+        finished_speech = getattr(self, "_playing_speech_text", None)
+        self._playing_speech_text = None
         self._clear_play_pending()
         self._current_respect_quiet = None
         self._drain_queued_fire()
         self._drain_pending_speech()
+        if finished_speech is not None and self._channel_idle():
+            self._notify_speech_finished(finished_speech)
 
     def _drain_pending_speech(self) -> None:
         """待播语音出队：通道真空闲时补播那一条（若有）并消费掉队列字段。
@@ -1532,7 +1601,7 @@ class VoiceChimeService:
 
         只处理**进入**抑制态这一半：正在出声的那一段若尊重免打扰（报时 / 节日语音），
         立即停掉。此前的三处静音闸只拦"未起播"（_fire / _handle_synthesized / 排队
-        入口），所以用户手动开免打扰或切全屏（``quiet_also_on_fullscreen`` 开）时，
+        入口），所以用户手动开免打扰或切全屏（``auto_hide_fullscreen`` 开，D88）时，
         已经起播的那一段会**一直放到完**——用户的开关不能等到这段放完。
 
         ``respect_quiet=False`` 的交互应答（点击自言自语）**不切**：它与入口闸的豁免
@@ -1578,13 +1647,16 @@ class VoiceChimeService:
         # 会被永久判忙（_player_engaged 的第三个子判据）。
         self._clear_play_pending()
         self._current_respect_quiet = None
+        # D86：被切掉的那一段不算「念完」——不回报完成（气泡留在兜底时长），
+        # 也防止迟到的终止事件把旧文本当成刚念完。
+        self._playing_speech_text = None
 
     # ------------------------------------------------------------ 提示
     def _quiet_muted(self) -> bool:
         """当前是否因免打扰（含全屏等效）静音语音报时 / 节日语音。
 
         判据与气泡**同源**：``window_alerts.quiet_blocked`` 转发 ``quiet_mode`` 的
-        唯一判据（手动或全屏等效，以及 ``quiet_also_on_fullscreen`` 配置），本方法
+        唯一判据（手动或全屏等效，全屏侧由 ``auto_hide_fullscreen`` 决定；D88），本方法
         只负责取宿主窗口，不另读标志——两处判据各自读标志就会出现"气泡压住了、
         声音还在响"这类不一致。
 

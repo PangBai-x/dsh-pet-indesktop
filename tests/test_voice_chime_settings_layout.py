@@ -191,18 +191,18 @@ def test_switching_backend_puts_it_on_top_and_folds_the_others(tmp_path):
         assert keys[header_at + 1 : header_at + 1 + len(own)] == own
 
 
-def test_plugin_switch_is_present_and_persisted(tmp_path):
-    """「使用插件的语音合成」开关在语音合成卡上，关掉会随保存落盘。"""
+def test_voice_master_switch_is_present_and_persisted(tmp_path):
+    """D86：语音总开关在语音卡上（行名「语音」），关掉会随保存落盘。"""
     page = _page(tmp_path)
-    assert page.use_plugin_check.isChecked() is True
+    assert page.voice_enabled_check.isChecked() is True
 
-    page.use_plugin_check.setChecked(False)
+    page.voice_enabled_check.setChecked(False)
     page.apply_to_config()
-    assert page.config.get("voice_chime_use_plugin_tts") is False
+    assert page.config.get("voice_enabled") is False
 
-    page.use_plugin_check.setChecked(True)
+    page.voice_enabled_check.setChecked(True)
     page.apply_to_config()
-    assert page.config.get("voice_chime_use_plugin_tts") is True
+    assert page.config.get("voice_enabled") is True
 
 
 # ============================================================ 凭据组（假引擎代位）

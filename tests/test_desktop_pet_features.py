@@ -931,7 +931,7 @@ def test_pure_pet_context_menu_keeps_web_but_hides_harness():
     labels = labels_in(menu)
     # Harness 入口现为子菜单（标题 "DeepSeek Harness"），纯桌宠版整块不显示
     assert "DeepSeek Harness" not in labels
-    assert "启动 dsh web 界面" not in labels
+    assert "打开 DSH 界面" not in labels
     assert "启动桌面端界面" not in labels
     assert "停止服务" not in labels
     assert "打开网页版 DeepSeek" in labels
@@ -1291,7 +1291,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert isinstance(dialog.pages, QStackedWidget)
     # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
     # 2026-10-21 新增「功能」域（功能模块启用/停用卡片，settings_features）。
-    expected_pages = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新"]
+    expected_pages = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_pages
     assert dialog.pages.count() == len(expected_pages)
     assert dialog.search_edit.placeholderText() == "搜索设置…"
@@ -1304,12 +1304,13 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert {
         "应用启动", "窗口与系统", "动画与移动", "点击反馈", "自言自语",
         "显示", "菜单外观", "对话窗口", "内容与布局",
-        "DSH 连接", "视觉能力",
+        # D83：视觉能力组退役，视觉模型配置归 DSH 插件设置
+        "DSH 连接",
         # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）：语音报时 + 节日提醒。
-        # 2026-10-14 起两页各自**自建卡片**交给本域（语音报时 = 基础设置/合成后端/
-        # 语音/台词歌词，节日提醒 = 何时提醒/提醒哪些日子/怎么提醒/你的生日/少用项）：
-        # 不再由本域按「一组行」拼小分组，因此这里钉的是各页自己的卡片标题。
-        "语音报时", "基础设置", "语音合成", "本地语音引擎", "语音", "台词/歌词",
+        # 2026-10-14 起两页各自**自建卡片**交给本域（语音报时 = 基础设置/语音总开关/
+        # 本地引擎/报时音与气泡/台词歌词，节日提醒 = 何时提醒/提醒哪些日子/怎么提醒/
+        # 你的生日/少用项）：D86 把「语音合成」开关改名为「语音」并升格为总开关。
+        "语音报时", "基础设置", "语音", "本地语音引擎", "报时音与气泡", "台词/歌词",
         "何时提醒", "提醒哪些日子", "怎么提醒", "你的生日", "少用项",
     }.issubset(set(section_titles))
     if hasattr(dialog, "pro_enabled_check"):
@@ -1404,7 +1405,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     dialog.bubble_style_select.setCurrentData("paper_left")
     dialog.self_talk_duration_spin.setValue(8.5)
     dialog.self_talk_image_dir_picker.setText(str(tmp_path.resolve()))
-    dialog.ai_page.vision_model.setText("vision-test")
     dialog._save()
     # #271：空身份设置会话按 slot0 分流——每宠键落 config-slot-0.json、全局键落
     # config.json；写盘经路由视图自己的对象，与本文件既有惯例同口径：读回用新视图。
@@ -1418,7 +1418,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert loaded.get("self_talk_bubble_style") == "paper_left"
     assert loaded.get("self_talk_duration_seconds") == 8.5
     assert loaded.get("self_talk_image_dir") == str(tmp_path.resolve())
-    assert global_config.chat_settings().active_config.vision_model == "vision-test"
     assert autostart_values == [True]
     app.processEvents()
 
@@ -1433,7 +1432,9 @@ def test_modern_settings_progressively_reveals_dependent_controls(tmp_path, monk
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    vision_model = dialog.findChild(settings_mod.SettingRow, "settingRow_vision_model")
+    # D83：视觉模型/端点/Key 行已整体退役（配置唯一来源 = DSH 插件设置）
+    assert dialog.findChild(settings_mod.SettingRow, "settingRow_vision_model") is None
+    assert dialog.findChild(settings_mod.SettingRow, "settingRow_vision_same") is None
     custom_background = dialog.findChild(settings_mod.SettingRow, "settingRow_chat_background_file")
     self_talk_rows = [
         dialog.findChild(settings_mod.SettingRow, f"settingRow_{key}")
@@ -1445,9 +1446,6 @@ def test_modern_settings_progressively_reveals_dependent_controls(tmp_path, monk
     ]
     opacity = dialog.findChild(settings_mod.SettingRow, "settingRow_menu_opacity")
 
-    assert vision_model.isHidden() is dialog.ai_page.vision_same.isChecked()
-    dialog.ai_page.vision_same.setChecked(False)
-    assert not vision_model.isHidden()
     assert custom_background.isHidden()
     dialog.ai_page.background_select.setCurrentData("custom")
     assert not custom_background.isHidden()
@@ -1654,7 +1652,7 @@ def test_windows_proactive_master_and_idle_toggles_hide_dependent_rows(tmp_path,
         "proactive_dry_run", "proactive_preset", "proactive_dwell",
         "proactive_cooldown", "proactive_min_interval", "proactive_daily_cap",
         "proactive_require_idle", "proactive_idle_seconds", "proactive_through",
-        "proactive_pre_cue", "proactive_free", "proactive_whitelist",
+        "proactive_pre_cue", "proactive_whitelist",
         "proactive_whitelist_add", "proactive_memory_clear",
     )
     dialog.pro_enabled_check.setChecked(False)

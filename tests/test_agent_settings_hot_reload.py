@@ -87,7 +87,7 @@ def assert_no_process_side_effects(env) -> None:
     """
     assert env.pnpm == [], "测试不得执行真实 pnpm"
     assert env.probed, "端口探活必须走替身（表为空说明探活没发生）"
-    assert set(env.probed) <= {3080, 38080, 19387}, \
+    assert set(env.probed) <= {3001, 3080, 38080, 19387}, \
         f"探测端口超出了文档化的候选集: {sorted(set(env.probed))}"
 
 

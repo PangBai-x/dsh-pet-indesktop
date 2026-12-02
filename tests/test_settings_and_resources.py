@@ -266,7 +266,7 @@ def test_express_style_rows_move_to_agent_domain(qapp, tmp_path):
 
 
 def test_automation_domain_name_stays_stable(qapp, tmp_path):
-    """automation 域顶层导航保持「自动化与联动」；域内非 Agent 组保留。
+    """automation 域顶层导航保持「自动化与联动」；非 Agent 组仍可直达（D88 在功能域）。
 
     ticket 03（撤销改名）：旧设置回归测试锁定侧边栏文案，域名不改为
     「Agent 联动」——迁移只作用于域内组名（文案风格与模板 / 事件气泡触发概率）。
@@ -283,9 +283,10 @@ def test_automation_domain_name_stays_stable(qapp, tmp_path):
         nav = _nav_item_indexes(dialog)
         assert "自动化与联动" in nav
         agent_page = dialog.pages.widget(nav["自动化与联动"])
-        # 非 Agent 组（待办提醒/主动识屏/免打扰）仍保留：抽查关键 setting 行存在
-        for row_id in ("todo_reminder_enabled",):
-            assert agent_page.findChild(SettingRow, f"settingRow_{row_id}") is not None
+        # D88：待办/主动识屏已移入「功能」域，自动化只剩 Agent 联动 + 文案与台词。
+        assert agent_page.findChild(SettingRow, "settingRow_todo_reminder_enabled") is None
+        features_page = dialog.pages.widget(nav["功能"])
+        assert features_page.findChild(SettingRow, "settingRow_todo_reminder_enabled") is not None
     finally:
         dialog.deleteLater()
 

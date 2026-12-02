@@ -399,9 +399,9 @@ def test_divination_entry_appears_when_app_shell_provides_the_callback(tmp_path)
         shell._delete_runtime_marker()
 
 
-def test_harness_launcher_gets_widget_dialog_parent(tmp_path, monkeypatch):
-    """harness 三个入口（启动/重启/停止）的模态父必须是 QWidget（facade 不能当
-    QMessageBox parent）。
+def test_harness_open_uses_host_and_lifecycle_keeps_widget_dialog_parent(tmp_path, monkeypatch):
+    """D78：harness 三个入口——「打开 DSH 界面」拿宿主（读 cfg / 气泡面，打开连接地址），
+    重启/停止仍拿 QWidget 模态父（facade 不能当 QMessageBox parent）。
 
     同时锁住宿主形气泡面：``launch_harness_gui`` 用 ``parent.show_bubble`` 反馈。
     """
@@ -410,9 +410,13 @@ def test_harness_launcher_gets_widget_dialog_parent(tmp_path, monkeypatch):
     import pet.context_menus.shared as shared_mod
 
     shell, _instance, _config = _make_overlay(tmp_path)
+    opened: list = []
     captured: list[tuple] = []
     bubbles: list[tuple] = []
     try:
+        monkeypatch.setattr(
+            shared_mod, "open_connected_dsh",
+            lambda pet: opened.append(pet) or True)
         monkeypatch.setattr(
             shared_mod, "launch_harness_gui",
             lambda parent=None, action="start", target="auto": captured.append(
@@ -428,8 +432,11 @@ def test_harness_launcher_gets_widget_dialog_parent(tmp_path, monkeypatch):
         harness = _require(menu, "DeepSeek Harness").menu()
         for action in harness.actions():
             action.trigger()            # 菜单未弹出 → 回调立即执行
+        assert len(opened) == 1, "「打开 DSH 界面」必须走 open_connected_dsh（不拉本机服务）"
+        assert all(isinstance(pet, SpriteMenuFacade) for pet in opened), \
+            "打开界面拿宿主本尊（cfg 与气泡面都在 facade 上）"
         assert [(action, target) for _, action, target in captured] == [
-            ("start", "web"), ("restart", "auto"), ("stop", "auto"),
+            ("restart", "auto"), ("stop", "auto"),
         ]
         assert all(isinstance(parent, QWidget) for parent, _, _ in captured)
         assert all(parent is shell.overlay for parent, _, _ in captured)

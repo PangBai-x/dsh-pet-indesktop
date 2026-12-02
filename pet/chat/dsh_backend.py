@@ -214,6 +214,8 @@ class DshProvider:
         self.settings = settings
         self._opener = opener or urlrequest.urlopen
         self._session_id: str | None = None
+        # D80：DSH 会话标题（最近一次 /pet/v1/sessions 响应值；未解析为空串）
+        self._session_title: str = ""
         self._session_lock = threading.Lock()
         self.last_client_msg_id: str | None = None
 
@@ -257,8 +259,20 @@ class DshProvider:
             session_id = str((body or {}).get("sessionId") or "")
             if not session_id:
                 raise DshBackendError("DSH 会话解析失败：响应缺少 sessionId")
+            title = (body or {}).get("title")
+            if isinstance(title, str) and title.strip():
+                # 只覆盖非空标题：旧插件不返回 title 时保留上次已知值
+                self._session_title = title.strip()
             self._session_id = session_id
             return session_id
+
+    def session_title(self) -> str:
+        """DSH 会话标题（D80；最近一次 resolve 响应值，未解析/旧插件为空串）。
+
+        房间名以 DSH 为准：插件回传实时投影，用户在 DSH 改名后下次开窗同步。
+        """
+        with self._session_lock:
+            return self._session_title
 
     def health(self) -> dict[str, Any]:
         response = self._open("/pet/v1/health")

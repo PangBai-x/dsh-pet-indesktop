@@ -7,7 +7,7 @@
 
 本文件钉住四件事：
 1. 互动域确实用页内标签组织，且**侧栏域清单不变**（域数量/顺序是外部契约，
-   2026-10-21 新增「功能」域后 11 个）；
+   D87 把「文件识别」并进「功能」页内标签后回到 9 个）；
 2. 每个设置行都能通过它的标签**到达**（切到对应标签后可见）——"整理后功能仍可用"；
 3. 设置搜索命中非默认标签里的行时，**自动切到那个标签**（否则结果不可见）；
 4. 全局不变量：所有 ``settingRow_*`` 仍落在某个域页里，不出现「待分类（开发期）」。
@@ -20,24 +20,25 @@ import pytest
 pytest.importorskip("PySide6")
 
 EXPECTED_SIDEBAR = [
-    "常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "文件识别", "更新",
+    "常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新",
 ]
 # 标签键/名：键给代码（稳定），名给用户（可读）。顺序 = 使用顺序。
 # 「天气」（issue #209，2026-10-07）是"桌宠替你看一眼外部数据"的互动面，挂在
 # 互动域里当第三个同级任务，而不是新开侧栏域；
 # 「抽签」（每日一签，2026-10-15）同族（用户主动拉一次、桌宠给一个结果），是第四个。
 # 「快捷键」（2026-10-18）是第五个：用户怎么唤出这三个动作，同属"人宠交互"面。
-EXPECTED_TABS = (("click", "点击与音效"), ("self_talk", "自言自语"), ("weather", "天气"),
-                 ("divination", "趣味"), ("hotkeys", "快捷键"))
+EXPECTED_TABS = (("click", "点击与音效"), ("position", "定位"), ("self_talk", "自言自语"),
+                 ("weather", "天气"), ("divination", "趣味"), ("hotkeys", "快捷键"))
 
 # 每组行各自应该落在哪个标签
 ROWS_BY_TAB = {
     "hotkeys": ("hotkey_open_chat", "hotkey_look_screen", "hotkey_screen_capture"),
     "click": (
-        "mouse_through", "click_sound", "click_sound_pack", "click_sound_volume",
+        "click_sound", "click_sound_pack", "click_sound_volume",
         "click_sound_preview", "click_self_talk", "click_self_talk_speak",
         "click_self_talk_precache", "click_talk_bindings",
     ),
+    "position": ("lock_position",),
     "self_talk": (
         "self_talk_bubble_style", "self_talk", "self_talk_duration", "self_talk_min",
         "self_talk_max", "self_talk_texts", "self_talk_images", "self_talk_image_scale",
@@ -164,7 +165,7 @@ def test_search_jumps_to_the_owning_tab(dialog):
 
 
 def test_sections_keep_their_titles_inside_the_tabs(dialog):
-    """组名不变（外部契约/既有用例硬编码）：输入 / 点击反馈 在第一标签，自言自语 在第二。"""
+    """组名不变（外部契约/既有用例硬编码）：点击反馈 / 位置 / 自言自语 各在其标签。"""
     from PySide6.QtWidgets import QLabel
 
     from pet.settings_widgets import SettingsSection, SettingsTabContainer
@@ -178,7 +179,8 @@ def test_sections_keep_their_titles_inside_the_tabs(dialog):
             for section in tabs.stack.currentWidget().findChildren(SettingsSection)
         ]
 
-    assert section_titles("click") == ["输入", "点击反馈"]
+    assert section_titles("click") == ["点击反馈"]
+    assert section_titles("position") == ["位置"]
     assert section_titles("self_talk") == ["自言自语"]
     assert section_titles("weather") == ["天气"]
     assert section_titles("divination") == ["抽签"]
@@ -238,10 +240,9 @@ def test_divination_rows_hang_off_the_interaction_domain_not_a_new_sidebar_domai
 def test_sidebar_spacing_and_row_height_are_not_squeezed(dialog):
     """侧栏间距 3 / 导航行距 1 不许压（压它们 = 拿所有域的呼吸空间换一个域）。
 
-    行高是另一条预算：2026-10-21 新增「功能」域（10 → 11 域，拍板决策，见
-    docs/SETTINGS-CHANGE-GATES.md）后按「默认 800×560 装下全部域」重新校准为 31——
-    11 × 31 在本机余量 17px，与 10 × 34 时的 19px 相当（间距与行距一个都没动）。
-    再压行高（< 31）或动间距/行距来多塞域，都不许。
+    行高是另一条预算：D87 把「文件识别」并进「功能」页内标签（10 → 9 域）后，
+    按「默认 800×560 装下全部域」恢复为 34（10 × 34 与 11 × 31 的余量相当）；
+    间距与行距一个都没动。再压行高或动间距/行距来多塞域，都不许。
     """
     from PySide6.QtWidgets import QFrame
 
@@ -251,7 +252,7 @@ def test_sidebar_spacing_and_row_height_are_not_squeezed(dialog):
     assert pane is not None, "侧栏容器没找到"
     assert pane.layout().spacing() == 3, "侧栏布局间距被压过（原值 3）"
     assert dialog.sidebar.spacing() == 1, "侧栏导航行距被压过（原值 1）"
-    assert SIDEBAR_ROW_HEIGHT == 31
+    assert SIDEBAR_ROW_HEIGHT == 34
     assert dialog.sidebar.sizeHintForRow(0) >= SIDEBAR_ROW_HEIGHT
 
 

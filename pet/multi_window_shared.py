@@ -518,8 +518,9 @@ class SharedSubsystems:
         # 免打扰（issue #208）：进程级一份轮询表，只在免打扰生效期间跑；结束时
         # 经共享 proxy 把"攒了几条提醒"汇报到首个可见窗（多窗只报一处）。
         self.quiet = quiet_mode.QuietTicker(
+            # D88：全屏等效免打扰跟随「全屏时自动隐藏」——两项不再各自配置。
             also_on_fullscreen=lambda: bool(
-                shell.config.get("quiet_also_on_fullscreen", True)
+                shell.config.get("auto_hide_fullscreen", True)
             )
         )
         self.quiet.ended.connect(self._on_quiet_ended)
