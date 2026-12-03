@@ -319,8 +319,8 @@ def test_legacy_num_plus_spelling_still_parses():
 # ---------------------------------------------------------------- F 区裸键（D17 语音输入）
 @pytest.mark.parametrize("text,vk", [("F9", 0x78), ("f10", 0x79), (" F11 ", 0x7A), ("F24", 0x87)])
 def test_parse_accepts_bare_function_keys(text, vk):
-    """D17：F 区允许裸键（吞键特性是设计接受项——裸字母是灾难，F 区是约定俗成的
-    "不参与打字"区域；语音输入三热键默认就绑裸 F9/F10/F11）。"""
+    """D17：F 区允许裸键（裸字母是灾难，F 区是约定俗成的"不参与打字"区域；
+    语音输入三热键可绑裸 F9/F10/F11——出厂不预占，D90）。"""
     assert spec.parse(text) == (0, vk)
 
 
@@ -372,14 +372,17 @@ def test_apply_registers_bare_f_key_binding():
     assert fired == ["voice_record"]
 
 
-def test_voice_hotkey_defaults_are_f_zone(tmp_path):
-    """D17：语音三热键出厂默认绑 F 区（F9 录音 / F10 发送 / F11 截图并发送）。"""
+def test_voice_hotkey_defaults_are_unbound(tmp_path):
+    """D90：语音三热键出厂**不绑**（裸 F 区全局吞键，不该替新装用户占键）。
+
+    F 区裸键的解析/注册能力照旧保留（用户自己绑 F9/F10/F11 仍然可用）。
+    """
     from pet.config import Config
 
     config = Config(base=tmp_path)
-    assert config.get("hotkey_voice_record") == "F9"
-    assert config.get("hotkey_voice_send") == "F10"
-    assert config.get("hotkey_voice_capture") == "F11"
+    assert config.get("hotkey_voice_record") == ""
+    assert config.get("hotkey_voice_send") == ""
+    assert config.get("hotkey_voice_capture") == ""
 
 
 def test_chord_to_text_allows_bare_function_keys():

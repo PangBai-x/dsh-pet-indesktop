@@ -42,8 +42,9 @@ _BLACKLIST = ("SMTC", "UDP", "DNS", "甩出死区", "零初速", "网卡字节�
 
 #: 域级豁免：本域目标用户必然懂这些词（设计稿 §四 C3 第二出口）。
 _DOMAIN_WHITELIST: dict[str, frozenset[str]] = {
-    # AI 域的用户就是在配 API——「API Key / API 地址」是他要处理的对象本身。
-    "AI 与对话": frozenset({"API", "AI", "JSON", "SSL"}),
+    # DSH 连接域（D91 起，原「AI 与对话」）：用户在这里就是在配对话后端，
+    # 「AI 对话 / AI 回复」是这些行要描述的对象本身。
+    "DSH 连接": frozenset({"AI", "API", "JSON", "SSL"}),
     # 语音域的用户在这里就要去服务商拿 Key：带上 Key 的后端（豆包 / MiMo）若不写
     # 「API Key」，用户根本不知道该填什么、去哪儿找（2026-10-14 随 provider 注册表
     # 进来：凭据行按后端声明生成）。这是他要处理的对象，不是实现黑话。

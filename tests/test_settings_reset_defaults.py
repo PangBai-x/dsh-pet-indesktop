@@ -292,14 +292,13 @@ def test_reset_button_confirm_applies_defaults_and_skips_stale_writeback(
     """确认后：默认值落盘 + 关窗；关闭路径不得把旧控件值整表写回。
 
     D57 合一口径：侧栏只有一个「重置设置…」（宿主是普通 Config = 只有全局面，
-    重置的就是它）。关窗闸门 ``_saved_via_button`` 与配置面无关。
+    重置的就是它）。D90 起关窗本身就不写盘，这里的关窗断言纯属回归锁。
     """
     cfg = _dirty_config(tmp_path / "appdata")
     fresh = _fresh_config(tmp_path / "fresh")
     monkeypatch.setattr(settings_reset_defaults, "confirm_reset", lambda _parent: True)
 
     dialog = ModernSettingsDialog(cfg, include_ai=False)
-    assert getattr(dialog, "_saved_via_button", False) is False
 
     dialog.reset_defaults_btn.click()
 
@@ -313,7 +312,6 @@ def test_reset_button_confirm_applies_defaults_and_skips_stale_writeback(
         "关窗路径把旧控件值写回去了：重置被静默回滚"
     )
     assert reloaded.data["chat"]["providers"]["openai-main"]["api_key_ref"] == "provider/legacy-main"
-    assert getattr(dialog, "_saved_via_button", False) is True, "必须闸住关闭时的整表写回"
 
 
 def test_reset_button_cancel_has_zero_side_effect(qapp, tmp_path: Path, monkeypatch):
@@ -333,7 +331,6 @@ def test_reset_button_cancel_has_zero_side_effect(qapp, tmp_path: Path, monkeypa
         assert cfg.data == before_memory
         assert cfg.path.read_text(encoding="utf-8") == before_disk
         assert dialog.result() != QDialog.DialogCode.Accepted
-        assert getattr(dialog, "_saved_via_button", False) is False
     finally:
         dialog.deleteLater()
         qapp.processEvents()
@@ -367,7 +364,6 @@ def test_reset_button_reports_write_failure_instead_of_closing(
 
         assert len(warnings) == 1, "落盘失败必须告警"
         assert dialog.result() != QDialog.DialogCode.Accepted, "未生效不得关窗"
-        assert getattr(dialog, "_saved_via_button", False) is False
         assert target.data == before_memory
         assert Path(target.path).read_text(encoding="utf-8") == before_disk
     finally:
@@ -1144,7 +1140,6 @@ def test_import_applies_known_keys_and_ignores_unknown_and_version(
     assert "totally_unknown_key" not in reloaded.data, "未知键不许写进配置"
     assert reloaded.data.get("version") != "0.0.1-foreign", "version 永不导入"
     assert seen_close == [True]
-    assert getattr(dialog, "_saved_via_button", False) is True, "导入后同样闸住陈旧写回"
 
 
 def test_import_invalid_json_is_rejected_without_side_effect(

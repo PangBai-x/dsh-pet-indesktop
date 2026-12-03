@@ -313,6 +313,9 @@ WINDOW_PY_LINE_BUDGET = 4671
 # 不出现在截屏录屏）+ 两行写回 + claim 表换行。控件与文案都在
 # settings_pet_controls（无预算），本文件只加装配行。实测 2647。
 MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 2639  # 2026-11-26：光标隐藏穿透退役后实测（D48 两行 − 旧光标行）
+# 2026-12-04 实测 2218（D91）：AI 编程助手提示音退役（六行 + 控件 + 保存段约 −95）、
+# AI 与对话/自动化与联动两域装配改为 DSH 连接/Agent 联动（净 −13）。预算 2639 不动，
+# 余量继续收窄由后续拆分消化。
 
 
 def _read(name: str) -> str:

@@ -447,9 +447,10 @@ def test_save_and_exit_button_asks_for_the_save_icon(tmp_path, monkeypatch):
         assert "save" in requested, f"保存并退出没按 save 渲染图标（实得 {requested}）"
         assert dialog.save_exit_button.icon().isNull() is False, "图标不该是空的"
         # 没有「未保存」信号（表单草稿只存在于控件里，Config 读不到），保存时机就写在这条
-        # tooltip 上：关窗也会保存、两个音效开关即时写盘、失败时的出口。
+        # tooltip 上：只有「保存并退出」写盘、直接关窗丢弃、两个音效开关即时写盘、失败时的出口。
         assert dialog.save_exit_button.toolTip() == SAVE_EXIT_TOOLTIP
-        assert "关窗" in SAVE_EXIT_TOOLTIP and "立刻写盘" in SAVE_EXIT_TOOLTIP
+        assert "只有点这个按钮才会保存" in SAVE_EXIT_TOOLTIP
+        assert "不保存" in SAVE_EXIT_TOOLTIP and "立刻写盘" in SAVE_EXIT_TOOLTIP
     finally:
         dialog.close()
     assert icons_mod.vector_widget_icon is not None  # 渲染入口本身没被动过

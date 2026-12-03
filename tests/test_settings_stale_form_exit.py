@@ -129,11 +129,13 @@ def _drop(dialog) -> None:
         dialog.deleteLater()
 
 
-def _close_with_escape(dialog, app) -> None:
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
+def _save_and_exit(dialog, app) -> None:
+    """点「保存并退出」（D90 起唯一会写盘的出口；X / Esc 一律丢弃草稿）。
 
-    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    以前这些流程走 Esc——那时 Esc 与保存按钮同契约。D90 把保存收口到显式按钮后，
+    「保存失败 → 继续编辑 / 放弃并关闭」这组语义只在这条链上，所以测试也走这条链。
+    """
+    dialog.save_exit_button.click()
     app.processEvents()
 
 
@@ -186,7 +188,7 @@ def test_rebuilt_pet_keeps_the_draft_by_default_and_can_still_be_closed(
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
         generation = _rebuild_pet(tmp_path)
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         assert finished == [], "用户选「继续编辑」时不得关窗"
         assert shiboken6.isValid(dialog) and dialog.isVisible(), "窗口必须还在"
@@ -210,7 +212,7 @@ def test_rebuilt_pet_keeps_the_draft_by_default_and_can_still_be_closed(
             f"旧表单不得覆盖代次 {generation} 的档案")
 
         # 第二次关闭必须**重新**走一遍保存与选择：选过「继续编辑」不等于"下次直接放行"
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
         assert len(seen) == 2, "每次关闭都要重新问一次"
         assert finished == [] and dialog.isVisible(), "仍然不许关窗（草稿还在控件里）"
     finally:
@@ -246,10 +248,10 @@ def test_discard_closes_once_without_another_save(tmp_path, app, monkeypatch):
         _rebuild_pet(tmp_path)
         baseline = _slot_path(tmp_path).read_bytes()
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
-        assert finished == [int(QDialog.DialogCode.Rejected)], (
-            "放弃后 Esc 照常关窗，且只 finalize 一次")
+        assert finished == [int(QDialog.DialogCode.Accepted)], (
+            "放弃后保存按钮照常关窗，且只 finalize 一次")
         assert len(seen) == 1, "一次关闭只弹一个框（不许递归/重复）"
         assert marks and len(attempts) == marks[0], (
             "用户做出放弃决定之后不得再写第二次")
@@ -286,10 +288,12 @@ def test_discard_from_the_save_button_also_closes(tmp_path, app, monkeypatch):
         _drop(dialog)
 
 
-def test_x_close_offers_the_same_discard_exit(tmp_path, app, monkeypatch):
-    """WM_CLOSE（点 X）与 Esc 同契约：冲突时同样给出口，选放弃同样只关一次窗。
+def test_x_close_discards_without_any_dialog(tmp_path, app, monkeypatch):
+    """D90：点 X 直接关窗、**不弹框也不写盘**——哪怕这次保存本来会失败。
 
-    实机 §4 第 5 步就是这条：X 一样走不起来（旧实现 `closeEvent` ignore，窗口卡死）。
+    旧契约里 X 与「保存并退出」同闸门（失败时弹「继续编辑 / 放弃并关闭」）；用户口径
+    「没点保存直接关窗不该保存」把 X 改成纯丢弃，连失败框都不该出现（失败框只服务
+    显式保存）。
     """
     from PySide6.QtWidgets import QDialog
 
@@ -309,10 +313,8 @@ def test_x_close_offers_the_same_discard_exit(tmp_path, app, monkeypatch):
         dialog.close()                       # 等价于窗口管理器发 WM_CLOSE（点 X）
         app.processEvents()
 
-        assert len(seen) == 1, "X 也必须给「继续编辑 / 放弃未保存的改动并关闭」"
-        assert seen[0]["failure"].kind == settings_slot_config.SAVE_FAILURE_STALE
-        assert finished == [int(QDialog.DialogCode.Rejected)], (
-            "放弃后 X 照常关窗，且 Qt 只 finalize 一次")
+        assert seen == [], "X 不写盘，也就没有失败框"
+        assert finished == [int(QDialog.DialogCode.Rejected)], "X 照常关窗，只 finalize 一次"
         assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(0.8)
     finally:
         _drop(dialog)
@@ -331,7 +333,7 @@ def test_product_confirm_discard_reads_the_real_button_click(tmp_path):
     result = _run_realmodal_driver(tmp_path, "confirm-discard")
 
     assert result["clicked"] == [DISCARD_LABEL], "真框里必须有一个可点的「放弃未保存的改动并关闭」"
-    assert result["finished"] == int(QDialog.DialogCode.Rejected), "点了放弃就必须关窗"
+    assert result["finished"] == int(QDialog.DialogCode.Accepted), "点了放弃就必须关窗"
     assert len(result["boxes"]) == 1, "一次关闭只弹一个确认框"
     assert result["disk_scale"] == pytest.approx(0.8)
 
@@ -356,7 +358,7 @@ def test_corrupt_profile_with_a_written_global_half_is_described_honestly(
     try:
         dialog.pet_opacity_spin.setValue(35)             # 全局键（走主 config.json）
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_PROFILE
@@ -403,7 +405,7 @@ def test_autostart_exception_does_not_hang_the_close(tmp_path, app, monkeypatch)
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
         dialog.autostart_check.setChecked(not dialog._autostart_initial)   # 触发写入分支
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         assert len(seen) == 1, "自启出错也要给「继续编辑 / 放弃…并关闭」，不许静默卡住"
         failure = seen[0]["failure"]
@@ -412,7 +414,7 @@ def test_autostart_exception_does_not_hang_the_close(tmp_path, app, monkeypatch)
         assert "设置已经保存" in copy and "开机自启" in copy
         assert "一项都没写入" not in copy and "可能没有完整写入" not in copy, (
             "设置已经落盘，不许套用「改动可能没写入」那套话")
-        assert finished == [int(QDialog.DialogCode.Rejected)], "答放弃/关窗必须真的走出去"
+        assert finished == [int(QDialog.DialogCode.Accepted)], "答放弃/关窗必须真的走出去"
         assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(1.0), (
             "设置本身必须已经落盘（异常只发生在自启这一步）")
     finally:
@@ -438,7 +440,7 @@ def test_discard_reports_the_half_that_already_landed_instead_of_claiming_a_roll
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))  # 每宠键
         _rebuild_pet(tmp_path)
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_STALE
@@ -479,13 +481,13 @@ def test_plain_disk_failure_can_be_discarded_and_closes(tmp_path, app, monkeypat
     try:
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_DISK
         assert failure.status == "write-failed"
         assert "配置未能写入磁盘" in seen[0]["text"]
-        assert finished == [int(QDialog.DialogCode.Rejected)]
+        assert finished == [int(QDialog.DialogCode.Accepted)]
         assert _slot_path(tmp_path).read_bytes() == baseline, "写盘失败时一个字节都不许动旧档案"
     finally:
         _drop(dialog)
@@ -518,7 +520,7 @@ def test_unexpected_exception_asks_instead_of_dropping_the_draft(tmp_path, app, 
     try:
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         assert finished == [], "异常不等于可以关窗（草稿会丢）"
         assert shiboken6.isValid(dialog) and dialog.isVisible()
@@ -551,9 +553,9 @@ def test_unexpected_exception_can_still_be_discarded(tmp_path, app, monkeypatch)
 
     monkeypatch.setattr(settings_file_interpret, "save_file_interpret_settings", explode)
     try:
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
         assert seen[0]["failure"].kind == settings_slot_config.SAVE_FAILURE_UNKNOWN
-        assert finished == [int(QDialog.DialogCode.Rejected)]
+        assert finished == [int(QDialog.DialogCode.Accepted)]
     finally:
         _drop(dialog)
 
@@ -581,12 +583,12 @@ def test_invalid_menu_layout_gets_the_same_exit(tmp_path, app, monkeypatch):
     finished: list = []
     dialog.finished.connect(lambda code: finished.append(int(code)))
     try:
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_LAYOUT
         assert "submenu-depth-exceeded" in failure.reason
         assert "submenu-depth-exceeded" in _copy_of(seen[0]), "诊断必须出现在用户看到的那段话里"
-        assert finished == [int(QDialog.DialogCode.Rejected)]
+        assert finished == [int(QDialog.DialogCode.Accepted)]
     finally:
         _drop(dialog)
 
@@ -630,13 +632,14 @@ def test_only_a_real_write_failure_is_described_as_a_disk_failure(app, kind):
         box.deleteLater()
 
 
-# ------------------------------------------------------------ 6. finalize 纪律
-def test_normal_close_writes_once_and_does_not_rewrite_on_reject(tmp_path, app, monkeypatch):
-    """正常关窗（X）只走一遍 ``_write_config``。
+# ------------------------------------------------------------ 6. 写盘时机（D90）
+def test_close_never_writes_and_save_button_writes_exactly_once(tmp_path, app, monkeypatch):
+    """D90：关窗（X）**零次**写盘；点「保存并退出」**恰一次**写盘。
 
     旧实现里 ``closeEvent`` 在保存成功后调 ``super().closeEvent()``，Qt 内部再转一次
-    ``reject()`` → 又一次整表写回：一次点 X 写两遍。``_close_decided`` 记下"这次关闭
-    已经做过决定"，重入只关窗（也就不会再弹第二个框）。
+    ``reject()`` → 又一次整表写回：一次点 X 写两遍（``_close_decided`` 专治这个）。
+    D90 把写盘收口到保存按钮之后，关窗不再有任何写盘，重入问题随之消失；这里同时
+    钉住"保存按钮只写一次"。
     """
     _main_config(tmp_path)
     _profile_exists(tmp_path, {"scale": 0.8})
@@ -655,8 +658,23 @@ def test_normal_close_writes_once_and_does_not_rewrite_on_reject(tmp_path, app, 
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
         dialog.close()
         app.processEvents()
-        assert len(calls) == 1, "一次关窗只落盘一次（重入不得再写整表）"
+        assert calls == [], "关窗不写盘（D90）"
+        assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(0.8)
+
+        dialog2 = _dialog(tmp_path)
+        real2 = dialog2._write_config
+
+        def counted2():
+            calls.append(1)
+            return real2()
+
+        monkeypatch.setattr(dialog2, "_write_config", counted2)
+        dialog2.scale_combo.setCurrentIndex(dialog2.scale_combo.findData(1.0))
+        dialog2.save_exit_button.click()
+        app.processEvents()
+        assert len(calls) == 1, "一次「保存并退出」只落盘一次（重入不得再写整表）"
         assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(1.0)
+        _drop(dialog2)
     finally:
         _drop(dialog)
 
@@ -664,13 +682,14 @@ def test_normal_close_writes_once_and_does_not_rewrite_on_reject(tmp_path, app, 
 # ------------------------------------------------------------ 7. 独立设置进程形态
 def test_discard_in_the_settings_process_releases_the_lock_for_the_next_open(
         tmp_path, app, monkeypatch):
-    """真进程形态（``pet/__main__._exec_settings``）：放弃关窗 → 事件循环退出 → 锁释放。
+    """真进程形态（``pet/__main__._exec_settings``）：保存失败→放弃→事件循环退出→锁释放。
 
     "能重新打开设置页"的判据是这把锁真的放开了（主进程按它判断是否已有设置页在跑），
-    而不是"对话框对象还在不在"。
+    而不是"对话框对象还在不在"。D90 起 X / Esc 是纯丢弃、不弹框；这里点「保存并退出」
+    走真写盘路径，代次已被 ``_rebuild_pet`` 推进 → STALE → 用户选「放弃」→ 不写盘而关窗，
+    锁必须照样释放。
     """
-    from PySide6.QtCore import QLockFile, Qt, QTimer
-    from PySide6.QtTest import QTest
+    from PySide6.QtCore import QLockFile, QTimer
 
     from pet import __main__ as entry
     from pet.modern_settings_dialog import ModernSettingsDialog
@@ -690,7 +709,7 @@ def test_discard_in_the_settings_process_releases_the_lock_for_the_next_open(
                 continue
             widget.scale_combo.setCurrentIndex(widget.scale_combo.findData(1.0))
             _rebuild_pet(tmp_path)
-            QTest.keyClick(widget, Qt.Key.Key_Escape)
+            widget.save_exit_button.click()
             return
         problems.append("设置对话框没出现")
 
@@ -707,10 +726,10 @@ def test_discard_in_the_settings_process_releases_the_lock_for_the_next_open(
         # 用例的模态 exec 里（曾把 test_discard_unverified_notice 的通知框打没）。
         watchdog.stop()
     assert problems == []
-    assert len(seen) == 1
+    assert len(seen) == 1, "STALE 保存必须弹一次「继续编辑 / 放弃并关闭」"
     assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(0.8)
     lock = QLockFile(str(config.dir / "settings.lock"))
-    assert lock.tryLock(0), "放弃关窗后 settings.lock 必须已释放（否则设置页再也打不开）"
+    assert lock.tryLock(0), "设置窗退出后 settings.lock 必须已释放（否则设置页再也打不开）"
     lock.unlock()
 
 
@@ -799,10 +818,10 @@ def test_discard_revokes_the_slot_draft_before_a_later_unrelated_save(
     dialog.finished.connect(lambda code: finished.append(int(code)))
     try:
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         assert len(seen) == 1, "一次关闭只弹一个失败框"
-        assert finished == [int(QDialog.DialogCode.Rejected)], "选了放弃就必须关窗"
+        assert finished == [int(QDialog.DialogCode.Accepted)], "选了放弃就必须关窗"
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_DISK
         assert failure.status == "write-failed"
@@ -866,9 +885,9 @@ def test_discard_revokes_the_global_nested_draft(tmp_path, app, monkeypatch):
         assert hasattr(dialog, "menu_theme_select"), (
             "菜单主题是嵌套全局键 context_menu_appearance 的写入口")
         dialog.menu_theme_select.setCurrentData("dark")    # 嵌套草稿：context_menu_appearance.theme
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
-        assert len(seen) == 1 and finished == [int(QDialog.DialogCode.Rejected)]
+        assert len(seen) == 1 and finished == [int(QDialog.DialogCode.Accepted)]
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_DISK
         assert failure.status == "main-config"
@@ -921,9 +940,9 @@ def test_discard_keeps_the_half_that_already_landed(tmp_path, app, monkeypatch):
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
         dialog.pet_opacity_spin.setValue(35)
         _rebuild_pet(tmp_path)
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
-        assert finished == [int(QDialog.DialogCode.Rejected)]
+        assert finished == [int(QDialog.DialogCode.Accepted)]
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_STALE
         assert (failure.slot_written, failure.global_written) == (False, True)
@@ -959,9 +978,9 @@ def test_discard_keeps_the_half_that_already_landed(tmp_path, app, monkeypatch):
     try:
         dialog2.scale_combo.setCurrentIndex(dialog2.scale_combo.findData(1.0))
         dialog2.pet_opacity_spin.setValue(35)
-        _close_with_escape(dialog2, app)
+        _save_and_exit(dialog2, app)
 
-        assert finished2 == [int(QDialog.DialogCode.Rejected)]
+        assert finished2 == [int(QDialog.DialogCode.Accepted)]
         failure2 = seen2[0]["failure"]
         assert (failure2.slot_written, failure2.global_written) == (True, False)
         monkeypatch.setattr(Config, "_write_save_payload", real_payload)
@@ -1006,9 +1025,9 @@ def test_discard_does_not_revert_an_external_newer_profile_value(tmp_path, app, 
         _rebuild_pet(tmp_path)
         assert pet_profiles.read_slot_snapshot(config_dir, SLOT).generation != snapshot.generation
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
-        assert finished == [int(QDialog.DialogCode.Rejected)]
+        assert finished == [int(QDialog.DialogCode.Accepted)]
         assert seen[0]["failure"].kind == settings_slot_config.SAVE_FAILURE_STALE
         assert pet_profiles.read_slot_profile(config_dir, SLOT).value("scale") == pytest.approx(0.9), (
             "外部写者的新值不许被回退（既不写 1.0，也不写回 0.8）")
@@ -1021,7 +1040,7 @@ def test_discard_does_not_revert_an_external_newer_profile_value(tmp_path, app, 
 
         # 还在这张旧表单里时：再点一次关闭仍然被代次门挡住，一个字节都不写
         _answer_with(monkeypatch, discard=False, seen=seen)      # 这次选「继续编辑」
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
         assert seen[-1]["failure"].kind == settings_slot_config.SAVE_FAILURE_STALE
         assert float(dialog.scale_combo.currentData()) == pytest.approx(1.0), "草稿仍在控件里"
         assert pet_profiles.read_slot_profile(config_dir, SLOT).value("scale") == pytest.approx(0.9), (
@@ -1055,22 +1074,21 @@ def test_reopened_settings_pins_the_current_generation_and_can_save(
         first.scale_combo.setCurrentIndex(first.scale_combo.findData(1.0))
         _rebuild_pet(tmp_path)                                   # 外部推进代次
 
-        _close_with_escape(first, app)
+        _save_and_exit(first, app)
         assert seen[-1]["failure"].kind == settings_slot_config.SAVE_FAILURE_STALE
         assert first.isVisible(), "选了继续编辑：旧表单必须留着"
         assert pet_profiles.read_slot_profile(config_dir, SLOT).value("scale") == pytest.approx(0.8)
 
         # 关掉旧表单（放弃这次草稿），再打开设置
         _answer_with(monkeypatch, discard=True, seen=seen)
-        _close_with_escape(first, app)
+        _save_and_exit(first, app)
         assert pet_profiles.read_slot_profile(config_dir, SLOT).value("scale") == pytest.approx(0.8)
 
         second = _shared_dialog(shared)
         try:
             assert float(second.scale_combo.currentData()) == pytest.approx(0.8), "新表单读的是盘上那份"
             second.scale_combo.setCurrentIndex(second.scale_combo.findData(1.0))
-            second.close()                                        # 正常保存关窗（不再注入任何选择）
-            app.processEvents()
+            _save_and_exit(second, app)                          # 点「保存并退出」（D90 唯一写盘出口）
             assert pet_profiles.read_slot_profile(config_dir, SLOT).value("scale") == pytest.approx(1.0), (
                 "重开之后必须能存进去（修复前这里永远被判 stale-generation）")
         finally:
@@ -1098,11 +1116,10 @@ def test_settings_write_through_is_visible_to_the_runtime_view_at_once(tmp_path,
     dialog = _shared_dialog(shared)
     form = dialog.config
     try:
-        dialog.show()                        # 真关窗要有真窗口（closeEvent 才发）
+        dialog.show()                        # 真窗口（保存按钮的 accept 要能走完）
         app.processEvents()
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
-        dialog.close()                       # 真关闭：保存成功
-        app.processEvents()
+        _save_and_exit(dialog, app)          # 点「保存并退出」= D90 唯一写盘出口
         assert form._pending_slot == {} and form._pending_main == {}
         assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(1.0)
         assert shared.get("scale") == pytest.approx(1.0), (
@@ -1139,9 +1156,9 @@ def test_discard_does_not_revert_an_external_reset(tmp_path, app, monkeypatch):
         assert after_reset.status == "ok" and after_reset.generation != snapshot.generation
         assert pet_profiles.read_slot_profile(config_dir, SLOT).value("scale") == pytest.approx(default_scale)
 
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
-        assert finished == [int(QDialog.DialogCode.Rejected)]
+        assert finished == [int(QDialog.DialogCode.Accepted)]
         assert seen[0]["failure"].kind == settings_slot_config.SAVE_FAILURE_STALE
         assert pet_profiles.read_slot_profile(config_dir, SLOT).value("scale") == pytest.approx(default_scale), (
             "外部那次重置不许被回滚（既不写 1.0，也不写回 0.8）")
@@ -1180,9 +1197,9 @@ def test_discard_reports_when_the_disk_could_not_be_re_read(tmp_path, app, monke
     try:
         dialog.pet_opacity_spin.setValue(35)
         main_path.write_text('{ "pet_opacity": 55, broken', encoding="utf-8")   # 主配置读不动了
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
-        assert len(seen) == 1 and finished == [int(QDialog.DialogCode.Rejected)], "核对失败也要能关窗"
+        assert len(seen) == 1 and finished == [int(QDialog.DialogCode.Accepted)], "核对失败也要能关窗"
         failure = seen[0]["failure"]
         assert failure.kind == settings_slot_config.SAVE_FAILURE_DISK
         assert notices, "没能核对磁盘必须有可见诊断，不许只用日志代替"
@@ -1227,189 +1244,6 @@ def test_discard_unverified_notice_is_a_real_visible_box(tmp_path):
     assert "已经作废" in notice["text"] and result["main_path"] in notice["text"]
 
 
-# ------------------------------------------------------------ 9. 设置窗挡住不可逆收口（ops P3-c）
-#: 顺序纪律：设置页闸门必须在**任何**不可逆收口之前（存位置 / 停预热 / 关 Agent / 关会话
-#: 写盘 worker / 摘 runtime 标记 / 关父窗 / 丢 instance）。用户选「继续编辑」→ 整次收口
-#: **取消**，一个资源都不动；选「放弃」→ 收口照常走完。放在收口中途 return 只会留下半死的
-#: 宠物，所以闸门在方法第一行（``_on_window_exit_requested`` 顶部）与用户退出应用入口
-#: （``AppShell.request_app_quit``）。
-#:
-#: 这里用 ``AppShell.__new__`` 的最小桩（仓库既有测试桩做法）+ **真** ModernSettingsDialog +
-#: 真关闭闸门 + 真配置目录，只有"用户点了哪个按钮"是注入的。
-
-
-def _exit_host(tmp_path, app, monkeypatch, *, keep_editing: bool):
-    """一只可被「退出这只」的窗 + 真设置页 + 只记调用序列的收口桩。
-
-    返回 ``(shell, inst, dialog, calls, seen)``；``calls`` 里出现的每个名字都代表一次
-    **不可逆**收口动作，闸门没拦住就会留下痕迹。
-    """
-    from types import SimpleNamespace
-
-    from pet.app import AppShell
-
-    shared, _main = _shared_route(tmp_path)
-    _profile_exists(tmp_path, {"scale": 0.8})
-    dialog = _shared_dialog(shared)
-    dialog.show()
-    seen: list = []
-    _answer_with(monkeypatch, discard=not keep_editing, seen=seen)
-    calls: list = []
-
-    shell = AppShell.__new__(AppShell)
-    shell.app = SimpleNamespace(quit=lambda: calls.append("quit"))
-    shell.instance = SimpleNamespace()                 # slot0 占位（被退的不是它）
-    shell._instances = []
-    shell._refresh_tray_menu = lambda: calls.append("refresh_tray")
-    shell._close_instance_session_writer = lambda inst: calls.append("close_session_writer")
-    shell._enqueue_heavy_teardown = lambda inst, jobs: calls.append("heavy_teardown")
-    win = SimpleNamespace(
-        save_position=lambda: calls.append("save_position"),
-        lib=None, agent_link_manager=None, remove_runtime_marker=lambda: calls.append("remove_marker"),
-        close=lambda: calls.append("win_close"),
-    )
-    inst = type("FakeInstance", (), {})()      # 支持 weakref（clear_spawned_pets 要）
-    inst.win = win
-    inst.slot_id = SLOT
-    inst.modern_settings_dialog = dialog
-    inst.config = shared
-    inst.legacy_chat_window = None
-    inst.modern_chat_window = None
-    inst.quick_chat = None
-    inst.chat_window = None
-    inst.broker_facade = SimpleNamespace(shutdown=lambda: calls.append("broker_shutdown"))
-    shell._instances.append(inst)
-    # 让设置页这次保存必然失败（外部推进了这只宠的档案代次），失败框才有出口可点
-    dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
-    _rebuild_pet(tmp_path)
-    app.processEvents()
-    return shell, inst, dialog, calls, seen
-
-
-def test_refusing_the_settings_close_cancels_the_pet_exit_untouched(tmp_path, app, monkeypatch):
-    """用户在设置页里选「继续编辑」→ 整次「退出这只」取消，一个资源都不动。
-
-    修复前：闸门在 ``_close_instance_subwindows`` 里（``dialog.close()`` 完全不看返回值），
-    发现"关不掉"时位置已存、预热已停、Agent 已关、会话 worker 已关，父窗随即销毁——
-    草稿窗成孤儿跟着消失（ops P3-c）。
-    """
-    shell, inst, dialog, calls, seen = _exit_host(
-        tmp_path, app, monkeypatch, keep_editing=True)
-    try:
-        shell._on_window_exit_requested(inst)
-
-        assert seen, "闸门必须真的把失败框弹出来（不能悄悄放行）"
-        assert seen[-1]["failure"].kind == settings_slot_config.SAVE_FAILURE_STALE
-        assert calls == [], "用户选了继续编辑 → 存位置/停预热/关服务/关窗/丢引用一律不许发生"
-        assert inst.modern_settings_dialog is dialog and dialog.isVisible(), "草稿窗必须完好"
-        assert inst in shell._instances, "instance 不许被摘掉"
-        assert inst.win is not None, "父窗引用不许被清"
-        assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(0.8)
-    finally:
-        _drop(dialog)
-
-
-def test_discarding_the_settings_close_lets_the_pet_exit(tmp_path, app, monkeypatch):
-    """用户在设置页里选「放弃未保存的改动并关闭」→ 收口照常走完（宠物真的退出、资源释放）。
-
-    "继续动作"的另一半：接受放弃之后这次关闭请求必须**照常生效**，不能因为加了闸门就变成
-    谁也关不掉；关完引用断开，下一次打开设置能新建一张表单（进程内形态的"锁重新可开"，
-    独立设置进程那份 settings.lock 由第 7 节的真 QLockFile 用例守着）。
-    """
-    shell, inst, dialog, calls, seen = _exit_host(
-        tmp_path, app, monkeypatch, keep_editing=False)
-    try:
-        shell._on_window_exit_requested(inst)
-
-        assert seen[-1]["failure"].kind == settings_slot_config.SAVE_FAILURE_STALE
-        assert "save_position" in calls and "win_close" in calls, "接受放弃之后收口照常"
-        assert "broker_shutdown" in calls and "refresh_tray" in calls
-        assert "close_session_writer" in calls or "heavy_teardown" in calls
-        assert inst not in shell._instances, "instance 必须被摘掉"
-        assert inst.modern_settings_dialog is None, "引用必须断开"
-        assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(0.8), (
-            "用户放弃的草稿不许落盘")
-    finally:
-        _drop(dialog)
-
-    # 设置页重新可开：运行期那份视图还在，新开一张表单拿到各自独立的草稿/基线
-    reopened = _shared_dialog(inst.config)
-    try:
-        assert float(reopened.scale_combo.currentData()) == pytest.approx(0.8)
-    finally:
-        _drop(reopened)
-
-
-def test_app_quit_waits_for_the_settings_window(tmp_path, app, monkeypatch):
-    """托盘/恢复窗的「退出应用」同样先过设置页闸门：继续编辑 → 取消退出；放弃 → 照常退出。"""
-    shell, inst, dialog, calls, seen = _exit_host(
-        tmp_path, app, monkeypatch, keep_editing=True)
-    try:
-        shell.request_app_quit()
-        assert calls == [], "用户要留在设置页里 → app.quit 都不许调"
-        assert dialog.isVisible() and inst.modern_settings_dialog is dialog
-    finally:
-        _drop(dialog)
-
-    shell2, inst2, dialog2, calls2, seen2 = _exit_host(
-        tmp_path, app, monkeypatch, keep_editing=False)
-    try:
-        shell2.request_app_quit()
-        assert calls2 == ["quit"], "接受放弃之后退出应用照常"
-    finally:
-        _drop(dialog2)
-
-
-def test_clear_spawned_pets_cancels_before_touching_any_pet(tmp_path, app, monkeypatch):
-    """一键清除（链式退出多只）同样**整批前置**过闸门：任一被拒 → 一只都不退、链不启动。
-
-    中途才发现的话，前面的宠已经退出去了，"整个关闭请求取消"就名不副实——所以闸门在
-    ``clear_spawned_pets`` 起点，不在链的每一节里。
-    """
-    shell, inst, dialog, calls, seen = _exit_host(
-        tmp_path, app, monkeypatch, keep_editing=True)
-    try:
-        shell._clear_spawned_pending = False
-        shell.clear_spawned_pets()
-        app.processEvents()
-
-        assert calls == [], "被拒时链不许启动：一个资源都不动"
-        assert dialog.isVisible() and inst.modern_settings_dialog is dialog
-        assert inst in shell._instances
-        assert shell._clear_spawned_pending is False, (
-            '取消时不许留下「进行中」标记，否则下一次点击被静默忽略')
-        assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(0.8)
-    finally:
-        _drop(dialog)
-
-
-def test_session_end_paths_keep_the_no_dialog_semantics():
-    """OS 强制会话结束那条路径**不弹**任何阻塞对话框：闸门只接用户显式的退出入口。
-
-    机器可检：``_on_session_end`` / ``_on_about_to_quit`` 的源码里不许出现设置页闸门
-    （``_settings_window_releasable`` / ``_release_settings_windows`` / ``request_app_quit``）
-    ——Windows 注销/关机时弹模态框会把关机流程卡住，这是既有语义，不许被本次修复改变。
-    """
-    import ast
-
-    source = Path("pet/app.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    checked = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ClassDef):
-            continue
-        for item in node.body:
-            if isinstance(item, ast.FunctionDef) and item.name in (
-                    "_on_session_end", "_on_about_to_quit"):
-                segment = ast.get_source_segment(source, item) or ""
-                checked.append(item.name)
-                assert "_settings_window_releasable" not in segment, (
-                    f"{item.name} 不许接设置页闸门（强制会话结束不弹阻塞框）")
-                assert "request_app_quit" not in segment
-    assert checked == ["_on_session_end", "_on_about_to_quit"] or set(checked) == {
-        "_on_session_end", "_on_about_to_quit"}, f"这两个落点必须都找到，实际 {checked}"
-
-
 # ------------------------------------------------------------ 8d. 全局草稿隔离（astra CF01-GLOBAL）
 #: `new_form_view` 只隔离登记表不够：全局草稿真正的存放处是 ``Config.data``。下面两条是
 #: astra 最后那轮点名的**行为交错**（不靠对象 identity 宣称独立）。
@@ -1443,7 +1277,7 @@ def test_failed_form_global_draft_is_not_committed_by_a_runtime_save(tmp_path, a
     app.processEvents()
     try:
         dialog.pet_opacity_spin.setValue(35)
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
 
         assert seen[-1]["failure"].status == "main-config"
         assert dialog.isVisible(), "继续编辑：窗口与草稿留着"
@@ -1489,7 +1323,7 @@ def test_form_discard_keeps_the_runtime_own_draft(tmp_path, app, monkeypatch):
         assert shared._pending_main == {"no_move": True}
 
         dialog.pet_opacity_spin.setValue(35)  # 表单改一项，保存失败
-        _close_with_escape(dialog, app)
+        _save_and_exit(dialog, app)
         assert seen[0]["failure"].status == "main-config"
 
         assert form._pending_main == {}, "表单放弃后它自己的草稿清空"
@@ -1532,106 +1366,6 @@ def test_two_views_save_different_leaves_and_keep_external_deltas(tmp_path, app,
     assert disk["pet_opacity"] == 35, "第二张不许拿自己构造时的旧快照把第一张的值盖回去"
     second.reload()                              # 视图看别处写下的值走既有 reload 口径
     assert second.get("pet_opacity") == 35, "重读后跟上盘上现值"
-
-
-# ------------------------------------------------------------ 10. 会话结束（注销/关机）的关闭路径
-#: ops P2：Qt 在 aboutToQuit 之后还会 closeAllWindows，设置窗照样进 closeEvent。会话结束
-#: 标记用现成的进程级闸门 ``pet.webm_clip.session_ending``（issue #111 同一个标记，conftest
-#: 每个用例后自动复位），这里用真标记置位/复位，不用 monkeypatch 假函数。
-
-
-def test_session_end_close_never_pops_a_dialog_and_does_not_delay(tmp_path, app, monkeypatch):
-    """会话结束 + 保存会失败：不许弹失败框（关机被模态循环挂住），照常无确认关窗。"""
-    from PySide6.QtWidgets import QDialog
-
-    from pet import webm_clip
-
-    _main_config(tmp_path)
-    _profile_exists(tmp_path, {"scale": 0.8})
-    dialog = _dialog(tmp_path)
-    seen: list = []
-    _answer_with(monkeypatch, discard=False, seen=seen)
-    finished: list = []
-    dialog.finished.connect(lambda code: finished.append(int(code)))
-    dialog.show()
-    app.processEvents()
-    try:
-        dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
-        _rebuild_pet(tmp_path)                      # 这次保存必然失败（代次门）
-        webm_clip.set_session_ending(True)          # 真标记置位
-        assert webm_clip.session_ending() is True
-
-        _close_with_escape(dialog, app)
-
-        assert seen == [], "会话结束不许弹任何失败框（会让关机挂在一个没人看的模态框上）"
-        assert finished == [int(QDialog.DialogCode.Rejected)], "无确认强制关窗、不延迟"
-        assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(0.8)
-    finally:
-        webm_clip.set_session_ending(False)         # 真复位
-        assert webm_clip.session_ending() is False
-        _drop(dialog)
-
-
-def test_session_end_close_saves_best_effort_and_skips_autostart(tmp_path, app, monkeypatch):
-    """会话结束 + 保存能成功：设置 best-effort 落盘；开机自启收尾跳过（下次启动收敛）。"""
-    import pet.modern_settings_dialog as settings_mod
-
-    from pet import webm_clip
-
-    _main_config(tmp_path)
-    _profile_exists(tmp_path, {"scale": 0.8})
-    dialog = _dialog(tmp_path)
-    seen: list = []
-    _answer_with(monkeypatch, discard=True, seen=seen)
-    calls: list = []
-    monkeypatch.setattr(settings_mod.autostart_mod, "set_enabled",
-                        lambda enabled: calls.append(bool(enabled)) or True)
-    dialog.show()
-    app.processEvents()
-    try:
-        dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
-        dialog.autostart_check.setChecked(not dialog._autostart_initial)   # 用户改了自启
-        webm_clip.set_session_ending(True)
-
-        _close_with_escape(dialog, app)
-
-        assert seen == [], "会话结束路径不走失败框（这里也没失败）"
-        assert calls == [], "关机窗口里不碰系统登录项（配置已落盘，下次启动收敛）"
-        assert pet_profiles.read_slot_profile(_config_dir(tmp_path), SLOT).value("scale") == pytest.approx(1.0), (
-            "best-effort 落盘：能写成的就写成")
-        import json as _json
-        from pathlib import Path as _Path
-
-        cfg = _json.loads((_Path(_config_dir(tmp_path)) / "config.json").read_text(encoding="utf-8"))
-        assert cfg["autostart_wanted"] is (not dialog._autostart_initial), (
-            "自启配置值本身落盘（只是 OS 侧收尾留到下次启动）")
-    finally:
-        webm_clip.set_session_ending(False)
-        _drop(dialog)
-
-
-def test_session_end_does_not_mask_a_normal_close(tmp_path, app, monkeypatch):
-    """标记没置位时，普通关闭照旧弹失败框并允许「继续编辑」——会话结束分支不许外溢。"""
-    from pet import webm_clip
-
-    _main_config(tmp_path)
-    _profile_exists(tmp_path, {"scale": 0.8})
-    dialog = _dialog(tmp_path)
-    seen: list = []
-    _answer_with(monkeypatch, discard=False, seen=seen)
-    dialog.show()
-    app.processEvents()
-    try:
-        assert webm_clip.session_ending() is False, "前提：不在会话结束窗口里"
-        dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
-        _rebuild_pet(tmp_path)
-
-        _close_with_escape(dialog, app)
-
-        assert len(seen) == 1, "普通关闭必须照旧询问"
-        assert dialog.isVisible(), "选继续编辑就留在窗口里"
-    finally:
-        _drop(dialog)
 
 
 # ------------------------------------------------------------ 8e. absorb 不许重引 nested 丢更新
@@ -1745,9 +1479,9 @@ def test_external_global_reset_does_not_wash_the_runtime_dirty_token(tmp_path, a
     app.processEvents()
     try:
         dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(1.0))
-        dialog.close()                                  # 每宠保存成功 → 自动触 absorb
+        dialog.save_exit_button.click()                 # 每宠保存成功 → 自动触 absorb
         app.processEvents()
-        assert finished == [int(QDialog.DialogCode.Rejected)], "关窗照常走完（保存成功）"
+        assert finished == [int(QDialog.DialogCode.Accepted)], "保存并退出照常走完"
 
         assert main._reset_generation == old_token, "运行期那份的旧 token 不许被洗新"
         assert shared.get("pet_opacity") == 88, "运行期的未写差异还在"

@@ -154,7 +154,7 @@ class TestInventory:
     def test_dependency_edges_match_spec(self):
         # SPEC §3 的依赖边（硬/可选分开钉住，改动必须显式改这里）。
         assert FEATURES["file_interpret"].requires == ("chat",)
-        assert FEATURES["proactive"].requires == ("chat",)
+        assert FEATURES["proactive"].requires == ("chat", "vision")  # D89：复用看看屏幕视觉链
         assert FEATURES["vision"].requires == ("chat",)
         assert FEATURES["live"].requires == ("chat",)  # D67：轮询器复用 chat 的 DSH 连接面
         assert FEATURES["chat"].requires == ()
@@ -260,10 +260,11 @@ class TestResolveDependencies:
         assert resolved.active == frozenset({"chat"})
         assert resolved.blocked == {}
 
-    def test_file_interpret_alone_is_blocked_on_chat(self):
+    def test_file_interpret_alone_is_active_because_chat_is_pinned(self):
+        # D89：chat 恒激活，依赖它不再需要显式勾上；active 仍只含显式启用的模块。
         resolved = features.resolve_dependencies(["file_interpret"])
-        assert resolved.active == frozenset()
-        assert resolved.blocked == {"file_interpret": ("chat",)}
+        assert resolved.active == frozenset({"file_interpret"})
+        assert resolved.blocked == {}
 
     def test_file_interpret_with_chat_is_active(self):
         resolved = features.resolve_dependencies(["file_interpret", "chat"])
@@ -294,8 +295,14 @@ class TestResolveDependencies:
             if not spec.requires:
                 continue
             resolved = features.resolve_dependencies([spec.id])
-            assert resolved.active == frozenset()
-            assert resolved.blocked[spec.id] == spec.requires
+            # pinned 依赖（D89 的 chat）恒满足，不算“缺的边”
+            missing = tuple(dep for dep in spec.requires if not FEATURES[dep].pinned)
+            if missing:
+                assert resolved.active == frozenset()
+                assert resolved.blocked[spec.id] == missing
+            else:
+                assert resolved.active == frozenset({spec.id})
+                assert resolved.blocked == {}
 
     def test_hard_edge_satisfied_becomes_active(self):
         for spec in FEATURES.values():

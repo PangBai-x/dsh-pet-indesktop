@@ -1291,7 +1291,8 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert isinstance(dialog.pages, QStackedWidget)
     # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
     # 2026-10-21 新增「功能」域（功能模块启用/停用卡片，settings_features）。
-    expected_pages = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新"]
+    # D91：「AI 与对话 / 自动化与联动」退役，由「DSH 连接 / Agent 联动」顶上。
+    expected_pages = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "语音", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_pages
     assert dialog.pages.count() == len(expected_pages)
     assert dialog.search_edit.placeholderText() == "搜索设置…"
@@ -1316,7 +1317,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     if hasattr(dialog, "pro_enabled_check"):
         # 「自动化与联动」的「主动识屏」不再是一张压平的大卡（同上）。
         # 这几组只在 Windows 构造（settings_pet_controls 的平台闸门）。
-        assert {"主动识屏 · 开关与节奏", "主动识屏 · 什么时候看", "主动识屏 · 看哪些软件",
+        assert {"主动识屏 · 节奏", "主动识屏 · 什么时候看", "主动识屏 · 看哪些软件",
                 }.issubset(set(section_titles))
     advanced_titles = [
         button.text()
@@ -1373,8 +1374,10 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_playback_speed")) == 1
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_self_talk_texts")) == 2
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_scale")) == 1
-    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_ui_style")) == sidebar_index("AI 与对话")
-    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_dsh_base_url")) == sidebar_index("AI 与对话")
+    # D91：对话窗口与 DSH 连接都归新一级域「DSH 连接」
+    dsh_index = sidebar_index("DSH 连接")
+    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_ui_style")) == dsh_index
+    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_dsh_base_url")) == dsh_index
     if settings_mod.sys.platform != "win32":
         assert dialog.auto_hide_fullscreen_check is None
         assert dialog.stream_capture_check is None
@@ -1386,9 +1389,9 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     # 并显式说明同时覆盖 Agent 状态/审批/提问/错误等联动气泡。
     assert "自言自语" in expression_row.findChild(settings_mod.QLabel, "settingHint").text()
     assert "Agent 状态" in expression_row.findChild(settings_mod.QLabel, "settingHint").text()
-    # 表达风格（dialogue_*）已按 spec（agent-dialogue-per-agent）全量迁入 automation 域
-    # 「文案风格与模板」组；互动域不再持有 dialogue 行（见 test_express_style_rows_move_to_agent_domain）。
-    assert page_index(expression_row) == sidebar_index("自动化与联动")
+    # 表达风格（dialogue_*）归「Agent 联动」域（D91 起原「自动化与联动」的文案与台词
+    # 搬进新一级域）；互动域不再持有 dialogue 行（见 test_express_style_rows_move_to_agent_domain）。
+    assert page_index(expression_row) == sidebar_index("Agent 联动")
     dialog.show()
     dialogue_page_index = next(
         index for index in range(dialog.sidebar.count())
@@ -1804,8 +1807,9 @@ def test_modern_settings_search_locates_rows_and_return_does_not_close(tmp_path,
     dialog.search_edit.setFocus()
     dialog.search_edit.setText("DSH 地址")
     app.processEvents()
-    assert dialog.sidebar.currentItem().text() == "AI 与对话"  # 稳定的能力域
-    assert dialog.sidebar.currentRow() == 5  # 「AI 与对话」域（「功能」之后）
+    # D91：DSH 连接升为一级域，搜索命中后跳到该域
+    assert dialog.sidebar.currentItem().text() == "DSH 连接"
+    assert dialog.sidebar.currentRow() == 5  # 「DSH 连接」域（「功能」之后）
     api_row = dialog.findChild(settings_mod.SettingRow, "settingRow_dsh_base_url")
     assert api_row.property("searchMatch") is True
     QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
@@ -2900,8 +2904,12 @@ def test_check_update_failure_reports_and_reentry_guard(tmp_path, monkeypatch):
         time.sleep(0.01)
 
 
-def test_modern_settings_reject_saves_config(tmp_path):
-    """审查 DS-M9 回归：Esc（reject）路径与 X 一样落盘。"""
+def test_modern_settings_reject_discards_config(tmp_path):
+    """D90：Esc（reject）就是关窗丢弃，**不写盘**——只有「保存并退出」才保存。
+
+    旧行为（本用例前身 DS-M9）是 Esc 与 X 一样落盘；用户口径「没点保存直接关窗
+    不该保存」把这条语义整个翻过来，这里钉住新契约的两个方向。
+    """
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -2913,7 +2921,14 @@ def test_modern_settings_reject_saves_config(tmp_path):
     dlg.self_talk_image_scale_spin.setValue(180)
     dlg.reject()
     app.processEvents()
-    assert _slot0_config(tmp_path).get("self_talk_image_scale") == 180
+    assert _slot0_config(tmp_path).get("self_talk_image_scale") == 100, "Esc 不保存"
+
+    # 同一张表单点「保存并退出」才落盘
+    dlg2 = settings_mod.ModernSettingsDialog(_slot0_config(tmp_path), include_ai=False)
+    dlg2.self_talk_image_scale_spin.setValue(180)
+    dlg2.save_exit_button.click()
+    app.processEvents()
+    assert _slot0_config(tmp_path).get("self_talk_image_scale") == 180, "保存并退出才落盘"
 
 
 def test_settings_image_directories_use_preview_but_audio_folders_do_not(tmp_path, monkeypatch):

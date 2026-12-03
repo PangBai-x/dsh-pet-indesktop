@@ -73,13 +73,14 @@ def test_projection_hides_inactive_module_actions():
 def test_projection_hides_feature_when_hard_dependency_missing():
     from pet.context_menus.registry import MENU_ACTIONS
 
-    # 只开 file_interpret 不开 chat：file_interpret 被依赖求解 blocked
-    fa.freeze_snapshot_for_tests(["file_interpret"])
+    # D89：chat pinned 恒激活，不能再拿它当「缺依赖」样本；改用主动识屏 → 看看屏幕。
+    fa.freeze_snapshot_for_tests(["proactive"])
     ids = MENU_ACTIONS.available_ids(_FakePet())
-    assert "chat" not in ids
-    assert "todo_panel" in ids  # D88：待办 pinned 恒激活，不再受模块停用影响
-    fa.freeze_snapshot_for_tests(["file_interpret", "chat"])
-    assert "chat" in MENU_ACTIONS.available_ids(_FakePet())
+    assert "proactive_screen" not in ids
+    assert "chat" in ids  # pinned 模块恒激活
+    assert "todo_panel" in ids  # D88：待办 pinned 恒激活
+    fa.freeze_snapshot_for_tests(["proactive", "vision"])
+    assert "proactive_screen" in MENU_ACTIONS.available_ids(_FakePet())
 
 
 def test_unfrozen_snapshot_shows_everything():
@@ -722,15 +723,15 @@ def _domain_page_labels(dlg) -> list[str]:
         for label in dlg.pages.widget(index).findChildren(QLabel)
     ]
 # ---------------------------------------------------------------- 期 4a：chat 单源复合 + harness 解耦
-def test_chat_module_off_disables_enable_chat(tmp_path):
-    """AppShell 构造：enable_chat = 构建能力 ∧ chat 模块激活（单源复合）。"""
+def test_chat_module_always_on_enables_chat(tmp_path):
+    """D89：chat 已 pinned 恒激活；enable_chat 只由构建能力决定。"""
     import pet.app as app_mod
     from pet.config import Config
 
     app = _qapp()
     _freeze_all_but("chat")
     shell = app_mod.AppShell(app, Config(tmp_path), enable_chat=True, slot_id=0)
-    assert shell.enable_chat is False
+    assert shell.enable_chat is True
     fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     shell2 = app_mod.AppShell(app, Config(tmp_path), enable_chat=True, slot_id=0)
     assert shell2.enable_chat is True
@@ -867,8 +868,8 @@ def test_file_interpret_wiring_skipped_when_inactive(monkeypatch):
         _qapp().processEvents()
 
 
-def test_file_interpret_wiring_skipped_when_chat_missing(monkeypatch):
-    """硬依赖 chat 未满足（只勾 file_interpret）：同「未激活」口径，不接线。"""
+def test_file_interpret_wiring_installed_when_chat_pinned(monkeypatch):
+    """D89：chat 恒激活后，只勾 file_interpret 也能接线（不再被“缺 chat”挡）。"""
     from pet.window_optional_services import WindowFeatureGateMixin
 
     _qapp()
@@ -876,9 +877,9 @@ def test_file_interpret_wiring_skipped_when_chat_missing(monkeypatch):
     fa.freeze_snapshot_for_tests(["file_interpret"])
     host = _file_interpret_host()
     try:
-        assert WindowFeatureGateMixin.install_file_interpreter(host) is None
-        assert created == []
-        assert host._file_eater.interpret_offer is None
+        assert WindowFeatureGateMixin.install_file_interpreter(host) is not None
+        assert created == [host]
+        assert callable(host._file_eater.interpret_offer)
     finally:
         host.deleteLater()
         _qapp().processEvents()
@@ -973,8 +974,8 @@ def test_vision_hotkeys_not_registered_when_inactive():
     assert set(callbacks) == {"open_chat", "look_screen", "screen_capture"} | _VOICE_HOTKEY_ACTIONS
 
 
-def test_voice_hotkeys_not_registered_when_inactive():
-    """注册侧：voice_input 模块停用 → 三热键既不进绑定表也不进回调表（不吞键）。"""
+def test_voice_hotkeys_registered_when_pinned():
+    """D89：voice_input 恒激活；热键本身就是开关——配了就绑，没配才没有入口。"""
     import pet.app as app_mod
 
     service = _FakeHotkeyService()
@@ -988,8 +989,10 @@ def test_voice_hotkeys_not_registered_when_inactive():
     _freeze_all_but("voice_input", "vision")
     app_mod.AppShell._apply_global_hotkeys(shell)
     bindings, callbacks = service.calls[-1]
-    assert bindings == {"open_chat": "ctrl+alt+c"}
-    assert set(callbacks) == {"open_chat"}
+    assert bindings == {
+        "open_chat": "ctrl+alt+c", "voice_record": "F9", "voice_send": "F10", "voice_capture_send": "F11",
+    }
+    assert set(callbacks) == {"open_chat"} | _VOICE_HOTKEY_ACTIONS
 
     fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     app_mod.AppShell._apply_global_hotkeys(shell)
@@ -1108,7 +1111,7 @@ def test_vision_rows_retired_d83(tmp_path, monkeypatch):
         labels = _domain_page_labels(dlg)
         assert "视觉能力" not in labels
         assert "待分类（开发期）" not in labels
-        assert _row_mounted(dlg, "dsh_enabled")  # AI 域其余行不受影响
+        assert _row_mounted(dlg, "dsh_enabled")  # 其余行仍挂载（D89：DSH 行已移到「功能」）
     finally:
         dlg.close()
         app.processEvents()
@@ -1244,22 +1247,29 @@ def test_proactive_wanted_false_and_no_lazy_watcher_when_inactive():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="主动识屏设置页只在 Windows 构造")
-def test_proactive_settings_rows_unmounted_when_inactive(tmp_path, monkeypatch):
+def test_proactive_settings_rows_mounted_even_when_inactive(tmp_path, monkeypatch):
+    """D90：模块本次未激活也必须挂出设置组——开关在功能卡上拨，行要看得见、改得动。
+
+    修复前：``proactive_sections = []`` 让四组整批不挂，用户刚在「看看屏幕」页签
+    打开开关却找不到任何细项，只能重启后再来；且保存时只写 ``enabled`` 一个键，
+    其余改动被静默丢弃。现在四组恒挂载、保存时整组写回。
+    """
     _freeze_all_but("proactive")
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        for key in ("proactive_enabled", "proactive_preset", "proactive_whitelist",
-                    "proactive_dry_run"):
-            assert not _row_mounted(dlg, key), key
+        for key in ("proactive_preset", "proactive_whitelist", "proactive_dry_run"):
+            assert _row_mounted(dlg, key), key
         labels = _domain_page_labels(dlg)
-        assert "主动识屏 · 开关与节奏" not in labels
-        assert "待分类（开发期）" not in labels  # 照常 claim，不掉「待分类」
-        writes = []
+        assert "主动识屏 · 节奏" in labels
+        assert "待分类（开发期）" not in labels
+        writes = {}
         orig_set = dlg.config.set
         monkeypatch.setattr(dlg.config, "set",
-                            lambda k, v: (writes.append(k), orig_set(k, v))[1])
+                            lambda k, v: (writes.__setitem__(k, v), orig_set(k, v))[1])
         assert dlg._write_config()
-        assert "proactive_screen" not in writes  # 未挂出的组不写回
+        assert "proactive_screen" in writes, "未激活也要整组写回（否则细项改动被静默丢弃）"
+        assert "dwell_seconds" in writes["proactive_screen"]
+        assert "whitelist" in writes["proactive_screen"]
     finally:
         dlg.close()
         app.processEvents()
@@ -1269,9 +1279,9 @@ def test_proactive_settings_rows_unmounted_when_inactive(tmp_path, monkeypatch):
 def test_proactive_settings_rows_mounted_by_default(tmp_path, monkeypatch):
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        assert _row_mounted(dlg, "proactive_enabled")
+        assert _row_mounted(dlg, "proactive_preset")
         assert _row_mounted(dlg, "proactive_whitelist")
-        assert "主动识屏 · 开关与节奏" in _domain_page_labels(dlg)
+        assert "主动识屏 · 节奏" in _domain_page_labels(dlg)
     finally:
         dlg.close()
         app.processEvents()
@@ -1431,35 +1441,41 @@ def test_shared_subsystems_skips_agent_link_construction_when_inactive(tmp_path)
     assert shell2._shared.agent_link is not None
 
 
-def test_agent_link_box_unmounted_when_inactive(tmp_path, monkeypatch):
-    """设置层：「Agent 联动」折叠框与「消费统计」组不挂出，其键不写回。"""
+def test_agent_link_card_mounts_in_its_own_domain_when_inactive(tmp_path, monkeypatch):
+    """设置层：模块停用时 Agent 联动卡仍挂在「Agent 联动」域（未勾选态），
+    保存不写 agent_link（提示音写回面已随 D91 退役）。"""
     _freeze_all_but("agent_link")
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        for key in ("agent_sound_enabled", "agent_sound_start", "agent_sound_volume"):
-            assert not _row_mounted(dlg, key), key
-        labels = _domain_labels(dlg, "自动化与联动")
-        assert "消费统计" not in labels
-        assert not _widget_mounted(dlg, dlg.agent_link_box)  # 折叠框不挂出（控件保留）
-        assert "待分类（开发期）" not in labels  # 照常 claim，不掉「待分类」
-
+        card = dlg._features_page._cards["agent_link"]
+        assert card.toggle.isChecked() is False
+        agent_page = next(
+            dlg.pages.widget(i) for i in range(dlg.pages.count())
+            if dlg.pages.widget(i).isAncestorOf(card)
+        )
+        assert agent_page.findChild(type(card), "featureCard_agent_link") is not None
         writes = _write_keys(dlg, monkeypatch)
         assert dlg._write_config()
         assert "agent_link" not in writes
         assert not [k for k in writes if k.startswith("agent_sound")]
+        assert not [k for k in writes if k.startswith("agent_link")]
     finally:
         dlg.close()
         app.processEvents()
 
 
-def test_agent_link_box_mounted_by_default(tmp_path, monkeypatch):
+def test_agent_link_card_checked_when_active(tmp_path, monkeypatch):
     app, dlg = _build_dialog(tmp_path, monkeypatch)
     try:
-        for key in ("agent_sound_enabled", "agent_sound_start", "agent_sound_volume"):
-            assert _row_mounted(dlg, key), key
-        labels = _domain_labels(dlg, "自动化与联动")
-        assert "消费统计" not in labels
-        assert _widget_mounted(dlg, dlg.agent_link_box)
+        card = dlg._features_page._cards["agent_link"]
+        assert card.toggle.isChecked() is True, "激活模块的卡片应勾选"
+        agent_page = next(
+            dlg.pages.widget(i) for i in range(dlg.pages.count())
+            if dlg.pages.widget(i).isAncestorOf(card)
+        )
+        from PySide6.QtWidgets import QLabel  # noqa: PLC0415
+        title = agent_page.findChild(QLabel, "pageTitle")
+        assert title is not None and title.text() == "Agent 联动"
     finally:
         dlg.close()
         app.processEvents()

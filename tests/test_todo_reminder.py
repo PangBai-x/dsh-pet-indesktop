@@ -634,7 +634,10 @@ def test_petapp_settings_finish_applies_todo_prefs(tmp_path, monkeypatch):
     owner.shell.todo_service = TodoReminderService(owner.shell)
     owner.shell.todo_panel = None
     owner.config.set("todo_reminder_enabled", False)
-    PetInstance._modern_settings_finished(owner, 0)
+    from PySide6.QtWidgets import QDialog
+
+    # D90：只有 Accepted（点「保存并退出」）才应用；Rejected（X / Esc）纯丢弃。
+    PetInstance._modern_settings_finished(owner, QDialog.DialogCode.Accepted)
     # Phase 1 门控：待办总开关关闭且无面板打开时，服务对象应被释放
     assert owner.shell.todo_service is None
 

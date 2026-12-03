@@ -96,9 +96,10 @@ class FeatureSpec:
     #: 是否依赖桌宠大脑（DSH）。True 时功能页徽标写「对接」——它不是普通联网，
     #: 而是把请求交给 DSH（会话/人格/模型/记忆/STT/TTS 都在那边）。
     needs_brain: bool = False
-    #: 功能页是否隐藏这张卡（D86/D88）。pinned 模块**恒激活**（`is_active` 直接返回
-    #: True），开关归各自设置页：天气→互动·天气、抽签→互动·趣味、节日→语音·节日
-    #: 提醒、语音→语音·总开关、待办→功能·待办提醒（`todo_reminder_enabled`）。
+    #: 功能页是否隐藏这张卡（D86/D88/D89）。pinned 模块**恒激活**（`is_active` 直接返回
+    #: True），开关归各自设置页或入口本身：天气→互动·天气、抽签→互动·趣味、节日→
+    #: 语音·节日提醒、语音→语音·总开关、待办→功能·待办提醒（`todo_reminder_enabled`）、
+    #: AI 对话→构建能力（`enable_chat`）、语音输入→热键有没有绑（`hotkey_voice_*`）。
     #: 保留在 FEATURES 里是因为菜单动作/配置键的归属
     #: 仍由它登记（一键一主），只是不再给用户第二套「模块停用」开关。
     pinned: bool = False
@@ -115,8 +116,8 @@ class FeatureSpec:
 #: 门控会静默失效（菜单编辑器里也点不到），比空着更危险。
 MENU_LESS_FEATURES = frozenset({
     "file_interpret",
-    # 语音输入（M3.3，D17）：唯一触发面是三热键（F9 录音 / F10 发送 / F11 截图
-    # 并发送，可改键）——不进右键菜单，菜单动作 id 无从登记。
+    # 语音输入（M3.3，D17）：唯一触发面是三热键（录音 / 发送 / 截图并发送，出厂
+    # 不绑、用户自配键位）——不进右键菜单，菜单动作 id 无从登记。
     "voice_input",
     # 直播弹幕（D67）：唯一形态是后台轮询三窗 → 头顶气泡 + 朗读——没有可点
     # 的动作，菜单动作 id 无从登记；开关在功能页卡片 + 插件 live 配置页。
@@ -301,16 +302,19 @@ FEATURES: dict[str, FeatureSpec] = {
         pinned=True,
     ),
     # 语音输入 voice_input —— ENTRY-INVENTORY §语音输入（M3.3，设计稿 D17）
-    #   菜单：无（三热键是唯一入口：F9 录音开关 / F10 发送 / F11 截图并发送，可改键）
-    #   配置：config.py:1330-1337（hotkey_voice_record/send/capture，默认绑 F 区）
+    #   菜单：无（三热键是唯一入口：录音开关 / 发送 / 截图并发送；出厂不绑键，
+    #         用户到「常规 → 快捷键」自配）
+    #   配置：config.py:1330-1337（hotkey_voice_record/send/capture，出厂空串）
     #   依赖：硬依赖 chat（回复在对话面）；且**要求 DSH 连接**（dsh.enabled）——
     #         STT 全在 DSH core（红线 8），DSH 未连接时动作显式提示、不出网。
     #   ⚠️ 与既有 "voice"（报时/朗读 TTS 出声通道）互不依赖：录音只借它的
     #         pause_for_recording 做防漏音静音（可选钩子，缺失也能录）。
+    #   D89：功能页开关退役——三热键本身就是入口（没绑键就没有入口），恒激活；
+    #        热键键位仍在「常规 → 快捷键」里配。
     "voice_input": FeatureSpec(
         id="voice_input",
         name="语音输入",
-        desc="按 F9 开始录音（再按取消，到上限也会取消丢弃），F10 发送；F11 连同当前屏幕截图一起发送（语音识别由桌宠的大脑完成）。",
+        desc="在「常规 → 快捷键」给录音/发送/截图并发送各绑一个键；录音键空闲时连按两下开始录音（再按取消，到上限也会取消丢弃），发送键把待发送录音发出去，截图键连同当前屏幕截图一起发送（语音识别由桌宠的大脑完成）。",
         category=CATEGORY_VOICE,
         search_aliases=("语音输入", "录音", "麦克风", "说话", "语音识别", "voice input", "STT", "microphone"),
         requires=("chat",),
@@ -326,13 +330,16 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_paid=False,  # 计费在 DSH 侧供应商（core 的 STT 链），桌宠侧不碰凭据
         needs_external_process=False,
         batch=BATCH_THIRD,
-        entry_names=("F9/F10/F11 三热键（录音 / 发送 / 截图并发送）",),
+        entry_names=("三热键（录音 / 发送 / 截图并发送，出厂不绑、可自配）",),
+        pinned=True,
     ),
     # ============================================================ 第三批：智能
     # AI 对话 chat —— ENTRY-INVENTORY §AI 对话
     #   菜单：registry.py:303（chat）
     #   配置：config.py 的 `chat` 字典（DSH 连接面 + 历史预算）+ 聊天窗 UI 键
     #   chat 不依赖 voice（SPEC §3：免打扰/音频是被别人消费的通道，不是它的前置）。
+    #   D89：本地模型配置已删干净，AI 对话恒开——功能页不再给一个“关了也没处配”
+    #        的开关；连接面与对话外观归 D91 新一级域「DSH 连接」。
     "chat": FeatureSpec(
         id="chat",
         name="AI 对话",
@@ -364,6 +371,7 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=False,
         batch=BATCH_THIRD,
         entry_names=("「AI 对话」聊天窗口与快捷聊天",),
+        pinned=True,
     ),
     # 文件解读 file_interpret —— ENTRY-INVENTORY §文件解读
     #   菜单：**无**（唯一入口是拖文件，见 MENU_LESS_FEATURES）
@@ -433,7 +441,8 @@ FEATURES: dict[str, FeatureSpec] = {
         desc="你在某个窗口停留久了，它会主动看一眼并给出建议。",
         category=CATEGORY_INTELLIGENCE,
         search_aliases=("主动识屏", "主动", "看一眼", "建议", "proactive"),
-        requires=("chat",),
+        # D89：主动识屏复用「看看屏幕」那条视觉链，看看屏幕关掉时它自然不可用
+        requires=("chat", "vision"),
         optional_deps=(),
         menu_action_ids=("proactive_screen",),
         config_keys=(
@@ -480,15 +489,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "agent_link.cursor",
             "agent_link.opencode",
             "agent_link.custom_agents",
-            "agent_link.sound_enabled",
-            "agent_link.sound_start_path",
-            "agent_link.sound_done_path",
-            "agent_link.sound_error_path",
-            "agent_link.sound_volume",
-            "agent_link.sound_cooldown_seconds",
-            "agent_link.sound_start_enabled",
-            "agent_link.sound_done_enabled",
-            "agent_link.sound_error_enabled",
+            # D91：agent_link.sound_* 八键随提示音整体退役（读入即丢弃）
             "pnpm_bin",
         ),
         needs_network=True,
@@ -565,9 +566,8 @@ MIGRATION_BASELINE: tuple[str, ...] = (
     "todo",
     "festival",
     "voice",
-    # 语音输入（M3.3，D17）：升级用户继承启用（出厂绑 F9/F10/F11）；新装默认关
-    # （PURE_CORE_FOR_NEW_INSTALL）——功能页开启后才注册热键（不吞键）。
-    # 位置随 all_features() 的批次×分组排序（batch 3 × 声音）。
+    # 语音输入（M3.3，D17）：升级用户继承启用（出厂不绑键，D90）；D89 起 pinned
+    # 恒激活，热键有无即入口有无——基线保留该 ID 仅为存量配置/未知 ID 往返兼容。
     "voice_input",
     "chat",
     "file_interpret",
@@ -707,6 +707,9 @@ def resolve_dependencies(enabled: Iterable[str]) -> ResolvedFeatures:
 
     纯函数，无副作用，不读配置。
     """
+    # D89：pinned 模块恒激活（chat / voice_input / 天气等），依赖它们的功能
+    # 不应因为启用集里没写它们而被误判 blocked——把它们当“已启用”参与解算。
+    pinned = frozenset(fid for fid, spec in FEATURES.items() if spec.pinned)
     requested: list[str] = []
     seen_requested: set[str] = set()
     for feature_id in enabled:
@@ -731,9 +734,11 @@ def resolve_dependencies(enabled: Iterable[str]) -> ResolvedFeatures:
             if dep not in visited:
                 queue.append(dep)
 
+    # pinned 模块即使没写进 enabled 也算“依赖已满足”（D89：chat 恒激活）
+    satisfied = seen_requested | pinned
     blocked: dict[str, tuple[str, ...]] = {}
     for feature_id in pulled:
-        missing = tuple(dep for dep in FEATURES[feature_id].requires if dep not in seen_requested)
+        missing = tuple(dep for dep in FEATURES[feature_id].requires if dep not in satisfied)
         if missing:
             blocked[feature_id] = missing
 

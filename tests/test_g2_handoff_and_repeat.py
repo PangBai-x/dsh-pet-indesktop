@@ -302,21 +302,15 @@ def test_r7_agent_link_identical_activity_after_cooldown_both_surface(tmp_path):
     assert bubbles == ["同一句过程汇报", "同一句过程汇报"]
 
 
-def test_r7_agent_link_repeated_sound_after_cooldown_plays_again(tmp_path, monkeypatch):
+def test_r7_agent_link_retired_sound_contract(tmp_path):
+    """D91：R7 的音效半边随提示音整体退役——`_emit_sound` 不许再存在（防复活闸）。"""
     from pet import agent_link
 
-    played: list[object] = []
-    monkeypatch.setattr(agent_link, "play_sound",
-                        lambda path, volume=1.0: played.append(path) or True)
-    mgr, _bubbles, clock = _make_link_mgr(
-        tmp_path, {"sound_enabled": True, "sound_cooldown_seconds": 2.0})
-    if agent_link.resolve_builtin_sound("builtin:agent-done") is None:
-        pytest.skip("内置 agent-done 音效缺失")
-    mgr._emit_sound("done", "dsh")
-    assert len(played) == 1
-    clock[0] += 1.0  # 冷却窗内
-    mgr._emit_sound("done", "dsh")
-    assert len(played) == 1
-    clock[0] += 2.5  # 越过冷却
-    mgr._emit_sound("done", "dsh")
-    assert len(played) == 2
+    mgr, _bubbles, clock = _make_link_mgr(tmp_path, {})
+    try:
+        assert not hasattr(agent_link.AgentLinkManager, "_emit_sound"), (
+            "提示音退役后不应再存在 _emit_sound")
+        assert not hasattr(mgr, "_sound_last_at") and not hasattr(mgr, "_sound_last_event")
+    finally:
+        mgr.shutdown()
+

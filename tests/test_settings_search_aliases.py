@@ -269,16 +269,18 @@ def test_domain_names_land_on_their_representative_rows(tmp_path, monkeypatch):
 
     侧栏域名是导航标签（``SETTINGS_DOMAIN_NAV``），不在行文案里，因此关键词路径
     永远 0 命中。落点选该域**最有代表性**的那一行（逐条理由写在别名表里）：
-    AI 与对话 = 「启用 DSH 原生后端」（域首行 = 对话能力
-    唯一连接入口）+ 对话窗口（域名里「对话」那半边）；自动化与联动（D88 起只剩
-    Agent 联动 + 文案与台词）= Agent 提示音 + 表达风格；
+    DSH 连接 = 「启用 DSH 原生后端」+ 对话窗口；Agent 联动 = 表达风格；
     文件识别 = 拖文件后询问解读（该域只有两行，它就是功能本体）。
     """
     expected = {
+        # D91：DSH 连接升为一级域（原「AI 与对话」整体并入），旧域名作为旧词保留落点。
+        "DSH 连接": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
+        "dsh 连接": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
         "AI 与对话": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
-        "ai 与对话": ["settingRow_dsh_enabled", "settingRow_chat_ui_style"],
-        # D88：待办/主动识屏已移入「功能」域；本域名落点改为该域仅存的两块。
-        "自动化与联动": ["settingRow_agent_sound_enabled", "settingRow_dialogue_mode"],
+        # D91：Agent 联动升为一级域（原「自动化与联动」）；提示音已退役，
+        # 落点 = 表达风格（文案与台词首行）。
+        "Agent 联动": ["settingRow_dialogue_mode"],
+        "自动化与联动": ["settingRow_dialogue_mode"],
         "文件识别": ["settingRow_file_interpret_enabled"],
     }
     dialog = _dialog(tmp_path, monkeypatch)
@@ -288,6 +290,23 @@ def test_domain_names_land_on_their_representative_rows(tmp_path, monkeypatch):
             row = _search(dialog, query)
             assert row.objectName() == keys[0]
             # 命中后确实翻到了那个域（不是只在别的页里高亮）
+            assert _current_page(dialog).isAncestorOf(row), query
+    finally:
+        dialog.close()
+
+
+def test_proactive_name_still_reaches_the_remaining_switch_page(tmp_path, monkeypatch):
+    """D89 修订：「开启主动识屏」行退役后，照旧说法仍要能搜到「看看屏幕」页签。"""
+    dialog = _dialog(tmp_path, monkeypatch)
+    try:
+        # 短词由高级组标题命中（细调组第一行），长说法由别名落到节奏行——两者都
+        # 必须在「看看屏幕」页签里，不能因为行退役丢了落点。
+        for query, expected in (
+            ("主动识屏", "settingRow_proactive_dry_run"),
+            ("开启主动识屏", "settingRow_proactive_preset"),
+        ):
+            row = _search(dialog, query)
+            assert row.objectName() == expected, query
             assert _current_page(dialog).isAncestorOf(row), query
     finally:
         dialog.close()
@@ -431,9 +450,10 @@ def test_alias_hit_is_not_counted_twice_when_the_row_also_matches_by_keyword(
             matches = _matches(dialog, query)
             keys = _keys(matches)
             assert len(set(keys)) == len(keys), f"「{query}」候选行重复：{keys}"
-        # 「冷却」既是别名（→ 关怀冷却间隔）又是「编程助手提示音冷却」的行文案
+        # 「冷却」既是别名（→ 试运行冷却间隔）又被主动识屏行文案命中——
+        # （agent 提示音冷却行已随 D91 退役，本用例只验不重复。）
         keys = _keys(_matches(dialog, "冷却"))
-        assert "settingRow_agent_sound_cooldown" in keys
+        assert "settingRow_proactive_cooldown" in keys
     finally:
         dialog.close()
 
@@ -465,16 +485,22 @@ def test_existing_keyword_searches_still_reach_their_rows(tmp_path, monkeypatch)
         assert row.objectName() == "settingRow_cross_screen"
         assert dialog._search_matches == [row], "该查询不该被组标题/别名放大"
 
-        matches = _matches(dialog, "提示音")
-        assert len(matches) == 5
-        assert all(dialog.agent_link_box.isAncestorOf(item) for item in matches)
-        assert dialog.agent_link_box.is_expanded() is True
-        first = _current_match(dialog)
-        assert first.isVisibleTo(_current_page(dialog))
+        # D91：提示音行已整体退役——「提示音」0 命中是正确行为。
+        assert _matches(dialog, "提示音") == []
+        # 「开始工作」（逐事件文案行）命中自定义台词折叠框内部：命中必须自动
+        # 展开折叠框、行可见，回车遍历仍落在框内（与旧「提示音」用例同一判据）。
+        matches = _matches(dialog, "开始工作")
+        assert matches, "「开始工作」必须命中逐事件文案行"
+        assert all(item.objectName().startswith("settingRow_dialogue_") for item in matches)
+        assert dialog.dialogue_phrases_box.is_expanded() is True
+        agent_page = _page_of(dialog, "Agent 联动")
+        assert all(agent_page.isAncestorOf(item) for item in matches)
+        assert _current_match(dialog).isVisibleTo(agent_page)
         QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
         app.processEvents()
-        assert dialog.search_status.text().startswith("2/")
-        assert dialog.agent_link_box.isAncestorOf(_current_match(dialog))
+        # 「开始工作」只有一处命中：回车后在单条结果上回绕，仍落在折叠框内。
+        assert dialog.search_status.text() == "1/1 · 开始工作"
+        assert dialog.dialogue_phrases_box.isAncestorOf(_current_match(dialog))
     finally:
         dialog.close()
 

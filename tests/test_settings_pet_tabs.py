@@ -25,7 +25,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 EXPECTED_SIDEBAR = [
-    "常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新",
+    "常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "语音", "更新",
 ]
 #: 标签键给代码（稳定），标签名给用户（可读）；顺序 = 使用顺序。
 EXPECTED_TABS = (("display", "显示"), ("motion_collision", "动作与碰撞"),

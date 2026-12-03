@@ -125,7 +125,8 @@ def main() -> None:
         dialog.pet_opacity_spin.setValue(35)
         Path(main_config.path).write_text('{ "pet_opacity": 55, broken', encoding="utf-8")
 
-    QTest.keyClick(dialog, Qt.Key.Key_Escape)   # 关窗 → 真确认框（→ 放弃 → 真通知框）
+    # D90：只有「保存并退出」会写盘并触发失败框/通知框；X / Esc 是纯丢弃，弹不出框。
+    dialog.save_exit_button.click()
     app.processEvents()
 
     result["disk_scale"] = pet_profiles.read_slot_profile(config_dir, slot).value("scale")

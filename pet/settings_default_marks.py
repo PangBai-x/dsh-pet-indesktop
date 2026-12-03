@@ -20,9 +20,9 @@ settings_file_interpret / settings_reset_defaults
   （dialogue_scope）等，清单由 ``tests/test_settings_default_marks.py`` 的快照钉住。
 - **单项重置只改控件值**：本模块不碰 ``Config``，也不新增任何写回路径——重置把控件
   设回默认值后，落盘时机跟着**该行自己的保存语义**走，与本模块无关：即时生效型开关
-  （``click_sound_enabled`` / ``agent_link.sound_enabled`` 等，控件 ``toggled`` 直连
-  宿主的 ``_apply_*_enabled_now``）改一下就写盘；其余行随设置窗关闭的既有
-  ``_write_config`` 写回。
+  （``click_sound_enabled`` 等，控件 ``toggled`` 直连宿主的 ``_apply_*_enabled_now``）
+  改一下就写盘；其余行在点「保存并退出」时随 ``_write_config`` 写回（直接关窗不
+  保存，D90）。
 - 标记与按钮只做 ``setVisible``：依赖隐藏交给 Qt 自己传播（父行不可见时标记也不
   呈现，父行重新显示后标记跟着回来），不做额外的可见性记账。
 """
@@ -47,7 +47,8 @@ _ROW_DEFAULT_PATHS: dict[str, str | tuple[str, float]] = {
     "translation_baidu_appid": "translation.baidu_appid",
     "translation_aliyun_access_key_id": "translation.aliyun_access_key_id",
     # 主动识屏（嵌套 dict；preset 会在保存时按数值自动落为 custom）
-    "proactive_enabled": "proactive_screen.enabled",
+    # D89 修订：`proactive_enabled` 行退役（唯一开关是「看看屏幕」页签的功能卡），
+    # 行为键改由卡片同步，不再有可加默认标记的设置行。
     "proactive_dry_run": "proactive_screen.dry_run",
     "proactive_preset": "proactive_screen.preset",
     "proactive_dwell": "proactive_screen.dwell_seconds",
@@ -58,9 +59,6 @@ _ROW_DEFAULT_PATHS: dict[str, str | tuple[str, float]] = {
     "proactive_through": "proactive_screen.allow_when_mouse_through",
     "proactive_pre_cue": "proactive_screen.pre_cue",
     # D83：`proactive_free`（识屏用单独的看图模型）随视觉配置归 DSH 退役，行已删
-    # Agent 联动音效（嵌套 dict）
-    "agent_sound_enabled": "agent_link.sound_enabled",
-    "agent_sound_volume": ("agent_link.sound_volume", 100),
     # 菜单外观 / 彩蛋（嵌套 dict）
     "menu_theme": "context_menu_appearance.theme",
     "menu_density": "context_menu_appearance.density",
@@ -249,6 +247,6 @@ def refresh(dialog) -> None:
 
 def _reset_row(dialog, control: QWidget, default) -> None:
     """单项重置：只把控件值设回默认；落盘按该行自己的保存语义（即时生效型立即
-    写盘，其余随设置窗关闭的 ``_write_config`` 写回）。"""
+    写盘，其余在点「保存并退出」时随 ``_write_config`` 写回）。"""
     _apply_control_value(control, default)
     refresh(dialog)

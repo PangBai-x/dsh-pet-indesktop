@@ -76,6 +76,9 @@ def test_save_writes_nested_config_and_keys_to_the_secret_store_only(host):
     widget.translation_aliyun_secret_edit.setText("new-aliyun-secret")
 
     translation_settings.save_translation_settings(widget)
+    # D90：委托只写内存，落盘归「保存并退出」那一次 config.save()——这里手动补上，
+    # 继续验证"密钥不进 config 文件"。
+    assert config.save() is True
 
     assert config.get("translation")["provider"] == "baidu"
     assert config.get("translation")["fallback"] is True

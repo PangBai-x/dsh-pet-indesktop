@@ -1113,10 +1113,12 @@ def _answer_save_failure(monkeypatch, seen: list, *, discard: bool = False) -> N
     monkeypatch.setattr(settings_close_flow, "confirm_discard_unsaved", answer)
 
 
-def test_modern_settings_close_autosaves(tmp_path, monkeypatch):
-    """直接关闭（X）新版设置也必须落盘，不能只靠「保存并退出」。
+def test_modern_settings_close_discards_without_writing(tmp_path, monkeypatch):
+    """D90：直接关闭（X）新版设置**不落盘**，草稿丢弃。
 
-    回归背景：用户改完字体颜色/气泡方案后直接关窗，修改全部丢失。
+    历史背景：旧实现"关窗自动保存"是产品口径；用户 2026-12-03 裁定改为
+    「只有点『保存并退出』才保存」——关窗/ Esc 一律丢弃（见 settings_close_flow 模块头）。
+    这条用例从旧口径翻转而来，同时钉住全局键与每宠键两条写盘路径都没被偷偷写回。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -1131,25 +1133,32 @@ def test_modern_settings_close_autosaves(tmp_path, monkeypatch):
     dialog.light_background_picker.edit.setText("#123456")
     dialog.close()  # 不点「保存并退出」
     app.processEvents()
-    assert config.get("self_talk_bubble_style") == "breath_bubble"
-    assert config.get("context_menu_appearance", {}).get("light_background") == "#123456"
+    assert config.get("self_talk_bubble_style") != "breath_bubble"
+    assert config.get("context_menu_appearance", {}).get("light_background") != "#123456"
     # 重载磁盘验证（气泡方案是每宠键 → 走 slot0 档案；菜单外观是全局键 → 主配置）
     reloaded = _slot0_config(tmp_path)
-    assert reloaded.get("self_talk_bubble_style") == "breath_bubble"
+    assert reloaded.get("self_talk_bubble_style") != "breath_bubble"
+
+    # 对照：同一次编辑点「保存并退出」必须写进去（证明上面的"没写"不是因为编辑没生效）
+    dialog2 = settings_mod.ModernSettingsDialog(reloaded, include_ai=True)
+    dialog2.bubble_style_select.setCurrentData("breath_bubble")
+    dialog2.light_background_picker.edit.setText("#123456")
+    dialog2.save_exit_button.click()
+    app.processEvents()
+    reloaded2 = _slot0_config(tmp_path)
+    assert reloaded2.get("self_talk_bubble_style") == "breath_bubble"
+    assert reloaded2.get("context_menu_appearance", {}).get("light_background") == "#123456"
 
 
-def test_modern_settings_escape_keeps_the_dialog_open_when_save_fails(tmp_path, monkeypatch):
-    """保存失败时 Esc 与 X 同契约：默认（继续编辑）不关窗，草稿留在控件里。
+def test_modern_settings_save_failure_keeps_the_dialog_open(tmp_path, monkeypatch):
+    """保存失败（点「保存并退出」）时默认（继续编辑）不关窗，草稿留在控件里。
 
-    回归背景：``closeEvent``（X）一直有 ``if not self._write_config():
-    event.ignore()``，而 ``reject()``（Esc / 关闭按钮）忽略返回值照常
-    ``super().reject()``——磁盘写不进时按 Esc 会**静默丢草稿**：窗口关了、改动
-    从没落盘，用户以为保存成功了。
+    回归背景：磁盘写不进时静默关窗会**丢草稿**：窗口关了、改动从没落盘，用户以为保存
+    成功了。2026-10-10 实机 §4 之后失败提示是 ``pet/settings_close_flow`` 的
+    「继续编辑（默认）/ 放弃未保存的改动并关闭」框——这条用例钉：失败不关窗、草稿还在、
+    用户看得见，默认答案必须是"继续编辑"（误触不丢草稿）。
 
-    2026-10-10 实机 §4 之后失败提示换了实现：不再是一条 ``QMessageBox.warning``，而是
-    ``pet/settings_close_flow`` 的「继续编辑（默认）/ 放弃未保存的改动并关闭」框——
-    这条用例仍钉同一件事（失败不关窗、草稿还在、用户看得见），多钉一层：默认答案必须是
-    "继续编辑"（误触不丢草稿）。
+    D90：X / Esc 已改为纯丢弃、不写盘也不弹框，所以本用例改由「保存并退出」触发写盘失败。
     """
     import shiboken6
     from PySide6.QtCore import Qt
@@ -1172,11 +1181,11 @@ def test_modern_settings_escape_keeps_the_dialog_open_when_save_fails(tmp_path, 
     dialog.show()
     app.processEvents()
     try:
-        QTest.keyClick(dialog, Qt.Key.Key_Escape)    # 真实 Esc 键事件
+        dialog.save_exit_button.click()              # D90：唯一写盘出口（这里必失败）
         app.processEvents()
 
         # 设置窗带 WA_DeleteOnClose：真被关掉时 C++ 对象当场销毁，isValid 立即可判
-        assert finished == [], "保存失败时 Esc 不得关窗（草稿会丢）"
+        assert finished == [], "保存失败且选继续编辑时不得关窗（草稿会丢）"
         assert shiboken6.isValid(dialog) and dialog.isVisible(), "窗口必须还在"
         assert dialog.bubble_style_select.currentData() == "breath_bubble", "草稿必须还在"
         assert seen and "配置未能写入磁盘" in seen[-1]["text"], (
@@ -1189,8 +1198,8 @@ def test_modern_settings_escape_keeps_the_dialog_open_when_save_fails(tmp_path, 
         app.processEvents()
 
 
-def test_modern_settings_escape_closes_when_save_succeeds(tmp_path, monkeypatch):
-    """非回归：保存正常时 Esc 照旧关窗，并落盘。"""
+def test_modern_settings_escape_closes_without_saving(tmp_path, monkeypatch):
+    """D90：Esc 直接关窗（Rejected）且**不落盘**。"""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QDialog
@@ -1211,12 +1220,12 @@ def test_modern_settings_escape_closes_when_save_succeeds(tmp_path, monkeypatch)
     QTest.keyClick(dialog, Qt.Key.Key_Escape)
     app.processEvents()
 
-    assert finished == [int(QDialog.DialogCode.Rejected)], "保存成功时 Esc 必须关窗"
+    assert finished == [int(QDialog.DialogCode.Rejected)], "Esc 必须关窗"
     # #271：气泡样式是每宠键——真值在 config-slot-0.json，从档案读回。
     from pet import pet_profiles
 
     assert pet_profiles.read_slot_profile(config.dir, 0).value(
-        "self_talk_bubble_style") == "breath_bubble", "关窗前必须落盘"
+        "self_talk_bubble_style") != "breath_bubble", "Esc 关窗不写盘（D90）"
 
 
 def test_settings_stylesheet_has_dark_overrides(monkeypatch):
@@ -1284,11 +1293,11 @@ def test_settings_window_rethemes_immediately_with_the_appearance_selector(
     app.processEvents()
 
 
-def test_modern_settings_finished_refreshes_even_on_rejected(tmp_path, monkeypatch):
-    """新版设置直接关闭（Rejected）也必须把改动应用到桌宠。
+def test_modern_settings_finished_refreshes_only_on_accepted(tmp_path, monkeypatch):
+    """D90：只有 Accepted（保存并退出）才把配置应用到桌宠；Rejected（X / Esc）零刷新。
 
-    回归背景：只有 Accepted（保存并退出）才刷新；X 关闭时 closeEvent 已
-    自动保存，但桌宠 scale/拖动物理等不生效。
+    历史背景：旧实现里 X 关闭会自动保存，所以必须 Rejected 也刷新（否则"存了但桌宠不变"）。
+    现在关窗不写盘，刷新只跟着写盘走。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -1323,8 +1332,12 @@ def test_modern_settings_finished_refreshes_even_on_rejected(tmp_path, monkeypat
     owner._refresh_chat_windows = lambda: None
     owner._sync_animation_prewarm = lambda: None
     monkeypatch.setattr(app_mod, "_mac_set_dock_icon_visible", lambda *a, **k: None)
-    PetInstance._modern_settings_finished(owner, 0)  # QDialog.Rejected（X 关闭）
-    assert refreshed == [1], "Rejected 关闭也必须刷新桌宠"
+    from PySide6.QtWidgets import QDialog
+
+    PetInstance._modern_settings_finished(owner, QDialog.DialogCode.Rejected)  # X / Esc
+    assert refreshed == [], "D90：关窗不写盘，也就不刷新桌宠"
+    PetInstance._modern_settings_finished(owner, QDialog.DialogCode.Accepted)  # 保存并退出
+    assert refreshed == [1], "Accepted 必须刷新桌宠"
 
 
 def test_ai_page_d83_has_no_vision_config_rows(tmp_path, monkeypatch):
@@ -1370,8 +1383,8 @@ def test_modern_settings_save_warns_on_failure(tmp_path, monkeypatch):
     app.processEvents()
 
 
-def test_modern_settings_close_applies_autostart(tmp_path, monkeypatch):
-    """直接关闭（X）新版设置也必须应用开机自启开关（与「保存并退出」一致）。"""
+def test_modern_settings_autostart_applies_only_via_save(tmp_path, monkeypatch):
+    """D90：开机自启开关只在「保存并退出」时应用到系统；X 关窗零副作用。"""
     from PySide6.QtWidgets import QApplication
 
     import pet.modern_settings_dialog as settings_mod
@@ -1386,15 +1399,22 @@ def test_modern_settings_close_applies_autostart(tmp_path, monkeypatch):
         lambda enabled: applied.append(enabled) or True,
     )
     config = Config(tmp_path)
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    dialog.autostart_check.setChecked(True)
-    dialog.close()  # X 关闭，不点「保存并退出」
+
+    closed = settings_mod.ModernSettingsDialog(config, include_ai=True)
+    closed.autostart_check.setChecked(True)
+    closed.close()  # X 关闭，不点「保存并退出」
     app.processEvents()
-    assert applied == [True]
+    assert applied == [], "关窗不写盘，也不许碰系统登录项（D90）"
+    config.reload()
+    assert config.get("autostart_wanted") is False
+
+    saved = settings_mod.ModernSettingsDialog(config, include_ai=True)
+    saved.autostart_check.setChecked(True)
+    saved.save_exit_button.click()
+    app.processEvents()
+    assert applied == [True], "「保存并退出」必须应用开机自启"
     config.reload()  # #271：写盘走路由视图另建的主配置，传入对象需重读才可见
     assert config.get("autostart_wanted") is True
-    dialog.close()
-    app.processEvents()
 
 
 def test_modern_autostart_write_failure_warns(tmp_path, monkeypatch):

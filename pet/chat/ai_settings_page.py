@@ -147,14 +147,14 @@ class _AiSettingsPage(QWidget):
         root.addWidget(SettingsSection("DSH 连接（原生后端）", [
             SettingRow(
                 "dsh_enabled", "启用 DSH 原生后端",
-                "对话交给 DSH 插件（/pet/v1）：会话、人格、记忆、模型、工具全在 DSH 侧，"
-                "桌宠只是壳。DSH 未连接会显式报错。"
-                "需要先在 DSH 插件设置里配好 workspacePath 与模型；识图用的视觉模型在"
-                "「设置 → 鲸鱼娘 → 聊天配置 → 聊天模型 → 视觉模型」里单独配置。",
+                "对话交给 DSH 插件（/pet/v1）：会话、人格、记忆、模型都在那边，"
+                "桌宠只是壳。未连接会显式报错；视觉模型也在插件设置里配。",
                 self.dsh_enabled,
             ),
-            SettingRow("dsh_base_url", "DSH 地址", "DSH 插件对话接口的地址；留空用同机默认（本机部署不用改）。", self.dsh_base_url),
-            SettingRow("dsh_token", "连接口令", "与 DSH 插件设置里的连接口令一致；同机开放模式留空。口令保存在系统钥匙串。", self.dsh_token),
+            # D89：DSH 三行搬进「功能」页签后横向空间更紧；地址/口令改为上下堆叠，
+            # 避免长输入框把整页最小宽度顶出视口（720 宽下会被切）。
+            SettingRow("dsh_base_url", "DSH 地址", "留空用同机默认（本机部署不用改）。", self.dsh_base_url, stacked=True),
+            SettingRow("dsh_token", "连接口令", "与 DSH 插件设置里的连接口令一致；同机开放模式留空。", self.dsh_token, stacked=True),
         ], self))
         root.addWidget(SettingsSection("系统通知", [
             SettingRow(

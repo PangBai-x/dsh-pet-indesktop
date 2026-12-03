@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """进程级全局快捷键服务：``RegisterHotKey`` → ``WM_HOTKEY`` → 回调。
 
-六个动作用户可各绑一个组合键（既有三个默认**都不绑**，行为与加这个功能之前逐位
-相同；语音输入三件套默认绑 **F9/F10/F11**，设计稿 D17 定稿）：
+六个动作用户可各绑一个组合键（出厂**都不绑**，行为与加这个功能之前逐位相同；
+语音输入三件套的键位由用户自己选，D90 起不再预占 F9/F10/F11）：
 
 ===============  ============================================  ==========================
 动作             落在哪个既有入口                                备注
@@ -47,7 +47,7 @@ ACTIONS: dict[str, str] = {
     "open_chat": "hotkey_open_chat",
     "look_screen": "hotkey_look_screen",
     "screen_capture": "hotkey_screen_capture",
-    # 语音输入三件套（M3.3，D17）：默认绑 F 区（hotkey_spec 裸键放行 F1..F24）
+    # 语音输入三件套（M3.3，D17）：出厂不绑（D90）；hotkey_spec 放行 F1..F24 裸键
     "voice_record": "hotkey_voice_record",
     "voice_send": "hotkey_voice_send",
     "voice_capture_send": "hotkey_voice_capture",

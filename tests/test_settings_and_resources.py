@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
-"""测试设置界面控件状态、保存/读取 round-trip 以及内置 Agent 音效资源存在与格式有效性。"""
+"""测试设置界面控件状态与保存/读取 round-trip（Agent 内置音效已随 D91 退役）。"""
 from __future__ import annotations
 
 import os
-import wave
 from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from pet.click_sound import resolve_builtin_sound
 from pet.config import Config
 from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
 
@@ -20,29 +18,6 @@ def qapp():
     if app is None:
         app = QApplication([])
     return app
-
-
-def test_builtin_agent_sounds_exist_and_valid_wav():
-    """验证三个内置 Agent 音效文件存在，且是合法 16-bit 22050Hz 单声道 WAV。"""
-    for sound_id, key in [
-        ("builtin:agent-start", "agent-start"),
-        ("builtin:agent-done", "agent-done"),
-        ("builtin:agent-error", "agent-error"),
-    ]:
-        sound_path = resolve_builtin_sound(sound_id)
-        assert sound_path is not None, f"无法解析内置音效: {sound_id}"
-        assert sound_path.is_file(), f"音效文件不存在: {sound_path}"
-        assert sound_path.suffix.lower() == ".wav"
-        assert sound_path.stat().st_size > 1000
-
-        with wave.open(str(sound_path), "rb") as wf:
-            assert wf.getnchannels() == 1  # 单声道
-            assert wf.getsampwidth() == 2  # 16-bit = 2 bytes
-            assert wf.getframerate() == 22050
-            num_frames = wf.getnframes()
-            assert num_frames > 0
-            duration = num_frames / wf.getframerate()
-            assert 0.1 <= duration <= 1.0
 
 
 def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
@@ -60,9 +35,8 @@ def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
         assert dialog.throw_strength_select.currentData() == "standard"
         assert dialog.click_sound_check.isChecked() is True
         assert dialog.click_sound_volume_spin.value() == 70
-        assert dialog.agent_sound_check.isChecked() is False
-        assert dialog.agent_sound_volume_spin.value() == 65
-        assert dialog.agent_sound_cooldown_spin.value() == 2.0
+        # D91：AI 编程助手提示音整体退役——控件不许再存在。
+        assert not hasattr(dialog, "agent_sound_check")
         # D51 单宠化：生小肥鱼的尺寸/继承策略整组退役，设置页不再暴露。
         assert not hasattr(dialog, "spawn_inherit_size_check")
         assert dialog.findChild(SettingRow, "settingRow_spawn_scale") is None
@@ -72,14 +46,6 @@ def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
         dialog.throw_strength_select.setCurrentData("crazy")
         dialog.click_sound_volume_spin.setValue(85)
         dialog.click_sound_picker.set_pack({"kind": "builtin", "id": "duck", "path": ""})
-
-        dialog.agent_sound_check.setChecked(True)
-        dialog.agent_sound_start_check.setChecked(True)
-        dialog.agent_sound_start_picker.setText("C:/custom/start.wav")
-        dialog.agent_sound_done_check.setChecked(False)
-        dialog.agent_sound_error_check.setChecked(True)
-        dialog.agent_sound_volume_spin.setValue(90)
-        dialog.agent_sound_cooldown_spin.setValue(3.5)
 
         # 3. 触发写入
         ok = dialog._write_config()
@@ -94,14 +60,9 @@ def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
     assert reloaded_cfg.get("click_sound_volume") == 0.85
     assert reloaded_cfg.get("click_sound_pack") == {"kind": "builtin", "id": "duck", "path": ""}
 
+    # D91：提示音退役——agent_link 字典里不许再有任何 sound_* 键（旧值读入即丢弃）。
     agent_cfg = reloaded_cfg.get("agent_link")
-    assert agent_cfg["sound_enabled"] is True
-    assert agent_cfg["sound_start_enabled"] is True
-    assert agent_cfg["sound_start_path"] == "C:/custom/start.wav"
-    assert agent_cfg["sound_done_enabled"] is False
-    assert agent_cfg["sound_error_enabled"] is True
-    assert abs(agent_cfg["sound_volume"] - 0.90) < 1e-4
-    assert abs(agent_cfg["sound_cooldown_seconds"] - 3.5) < 1e-4
+    assert not [k for k in agent_cfg if k.startswith("sound_")], sorted(agent_cfg)
 
 
 def test_import_dialogue_template_reads_entries_and_top_level_phrases(tmp_path, monkeypatch):
@@ -152,36 +113,6 @@ def test_import_dialogue_template_reads_entries_and_top_level_phrases(tmp_path, 
 
 
 
-def test_agent_sound_controls_visibility_and_subcontrols(qapp, tmp_path: Path):
-    """总开关隐藏子项；单事件开关隐藏路径和试听，但保留自身以便恢复。"""
-    cfg_root = tmp_path / "appdata"
-    cfg = Config(cfg_root)
-    dialog = ModernSettingsDialog(cfg, include_ai=False)
-    try:
-        # 初始 sound_enabled=False
-        dialog._update_agent_sound_controls(False)
-        start_row = dialog.findChild(SettingRow, "settingRow_agent_sound_start")
-        assert start_row is not None
-        assert start_row.isHidden() is True
-
-        # 开启总开关
-        dialog.agent_sound_check.setChecked(True)
-        dialog._update_agent_sound_controls(True)
-        assert start_row.isHidden() is False
-
-        # 单独关闭 start 事件
-        dialog.agent_sound_start_check.setChecked(False)
-        assert dialog.agent_sound_start_picker.isHidden() is True
-        assert dialog.agent_sound_start_preview.isHidden() is True
-        assert dialog.agent_sound_start_check.isHidden() is False
-
-        # 打开 start 事件
-        dialog.agent_sound_start_check.setChecked(True)
-        assert dialog.agent_sound_start_picker.isHidden() is False
-        assert dialog.agent_sound_start_preview.isHidden() is False
-    finally:
-        dialog.deleteLater()
-
 def test_dialogue_key_params_match_runtime_call_sites():
     """设置页每 key 的“可用参数”提示直接派生自 PARAMETERS（单一真相源）。
 
@@ -227,7 +158,8 @@ def _nav_item_indexes(dialog) -> dict[str, int]:
 
 
 def test_express_style_rows_move_to_agent_domain(qapp, tmp_path):
-    """表达风格（dialogue_* rows）应从「互动」域迁入「自动化与联动」域的文案风格组。
+    """表达风格（dialogue_* rows）应归入「Agent 联动」域（D91 起原「自动化与联动」
+    的文案与台词搬进新一级域）。
 
     ticket 01：现代设置重排后 dialogue 模式/模板卡片/逐事件编辑所属页面。
     """
@@ -235,8 +167,8 @@ def test_express_style_rows_move_to_agent_domain(qapp, tmp_path):
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
         nav = _nav_item_indexes(dialog)
-        assert "自动化与联动" in nav, f"缺少自动化与联动导航页，现有: {sorted(nav)}"
-        agent_page = dialog.pages.widget(nav["自动化与联动"])
+        assert "Agent 联动" in nav, f"缺少 Agent 联动导航页，现有: {sorted(nav)}"
+        agent_page = dialog.pages.widget(nav["Agent 联动"])
         interaction_idx = nav.get("互动")
         dialogue_row_names = {
             row.objectName()
@@ -265,28 +197,35 @@ def test_express_style_rows_move_to_agent_domain(qapp, tmp_path):
         dialog.deleteLater()
 
 
-def test_automation_domain_name_stays_stable(qapp, tmp_path):
-    """automation 域顶层导航保持「自动化与联动」；非 Agent 组仍可直达（D88 在功能域）。
+def test_dsh_and_agent_domains_replace_the_old_two(qapp, tmp_path):
+    """D91：「AI 与对话 / 自动化与联动」两域退役，由「DSH 连接 / Agent 联动」顶上。
 
-    ticket 03（撤销改名）：旧设置回归测试锁定侧边栏文案，域名不改为
-    「Agent 联动」——迁移只作用于域内组名（文案风格与模板 / 事件气泡触发概率）。
+    Agent 联动域 = 功能页搬来的 Agent 联动模块卡 + 文案与台词；待办提醒仍归功能域。
     """
     from pet.settings_widgets import SETTINGS_DOMAIN_NAV
 
     labels = [label for label, _ in SETTINGS_DOMAIN_NAV]
-    assert "自动化与联动" in labels
-    assert "Agent 联动" not in labels
+    assert "DSH 连接" in labels
+    assert "Agent 联动" in labels
+    assert "AI 与对话" not in labels
+    assert "自动化与联动" not in labels
 
     cfg = Config(tmp_path / "appdata")
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
         nav = _nav_item_indexes(dialog)
-        assert "自动化与联动" in nav
-        agent_page = dialog.pages.widget(nav["自动化与联动"])
-        # D88：待办/主动识屏已移入「功能」域，自动化只剩 Agent 联动 + 文案与台词。
+        agent_page = dialog.pages.widget(nav["Agent 联动"])
+        # 文案与台词跟着搬进来
+        assert agent_page.findChild(SettingRow, "settingRow_dialogue_mode") is not None
+        # 待办/主动识屏仍归「功能」域
         assert agent_page.findChild(SettingRow, "settingRow_todo_reminder_enabled") is None
         features_page = dialog.pages.widget(nav["功能"])
         assert features_page.findChild(SettingRow, "settingRow_todo_reminder_enabled") is not None
+        # Agent 联动模块卡挂在本域
+        from PySide6.QtWidgets import QFrame  # noqa: PLC0415
+
+        card = agent_page.findChild(QFrame, "featureCard_agent_link")
+        assert card is not None, "Agent 联动模块卡必须挂在「Agent 联动」域"
     finally:
         dialog.deleteLater()
 

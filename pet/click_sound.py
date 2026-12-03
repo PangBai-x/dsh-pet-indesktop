@@ -918,15 +918,8 @@ def resolve_builtin_sound(sound_id: str) -> Path | None:
     root = _sounds_root()
     sounds_dir = root / "assets" / "sounds"
 
-    # Agent 音效别名或直接文件名
-    agent_map = {
-        "agent-start": sounds_dir / "agent" / "start.wav",
-        "agent-done": sounds_dir / "agent" / "done.wav",
-        "agent-error": sounds_dir / "agent" / "error.wav",
-    }
-    if s_id in agent_map:
-        target = agent_map[s_id]
-        return target if target.is_file() else None
+    # D91：Agent 提示音（builtin:agent-*）随联动提示音整体退役——别名与
+    # assets/sounds/agent/ 三段 wav 一并删除，不再有内置联动音效。
 
     # 点击音效内置包
     if s_id == "default":

@@ -41,7 +41,6 @@ from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox
 
 from .. import harness_launcher
-from ..click_sound import play_sound, resolve_builtin_sound
 from ..agent_event_protocol import parse_agent_event
 from ..agent_event_normalizer import normalize_event
 from .dsh_state import (
@@ -1636,7 +1635,7 @@ class BaseAgentMonitor(QObject):
     #: 摄入去重账本的容量与 TTL（G2）。512 条实测 ≈ 126 KB（tracemalloc，键是 5 元
     #: 短字符串）；单条记录的新增成本实测 ≈ 1.5 µs（身份 1.1–1.3 µs + 账本 0.4 µs），
     #: 相对于本拍 tail 的 stat+read 可忽略。TTL 900s 远大于所有呈现节流窗口
-    #: （音效冷却默认 2s、完成确认 800ms、过程汇报同文案 60s），因此"跨冷却的重复
+    #: （完成确认默认 800ms、过程汇报同文案 60s），因此"跨冷却的重复
     #: 投递"仍在账本内被拒；超过 TTL 的重复（或长会话里被 FIFO 挤出的条目，即最近
     #: 512 条记录之外）可能重放——这是有界账本的诚实边界，不承诺更强保证。
     _EVENT_LEDGER_MAX = 512
@@ -2021,8 +2020,8 @@ class BaseAgentMonitor(QObject):
         """钩子：被摄入账本判为**重复投递**而整条跳过的记录（worker 线程内调用）。
 
         默认无操作。需要"去重但不丢归属"的监视器在这里补登记（``DshMonitor``：
-        同一逻辑事件被两个写者各写一份时，第二条整条跳过是对的——正文/音效不得
-        双响——但它证明**第二个写者也在等同一条交互**，归属必须并进同一条目，
+        同一逻辑事件被两个写者各写一份时，第二条整条跳过是对的——正文不得
+        双弹——但它证明**第二个写者也在等同一条交互**，归属必须并进同一条目，
         否则第一个写者一回待机就把用户还在等的那个气泡撤掉）。
         """
 
@@ -2191,7 +2190,7 @@ class DshMonitor(BaseAgentMonitor):
     #: 收尾，弹「已完成本轮任务」是假消息。
     dsh_scope_retired = Signal(str, int)
     #: 重复投递（摄入账本已拒）的写者归属补登 → (agent_key, record)。
-    #: 去重契约不变（正文/音效仍只响一次），这里只把"另一个写者也在等这条交互"
+    #: 去重契约不变（正文仍只弹一次），这里只把"另一个写者也在等这条交互"
     #: 的事实并进同一 pending 条目，防止先回待机的那个写者撤掉它。
     bridge_owner_attested = Signal(str, object)
 
@@ -2458,7 +2457,7 @@ class DshMonitor(BaseAgentMonitor):
     def _on_duplicate_record(self, data: dict) -> None:
         """重复投递整条跳过，但把它的写者归属报上去（多实例归属补登）。
 
-        去重契约不变：正文/提示音仍然只响一次。补登的只是"这条逻辑事件还有另一个
+        去重契约不变：正文仍然只弹一次。补登的只是"这条逻辑事件还有另一个
         写者在写"这一事实——消费侧把它并进同一个待处理交互的归属集合，先回待机的
         那个写者因此撤不掉用户还在等的那条交互。
         """
@@ -3205,7 +3204,7 @@ class AgentLinkManager(QObject):
     - 监视器生命周期：pause / resume / shutdown / apply_config；
     - set_enabled 安装/卸载编排（授权弹窗、后台安装、hooks 注入/移除）；
     - 对既有调用面（PetWindow / AppShell / ProactiveScreenWatcher / 测试）的薄转发。
-    去抖/节流/完成确认与气泡/音效/动画调度都在本类内实现。
+    去抖/节流/完成确认与气泡/动画调度都在本类内实现。
     挂载于 PetWindow，持有 4 个 Agent 的监视器，并根据状态驱动桌宠动作与气泡。
     """
 
@@ -3235,7 +3234,7 @@ class AgentLinkManager(QObject):
     _UNKNOWN_TOOL_LABEL = "正在调用工具"
     #: 会话级缓存的条目上限（缺陷 23）：``_session_meta_cache`` 的 key 是
     #: **外部会话 ID**，进程常驻数周时按会话数单调增长（此前没有任何删除路径）。
-    #: 取 256（同项目其它小缓存同量级：sound_winmm 池 8、webm_clip 首帧共享表
+    #: 取 256（同项目其它小缓存同量级：webm_clip 首帧共享表
     #: 20000），FIFO 淘汰最老条目。
     _SESSION_CACHE_MAX = 256
     #: pending 阻塞交互表的**硬容量**（规范 §三「缓存与队列必须有界」的另一半）：
@@ -3323,8 +3322,6 @@ class AgentLinkManager(QObject):
         # 这些 agent 的 _saw_error 不得跨下一个忙入口存活——那个忙入口是新回合，
         # 不是「error→working 的同周期重试」（见 _abort_done_check_on_error）。
         self._error_after_done: set[str] = set()
-        self._sound_last_at: dict[str, float] = {}
-        self._sound_last_event: dict[str, tuple[str, float]] = {}
         self._link_seq = 0                           # 联动动作轮换计数
         # 过程汇报气泡：agent → (上次文案, 时刻)；全局最后一条时刻
         self._last_activity: dict[str, tuple[str, float]] = {}
@@ -3414,7 +3411,7 @@ class AgentLinkManager(QObject):
         self.monitors["dsh"].dsh_turn_started.connect(self._on_dsh_turn_started)
         # 写者退役（桥文件写者已确认死亡）：只撤归属它的常驻交互与簿记，不报完成。
         self.monitors["dsh"].dsh_scope_retired.connect(self._on_dsh_scope_retired)
-        # 重复投递的写者归属补登（去重不改：正文/音效仍只响一次，只补归属）。
+        # 重复投递的写者归属补登（去重不改：正文仍只弹一次，只补归属）。
         self.monitors["dsh"].bridge_owner_attested.connect(self._on_bridge_owner_attested)
         # 每 Agent 有界记忆：同一回合的收尾身份只排定一次完成确认
         self._dsh_turn_ids: dict[str, deque] = {}
@@ -3660,7 +3657,6 @@ class AgentLinkManager(QObject):
             self.win.clear_pending_link_anim()
         for key in list(self._done_pending):
             self._cancel_done_check(key)
-        self._sound_last_event.clear()
 
     def resume(self) -> None:
         """桌宠恢复显示时恢复活动的监视器，并补投隐藏期间未能交付的常驻交互。
@@ -3795,7 +3791,7 @@ class AgentLinkManager(QObject):
           补进联动管线（思考气泡/动画——对话开始的稳定触发点之一，与真人消息
           双保险，呈现管线自带同态去重）；
         - success：回合成功结束（桥接 turn/end）同样对 legacy 基线不可见，由本
-          分支注入管线；完成气泡/done 音效由 ``_on_agent_state`` 的
+          分支注入管线；完成气泡由 ``_on_agent_state`` 的
           busy→success 边沿调度（800ms 确认 + 冷却），本方法不直接弹；
         - idle（来源 turn/end）：用户中止的回合——注入 idle 回待机，只撤 edge 来源
           的完成确认，交互气泡按会话定向清理（不全量清）；
@@ -3830,14 +3826,14 @@ class AgentLinkManager(QObject):
             return
         if to_state == "success":
             # 回合成功结束（桥接 turn/end → 收敛 success）：注入呈现管线，
-            # 由 busy→success 边沿的完成确认（800ms + 冷却）出气泡/音效。
+            # 由 busy→success 边沿的完成确认（800ms + 冷却）出气泡。
             # 此前没有这条分支，success 进不了管线——完成提醒永不触发（issue #234）。
             self.notify_dsh_state("success")
             return
         if to_state == "error":
             # 失败回合的收尾（F4：turn/end reasonKind=error 收敛为 ERROR，不再误报
-            # success）。呈现管线对 busy→error 边沿已有完整口径（error 音效 +
-            # 失败打标 + 收尾检查，见 _on_agent_state）；不注入的话 _last_raw 停在
+            # success）。呈现管线对 busy→error 边沿已有完整口径（失败打标 +
+            # 收尾检查，见 _on_agent_state）；不注入的话 _last_raw 停在
             # thinking，桌宠一直索取忙碌动画、岛停在思考态直到下一回合。
             self.notify_dsh_state("error")
             return
@@ -4049,7 +4045,7 @@ class AgentLinkManager(QObject):
         return not any(key[0] == agent_key for key in marks)
 
     def _error_marked(self, agent_key: str, owner: str = "") -> bool:
-        """这条收尾/这个写者是否带**硬失败**口径（gate 与收尾音效判据）。"""
+        """这条收尾/这个写者是否带**硬失败**口径（gate 判据）。"""
         return self._writer_marked(self._owner_error_marks, self._saw_error, agent_key, owner)
 
     def _alert_marked(self, agent_key: str, owner: str = "") -> bool:
@@ -4236,12 +4232,7 @@ class AgentLinkManager(QObject):
         # 不能用 _last_applied 判定完成——节流会丢掉紧跟的 idle，导致完成通知丢失。
         prev_raw = self._last_raw.get(agent_key)
         self._last_raw[agent_key] = state
-        if state in self._BUSY_STATES and prev_raw not in self._BUSY_STATES:
-            if not hidden:
-                self._emit_sound("start", agent_key)
-        elif state == "error" and prev_raw != "error":
-            if not hidden:
-                self._emit_sound("error", agent_key)
+        # D91：Agent 提示音（start/error/done）整体退役，状态流不再触发音效。
         if state in self._BUSY_STATES:
             # 回忙撤销只对**当事人**生效：B 的忙不得替 A 撤掉 A 的完成确认
             self._cancel_done_check_for_owner(agent_key, owner or "")
@@ -5359,9 +5350,8 @@ class AgentLinkManager(QObject):
           第一帧的折叠值直接继承旧代（且这些写者已随通道关闭消失）；
         - ``_dsh_turn_ids``：上一代的收尾身份记忆（tracker 的全局起点计数故意不
           回收，这里同样清身份表，保证新代该提醒就提醒）；
-        - ``_done_cooldown`` / ``_sound_last_event``：完成气泡/音效的去重与冷却属于
-          **一次连续观测内**的保险；换代次后上一代的弹泡不该再压住新代的第一次真实
-          收尾（``_sound_last_at`` 是跨 Agent 的全局冷却，不动）；
+        - ``_done_cooldown``：完成气泡的去重与冷却属于**一次连续观测内**的保险；
+          换代次后上一代的弹泡不该再压住新代的第一次真实收尾；
         - ``_owner_error_marks`` / ``_owner_alert_marks``（本 Agent 的写者级标记）：
           同理——上一代写者的失败/需注意口径不得延续到新代（标记清空后按 agent 级
           集合裁决，语义与改造前一致）。
@@ -5377,7 +5367,6 @@ class AgentLinkManager(QObject):
         self._drop_owner_marks(agent_key)
         self._dsh_turn_ids.pop(agent_key, None)
         self._done_cooldown.pop(agent_key, None)
-        self._sound_last_event.pop(agent_key, None)
 
     def _schedule_done_check(self, agent_key: str, cause: str = "edge",
                              owner: str = "") -> None:
@@ -5484,10 +5473,7 @@ class AgentLinkManager(QObject):
         # 这不会打断 Claude 的 error 周期收尾：那条路径上 _saw_error/_saw_alert 已
         # 经打上（busy→error 分支），走的就是下面的非成功分支。
         # 失败/需注意两个标记按**归属**读：A 实例的失败不许把 B 实例的收尾打成
-        # 失败口径（掐掉 done 音效、文案变成"自己看一眼"）。
-        dirty = self._error_marked(agent_key, owner) or context_state == "error"
-        if not hidden and not dirty:
-            self._emit_sound("done", agent_key)
+        # 失败口径（文案变成"自己看一眼"）。
         now = self._clock()
         if now - self._done_cooldown.get(agent_key, 0.0) < self._DONE_COOLDOWN_S:
             return
@@ -5519,31 +5505,6 @@ class AgentLinkManager(QObject):
                 self.win.switch_clip(self.win.idles[0])
             self._last_applied[agent_key] = ("idle", now)
         self._show_link_bubble(text, important=True)
-
-    def _emit_sound(self, event_name: str, agent_key: str) -> None:
-        """播放 Agent 生命周期音效；所有 Agent 共用一组全局冷却。"""
-        agent_cfg = self.cfg.get("agent_link", {})
-        if not agent_cfg.get("sound_enabled", False):
-            return
-        if not agent_cfg.get(f"sound_{event_name}_enabled", True):
-            return
-        path_value = str(agent_cfg.get(f"sound_{event_name}_path", "") or "").strip()
-        if not path_value:
-            return
-        path = resolve_builtin_sound(path_value) if path_value.startswith("builtin:") else Path(path_value).expanduser()
-        if path is None or not path.is_file():
-            return
-        now = self._clock()
-        cooldown = max(0.0, float(agent_cfg.get("sound_cooldown_seconds", 2.0)))
-        if now - self._sound_last_at.get("global", float("-inf")) < cooldown:
-            return
-        last_event = self._sound_last_event.get(agent_key)
-        if last_event is not None and last_event[0] == event_name and now == last_event[1]:
-            return
-        self._sound_last_at["global"] = now
-        self._sound_last_event[agent_key] = (event_name, now)
-        log.info("播放联动音效 event=%s agent=%s path=%s", event_name, agent_key, path)
-        play_sound(path, volume=float(agent_cfg.get("sound_volume", 0.65)))
 
     def _show_link_bubble(self, text: str, *, important: bool, duration_ms: int = 4500,
                           _retried: int = 0) -> None:
@@ -5653,8 +5614,8 @@ class AgentLinkManager(QObject):
     def _on_bridge_owner_attested(self, agent_key: str, record: dict) -> None:
         """重复投递的写者归属补登（去重不去归属）。
 
-        同一条逻辑交互被两个实例各写一份时，第二条整条跳过是对的（正文/提示音不
-        得双响，见摄入账本），但它证明第二个写者也在等同一条交互——把这个写者并进
+        同一条逻辑交互被两个实例各写一份时，第二条整条跳过是对的（正文不得双弹，
+        见摄入账本），但它证明第二个写者也在等同一条交互——把这个写者并进
         同一条目的归属集合，第一个写者回待机时就不会把用户还在等的气泡撤掉。
         这里只动归属，不重弹正文、不重发信号。
 

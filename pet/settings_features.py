@@ -1,16 +1,22 @@
 # -*- coding: utf-8 -*-
-"""设置页「功能」——功能模块的启用/停用卡片（**重启后生效**）。
+"""功能模块的启用/停用卡片（**重启后生效**）——构造器 + staged 状态机。
 
 **为什么单独成模块**：``modern_settings_dialog.py`` 有硬行数预算且明文规定
 「再往上帝类里塞新页面时只许降不涨」。对话框里只留接线（构造 + 保存委托），
-页面本体在这里（与 ``character_packs_page`` 同规）。
+卡片本体与 pending 集在这里（与 ``character_packs_page`` 同规）。
+
+**D91：不再有独立的「功能模块」页**。用户口径是「开关跟着功能走」——卡片由本模块
+统一构造、统一 staged 写回，但分别挂到各业务域：
+Agent 联动 / DSH 连接 / 常规·窗口与系统 / 看看屏幕 / 文件识别。
+随之退役的还有顶部说明条（「勾选的功能重启桌宠后生效…」）、「全部开启 / 全部关闭」
+快捷按钮与核心能力说明区——页面没了，这些只服务于模块页的引导也一并删除。
+每张卡自己的「· 待重启生效」标记保留：拨动后仍要能看见改动尚未生效。
 
 **staged 语义**：卡片上的开关只改内存里的 pending 集，不碰配置；对话框的
 ``_write_config`` 在统一 save 之前调 :meth:`FeaturesPage.write_to_config`，
 由它把 pending 集与盘上「下次启动」值（``feature_activation.pending_enabled``）
 比较——不同才 ``config.set``，复用统一保存链。取消/关窗不保存即丢弃，
-不存在「即点即写」。本次运行的功能不受本页影响（激活快照在启动早期冻结），
-页面上如实写「重启后生效」。
+不存在「即点即写」。本次运行的功能不受本页影响（激活快照在启动早期冻结）。
 
 **卡片不是 SettingRow**：启用/停用不是逐键偏好而是整模块的激活选择（一个键装
 14 个模块的集合），套 SettingRow 会被「每个设置行必须归属某个域」的契约当成
@@ -21,30 +27,25 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .feature_activation import CURRENT_VERSION, pending_enabled
-from .features import (CATEGORY_ORDER, FEATURES, normalize_enabled,
-                       resolve_dependencies, toggleable_features)
-from .settings_widgets import SettingsSection, ToggleSwitch
+from .features import FEATURES, normalize_enabled, resolve_dependencies, toggleable_features
+from .settings_widgets import ToggleSwitch
 
 log = logging.getLogger(__name__)
 
-#: 「推荐套件」：一键勾上的模块（纯 UI 捷径，改的就是 pending 集）。
-#: D86/D88：天气/抽签/节日/语音/待办已恒激活并移出功能页，推荐只剩对话。
-RECOMMENDED_SUITE: tuple[str, ...] = ("chat",)
-
-#: 顶部说明条（如实写：本页改动重启才生效，本次运行不受影响）。
-#: 语音热键单独点名：用户关掉「语音输入」后按 F9 仍然录音，是这条语义最容易被误判成
-#: 「开关没用」的地方——写清楚它归重启管。
-INFO_LINE = "勾选的功能重启桌宠后生效；没勾的功能不会出现菜单和设置，后台也不会运行。"
-RESTART_NOTE = (
-    "重启后生效：本页的改动只写进配置，重启桌宠后才生效；当前正在运行的功能不受影响"
-    "——例如关掉「语音输入」后，F9/F10/F11 与语音按钮要重启后才失效。"
+#: D91：全部可停用模块的卡片都由业务页承载（本模块只负责构造与 staged 写回）：
+#: Agent 联动 / DSH 连接 / 常规·窗口与系统 / 看看屏幕 / 文件识别。
+#: 保留这个常量是为了让测试与调用方有一个「卡片去向」的单一真相源。
+EXTERNAL_CARDS: tuple[str, ...] = (
+    "vision",
+    "proactive",
+    "file_interpret",
+    "agent_link",
+    "live",
+    "system_tools",
 )
-CORE_NOTE = ("始终开启的核心能力（不可关闭）：动画播放与素材角色、拖拽/点击/碰撞/弹弓互动、"
-             "自言自语（文字气泡）、单桌宠、全局快捷键、菜单自定义、设置与更新。")
 
 
 def _badge_text(spec) -> str:
@@ -61,7 +62,7 @@ def _badge_text(spec) -> str:
 
 
 class FeatureCard(QFrame):
-    """一个功能模块一张卡（复用 ``settingsCard`` 样式令牌）。
+    """一个功能模块一张卡。
 
     布局：左 名称+徽标 / 一句话说明 / 依赖提示行，右侧开关。
     ``label`` / ``hint_label`` 与 SettingRow 同形暴露（搜索/可访问性的既有口径）。
@@ -128,7 +129,11 @@ class FeatureCard(QFrame):
 
 
 class FeaturesPage(QWidget):
-    """「功能」域内容：说明条 + 快捷按钮 + 按分组的功能卡片。"""
+    """功能模块卡片的构造器 + staged 状态机（D91 起不再作为可见页）。
+
+    卡片构造完先隐藏，由各业务域 ``setVisible(True)`` 认领；本控件本身不进任何
+    域页布局，域装配末尾会被统一隐藏（不占窗口）。
+    """
 
     def __init__(self, dialog):
         super().__init__(dialog)
@@ -142,64 +147,24 @@ class FeaturesPage(QWidget):
         #: 只有用户真的拨动过、且与基准不同的卡片才点亮）。
         self._baseline: set[str] = set(self._pending)
         self._cards: dict[str, FeatureCard] = {}
+        #: 全部卡片都由业务页承载（D91）；仍由本页统一 staged/write_to_config。
+        self.external_cards: dict[str, FeatureCard] = {}
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(18)
-
-        info = QFrame(self)
-        info.setObjectName("settingsCard")
-        info_layout = QVBoxLayout(info)
-        info_layout.setContentsMargins(14, 12, 14, 12)
-        info_layout.setSpacing(6)
-        info_line = QLabel(INFO_LINE, info)
-        info_line.setObjectName("settingLabel")
-        info_line.setWordWrap(True)
-        info_layout.addWidget(info_line)
-        restart = QLabel(RESTART_NOTE, info)
-        restart.setObjectName("settingHint")
-        restart.setWordWrap(True)
-        info_layout.addWidget(restart)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        for text, slot, name in (
-            ("推荐套件", self._apply_recommended, "featurePresetRecommended"),
-            ("全部开启", self._enable_all, "featureEnableAll"),
-            ("全部关闭", self._disable_all, "featureDisableAll"),
-        ):
-            button = QPushButton(text, info)
-            button.setObjectName(name)
-            button.setAutoDefault(False)
-            button.setDefault(False)
-            button.clicked.connect(slot)
-            buttons.addWidget(button, 0)
-        buttons.addStretch(1)
-        info_layout.addLayout(buttons)
-        layout.addWidget(info)
-
-        by_category: dict[str, list] = {}
-        # D86/D88：pinned 模块（天气/抽签/节日/语音/待办）不再出卡——开关在各自设置页。
         for spec in toggleable_features():
             card = FeatureCard(spec, self)
             card.toggle.setChecked(spec.id in self._pending)
             card.toggle.toggled.connect(
                 lambda checked, fid=spec.id: self._on_card_toggled(fid, checked))
             self._cards[spec.id] = card
-            by_category.setdefault(spec.category, []).append(card)
-        # 组顺序跟随 all_features() 的分组序；未登记的新分组排到末尾，不静默丢弃
-        # （与 features._sort_key 同口径）。
-        ordered = [c for c in CATEGORY_ORDER if c in by_category]
-        ordered += [c for c in by_category if c not in CATEGORY_ORDER]
-        for category in ordered:
-            layout.addWidget(SettingsSection(category, by_category[category], self))
-
-        # 核心能力说明区：让用户知道「不拆的是哪些」（不可关闭，仅供说明）
-        core = QLabel(CORE_NOTE, self)
-        core.setObjectName("settingHint")
-        core.setWordWrap(True)
-        layout.addWidget(core)
-
-        layout.addStretch(1)
+            # 先隐藏、由业务页接手 parent；未接手时也不该冒出顶层窗
+            card.setVisible(False)
+            self.external_cards[spec.id] = card
+        # D89：看看屏幕是主动识屏的前置——关掉前者，后者的开关不可选
+        vision_card = self._cards.get("vision")
+        proactive_card = self._cards.get("proactive")
+        if vision_card is not None and proactive_card is not None:
+            vision_card.toggle.toggled.connect(self._sync_proactive_enabled)
+            self._sync_proactive_enabled()
         self._refresh_dep_hints()
 
     # ------------------------------------------------------------ pending 集
@@ -215,27 +180,12 @@ class FeaturesPage(QWidget):
         self._refresh_pending_marks()
         self._refresh_dep_hints()
 
-    def _set_pending(self, enabled: list[str]) -> None:
-        self._pending = [
-            fid for fid in enabled
-            if fid in FEATURES and not FEATURES[fid].pinned
-        ]
-        for fid, card in self._cards.items():
-            card.toggle.blockSignals(True)
-            card.toggle.setChecked(fid in self._pending)
-            card.toggle.blockSignals(False)
-        self._refresh_pending_marks()
-        self._refresh_dep_hints()
-
-    def _apply_recommended(self) -> None:
-        self._set_pending(list(RECOMMENDED_SUITE))
-
-    def _enable_all(self) -> None:
-        # 只写功能页看得见的卡；pinned 模块恒激活，不占 pending。
-        self._set_pending([spec.id for spec in toggleable_features()])
-
-    def _disable_all(self) -> None:
-        self._set_pending([])
+    def _sync_proactive_enabled(self, _checked: bool | None = None) -> None:
+        """看看屏幕关着 → 主动识屏开关不可选。"""
+        vision_card = self._cards.get("vision")
+        proactive_card = self._cards.get("proactive")
+        if vision_card is not None and proactive_card is not None:
+            proactive_card.toggle.setEnabled(vision_card.toggle.isChecked())
 
     # ------------------------------------------------------------ 依赖提示
     def _refresh_dep_hints(self) -> None:
@@ -286,5 +236,5 @@ class FeaturesPage(QWidget):
 
 
 def build_content(dialog) -> QWidget:
-    """构造「功能」页内容（由设置对话框调用，保存走对话框的统一写回）。"""
+    """构造卡片与 staged 状态机（由设置对话框调用，保存走对话框的统一写回）。"""
     return FeaturesPage(dialog)

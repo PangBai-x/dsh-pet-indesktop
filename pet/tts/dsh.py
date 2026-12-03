@@ -30,7 +30,7 @@ from .base import TtsProvider, TtsUnavailable, register
 logger = logging.getLogger(__name__)
 
 AVAILABILITY_CODE = "dsh-not-connected"
-UNAVAILABLE_MESSAGE = "DSH 未连接：在 设置 → AI 与对话 → DSH 连接 里填写地址与口令"
+UNAVAILABLE_MESSAGE = "DSH 未连接：在 设置 → DSH 连接 里填写地址与口令"
 #: 单环请求超时（秒）：合成整段回复可能要几秒，别把用户等待拖到一分钟。
 REQUEST_TIMEOUT_S = 30.0
 

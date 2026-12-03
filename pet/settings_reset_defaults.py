@@ -9,9 +9,10 @@ D57 用户口径：原来「重置本宠设置…」「重置全局设置…」�
 
 重置完成后**关窗**而不是原地刷新：本对话框的控件是一次性从配置构造的（没有"按配置
 重建全部控件"的路径），重置后窗口里全是旧值，而关闭路径会把全部控件整表写回
-（``_write_config``）——不闸住就把刚写的默认值静默覆盖回去。所以走 ``_saved_via_button``
-（既有的"已由按钮完成落盘"闸门）+ ``accept()``：运行中的桌宠由既有的
-config watcher → ``reload()`` + ``_apply_external_config_change()`` 链应用默认值。
+（``_write_config``）——不闸住就把刚写的默认值静默覆盖回去。D90 起直接关窗（X / Esc）
+本来就不写盘，所以重置只走 ``_close_after_external_write()``（落盘在重置里已完成，
+关窗是纯收口）；运行中的桌宠由既有的 config watcher → ``reload()`` +
+``_apply_external_config_change()`` 链应用默认值。
 
 落盘之外还有两件"只落盘做不到"的收尾（缺一即确认文案里的承诺不成立）：
 
@@ -25,7 +26,7 @@ config watcher → ``reload()`` + ``_apply_external_config_change()`` 链应用�
 文件（就是 ``Config.data`` 的形状，可直接再导入）；导入 = 选一个 JSON 文件，
 只接受**已知键**（与出厂默认键集取交集，未知键忽略以防外来版本/垃圾键写坏配置），
 ``version`` 永不导入（迁移判定归属进程自身），覆盖同名项后走与重置相同的收尾
-（autostart 收敛 + 运行态对齐 + 闸门关窗）。导入前二次确认（覆盖不可撤销）。
+（autostart 收敛 + 运行态对齐 + 关窗收口）。导入前二次确认（覆盖不可撤销）。
 
 实现拆出 ``modern_settings_dialog.py`` 的原因与 settings_file_interpret
 同规：主对话框只留一行接线（该文件有行数预算）。
@@ -369,8 +370,8 @@ def on_reset_clicked(host) -> bool:
     # 重定位指令顶掉（全局 reset 的回默认落位就静默失效）。slot 文件的偏好变化
     # 由既有的 config watcher → reload 链应用。
     _request_runtime_alignment(host, RESET_SCOPE_GLOBAL)
-    # 关窗但闸住整表写回（控件里是重置前的旧值，见模块 docstring）；
-    # flag 语义由对话框自己拥有。
+    # 关窗收口（D90 起关窗本身不写盘，控件里的旧值不会覆盖刚写入的默认值）；
+    # 走 ``_close_after_external_write`` 是为了统一外部写入后的关闭语义。
     host._close_after_external_write()
     return True
 

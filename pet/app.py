@@ -31,7 +31,7 @@ from pathlib import Path
 import shiboken6
 from PySide6.QtCore import QObject, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
 from .platform_mac import _mac_set_dock_icon_visible
 
@@ -765,7 +765,7 @@ class PetInstance:
                 str(self.config.get('character', catalog.DEFAULT_CHARACTER)),
                 pet_window=host,
                 notifier=self.shell.system_notify,
-                auth_callback=lambda: self.open_modern_settings("AI 与对话"),
+                auth_callback=lambda: self.open_modern_settings("DSH 连接"),
             )
             self._own_chat_window(self.legacy_chat_window)
         else:
@@ -787,7 +787,7 @@ class PetInstance:
                 str(self.config.get('character', catalog.DEFAULT_CHARACTER)),
                 pet_window=host,
                 notifier=self.shell.system_notify,
-                auth_callback=lambda: self.open_modern_settings("AI 与对话"),
+                auth_callback=lambda: self.open_modern_settings("DSH 连接"),
             )
             self._own_chat_window(self.modern_chat_window)
         else:
@@ -946,9 +946,8 @@ class PetInstance:
     def _modern_settings_finished(self, result: int) -> None:
         self.modern_settings_dialog = None
         self._update_bubble_suppression_for_settings()
-        # 新版设置在关闭时一律落盘（closeEvent 自动保存，「保存并退出」同样走
-        # _write_config），因此无论 Accepted/Rejected 都把改动应用到桌宠。
-        # 此前只有 Accepted 才刷新：直接 X 关闭时保存生效但桌宠不更新。
+        # D90 保存语义：只有点「保存并退出」（Accepted）才落盘；直接关窗（X / Esc）是
+        # Rejected，不写盘也不刷新桌宠——窗口里的草稿随窗口一起丢弃。
         #
         # 表单用独立编辑视图（SlotRoutedConfig.new_form_view），但它每次**成功落盘**都会
         # 作废运行期这份视图的只读快照（SlotRoutedConfig._refresh_runtime_view），所以
@@ -957,6 +956,8 @@ class PetInstance:
         # 应用链与 watcher 路径共用 AppShell._apply_external_config_change；但
         # 旧测试桩（AppShell.__new__ + 只打桩原内联 seam，没有 _instances）仍走
         # 原内联序列，保证进程内路径的既有测试/时序逐位不变。
+        if result != QDialog.DialogCode.Accepted:
+            return
         shell = self.shell
         apply_change = getattr(shell, "_apply_external_config_change", None)
         if callable(apply_change) and getattr(shell, "_instances", None) is not None:
@@ -974,7 +975,7 @@ class PetInstance:
             self._refresh_chat_windows()
             _mac_set_dock_icon_visible(bool(self.config.get("show_dock_icon", True)))
         # 台词可能刚被改动：把还没有本地音频的句子交给后台补齐（开关默认关闭，
-        # 关着时这里是 no-op；点了「编辑点击动画绑定」后直接 Esc 关设置也能一起收）
+        # 关着时这里是 no-op；点了「编辑点击动画绑定」后保存并退出也能一起收）
         self.shell.precache_self_talk_voice("设置保存后")
         if (
             getattr(self, "_dock_icon_before_settings", None) is True
@@ -3539,14 +3540,6 @@ class AppShell:
                 if inst is not self.instance]
         if not refs:
             return
-        # 设置页闸门**整批前置**（2026-10-11 ops P3-c）：任一目标窗的设置页里用户选了
-        # 「继续编辑」，就整次取消、一只都不退（中途才发现的话，前面的宠已经退出去了，
-        # "取消"就名不副实）。没有被拒时所有设置页都已经过完闸门，链里再逐只关都是走
-        # 既有路径。
-        for target in [ref() for ref in refs]:
-            if target is not None and not self._settings_window_releasable(target):
-                logging.info("一键清除：用户留在设置页里继续改，本次取消")
-                return
         self._clear_spawned_pending = True
         QTimer.singleShot(0, lambda: self._clear_spawned_chain(refs, 0))
 
@@ -3657,15 +3650,10 @@ class AppShell:
         既有同步语义逐位不变。重回收只做线程 join / queued 调用 / 纯 Python
         注册表操作，不触碰 Qt 对象，后台执行安全。
 
-        **第一步是设置页闸门**（2026-10-11 ops P3-c）：进程内设置页开着时先过一遍
-        它的关闭闸门（保存/放弃/继续编辑）。用户选「继续编辑」→ **整次收口取消**，
-        位置、预热、Agent、会话、引用、活跃集合一个都不动；否则才往下走。放在这里
-        而不是收口中途，是因为中途 return 只会留下半死的宠物（见
-        ``_settings_window_releasable``）。
+        进程内设置页不再挡收口：D90 起关窗（X / Esc）就是丢弃草稿，不写盘、
+        不弹失败框，Qt 的 ``closeEvent`` 一定放行，所以这里无需（也无从）再问
+        用户"要不要留在设置里"。设置窗随本窗一起销毁，未保存的草稿随之丢弃。
         """
-        if not self._settings_window_releasable(instance):
-            logging.info("退出这只：用户留在设置页里继续改，本次收口取消（一个资源都没动）")
-            return
         win = instance.win
         if instance is self.instance:
             if win is None:
@@ -3675,6 +3663,11 @@ class AppShell:
             win.proactive_watcher = None
             win.close()
             instance.win = None
+            # D90：设置页闸门退役后，slot0 这条早返回分支自己也必须关掉进程内设置窗
+            #（此前是 ``_settings_window_releasable`` 顺手关的）——否则它会作为孤儿顶层窗
+            # 留下，未保存的草稿也跟着悬着。聊天窗不在此列：slot0 退出只释放呈现，
+            # 共享会话与从属聊天窗仍由该 instance 持有、可恢复。
+            self._close_instance_settings_window(instance)
             self._active_pet_slots = [n for n in self._active_pet_slots if n != 0]
             self._save_active_set(action="关闭 slot0")
             self._build_empty_pet_tray()
@@ -3777,52 +3770,39 @@ class AppShell:
         instance._heavy_teardown_enqueued = True
         self._teardown_reaper_queue().put(jobs)
 
-    def _settings_window_releasable(self, instance: PetInstance) -> bool:
-        """不可逆收口**之前**：把这张窗的进程内设置页过一遍关闭闸门。
-
-        True = 可以继续收口（没有设置页，或它已经关掉）；False = 用户在失败框里选了
-        「继续编辑」，调用方必须**整次取消**这次关闭请求，一个资源都不许动。
-
-        为什么必须在收口之前做（ops P3-c）：设置页的关闭闸门在保存失败时会弹框，用户选
-        「继续编辑」时 ``close()`` 被 ignore。等收口流程走到 ``_close_instance_subwindows``
-        才发现就晚了——那时位置已存、预热已停、Agent 已关、会话写盘 worker 已关，父窗随即
-        销毁，草稿窗成孤儿跟着消失（那里也**没法**在中途安全退出：留下的是半死的宠物）。
-
-        只认 ``modern_settings_dialog``（有保存闸门的那一个）。
-        """
-        dialog = getattr(instance, "modern_settings_dialog", None)
-        if dialog is None:
-            return True
-        try:
-            closed = dialog.close()
-        except Exception:
-            # C++ 对象已经没了（WA_DeleteOnClose 之后又被回收）：没有草稿可保护。
-            logging.exception("退出前关闭进程内设置页失败")
-            return True
-        if isinstance(closed, bool):
-            return closed
-        # 老替身/桩：close() 没有返回值，退回可见性判据（隐藏的窗口不可能有用户草稿）。
-        visible = getattr(dialog, "isVisible", None)
-        return not (callable(visible) and bool(visible()))
-
-    def _release_settings_windows(self) -> bool:
-        """所有窗的进程内设置页过一遍关闭闸门；False = 调用方必须取消这次退出。"""
-        for instance in list(getattr(self, "_instances", None) or ()):
-            if not self._settings_window_releasable(instance):
-                return False
-        return True
-
     def request_app_quit(self) -> None:
-        """托盘/恢复窗的「退出应用」：进程内设置页先过关闭闸门，用户要留在设置里就取消整次退出。
+        """托盘/恢复窗的「退出应用」：直接退出。
 
         只接**用户显式**的退出入口（托盘「退出」/「退出应用」、恢复窗按钮）。OS 强制会话
         结束与程序内其它 ``app.quit()`` 不走这里：``aboutToQuit`` → ``_on_session_end`` 那条
         路径保持既有语义——**不弹任何阻塞对话框**、照旧收口（见 docs/ISSUE-111-*）。
+
+        进程内设置页不再挡退出：D90 起关窗就是丢弃草稿、不写盘也不弹框，用户没点
+        「保存并退出」的改动本来就该随窗口一起消失。
         """
-        if not self._release_settings_windows():
-            logging.info("退出应用：用户留在设置页里继续改，本次退出取消")
-            return
         self.app.quit()
+
+    def _close_instance_settings_window(self, instance: PetInstance) -> None:
+        """只关本窗的进程内设置页（聊天窗保持原样，由 instance 继续持有、可恢复）。
+
+        D90 起设置页关窗 = 丢弃草稿、不写盘也不弹框，所以这里就是一次普通 close()，
+        没有「保存 / 放弃 / 继续编辑」可问。供 slot0 的早返回分支使用——那条路径
+        不关聊天窗，但设置窗必须收掉（否则成孤儿顶层窗）。
+        """
+        dialog = getattr(instance, "modern_settings_dialog", None)
+        if dialog is None:
+            return
+        try:
+            dialog.close()
+        except Exception:
+            logging.exception("退出这只：关闭设置页失败")
+        try:
+            if (not dialog.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+                    and not getattr(dialog, "_release_scheduled", False)):
+                QTimer.singleShot(0, dialog.deleteLater)
+        except Exception:
+            pass
+        instance.modern_settings_dialog = None
 
     def _close_instance_subwindows(self, instance: PetInstance) -> None:
         """批5.2 P1-5：关闭本窗拥有的聊天窗/设置窗并断开引用。
@@ -3832,9 +3812,8 @@ class AppShell:
         清空。这里仍显式关闭 + 清引用，是为了覆盖「程序内直接退出这只」这条
         不走用户关窗的路径（且 writer 关闭后残留顶层窗会复活写盘 worker）。
 
-        设置页（``modern_settings_dialog``）正常情况下已经在收口**之前**由
-        ``_settings_window_releasable`` 过完闸门并断开引用；这里再列一次是防御
-        （那条闸门只覆盖用户显式退出入口，不覆盖程序内直接调用本方法的老路径）。
+        设置页（``modern_settings_dialog``）也在这里一并关闭：D90 起关窗就是丢弃草稿、
+        不写盘也不弹框，所以它不会再挡住本方法（未保存的改动随窗口一起消失）。
         """
         for attr in ('legacy_chat_window', 'modern_chat_window', 'quick_chat',
                      'modern_settings_dialog'):

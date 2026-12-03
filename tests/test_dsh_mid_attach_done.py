@@ -7,12 +7,12 @@ issue #234 的残留子集：桌宠在**回合进行中**才接上 DSH 桥文件
 ——呈现管线因此从没见过该 Agent 的任何状态（``_last_raw`` 无 dsh 键）。回合随后
 以 ``turn/end`` 收尾时，``_on_agent_state`` 的完成边沿只认
 ``prev_raw in _BUSY_STATES``：``None`` 既不满足 busy、也不走 idle/error 分支，
-回合**完全静默**（无完成气泡、无 done 音效）。
+回合**完全静默**（无完成气泡）。
 
 本模块的用例全部走真链路：真 ``DirGlobTailer``（**回填默认开着**——任何用例都
 不得把 ``_initial_backfill_done`` 置真）+ 真 ``DshMonitor._poll``（与 worker
 线程同一个入口）+ 真 ``DshStateConverger`` + 真 ``QTimer`` 完成确认窗 + 真
-``AgentLinkManager``。只有窗口与音效播放漏斗是桩。
+``AgentLinkManager``。窗口是桩（音效已随 D91 退役）。
 
 已登记的边界（本轮不改）：① ``turn/end`` 之前先到一条
 ``AgentStatus{idle}``（legacy 通路把 ``_last_raw`` 写成 "idle"）；② 关掉再开启
@@ -50,7 +50,6 @@ class _Rig:
     mgr: AgentLinkManager
     win: object
     bubbles: list = field(default_factory=list)
-    sounds: list = field(default_factory=list)
     switched: list = field(default_factory=list)
     redirected: list = field(default_factory=list)
     clock: list = field(default_factory=lambda: [1000.0])
@@ -71,7 +70,6 @@ def _make_rig(tmp_path, monkeypatch) -> _Rig:
     monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
 
     bubbles: list[str] = []
-    sounds: list[str] = []
     switched: list[str] = []
     redirected: list[tuple] = []
 
@@ -112,31 +110,10 @@ def _make_rig(tmp_path, monkeypatch) -> _Rig:
         def _pick(self, lst):
             return lst[0]
 
-    # 音效钉在播放漏斗层（winmm 直放 / Qt 后端都逃不掉）
-    files = {}
-    for value, name in (
-        ("builtin:agent-start", "start.wav"),
-        ("builtin:agent-done", "done.wav"),
-        ("builtin:agent-error", "error.wav"),
-    ):
-        path = tmp_path / name
-        path.write_bytes(b"RIFF")
-        files[value] = path
-    monkeypatch.setattr(agent_link, "resolve_builtin_sound", lambda p: files.get(str(p)))
-    for fn in ("play_sound", "play_with_winmm", "play_with_qt"):
-        monkeypatch.setattr(click_sound._pool, fn,
-                            lambda path, volume=1.0: sounds.append(Path(path).name) or True)
-
+    # D91：Agent 提示音整体退役——rig 不再需要音效 spy。
     cfg = Config(base=tmp_path / "cfg")
-    cfg.data["agent_link"].update({
-        "sound_enabled": True,
-        "sound_cooldown_seconds": 0.0,
-        "sound_start_path": "builtin:agent-start",
-        "sound_done_path": "builtin:agent-done",
-        "sound_error_path": "builtin:agent-error",
-    })
     cfg.save()
-    rig = _Rig(mgr=None, win=None, bubbles=bubbles, sounds=sounds,
+    rig = _Rig(mgr=None, win=None, bubbles=bubbles,
                switched=switched, redirected=redirected, app=app)
     rig.mgr = AgentLinkManager(DummyWin(), cfg, min_interval=0.0,
                                clock=lambda: rig.clock[0])
@@ -220,7 +197,7 @@ def test_mid_attach_premise_pipeline_has_never_seen_the_agent(tmp_path, monkeypa
         assert "dsh" not in rig.mgr._last_raw, (
             f"中途挂载不得给呈现管线写任何状态，实际 {rig.mgr._last_raw!r}")
         assert "dsh" not in rig.mgr._done_pending
-        assert rig.bubbles == [] and rig.sounds == []
+        assert rig.bubbles == []
     finally:
         rig.mgr.shutdown()
 
@@ -232,7 +209,7 @@ def test_skipped_history_then_live_turn_end_notifies_exactly_once(tmp_path, monk
     """启动前已在盘上的回合历史被跳过；之后 live 到来的 ``turn/end`` 出一次完成提醒。
 
     这是 issue #234 残留子集的正面复现：``prev_raw is None`` 也必须进完成边沿。
-    修复前 ``_done_pending`` 恒空、气泡与 done 音效都不出现（本用例红）。
+    修复前 ``_done_pending`` 恒空、完成气泡不出现（本用例红）。
     """
     rig = _make_rig(tmp_path, monkeypatch)
     mon, mgr = rig.mon, rig.mgr
@@ -264,7 +241,6 @@ def test_skipped_history_then_live_turn_end_notifies_exactly_once(tmp_path, monk
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_worker_thread_poll_reaches_manager_through_queued_signals(tmp_path, monkeypatch):
@@ -299,7 +275,6 @@ def test_worker_thread_poll_reaches_manager_through_queued_signals(tmp_path, mon
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_attach_history_that_already_ended_is_not_replayed(tmp_path, monkeypatch):
@@ -324,7 +299,6 @@ def test_attach_history_that_already_ended_is_not_replayed(tmp_path, monkeypatch
     finally:
         mgr.shutdown()
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert rig.sounds == [], rig.sounds
 
 
 # ============================================================================
@@ -353,7 +327,6 @@ def test_new_source_discovered_mid_turn_notifies_on_live_turn_end(tmp_path, monk
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_new_source_completed_history_not_replayed_but_next_live_turn_is(
@@ -385,7 +358,6 @@ def test_new_source_completed_history_not_replayed_but_next_live_turn_is(
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_empty_new_source_first_live_record_is_turn_end(tmp_path, monkeypatch):
@@ -414,7 +386,6 @@ def test_empty_new_source_first_live_record_is_turn_end(tmp_path, monkeypatch):
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 # ============================================================================
@@ -454,7 +425,6 @@ def test_duplicate_success_frames_still_notify_once(tmp_path, monkeypatch):
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_mid_attach_hard_failure_never_claims_success(tmp_path, monkeypatch):
@@ -462,7 +432,7 @@ def test_mid_attach_hard_failure_never_claims_success(tmp_path, monkeypatch):
 
     桥接判定失败后先写 ``execution/failed``、随后仍无条件转发 ``turn/end``，
     收敛器一律收敛 success。放宽 busy 前置**不得**把这道闸一起放宽——失败回合
-    既不能弹「已完成本轮任务」，也不能播 done 音效。
+    既不能弹「已完成本轮任务」，也不能回待机成功口径。
     """
     rig = _make_rig(tmp_path, monkeypatch)
     mon, mgr = rig.mon, rig.mgr
@@ -489,7 +459,6 @@ def test_mid_attach_hard_failure_never_claims_success(tmp_path, monkeypatch):
     finally:
         mgr.shutdown()
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert "done.wav" not in rig.sounds, rig.sounds
 
 
 def test_error_turn_end_injects_error_into_presentation(tmp_path, monkeypatch):
@@ -524,7 +493,6 @@ def test_mid_attach_success_while_other_agent_busy(tmp_path, monkeypatch):
         mgr._on_agent_state("claude", "working")
         rig.switched.clear()
         rig.bubbles.clear()
-        rig.sounds.clear()
 
         _write(rig.bridge, "dsh.jsonl", {"event": "turn/end", "sessionId": "s-1"})
         mon._poll()
@@ -532,7 +500,6 @@ def test_mid_attach_success_while_other_agent_busy(tmp_path, monkeypatch):
         assert _wait_until(rig.app, lambda: _succeeded(rig.bubbles)), rig.bubbles
         assert not any(s.startswith("idle:") for s in rig.switched), \
             f"dsh 收尾不得把仍在忙的 claude 顶回待机：{rig.switched}"
-        assert rig.sounds.count("done.wav") == 1, rig.sounds
 
         # claude 自己的收尾不受影响（按 Agent 分开的确认键）
         rig.bubbles.clear()
@@ -548,7 +515,7 @@ def test_mid_attach_success_while_other_agent_busy(tmp_path, monkeypatch):
 
 
 def test_mid_attach_success_when_hidden_drops_bubble_and_sound(tmp_path, monkeypatch):
-    """隐藏态中途挂载收尾：气泡面不可达 → 不弹气泡、不播 done 音效（不静默改道）。"""
+    """隐藏态中途挂载收尾：气泡面不可达 → 不弹气泡（不静默改道）。"""
     rig = _make_rig(tmp_path, monkeypatch)
     mon, mgr = rig.mon, rig.mgr
     try:
@@ -557,7 +524,6 @@ def test_mid_attach_success_when_hidden_drops_bubble_and_sound(tmp_path, monkeyp
         mon._probe_online()
         mon._poll()
         assert mon._converger.current_state is DshState.IDLE
-        rig.sounds.clear()
 
         _write(rig.bridge, "dsh.jsonl", {"event": "turn/end", "sessionId": "s-1"})
         mon._poll()
@@ -568,7 +534,6 @@ def test_mid_attach_success_when_hidden_drops_bubble_and_sound(tmp_path, monkeyp
     finally:
         mgr.shutdown()
     assert rig.bubbles == [], rig.bubbles
-    assert rig.sounds == [], rig.sounds
 
 
 # ============================================================================
@@ -604,7 +569,6 @@ def test_live_idle_baseline_before_turn_end_still_notifies_once(tmp_path, monkey
         assert mgr._last_raw.get("dsh") == "idle", mgr._last_raw
         assert "dsh" not in mgr._done_pending, "idle 基线本身不是收尾（来向不是 busy）"
         rig.bubbles.clear()
-        rig.sounds.clear()
 
         _write(rig.bridge, "dsh.jsonl",
                {"event": "turn/end", "sessionId": "s-1", "step": "turn:1"})
@@ -615,7 +579,6 @@ def test_live_idle_baseline_before_turn_end_still_notifies_once(tmp_path, monkey
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_live_turn_end_notifies_when_converger_stays_success(tmp_path, monkeypatch):
@@ -658,7 +621,6 @@ def test_live_turn_end_notifies_when_converger_stays_success(tmp_path, monkeypat
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 2, rig.bubbles
-    assert rig.sounds.count("done.wav") == 2, rig.sounds
 
 
 def test_link_off_on_residue_does_not_swallow_live_turn_end(tmp_path, monkeypatch):
@@ -701,7 +663,6 @@ def test_link_off_on_residue_does_not_swallow_live_turn_end(tmp_path, monkeypatc
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 2, rig.bubbles
-    assert rig.sounds.count("done.wav") == 2, rig.sounds
 
 
 def test_same_turn_end_written_to_two_files_notifies_once(tmp_path, monkeypatch):
@@ -726,7 +687,6 @@ def test_same_turn_end_written_to_two_files_notifies_once(tmp_path, monkeypatch)
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 # 回合信封的**真实形状**：真实 DSH 的 ``UserMessage`` 是 ``{id, role, content, source}``
@@ -775,15 +735,14 @@ def test_mirrored_envelope_with_user_message_notifies_once(tmp_path, monkeypatch
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_error_turn_end_never_notifies_success(tmp_path, monkeypatch):
-    """F4：``reasonKind=error`` 的回合收尾不得报成功（无完成气泡、无 done 音效）。
+    """F4：``reasonKind=error`` 的回合收尾不得报成功（无完成气泡）。
 
     桥端只在「重试耗尽」或「本轮工具失败且无成功」时写 execution/failed；重试 <4 或
     本轮有工具成功时**不写任何抑制标记**，此前这种失败回合照样按 turn/end → success
-    收敛，绿点 + done 音效 + 「干完活啦」一起冒出来。
+    收敛，「干完活啦」照常冒出来（done 音效已随 D91 退役）。
     """
     rig = _make_rig(tmp_path, monkeypatch)
     mon, mgr = rig.mon, rig.mgr
@@ -807,7 +766,6 @@ def test_error_turn_end_never_notifies_success(tmp_path, monkeypatch):
     finally:
         mgr.shutdown()
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert "done.wav" not in rig.sounds, rig.sounds
 
 
 def test_next_turn_on_another_writer_with_new_source_turn_notifies_again(
@@ -816,7 +774,7 @@ def test_next_turn_on_another_writer_with_new_source_turn_notifies_again(
 
     与上一个用例成对：镜像绑定只看**回合号**，不看写者归属。同一 (会话, step) 上另一
     个回合号就是另一回合——「别的写者的 user/message 一律算镜像」会把这次完成整条吞掉
-    （漏报完成，动画/音效都不会有）。
+    （漏报完成，动画都不会有）。
     """
     rig = _make_rig(tmp_path, monkeypatch)
     mon, mgr = rig.mon, rig.mgr
@@ -849,7 +807,6 @@ def test_next_turn_on_another_writer_with_new_source_turn_notifies_again(
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 2, rig.bubbles
-    assert rig.sounds.count("done.wav") == 2, rig.sounds
 
 
 def test_successive_turns_in_one_session_each_notify_once(tmp_path, monkeypatch):
@@ -878,7 +835,6 @@ def test_successive_turns_in_one_session_each_notify_once(tmp_path, monkeypatch)
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 2, rig.bubbles
-    assert rig.sounds.count("done.wav") == 2, rig.sounds
 
 
 def test_two_sessions_with_same_step_each_notify_once(tmp_path, monkeypatch):
@@ -910,7 +866,6 @@ def test_two_sessions_with_same_step_each_notify_once(tmp_path, monkeypatch):
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 2, rig.bubbles
-    assert rig.sounds.count("done.wav") == 2, rig.sounds
 
 
 def test_evicted_session_same_step_next_turn_notifies_again(tmp_path, monkeypatch):
@@ -920,7 +875,7 @@ def test_evicted_session_same_step_next_turn_notifies_again(tmp_path, monkeypatc
     进程里会话被挤出去是常态。若挤出去后 token 从头重来，同一会话、同 step 的下一回合
     就会拿到与上一回合**相同**的身份，而 manager 的身份记忆（``_dsh_turn_ids``）按身份
     去重、且不随监视器生命周期清空——新回合会被当成重复投递静默吞掉（无气泡、无 done
-    音效）。本用例把这条路径走真链路：真 tailer → 真 ``_poll`` → 真收敛器 → 真身份
+    完成确认）。本用例把这条路径走真链路：真 tailer → 真 ``_poll`` → 真收敛器 → 真身份
     通道 → 真 800ms 确认窗。
     """
     rig = _make_rig(tmp_path, monkeypatch)
@@ -959,7 +914,6 @@ def test_evicted_session_same_step_next_turn_notifies_again(tmp_path, monkeypatc
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 2, rig.bubbles
-    assert rig.sounds.count("done.wav") == 2, rig.sounds
 
 
 def test_hard_failure_suppresses_completion_after_idle_baseline(tmp_path, monkeypatch):
@@ -984,7 +938,6 @@ def test_hard_failure_suppresses_completion_after_idle_baseline(tmp_path, monkey
     finally:
         mgr.shutdown()
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert "done.wav" not in rig.sounds, rig.sounds
 
 
 def test_completion_cancelled_by_live_busy_frame_inside_confirm_window(tmp_path, monkeypatch):
@@ -1000,7 +953,6 @@ def test_completion_cancelled_by_live_busy_frame_inside_confirm_window(tmp_path,
         mon._poll()
         assert "dsh" in mgr._done_pending
         rig.bubbles.clear()
-        rig.sounds.clear()
         _write(rig.bridge, "dsh.jsonl", {"event": "AgentStatus", "state": "working"})
         mon._poll()
         assert "dsh" not in mgr._done_pending, "确认窗内回忙必须取消完成确认"
@@ -1008,7 +960,6 @@ def test_completion_cancelled_by_live_busy_frame_inside_confirm_window(tmp_path,
     finally:
         mgr.shutdown()
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert "done.wav" not in rig.sounds, rig.sounds   # 回忙会正常播 start 音效
 
 
 def test_dsh_completion_leaves_other_agent_state_alone(tmp_path, monkeypatch):
@@ -1107,12 +1058,10 @@ def test_disable_cancels_pending_completion_and_stays_silent(tmp_path, monkeypat
         mgr._cancel_done_check("claude")             # 别让它在本用例的观察窗里到期
 
         rig.bubbles.clear()
-        rig.sounds.clear()
         _spin(rig.app, 1000)                        # 超过 800ms 确认窗
     finally:
         mgr.shutdown()
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert rig.sounds == [], rig.sounds
 
 
 def test_reopen_does_not_let_old_timer_fire_as_new_generation(tmp_path, monkeypatch):
@@ -1134,7 +1083,6 @@ def test_reopen_does_not_let_old_timer_fire_as_new_generation(tmp_path, monkeypa
         assert mon._running
         assert "dsh" not in mgr._done_pending, "重开后不得留着旧代的完成确认"
         rig.bubbles.clear()
-        rig.sounds.clear()
         _spin(rig.app, 1000)                        # 旧 timer 若未退役就会在此代到期
         assert _succeeded(rig.bubbles) == [], \
             f"旧代的完成确认不得作为新代回调弹出来：{rig.bubbles}"
@@ -1154,7 +1102,6 @@ def test_reopen_does_not_let_old_timer_fire_as_new_generation(tmp_path, monkeypa
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_new_generation_midattach_notifies_once_despite_old_hard_failure(
@@ -1187,7 +1134,6 @@ def test_new_generation_midattach_notifies_once_despite_old_hard_failure(
         mon._poll()                                     # 新代第一拍：回填跳过盘上旧内容
         assert "dsh" not in mgr._done_pending, "新代不得重播上一代的收尾"
         rig.bubbles.clear()
-        rig.sounds.clear()
         _write(rig.bridge, "dsh.jsonl",
                {"event": "AgentStatus", "state": "idle"},      # 聚合基线先到
                {"event": "turn/end", "sessionId": "s-new", "step": "turn:2"})
@@ -1198,7 +1144,6 @@ def test_new_generation_midattach_notifies_once_despite_old_hard_failure(
     finally:
         mgr.shutdown()
     assert len(_succeeded(rig.bubbles)) == 1, rig.bubbles
-    assert rig.sounds.count("done.wav") == 1, rig.sounds
 
 
 def test_new_generation_hard_failure_is_still_suppressed(tmp_path, monkeypatch):
@@ -1224,12 +1169,10 @@ def test_new_generation_hard_failure_is_still_suppressed(tmp_path, monkeypatch):
         assert "dsh" in mgr._saw_error, "本代的 execution/failed 必须照旧打标"
         assert "dsh" not in mgr._done_pending, "本代硬失败回合不得排定完成确认"
         rig.bubbles.clear()
-        rig.sounds.clear()
         _spin(rig.app, 1000)
     finally:
         mgr.shutdown()
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert "done.wav" not in rig.sounds, rig.sounds
 
 
 def test_stale_timer_cannot_fire_when_monitor_restarts_without_config_path(
@@ -1254,13 +1197,11 @@ def test_stale_timer_cannot_fire_when_monitor_restarts_without_config_path(
         assert "dsh" in mgr._done_pending, "直接停不会退役，旧确认仍在飞（本用例的前提）"
 
         rig.bubbles.clear()
-        rig.sounds.clear()
         _spin(rig.app, 1000)                        # 旧 timer 到点：代次不匹配必须挡掉
     finally:
         mgr.shutdown()
     assert "dsh" not in mgr._done_pending, "定时器必须真的到期并被回收（否则本用例空转）"
     assert _succeeded(rig.bubbles) == [], rig.bubbles
-    assert rig.sounds == [], rig.sounds
 
 
 @pytest.mark.parametrize("pattern", ["dsh.jsonl", "dsh-1234.jsonl"])

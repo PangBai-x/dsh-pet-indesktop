@@ -55,17 +55,6 @@ QPushButton#settingsTaskTab:checked {
     font-weight: 600;
 }
 QPushButton#settingsTaskTab:focus { border: 2px solid #0a84ff; }
-QPushButton#settingsPageAnchor {
-    min-height: 24px;
-    padding: 0 10px;
-    font-size: 12px;
-    background: #2e2e35;
-    border: 2px solid transparent;
-    border-radius: 12px;
-    color: #b8b8c0;
-}
-QPushButton#settingsPageAnchor:hover { background: #3a3a42; color: #f0f0f5; }
-QPushButton#settingsPageAnchor:focus { border-color: #0a84ff; }
 QLabel#pageTitle { color: #f0f0f5; }
 QLabel#sectionTitle { color: #d8d8e0; }
 QLabel#sectionDescription { color: #8e8e97; }
@@ -268,17 +257,6 @@ QPushButton#settingsTaskTab:checked {
     font-weight: 600;
 }
 QPushButton#settingsTaskTab:focus { border: 2px solid #0a84ff; }
-QPushButton#settingsPageAnchor {
-    min-height: 24px;
-    padding: 0 10px;
-    font-size: 12px;
-    background: #f0f1f3;
-    border: 2px solid transparent;
-    border-radius: 12px;
-    color: #4e5257;
-}
-QPushButton#settingsPageAnchor:hover { background: #e5e7ea; color: #202020; }
-QPushButton#settingsPageAnchor:focus { border-color: #0a84ff; }
 QListWidget#settingsSidebar::item:selected {
     background: #e3e5e8;
     color: #171717;

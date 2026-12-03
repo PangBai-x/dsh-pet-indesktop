@@ -658,21 +658,13 @@ class TestAgentLinkManager:
     def test_default_all_disabled(self, tmp_path):
         """产品默认的 agent_link 形状：开关全关 + 音效配置（减法后无概率门/检测器键）。"""
         cfg = Config(base=tmp_path)
+        # D91：Agent 提示音退役——默认形状里不再有任何 sound_* 键。
         assert cfg.data["agent_link"] == {
             "dsh": False,
             "claude": False,
             "cursor": False,
             "opencode": False,
             "custom_agents": [],
-            "sound_enabled": False,
-            "sound_start_path": "builtin:agent-start",
-            "sound_done_path": "builtin:agent-done",
-            "sound_error_path": "builtin:agent-error",
-            "sound_volume": 0.65,
-            "sound_cooldown_seconds": 2.0,
-            "sound_start_enabled": True,
-            "sound_done_enabled": True,
-            "sound_error_enabled": True,
         }
 
         mgr = AgentLinkManager(None, cfg)
@@ -1596,80 +1588,6 @@ class TestAgentLinkBubbles:
 
         assert bubbles == ["普通消息"]
 
-
-class TestAgentLinkSounds:
-    def _make(self, tmp_path, monkeypatch, **sound_cfg):
-        class Win:
-            _bubble_busy_until = 0.0
-            cats = {"acts": ["写代码"]}
-            idles = ["待机"]
-
-            def isVisible(self):
-                return True
-
-            def request_link_anim(self, _name):
-                pass
-
-            def request_link_idle(self):
-                pass
-
-            def show_bubble(self, *_args, **_kwargs):
-                pass
-
-        cfg = Config(base=tmp_path)
-        cfg.data["agent_link"].update({
-            "sound_enabled": True,
-            **sound_cfg,
-        })
-        sound = tmp_path / "sound.wav"
-        sound.write_bytes(b"RIFF")
-        monkeypatch.setattr(agent_link, "resolve_builtin_sound", lambda _path: sound)
-        calls = []
-        monkeypatch.setattr(agent_link, "play_sound", lambda path, volume=1.0: calls.append((path, volume)) or True)
-        clock = [100.0]
-        mgr = AgentLinkManager(Win(), cfg, min_interval=0.0, clock=lambda: clock[0])
-        return mgr, clock, calls
-
-    def test_start_done_error_events_play_at_confirmed_points(self, tmp_path, monkeypatch):
-        mgr, clock, calls = self._make(tmp_path, monkeypatch, sound_cooldown_seconds=0.0)
-        mgr._on_agent_state("dsh", "working")
-        assert len(calls) == 1
-        clock[0] += 1
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        assert len(calls) == 2
-        clock[0] += 1
-        mgr._on_agent_state("dsh", "working")
-        clock[0] += 1
-        mgr._on_agent_state("dsh", "error")
-        assert len(calls) == 4, "新忙碌周期应有 start + error 两个事件音效"
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        assert len(calls) == 4, "error 周期不能追加 done 音效"
-
-        clock[0] += 1
-        mgr._on_agent_state("cursor", "working")
-        clock[0] += 1
-        mgr._on_agent_state("cursor", "error")
-        clock[0] += 1
-        mgr._on_agent_state("cursor", "working")
-        mgr._on_agent_state("cursor", "idle")
-        mgr._fire_done("cursor")
-        assert len(calls) == 7, "error 后重试仍属于同一错误周期，不能补 done"
-
-    def test_cooldown_is_global_and_disabled_is_silent(self, tmp_path, monkeypatch):
-        mgr, clock, calls = self._make(tmp_path, monkeypatch, sound_cooldown_seconds=2.0)
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_agent_state("claude", "working")
-        assert len(calls) == 1
-        clock[0] += 2.01
-        mgr._on_agent_state("claude", "error")
-        assert len(calls) == 2
-
-        mgr.cfg.data["agent_link"]["sound_enabled"] = False
-        clock[0] += 3
-        mgr._on_agent_state("cursor", "working")
-        assert len(calls) == 2
 
 
 class TestInstallErrorSummary:
@@ -3551,7 +3469,7 @@ class TestSessionNameTruthfulness:
         """缺陷 23：会话元数据缓存必须有界（FIFO 淘汰最老条目）。
 
         key 是外部会话 ID，常驻数周按会话数单调增长（此前没有任何删除路径）；
-        同项目其它缓存都有界（webm_clip 首帧共享表 20000 / sound_winmm 池 8）。
+        同项目其它缓存都有界（webm_clip 首帧共享表 20000）。
         """
         mgr = self._make(tmp_path)
         limit = type(mgr)._SESSION_CACHE_MAX
@@ -3995,14 +3913,8 @@ class TestDshTurnEndSuccessCompletion:
 
     本类同时钉住这条完成契约的**反向**：硬失败回合不得误报成功——桥接判定失败
     后先写 ``execution/failed``、随后仍无条件转发 ``turn/end``，收敛器一律收敛
-    ``success``，不拦就是「失败提醒 + 800ms 后弹已完成本轮任务 + done 音效」。
+    ``success``，不拦就是「失败提醒 + 800ms 后弹已完成本轮任务」。
     """
-
-    _SOUND_PATHS = {
-        "builtin:agent-start": "start.wav",
-        "builtin:agent-done": "done.wav",
-        "builtin:agent-error": "error.wav",
-    }
 
     @staticmethod
     def _pump(app, seconds: float) -> None:
@@ -4031,17 +3943,7 @@ class TestDshTurnEndSuccessCompletion:
         ``tmp_path/dsh-pet-bridge``（与减法测试的 live manager 同构）。
         """
         app = QApplication.instance() or QApplication([])
-        bubbles, sounds = [], []
-        files = {}
-        for value, name in self._SOUND_PATHS.items():
-            path = tmp_path / name
-            path.write_bytes(b"RIFF")
-            files[value] = path
-        # 音效钉在播放漏斗层（winmm 直放 / Qt 后端都逃不掉）
-        monkeypatch.setattr(agent_link, "resolve_builtin_sound", lambda p: files.get(str(p)))
-        for fn in ("play_sound", "play_with_winmm", "play_with_qt"):
-            monkeypatch.setattr(click_sound._pool, fn,
-                                lambda path, volume=1.0: sounds.append(Path(path).name) or True)
+        bubbles = []
 
         class DummyWin:
             cats = {"acts": ["写代码", "吃Token"]}
@@ -4070,13 +3972,6 @@ class TestDshTurnEndSuccessCompletion:
                 return lst[0]
 
         cfg = Config(base=tmp_path / "cfg")
-        cfg.data["agent_link"].update({
-            "sound_enabled": True,
-            "sound_cooldown_seconds": 0.0,
-            "sound_start_path": "builtin:agent-start",
-            "sound_done_path": "builtin:agent-done",
-            "sound_error_path": "builtin:agent-error",
-        })
         cfg.save()
         clock = [1000.0]
         mgr = AgentLinkManager(DummyWin(), cfg, min_interval=0.0, clock=lambda: clock[0])
@@ -4086,7 +3981,7 @@ class TestDshTurnEndSuccessCompletion:
         mon._running = True
         mon.events_dir.mkdir(parents=True, exist_ok=True)
         mon._tailer._initial_backfill_done = True
-        return mgr, bubbles, sounds, clock, app
+        return mgr, bubbles, clock, app
 
     @staticmethod
     def _write(bridge_dir, *records):
@@ -4096,11 +3991,10 @@ class TestDshTurnEndSuccessCompletion:
 
     def test_working_to_success_plays_done_bubble_and_sound(self, tmp_path, monkeypatch):
         """① working→success：调度 800ms 完成确认，到期后出完成气泡 + done 音效。"""
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "working")
             bubbles.clear()
-            sounds.clear()
             mgr._on_agent_state("dsh", "success")
             assert "dsh" in mgr._done_pending, "busy→success 必须调度完成确认"
         except BaseException:
@@ -4112,11 +4006,10 @@ class TestDshTurnEndSuccessCompletion:
         finally:
             mgr.shutdown()
         assert any("已完成本轮任务" in b for b in bubbles), bubbles
-        assert sounds.count("done.wav") == 1, sounds
 
     def test_returning_to_busy_inside_confirm_window_cancels_done(self, tmp_path, monkeypatch):
         """② 确认窗口内回忙：取消确认，且不得留下迟到的气泡/音效。"""
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "working")
             mgr._on_agent_state("dsh", "success")
@@ -4124,17 +4017,15 @@ class TestDshTurnEndSuccessCompletion:
             mgr._on_agent_state("dsh", "working")   # 800ms 内回忙（工具重试/继续干活）
             assert "dsh" not in mgr._done_pending, "回忙必须取消完成确认"
             bubbles.clear()
-            sounds.clear()
             self._pump(app, 1.2)                    # 超过确认窗：被取消的定时器不得再弹
             mgr._fire_done("dsh")                   # 兜底：即便定时器仍到点也不得播
             assert bubbles == [], bubbles
-            assert sounds == [], sounds
         finally:
             mgr.shutdown()
 
     def test_success_then_idle_does_not_repeat_done(self, tmp_path, monkeypatch):
         """③ success→idle 不重复播：完成提醒只在 busy→success 边沿调度一次。"""
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "working")
             mgr._on_agent_state("dsh", "success")
@@ -4145,22 +4036,18 @@ class TestDshTurnEndSuccessCompletion:
             assert "dsh" not in mgr._done_pending, "success→idle 不得再调度完成确认"
             self._pump(app, 0.3)                    # 确认窗余量：不得重复弹/重复响
             assert len(bubbles) == n_bubbles, bubbles
-            assert sounds.count("done.wav") == 1, sounds
         finally:
             mgr.shutdown()
 
     def test_error_cycle_plays_no_done_sound(self, tmp_path, monkeypatch):
         """④ error 周期（llm/retry 等）出 error 音效与停止口径气泡，绝不播 done。"""
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "working")
             bubbles.clear()
-            sounds.clear()
             mgr._on_agent_state("dsh", "error")
             assert "dsh" in mgr._done_pending, "busy→error 仍走完成确认（既有契约）"
             mgr._fire_done("dsh")
-            assert "error.wav" in sounds, sounds
-            assert "done.wav" not in sounds, "error 周期不得播 done 音效"
             assert bubbles and all("已完成本轮任务" not in b for b in bubbles), bubbles
         finally:
             mgr.shutdown()
@@ -4171,7 +4058,7 @@ class TestDshTurnEndSuccessCompletion:
         删掉 ``_on_dsh_converged_state`` 的 success 分支（修复前原状）本用例必须红
         ——它就是这个断链的回归闸；同时钉住岛侧 emit 仍在分支之前无条件执行。
         """
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         converged = []
         mgr.dsh_state_changed.connect(lambda f, t: converged.append((f, t)))
         try:
@@ -4189,16 +4076,14 @@ class TestDshTurnEndSuccessCompletion:
         删掉 ``_on_dsh_converged_state`` 的 idle 分支本用例必须红：``_last_raw`` 会
         停在 thinking（桌宠一直播忙碌动画、识屏一直把 DSH 当忙）。
         """
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "thinking")
             bubbles.clear()
-            sounds.clear()
             mgr._on_dsh_converged_state("thinking", "idle", "turn/end")
             assert mgr._last_raw.get("dsh") == "idle", "中止后必须回待机，不得停在忙碌"
             assert mgr._last_raw.get("dsh") not in mgr._BUSY_STATES
             assert "dsh" not in mgr._done_pending, "中止不是完成：不得排定完成确认"
-            assert "done.wav" not in sounds
             assert all("已完成本轮任务" not in b for b in bubbles), bubbles
         finally:
             mgr.shutdown()
@@ -4210,7 +4095,7 @@ class TestDshTurnEndSuccessCompletion:
         先到（已排下完成确认）后再到中止 turn/end——后者必须撤掉那个确认。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         bridge_dir = mon.events_dir
         try:
@@ -4221,7 +4106,6 @@ class TestDshTurnEndSuccessCompletion:
             mon._poll()
             assert mgr._last_raw.get("dsh") in mgr._BUSY_STATES
             bubbles.clear()
-            sounds.clear()
             self._write(bridge_dir, {"event": "turn/end", "sessionId": "s-1",
                                      "reasonKind": "aborted"})
             mon._poll()
@@ -4246,7 +4130,6 @@ class TestDshTurnEndSuccessCompletion:
                                         timeout=1.2), bubbles
         finally:
             mgr.shutdown()
-        assert "done.wav" not in sounds, sounds
 
     def test_probe_online_desktop_process_bypass(self, tmp_path, monkeypatch):
         """D58：端口全 miss 时以「桌面端进程在跑」兜底判在线（联动默认联动电脑版）。
@@ -4258,7 +4141,7 @@ class TestDshTurnEndSuccessCompletion:
         # 所有候选端口（含桌面端 19387）都未监听
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
         monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: True)
-        mgr, _bubbles, _sounds, _clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, _bubbles, _clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         converged = []
         mon.dsh_state_changed.connect(lambda f, t, src: converged.append(t))
@@ -4273,7 +4156,7 @@ class TestDshTurnEndSuccessCompletion:
         """旁路是或门不是恒真：桌面端进程也不在 = 真·离线。"""
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: False)
         monkeypatch.setattr(harness_launcher, "desktop_process_running", lambda: False)
-        mgr, _bubbles, _sounds, _clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, _bubbles, _clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4283,7 +4166,7 @@ class TestDshTurnEndSuccessCompletion:
 
     def test_repeated_abort_keeps_other_session_success_confirm(self, tmp_path, monkeypatch):
         """另一会话真实完成排下的确认（来源 success）不得被中止撤掉——重复中止也不行。"""
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "thinking")
             mgr._on_agent_state("dsh", "success")      # 真实完成 → 排定 success 确认
@@ -4298,7 +4181,7 @@ class TestDshTurnEndSuccessCompletion:
     def test_abort_does_not_clear_other_session_interactions(self, tmp_path, monkeypatch):
         """会话 A 中止注入 idle 不得全量清掉会话 B 仍在等待的审批/问题气泡；
         A 自己的交互由 _on_interaction_lifecycle 按会话定向清理。"""
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "thinking")
             for sid in ("A", "B"):
@@ -4333,7 +4216,7 @@ class TestDshTurnEndSuccessCompletion:
         本机无 DSH+桥接真实环境，验到「真实记录形状 → 真实收敛器 → 真实出口」一层。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         bridge_dir = mon.events_dir
         converged = []
@@ -4347,7 +4230,6 @@ class TestDshTurnEndSuccessCompletion:
             assert converged == ["idle", "thinking", "working"], converged
             assert mgr._last_raw.get("dsh") == "thinking", mgr._last_raw
             bubbles.clear()
-            sounds.clear()
             self._write(bridge_dir, {"event": "turn/end", "sessionId": "s-1"})
             mon._poll()
             assert mon._converger.current_state is DshState.SUCCESS
@@ -4355,7 +4237,6 @@ class TestDshTurnEndSuccessCompletion:
             assert self._wait_until(app, lambda: any("已完成本轮任务" in b for b in bubbles)), bubbles
         finally:
             mgr.shutdown()
-        assert sounds.count("done.wav") == 1, sounds
 
     # ------------------------------------------------------------------
     # 硬失败回合（execution/failed）不得误报成功
@@ -4390,7 +4271,7 @@ class TestDshTurnEndSuccessCompletion:
     def test_failed_turn_reports_failure_without_done(self, tmp_path, monkeypatch):
         """⑦ 失败序列：只出失败提醒，不排定完成确认（无成功气泡、无 done 音效）。"""
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()                     # 在线基线 → idle
@@ -4402,10 +4283,8 @@ class TestDshTurnEndSuccessCompletion:
                 "turn/end 仍收敛 success（收敛器语义不动，抑制发生在呈现侧）"
             assert "dsh" not in mgr._done_pending, "硬失败回合不得排定完成确认"
             bubbles.clear()
-            sounds.clear()
             self._pump(app, 1.2)                    # 超过 800ms 确认窗：不得有完成气泡/音效
             assert bubbles == [], bubbles
-            assert sounds == [], sounds
         finally:
             mgr.shutdown()
 
@@ -4418,7 +4297,7 @@ class TestDshTurnEndSuccessCompletion:
         「刚完成」），与同屏的失败提醒自相矛盾。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         converged = []
         mgr.dsh_state_changed.connect(lambda f, t: converged.append((f, t)))
@@ -4437,7 +4316,7 @@ class TestDshTurnEndSuccessCompletion:
     def test_normal_turn_still_sends_success_to_the_island(self, tmp_path, monkeypatch):
         """⑪ 非回归：正常成功回合的岛绿点照旧（翻译只认失败标记）。"""
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         converged = []
         mgr.dsh_state_changed.connect(lambda f, t: converged.append((f, t)))
@@ -4460,7 +4339,7 @@ class TestDshTurnEndSuccessCompletion:
         ``_on_agent_state`` 的 busy→error 负责——本修复**不**在这里发明新状态。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         converged = []
         mgr.dsh_state_changed.connect(lambda f, t: converged.append((f, t)))
@@ -4476,7 +4355,7 @@ class TestDshTurnEndSuccessCompletion:
     def test_next_turn_after_failed_turn_plays_done_again(self, tmp_path, monkeypatch):
         """⑧ 失败回合之后的下一个正常回合：清标后恢复完成气泡 + done 音效。"""
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4484,7 +4363,6 @@ class TestDshTurnEndSuccessCompletion:
             mon._poll()
             assert "dsh" not in mgr._done_pending
             bubbles.clear()
-            sounds.clear()
             self._write(mon.events_dir,
                         {"event": "turn/start", "sessionId": "s-1"},
                         {"event": "tool/call", "sessionId": "s-1", "tool": "bash"},
@@ -4495,7 +4373,6 @@ class TestDshTurnEndSuccessCompletion:
             assert self._wait_until(app, lambda: any("已完成本轮任务" in b for b in bubbles)), bubbles
         finally:
             mgr.shutdown()
-        assert sounds.count("done.wav") == 1, sounds
 
     def test_busy_reentry_after_failed_turn_clears_marker(self, tmp_path, monkeypatch):
         """⑨ execution/failed 之后又出现新的 busy（重试后成功）→ 既有清标语义。
@@ -4512,7 +4389,7 @@ class TestDshTurnEndSuccessCompletion:
         形状）合成「失败后回 idle 再干活」这一段，钉住的是标记生命周期本身。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4542,7 +4419,7 @@ class TestDshTurnEndSuccessCompletion:
         说「已完成本轮任务」还是「停了，看一眼」）一并改掉。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4554,14 +4431,12 @@ class TestDshTurnEndSuccessCompletion:
             mon._poll()
             assert mgr._last_raw.get("dsh") == "success"
             bubbles.clear()
-            sounds.clear()
             assert self._wait_until(app, lambda: "dsh" not in mgr._done_pending), \
                 "busy→idle 排定的确认必须真的到期（否则下面的负向断言是空转）"
             self._pump(app, 0.3)                    # 确认窗余量
         finally:
             mgr.shutdown()
         assert bubbles, "确认到期必须走到收尾出口（非成功口径）"
-        assert sounds.count("done.wav") == 0, sounds
         assert not any("已完成本轮任务" in b or "执行完成" in b or "已顺利完成" in b
                        for b in bubbles), bubbles
 
@@ -4601,7 +4476,7 @@ class TestDshTurnEndSuccessCompletion:
     def test_error_inside_confirm_window_never_claims_success(self, tmp_path, monkeypatch):
         """⑪ AgentStatus(error) 落在确认窗内：取消确认，不弹成功口径、不播 done。"""
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4615,12 +4490,10 @@ class TestDshTurnEndSuccessCompletion:
                 "收尾后爆雷必须按失败口径打标（音效闸 + 文案口径）"
             assert bubbles, "错误提醒本身照常呈现（不得把提醒一起掐掉）"
             bubbles.clear()
-            sounds.clear()
             self._pump(app, 1.2)                    # 超过 800ms 确认窗
         finally:
             mgr.shutdown()
         assert self._success_wording(bubbles) == [], bubbles
-        assert "done.wav" not in sounds, sounds
 
     def test_llm_error_inside_confirm_window_never_claims_success(self, tmp_path, monkeypatch):
         """⑫ llm_error 落在确认窗内：取消确认，不弹成功口径、不播 done。
@@ -4631,7 +4504,7 @@ class TestDshTurnEndSuccessCompletion:
         拦住完成确认的就是 ``_on_llm_error`` 自己，⑪ 的状态闸在这里够不着。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4644,12 +4517,10 @@ class TestDshTurnEndSuccessCompletion:
             assert "dsh" not in mgr._done_pending, "llm_error 必须取消 pending 的完成确认"
             assert any("AI 服务" in b for b in bubbles), bubbles
             bubbles.clear()
-            sounds.clear()
             self._pump(app, 1.2)
         finally:
             mgr.shutdown()
         assert self._success_wording(bubbles) == [], bubbles
-        assert "done.wav" not in sounds, sounds
 
     def test_next_turn_after_post_completion_error_plays_done_again(self, tmp_path, monkeypatch):
         """⑬ 收尾后爆雷的下一个回合：标记随新回合清除，完成提醒恢复。
@@ -4663,7 +4534,7 @@ class TestDshTurnEndSuccessCompletion:
         「被取消的确认没占掉完成冷却（``_DONE_COOLDOWN_S``）」时才可能出现。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4673,7 +4544,6 @@ class TestDshTurnEndSuccessCompletion:
             assert "dsh" not in mgr._done_pending
             assert "dsh" in mgr._saw_error
             bubbles.clear()
-            sounds.clear()
             self._pump(app, 1.2)                    # 上一回合的确认窗彻底走完
             assert self._success_wording(bubbles) == [], bubbles
             self._write(mon.events_dir, *self._success_turn_records())   # 下一个正常回合
@@ -4685,7 +4555,6 @@ class TestDshTurnEndSuccessCompletion:
                 app, lambda: self._success_wording(bubbles)), bubbles
         finally:
             mgr.shutdown()
-        assert sounds.count("done.wav") == 1, sounds
 
     def test_cancelled_confirm_does_not_consume_done_cooldown(self, tmp_path, monkeypatch):
         """⑭ 被取消的确认不占完成冷却（``_DONE_COOLDOWN_S`` 表不留痕）。
@@ -4697,7 +4566,7 @@ class TestDshTurnEndSuccessCompletion:
         完成气泡永不出现——本用例把这一点钉死。
         """
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         mon = mgr.monitors["dsh"]
         try:
             mon._probe_online()
@@ -4725,10 +4594,8 @@ class TestDshTurnEndSuccessCompletion:
                 "冷却窗内的第二次完成提醒必须被抑制（_DONE_COOLDOWN_S 既有语义）"
         finally:
             mgr.shutdown()
-        # 被取消的那一轮一声不响（只有 error.wav）；其后两轮各播一条 done.wav——
-        # 音效走 `_emit_sound` 自己的 sound_cooldown_seconds，`_DONE_COOLDOWN_S`
-        # 只管气泡（既有两套冷却，本条断言只钉「取消的确认不得留下任何成功痕迹」）。
-        assert sounds.count("done.wav") == 2, sounds
+        # D91：提示音已退役，本条断言只钉「取消的确认不得留下任何成功痕迹」
+        # （气泡按 _DONE_COOLDOWN_S 抑制）。
 
     def test_fire_done_refuses_success_wording_for_current_error_state(
             self, tmp_path, monkeypatch):
@@ -4739,7 +4606,7 @@ class TestDshTurnEndSuccessCompletion:
         （标记缺席）。到期出口必须自己再读一次当前状态——将来新增的 error 落点
         忘打标也不至于播出「已完成本轮任务」。
         """
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
         try:
             mgr._on_agent_state("dsh", "working")
             mgr._on_agent_state("dsh", "success")
@@ -4748,12 +4615,10 @@ class TestDshTurnEndSuccessCompletion:
             mgr._saw_error.discard("dsh")
             mgr._saw_alert.discard("dsh")
             bubbles.clear()
-            sounds.clear()
             mgr._fire_done("dsh")                   # 真实到期出口
         finally:
             mgr.shutdown()
         assert self._success_wording(bubbles) == [], bubbles
-        assert "done.wav" not in sounds, sounds
 
     def test_fired_done_timer_is_recycled(self, tmp_path, monkeypatch):
         """⑯ 自然到期的确认定时器必须回收（每轮泄漏一个已停表 QObject）。
@@ -4765,7 +4630,7 @@ class TestDshTurnEndSuccessCompletion:
         """
         from PySide6.QtCore import QTimer
 
-        mgr, bubbles, sounds, clock, app = self._make_mgr(tmp_path, monkeypatch)
+        mgr, bubbles, clock, app = self._make_mgr(tmp_path, monkeypatch)
 
         def run_round():
             clock[0] += 10.0                        # 越过冷却，每轮真的走到弹泡
@@ -5356,30 +5221,13 @@ class TestMultiDshInstanceIsolation:
     就要给每个新文件先写一遍"历史"再写"live"，把用例变成回填时序测试。
     """
 
-    _SOUND_PATHS = {
-        "builtin:agent-start": "start.wav",
-        "builtin:agent-done": "done.wav",
-        "builtin:agent-error": "error.wav",
-    }
-
     def _make_rig(self, tmp_path, monkeypatch):
         """真 manager（真 DshMonitor，worker 不启动、手动驱动 _poll）+ 假窗口 + spy。"""
         app = QApplication.instance() or QApplication([])
         bubbles: list[str] = []
         alerts: list[tuple[str, str]] = []
         resolved: list[str] = []
-        sounds: list[str] = []
 
-        files = {}
-        for value, name in self._SOUND_PATHS.items():
-            path = tmp_path / name
-            path.write_bytes(b"RIFF")
-            files[value] = path
-        # 音效钉在播放漏斗层（winmm 直放 / Qt 后端都逃不掉）
-        monkeypatch.setattr(agent_link, "resolve_builtin_sound", lambda p: files.get(str(p)))
-        for fn in ("play_sound", "play_with_winmm", "play_with_qt"):
-            monkeypatch.setattr(click_sound._pool, fn,
-                                lambda path, volume=1.0: sounds.append(Path(path).name) or True)
         monkeypatch.setattr(harness_launcher, "is_running", lambda port: True)
         # D58 探活第二腿（端口全 miss → 桌面端进程旁路）默认钉「不在」：在线用例靠
         # is_running 单腿；离线用例只钉 is_running→False 即得真离线，不随实机上
@@ -5429,13 +5277,6 @@ class TestMultiDshInstanceIsolation:
                 return lst[0]
 
         cfg = Config(base=tmp_path / "cfg")
-        cfg.data["agent_link"].update({
-            "sound_enabled": True,
-            "sound_cooldown_seconds": 0.0,
-            "sound_start_path": "builtin:agent-start",
-            "sound_done_path": "builtin:agent-done",
-            "sound_error_path": "builtin:agent-error",
-        })
         cfg.save()
         clock = [1000.0]
         mgr = AgentLinkManager(DummyWin(), cfg, min_interval=0.0, clock=lambda: clock[0])
@@ -5447,7 +5288,7 @@ class TestMultiDshInstanceIsolation:
         # 不该赌目录 mtime 的更新时序（Windows 上惰性更新，g2 用例已有实测记录）。
         mon._tailer.scan_interval = 0.0
         mon._tailer._initial_backfill_done = True
-        return mgr, mon, bubbles, alerts, resolved, sounds, clock, app
+        return mgr, mon, bubbles, alerts, resolved, clock, app
 
     @staticmethod
     def _write(bridge: Path, name: str, *records) -> None:
@@ -5481,7 +5322,7 @@ class TestMultiDshInstanceIsolation:
 
     def test_other_writer_idle_keeps_pending_question(self, tmp_path, monkeypatch):
         """A 实例回待机不得撤掉 B 实例还在等的问题（typed state 与 lifecycle 两条清路径）。"""
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -5511,7 +5352,7 @@ class TestMultiDshInstanceIsolation:
         去重契约不变（正文/提示音只响一次），但第二个写者也在等这条交互——归属集合
         记全了，先回待机的那个写者才撤不掉用户还在等的气泡。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         record = {"event": "question/requested", "sessionId": "sX", "callId": "qX", "inst": "bootA",
                   "questions": [{"id": "q1", "question": "同一个问题"}]}
@@ -5548,7 +5389,7 @@ class TestMultiDshInstanceIsolation:
 
     def test_busy_writer_not_overridden_by_other_writer_idle(self, tmp_path, monkeypatch):
         """A 回待机不得把 B 的忙判成待机（否则弹假完成 + 动画切回待机）。"""
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -5559,7 +5400,6 @@ class TestMultiDshInstanceIsolation:
             assert mgr._last_raw["dsh"] == "working"
 
             bubbles.clear()
-            sounds.clear()
             self._write(bridge, "dsh-11.jsonl",
                         {"event": "AgentStatus", "state": "idle", "inst": "bootA"})
             mon._poll()
@@ -5567,7 +5407,6 @@ class TestMultiDshInstanceIsolation:
             assert "dsh" not in mgr._done_pending, "还有实例在忙，不得排定完成确认"
             self._pump(app, 1.2)
             assert self._succeeded(bubbles) == [], f"不得弹假完成：{bubbles}"
-            assert sounds == [], f"不得播完成音效：{sounds}"
 
             # 两个实例都回待机：这时才是真实完成，正常排定确认
             self._write(bridge, "dsh-22.jsonl",
@@ -5585,7 +5424,7 @@ class TestMultiDshInstanceIsolation:
         明确为假）；确认后它的状态与交互归属一起退役，但消失不是回合收尾——不得弹
         「已完成本轮任务」，也不能碰到另一个实例还在等的交互。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         monkeypatch.setattr(agent_link, "_bridge_writer_alive",
                             lambda pid: pid != 101)   # 只有 dsh-101 的写者已死
@@ -5605,7 +5444,6 @@ class TestMultiDshInstanceIsolation:
             old = time.time() - 48 * 3600
             os.utime(bridge / "dsh-101.jsonl", (old, old))
             bubbles.clear()
-            sounds.clear()
             mon._poll()
 
             left = mgr.pending_interactions_for("dsh")
@@ -5613,7 +5451,6 @@ class TestMultiDshInstanceIsolation:
             assert next(iter(left.values()))["owners"] == {"inst:bootB"}
             self._pump(app, 1.2)
             assert self._succeeded(bubbles) == [], f"写者死亡不得报完成：{bubbles}"
-            assert sounds == [], f"写者死亡不得播完成音效：{sounds}"
             assert "dsh" not in mgr._done_pending
 
             # B（活写者）的收尾照常有效
@@ -5633,7 +5470,7 @@ class TestMultiDshInstanceIsolation:
         文件被轮转/替换（同路径、新身份）同样算新写者。
         """
         # 端到端：同一个文件里先后出现两个 boot 身份（同 pid 重启复用文件）
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-303.jsonl",
@@ -5678,7 +5515,7 @@ class TestMultiDshInstanceIsolation:
         旧行为下这条路径根本不存在（只有 24h 陈旧文件清理），写者进程死掉后状态会
         永远停在"忙"——所以这里全程按真实轮询节拍驱动，不依赖新内部状态来制造红。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         polls = int(getattr(mon, "_DEAD_WRITER_PROBE_EVERY_N_POLLS", 40)) + 3
         try:
@@ -5699,14 +5536,12 @@ class TestMultiDshInstanceIsolation:
 
             # 3) 明确已死（只认 False）：撤掉忙态，且不报完成
             bubbles.clear()
-            sounds.clear()
             monkeypatch.setattr(agent_link, "_bridge_writer_alive", lambda pid: False)
             assert self._poll_until(mon, lambda: mgr._last_raw.get("dsh") is None, polls), \
                 "写者已确认死亡：忙态必须被回收（否则桌宠永远忙）"
             assert mgr.any_busy() is False
             self._pump(app, 1.2)
             assert self._succeeded(bubbles) == [], f"写者消失不是回合收尾：{bubbles}"
-            assert sounds == []
             assert not [k for k in mgr._owner_raw if k[0] == "dsh"]
             assert "inst:bootA" not in mon._converger._scope_keys
         finally:
@@ -5735,7 +5570,7 @@ class TestMultiDshInstanceIsolation:
         会撤掉用户还在等的审批/问题气泡，还会让桌宠以为这一轮结束了。这里的"确定已死"
         反证同时证明保留不是"探活压根没跑"。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         polls = int(getattr(mon, "_DEAD_WRITER_PROBE_EVERY_N_POLLS", 40)) + 3
         try:
@@ -5772,7 +5607,7 @@ class TestMultiDshInstanceIsolation:
         的**忙写者**挤出表。这里把容量压到 3（白盒）制造同样的挤出现场，再用行为断言
         收口：映射还在 → 探活拿得到 pid → 忙态被回收。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         capacity = 3
         polls = int(getattr(mon, "_DEAD_WRITER_PROBE_EVERY_N_POLLS", 40)) + 3
@@ -5811,7 +5646,7 @@ class TestMultiDshInstanceIsolation:
         活着），排在窗外的**真死写者**永远进不了窗口，它的忙态再也回收不了——桌宠
         永远忙。修复后单轮仍 ≤8 个，但游标按轮推进，第 9 个写者第 2 轮必被探到。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         limit = mon._DEAD_WRITER_PROBE_LIMIT
         cadence = mon._DEAD_WRITER_PROBE_EVERY_N_POLLS
@@ -5862,7 +5697,7 @@ class TestMultiDshInstanceIsolation:
         代次/新写者表，最坏情况让新表里的死写者白等一整圈才轮到。三个复位点各测
         一次（离线用真探活路径，不靠内部状态制造红）。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         limit = mon._DEAD_WRITER_PROBE_LIMIT
         cadence = mon._DEAD_WRITER_PROBE_EVERY_N_POLLS
@@ -5905,7 +5740,7 @@ class TestMultiDshInstanceIsolation:
         顺序无关（不赌目录枚举顺序）：只断言每轮恰好 8 个候选、4 轮的并集覆盖全部
         写者 pid——这正是"有限轮必探"的机器可校验形式。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         limit = mon._DEAD_WRITER_PROBE_LIMIT
         cadence = mon._DEAD_WRITER_PROBE_EVERY_N_POLLS
@@ -5937,7 +5772,7 @@ class TestMultiDshInstanceIsolation:
 
     def test_offline_clears_writer_mirrors_so_restart_is_not_forever_busy(self, tmp_path, monkeypatch):
         """DSH 整体离线清写者镜像；重启后新写者的待机不会再被旧分片压成"永远忙"。"""
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-101.jsonl",
@@ -5970,7 +5805,7 @@ class TestMultiDshInstanceIsolation:
     # ------------------------------------------------------------------
     def test_finishing_writer_does_not_flatten_global_busy(self, tmp_path, monkeypatch):
         """A 的回合收尾照常提醒，但 B 还在忙时不得把整体判成待机。"""
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -6003,7 +5838,7 @@ class TestMultiDshInstanceIsolation:
     # ------------------------------------------------------------------
     def test_scope_overflow_does_not_let_writers_revoke_each_other(self, tmp_path, monkeypatch):
         """注册表满时新写者被拒接状态分片；C 的等待绝不能被 D 的 idle 撤掉。"""
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         limit = int(getattr(mon._converger, "SCOPE_REGISTRY_MAX", 32))
         try:
@@ -6049,7 +5884,7 @@ class TestMultiDshInstanceIsolation:
         按记录推进、告警首次立即可见其后每 ``SCOPE_REJECT_LOG_EVERY`` 次汇总一条，
         而归属（谁写的仍记在谁名下）一字不动。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         limit = mon._converger.SCOPE_REGISTRY_MAX
         every = SCOPE_REJECT_LOG_EVERY
@@ -6085,7 +5920,7 @@ class TestMultiDshInstanceIsolation:
         两份副本先后到达（两个进程各自 flush，间隔可以大于完成冷却）——身份必须相同，
         否则同一回合会被提醒两次（镜像 start 不该给第二条 end 发一个新 generation）。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -6104,7 +5939,6 @@ class TestMultiDshInstanceIsolation:
             self._pump(app, 1.2)
             assert len(self._succeeded(bubbles)) == 1, \
                 f"同一回合的镜像副本只该提醒一次：{bubbles}"
-            assert sounds.count("done.wav") == 1, sounds
 
             # 真下一回合（step 变了）照常提醒：镜像去重不得把正常回合也吞了
             clock[0] += 30.0
@@ -6128,7 +5962,7 @@ class TestMultiDshInstanceIsolation:
         等于让 B 的忙替 A 取消提醒——A 的回合身份已经进了 ``_dsh_turn_ids``，不会
         重排，这条完成提醒就永久丢了。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -6141,7 +5975,6 @@ class TestMultiDshInstanceIsolation:
             assert "dsh" in mgr._done_pending, "A 的收尾必须排定完成确认"
             assert mgr._done_owner.get("dsh") == "inst:bootA", mgr._done_owner
             bubbles.clear()
-            sounds.clear()
 
             # 确认窗内 B（另一个写者）回忙
             self._write(bridge, "dsh-22.jsonl",
@@ -6149,7 +5982,6 @@ class TestMultiDshInstanceIsolation:
             mon._poll()
             assert self._wait_until(app, lambda: bool(self._succeeded(bubbles))), \
                 f"B 的忙替 A 取消了完成确认：{bubbles}"
-            assert sounds.count("done.wav") == 1, sounds
         finally:
             mgr.shutdown()
 
@@ -6162,7 +5994,7 @@ class TestMultiDshInstanceIsolation:
         只能挡它自己那条收尾。这里 B 在 A 失败**之前**就已经在忙，失败与 B 的
         turn/end 之间没有新的忙入口（与桥接真实写盘顺序一致）。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -6177,7 +6009,6 @@ class TestMultiDshInstanceIsolation:
             mon._poll()
             assert "dsh" in mgr._saw_error, "硬失败必须按 agent 打标（岛侧翻译仍读它）"
             bubbles.clear()
-            sounds.clear()
 
             self._write(bridge, "dsh-22.jsonl",
                         {"event": "turn/end", "sessionId": "sB", "step": "turn:B", "inst": "bootB"})
@@ -6186,8 +6017,6 @@ class TestMultiDshInstanceIsolation:
                 f"A 的失败吞掉了 B 的成功收尾：{bubbles}"
             assert mgr._owner_raw.get(("dsh", "inst:bootB"), ("", 0))[0] == "success", \
                 "B 的分片必须落到终态（否则整体永远停在忙）"
-            assert sounds.count("done.wav") == 1, \
-                f"B 的成功收尾不得被 A 的失败标记掐掉音效：{sounds}"
         finally:
             mgr.shutdown()
 
@@ -6199,7 +6028,7 @@ class TestMultiDshInstanceIsolation:
         写分片），忙只体现在折叠值上。起点记录一到就按归属撤掉本写者的确认（见
         ``_on_dsh_turn_started``）。本条是第 1 条（B 的忙不撤 A 的确认）的反向守卫。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -6209,7 +6038,6 @@ class TestMultiDshInstanceIsolation:
             mon._poll()
             assert "dsh" in mgr._done_pending, "A 的收尾必须排定完成确认"
             bubbles.clear()
-            sounds.clear()
 
             # 确认窗内 A 自己开新回合（桥接真实起点记录；这一拍没有 AgentStatus 分片更新）
             self._write(bridge, "dsh-11.jsonl",
@@ -6218,7 +6046,6 @@ class TestMultiDshInstanceIsolation:
             self._pump(app, 1.2)                    # 跑满确认窗：被取消/作废的确认不得弹
             assert self._succeeded(bubbles) == [], \
                 f"A 已经开了新回合，不得弹完成口径气泡：{bubbles}"
-            assert "done.wav" not in sounds, sounds
         finally:
             mgr.shutdown()
 
@@ -6230,7 +6057,7 @@ class TestMultiDshInstanceIsolation:
         到期时看"折叠值忙有没有别的写者能解释"——B 正忙把这个忙解释掉了，于是 A
         已经开新回合还弹「已完成本轮任务」（本票修掉的残留）。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-11.jsonl",
@@ -6241,7 +6068,6 @@ class TestMultiDshInstanceIsolation:
             mon._poll()
             assert mgr._done_owner.get("dsh") == "inst:bootA", mgr._done_owner
             bubbles.clear()
-            sounds.clear()
 
             self._write(bridge, "dsh-11.jsonl",
                         {"event": "turn/start", "sessionId": "sA", "step": "turn:2", "inst": "bootA"})
@@ -6250,7 +6076,6 @@ class TestMultiDshInstanceIsolation:
             self._pump(app, 1.2)
             assert self._succeeded(bubbles) == [], \
                 f"B 的忙替 A 兜住了新回合，仍弹了假完成：{bubbles}"
-            assert "done.wav" not in sounds, sounds
         finally:
             mgr.shutdown()
 
@@ -6262,7 +6087,7 @@ class TestMultiDshInstanceIsolation:
         这个忙当成 B 自己的新回合作废，B 的真实完成被静默吞掉。起点按写者落分片后，
         这份忙有主，B 的完成照常弹。这是修 A 的假完成时最容易带出来的反向缺陷。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         try:
             self._write(bridge, "dsh-22.jsonl",
@@ -6271,7 +6096,6 @@ class TestMultiDshInstanceIsolation:
             mon._poll()
             assert mgr._done_owner.get("dsh") == "inst:bootB", mgr._done_owner
             bubbles.clear()
-            sounds.clear()
 
             # 确认窗内 A（另一实例，没有 AgentStatus）用起点开新回合
             self._write(bridge, "dsh-11.jsonl",
@@ -6279,7 +6103,6 @@ class TestMultiDshInstanceIsolation:
             mon._poll()
             assert self._wait_until(app, lambda: bool(self._succeeded(bubbles))), \
                 f"A 的新回合吞掉了 B 的完成确认：{bubbles}"
-            assert sounds.count("done.wav") == 1, sounds
         finally:
             mgr.shutdown()
 
@@ -6294,7 +6117,7 @@ class TestMultiDshInstanceIsolation:
         归属被丢掉——B 一回待机就把 A 还在等的气泡整个撤掉。本用例走真链路：同一条
         问题先由 A 投递，中间用一条别的记录把账本身份挤出，再由 B 投递。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         question = {"event": "question/requested", "sessionId": "sX", "callId": "qX",
                     "questions": [{"id": "q1", "question": "同一个问题"}]}
@@ -6344,7 +6167,7 @@ class TestMultiDshInstanceIsolation:
         后来者并进"无主桶"——只能锁存 overflow，并把收口判据收紧到"已记录的当事人
         + 同一条会话"（单帧清掉整条会把还有人在等的提醒一起撤掉）。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         limit = int(mon._converger.SCOPE_REGISTRY_MAX)
         question = {"event": "question/requested", "sessionId": "sX", "callId": "qX",
@@ -6389,7 +6212,7 @@ class TestMultiDshInstanceIsolation:
         就是把还有人在等的提醒一起撤了。可指认的口径只有两个：**已记录的当事人 +
         同一条会话**的会话结束帧，和 ``resolved`` 的准确 rpc/call 身份。
         """
-        mgr, mon, bubbles, alerts, resolved, sounds, clock, app = self._make_rig(tmp_path, monkeypatch)
+        mgr, mon, bubbles, alerts, resolved, clock, app = self._make_rig(tmp_path, monkeypatch)
         bridge = mon.events_dir
         question = {"event": "question/requested", "sessionId": "sX", "callId": "qX",
                     "questions": [{"id": "q1", "question": "同一个问题"}]}

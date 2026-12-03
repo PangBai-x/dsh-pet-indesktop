@@ -53,8 +53,12 @@ def _build_dialog(tmp_path, monkeypatch):
     return app, dlg
 
 
-def test_pure_core_save_and_reenable_chat_works(tmp_path, monkeypatch):
-    """纯核心（全模块关）：设置能保存，且能在功能页启用 chat 后再次保存。"""
+def test_pure_core_save_and_reenable_module_works(tmp_path, monkeypatch):
+    """纯核心（全模块关）：设置能保存，且能在功能页启用一个可停用模块后再次保存。
+
+    D89：chat 已 pinned 恒开，不再出现在功能页；这里改用 system_tools 验证同一条
+    “纯核心 → 勾选 → 保存”链路。
+    """
     from pet.config import Config
 
     seeded = Config(tmp_path)
@@ -65,16 +69,16 @@ def test_pure_core_save_and_reenable_chat_works(tmp_path, monkeypatch):
         _exec_pump(app)  # 让任何 DeferredDelete 落地
         assert dlg._write_config() is True  # P1-1 修复前：岛控件读取先炸
         page = dlg._features_page
-        chat_card = page._cards["chat"]
-        chat_card.toggle.setChecked(True)
-        assert "chat" in page.pending()
+        card = page._cards["system_tools"]
+        card.toggle.setChecked(True)
+        assert "system_tools" in page.pending()
         assert dlg._write_config() is True
         import json
 
         # feature_activation 是全局键：真值在主 config.json（dlg.config.path
         # 是 slot0 档案 config-slot-0.json，不存它）
         disk = json.loads((dlg.config.dir / "config.json").read_text(encoding="utf-8"))
-        assert "chat" in disk["feature_activation"]["enabled"]
+        assert "system_tools" in disk["feature_activation"]["enabled"]
     finally:
         dlg.close()
         app.processEvents()

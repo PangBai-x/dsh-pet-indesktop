@@ -856,7 +856,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     # D87：「文件识别」并进「功能」页内标签，侧栏回到 10 个域。
-    expected = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新"]
+    expected = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "语音", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected
 
     def owner(setting_id):
@@ -873,7 +873,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     # 配图概率属于「自言自语」组（必须是显式 claim 的成员，否则掉进「待分类」）。
     assert owner("self_talk_image_chance") == "互动"
     assert owner("menu_theme") == "菜单"
-    assert owner("dsh_base_url") == "AI 与对话"
+    assert owner("dsh_base_url") == "DSH 连接"  # D91：DSH 连接升为一级域
     assert owner("voice_chime_enabled") == "语音"
     assert owner("file_interpret_enabled") == "功能"
     assert "待分类（开发期）" not in [
@@ -903,7 +903,7 @@ def test_voice_chime_rows_live_only_in_their_own_sidebar_domain(tmp_path, monkey
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
         assert "语音" in labels
         chime_page = dialog.pages.widget(labels.index("语音"))
-        automation_page = dialog.pages.widget(labels.index("自动化与联动"))
+        automation_page = dialog.pages.widget(labels.index("Agent 联动"))
 
         rows = [
             row for row in dialog.findChildren(SettingRow)
@@ -995,7 +995,7 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
         voice_page = dialog.pages.widget(labels.index("语音"))
-        automation_page = dialog.pages.widget(labels.index("自动化与联动"))
+        automation_page = dialog.pages.widget(labels.index("Agent 联动"))
 
         all_rows = dialog.findChildren(SettingRow)
         chime_rows = [r for r in all_rows if r.objectName().startswith("settingRow_voice_chime_")]
@@ -1170,9 +1170,8 @@ def test_collision_sound_rows_return_to_pet_collision_groups(tmp_path, monkeypat
         app.processEvents()
 
 
-def test_agent_sound_rows_stay_in_agent_link_fold(tmp_path, monkeypatch):
-    """Agent 提示音效 6 行按主人拍板留在「自动化与联动」的 Agent 联动折叠框内，
-    不随「语音」域搬家。"""
+def test_agent_sound_rows_are_retired(tmp_path, monkeypatch):
+    """D91：AI 编程助手提示音整体退役——六行设置、折叠框与配置键都不许再出现。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -1183,14 +1182,8 @@ def test_agent_sound_rows_stay_in_agent_link_fold(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
-        labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        voice_page = dialog.pages.widget(labels.index("语音"))
-        automation_page = dialog.pages.widget(labels.index("自动化与联动"))
-        group_titles = [
-            section.findChild(settings_mod.QLabel, "sectionTitle").text()
-            for section in dialog.agent_link_box.groups
-        ]
-        assert "提示音效" in group_titles
+        assert not hasattr(dialog, "agent_link_box"), "Agent 联动折叠框应已随提示音退役"
+        assert not hasattr(dialog, "agent_sound_check"), "提示音总开关应已删除"
         for setting_id in (
             "agent_sound_enabled",
             "agent_sound_start",
@@ -1199,17 +1192,16 @@ def test_agent_sound_rows_stay_in_agent_link_fold(tmp_path, monkeypatch):
             "agent_sound_volume",
             "agent_sound_cooldown",
         ):
-            row = dialog.findChild(SettingRow, f"settingRow_{setting_id}")
-            assert row is not None, f"{setting_id} 行必须存在"
-            assert dialog.agent_link_box.isAncestorOf(row), (
-                f"{setting_id} 必须留在 Agent 联动折叠框内"
+            assert dialog.findChild(SettingRow, f"settingRow_{setting_id}") is None, (
+                f"{setting_id} 行应已随提示音退役"
             )
-            assert automation_page.isAncestorOf(row), (
-                f"{setting_id} 必须留在「自动化与联动」域"
-            )
-            assert not voice_page.isAncestorOf(row), (
-                f"{setting_id} 不应被「语音」域收走"
-            )
+        cfg = Config(tmp_path / "cfg")
+        cfg.data["agent_link"]["sound_enabled"] = True
+        cfg.save()
+        cfg.reload()
+        assert "sound_enabled" not in cfg.data["agent_link"], (
+            "旧音效键必须读入即丢弃（_AGENT_LINK_REMOVED_KEYS）"
+        )
     finally:
         dialog.reject()
         app.processEvents()
@@ -1217,7 +1209,7 @@ def test_agent_sound_rows_stay_in_agent_link_fold(tmp_path, monkeypatch):
 
 def test_sound_and_festival_search_jump_to_owning_domains(tmp_path, monkeypatch):
     """搜索按「语音」定稿口径跳域：点击音效 → 互动、碰撞音效 → 桌宠、
-    节日提醒 / 语音报时 → 语音、Agent 提示音 → 自动化与联动。"""
+    节日提醒 / 语音报时 → 语音（Agent 提示音已随 D91 退役，不再有落点）。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -1245,7 +1237,6 @@ def test_sound_and_festival_search_jump_to_owning_domains(tmp_path, monkeypatch)
             ("报时频率", "语音", True),
             ("节日提醒", "语音", True),
             ("立即试听", "语音", True),
-            ("agent_sound_enabled", "自动化与联动", True),
         )
         for query, domain, should_be_visible in cases:
             dialog.search_edit.setText(query)
@@ -1276,7 +1267,7 @@ def test_menu_domain_uses_in_page_task_tabs_without_changing_sidebar(tmp_path, m
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "功能", "AI 与对话", "自动化与联动", "语音", "更新"]
+    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "语音", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_sidebar
     tabs = dialog.pages.widget(3).findChild(SettingsTabContainer, "settingsTaskTabs")
     assert tabs is not None
@@ -1413,18 +1404,18 @@ def test_ai_settings_content_expands_to_the_shared_page_width(tmp_path, monkeypa
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     dialog.resize(1100, 760)
-    dialog.sidebar.setCurrentRow(5)  # 「AI 与对话」域（「功能」域在其前）
+    dialog.sidebar.setCurrentRow(5)  # 「DSH 连接」域（D91 起对话设置都归这里）
     dialog.show()
     for _turn in range(3):  # 页头宽度跟着视口走，布局要多落一拍（见 _SettingsPageShell）
         app.processEvents()
 
-    ai_domain = dialog.findChild(settings_mod.QWidget, "settingsDomain_ai")
+    ai_domain = dialog.findChild(settings_mod.QWidget, "settingsDomain_dsh")
     assert ai_domain is not None
     page = dialog.pages.currentWidget()
     header = page.findChild(settings_mod.QWidget, "pageHeader")
     expected = min(CONTENT_READING_MAX_WIDTH, ai_domain.parentWidget().width())
     assert ai_domain.width() == expected, (
-        f"AI 域内容宽 {ai_domain.width()}px ≠ 共用契约 {expected}px")
+        f"DSH 连接域内容宽 {ai_domain.width()}px ≠ 共用契约 {expected}px")
     assert header.width() == expected, "页头与内容必须同宽（一个契约两处呈现）"
     assert not dialog.ai_page.isVisible()
     dialog.reject()
@@ -1572,7 +1563,11 @@ def test_compact_dsh_controls_stay_inside_their_setting_row(tmp_path, monkeypatc
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     dialog.resize(720, 760)
-    dialog.sidebar.setCurrentRow(5)  # 「AI 与对话」域（「功能」域在其前）
+    dsh_index = next(
+        index for index in range(dialog.sidebar.count())
+        if dialog.sidebar.item(index).text() == "DSH 连接"
+    )
+    dialog.sidebar.setCurrentRow(dsh_index)  # D91：DSH 连接升为一级域
     for control in (dialog.ai_page.dsh_base_url, dialog.ai_page.dsh_token):
         font = control.font()
         font.setPixelSize(17)
@@ -1649,69 +1644,6 @@ def test_responsive_action_row_inline_mode_does_not_reserve_compact_height():
     app.processEvents()
 
 
-def test_compact_agent_sound_controls_reflow_inside_their_setting_row(tmp_path, monkeypatch):
-    from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QApplication, QScrollArea
-
-    from pet import modern_settings_dialog as settings_mod
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = ModernSettingsDialog(Config(tmp_path), include_ai=False)
-    dialog.agent_sound_check.setChecked(True)
-    # 2026-10-07 第一刀：Agent 折叠框改默认折叠，折叠态下的子行不参与布局（宽度是陈旧
-    # 值），本用例量的是可见态的行内回流，故先展开（几何断言本身逐字不变）。
-    dialog.agent_link_box.set_expanded(True)
-    dialog.resize(720, 760)
-    automation_index = next(
-        index for index in range(dialog.sidebar.count())
-        if dialog.sidebar.item(index).text() == "自动化与联动"
-    )
-    dialog.sidebar.setCurrentRow(automation_index)
-    # D87：Agent 联动在「自动化与联动」的页内标签里，先切过去再量几何。
-    from pet.settings_widgets import SettingsTabContainer  # noqa: PLC0415
-
-    tabs = dialog.pages.widget(automation_index).findChild(
-        SettingsTabContainer, "settingsTaskTabs")
-    assert tabs is not None
-    tabs.setCurrentKey("agent")
-    app.processEvents()
-    for control in (
-        dialog.agent_sound_start_picker,
-        dialog.agent_sound_start_preview,
-    ):
-        font = control.font()
-        font.setPixelSize(17)
-        control.setFont(font)
-    dialog.show()
-    dialog.resize(721, 760)
-    app.processEvents()
-    dialog.resize(720, 760)
-    app.processEvents()
-
-    row = dialog.findChild(SettingRow, "settingRow_agent_sound_start")
-    for control in (
-        dialog.agent_sound_start_check,
-        dialog.agent_sound_start_picker,
-        dialog.agent_sound_start_preview,
-    ):
-        left = control.mapTo(row, QPoint(0, 0)).x()
-        assert left >= 16
-        assert left + control.width() <= row.width() - 16
-    assert dialog.agent_sound_start_widget.property("responsiveStacked") is True
-    scroll = row.parentWidget()
-    while scroll is not None and not isinstance(scroll, QScrollArea):
-        scroll = scroll.parentWidget()
-    assert scroll is not None
-    row_left = row.mapTo(scroll.viewport(), QPoint(0, 0)).x()
-    assert row_left >= 0
-    assert row_left + row.width() <= scroll.viewport().width()
-    dialog.reject()
-    app.processEvents()
-
-
 def test_settings_domains_use_semantic_sidebar_icons():
     from pet.modern_settings_dialog import SETTINGS_DOMAIN_NAV
 
@@ -1721,8 +1653,8 @@ def test_settings_domains_use_semantic_sidebar_icons():
         ("互动", "interaction"),
         ("菜单", "application"),
         ("功能", "template"),
-        ("AI 与对话", "chat"),
-        ("自动化与联动", "automation"),
+        ("DSH 连接", "chat"),
+        ("Agent 联动", "automation"),
         ("语音", "sound"),
         ("更新", "update"),
     )

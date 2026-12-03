@@ -164,53 +164,38 @@ class _Win:
         pass
 
 
-@pytest.fixture()
-def sound_spy(monkeypatch):
-    """钉在播放漏斗层：winmm 直放 / Qt 后端 / 系统播放器全部经过这里。"""
+# ---------------------------------------------------------------- 2b. 提示音退役
+def test_link_domain_is_silent_by_construction(tmp_path, monkeypatch):
+    """D91：Agent 提示音整体退役——联动域不再有任何声音出口（防复活闸）。
+
+    播放漏斗照旧钉住（winmm 直放 / Qt 后端全经过这里）：联动全生命周期跑完，
+    漏斗必须一次都不被触发；顺带钉住运行期音效 API 零残留。
+    """
     from pet import click_sound
-    calls = []
+
+    calls: list[tuple[str, str]] = []
     monkeypatch.setattr(click_sound._pool, "play_sound",
                         lambda path, volume=1.0: calls.append(("pool", path)) or True)
     monkeypatch.setattr(click_sound._pool, "play_with_winmm",
                         lambda path, volume=1.0: calls.append(("winmm", path)) or True)
     monkeypatch.setattr(click_sound._pool, "play_with_qt",
                         lambda path, volume=1.0: calls.append(("qt", path)) or True)
-    return calls
-
-
-def test_link_sounds_silent_when_sound_disabled(tmp_path, monkeypatch, sound_spy):
-    """sound_enabled=False：start/done/error 全生命周期零声音（含 winmm 直放路径）。"""
     cfg = Config(base=tmp_path)
-    cfg.data["agent_link"].update({
-        "sound_enabled": False,
-        "sound_start_path": "builtin:agent-start",
-        "sound_done_path": "builtin:agent-done",
-        "sound_error_path": "builtin:agent-error",
-    })
+    # 存量配置里的旧音效键读入即丢弃（不迁移、不报警）
+    cfg.data["agent_link"]["sound_enabled"] = True
     mgr = AgentLinkManager(_Win(), cfg, min_interval=0.0)
     try:
-        mgr._on_agent_state("dsh", "working")     # start 点
-        mgr._on_agent_state("dsh", "error")       # error 点
+        assert not hasattr(mgr, "_emit_sound"), "提示音退役后不应再存在 _emit_sound"
+        assert not hasattr(mgr, "_sound_last_at") and not hasattr(mgr, "_sound_last_event")
+        mgr._on_agent_state("dsh", "working")     # 原 start 点
+        mgr._on_agent_state("dsh", "error")       # 原 error 点
         mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")                     # done 点
-        # 收敛器 attention 路径（waiting_approval 纯提示）也不许响
+        mgr._fire_done("dsh")                     # 原 done 点
         mgr._on_dsh_converged_state("working", "waiting_approval")
-        assert sound_spy == [], f"sound_enabled=false 时联动域必须零声音，实际: {sound_spy}"
-    finally:
-        mgr.shutdown()
-
-
-def test_link_sounds_play_through_funnel_when_enabled(tmp_path, monkeypatch, sound_spy):
-    """对照组：sound_enabled=True 且路径有效时，声音确实经过同一漏斗（防假绿）。"""
-    cfg = Config(base=tmp_path)
-    cfg.data["agent_link"].update({"sound_enabled": True, "sound_cooldown_seconds": 0.0})
-    sound = tmp_path / "s.wav"
-    sound.write_bytes(b"RIFF")
-    monkeypatch.setattr(agent_link, "resolve_builtin_sound", lambda _p: sound)
-    mgr = AgentLinkManager(_Win(), cfg, min_interval=0.0)
-    try:
-        mgr._on_agent_state("dsh", "working")
-        assert sound_spy, "开关打开时 start 音效必须到达播放漏斗"
+        assert calls == [], f"提示音退役后联动域必须零声音，实际: {calls}"
+        cfg.save()
+        cfg.reload()
+        assert "sound_enabled" not in cfg.data["agent_link"], "旧键必须读入即丢弃"
     finally:
         mgr.shutdown()
 

@@ -114,8 +114,8 @@ def is_active(feature_id: str) -> bool:
     硬依赖（如只开 file_interpret 不开 chat）时按不可用计——门控三层
     （菜单/设置/执行）共用这个判据，不会出现「入口在、点了没反应」。
     不在清单里的 id（核心能力、空串）不受门控，恒 True。
-    pinned 模块（D86：天气/抽签/节日/语音）开关归各自设置页，恒激活——
-    功能页不再给第二套模块停用开关。
+    pinned 模块（D86/D88/D89：天气/抽签/节日/语音/待办/AI 对话/语音输入）
+    开关归各自设置页或由热键决定，恒激活——功能页不再给第二套停用开关。
     """
     if feature_id not in FEATURES:
         return True

@@ -1,36 +1,41 @@
 # -*- coding: utf-8 -*-
-"""设置页「功能」域：卡片页 + staged 写回的测试。
+"""功能模块卡片：构造 + staged 写回的测试。
 
 seam 是真实的 ``ModernSettingsDialog`` + 真实 ``Config``（tmp_path 落盘），
 与本仓库设置测试同口径（QT_QPA_PLATFORM=offscreen）。
 
-覆盖（对应 docs/SETTINGS-CHANGE-GATES.md 准出）：
+D91：不再有独立的「功能模块」页——卡片由 ``FeaturesPage`` 统一构造与 staged
+写回，分别挂到各业务域（Agent 联动 / DSH 连接 / 常规·窗口与系统 /
+看看屏幕 / 文件识别）；顶部说明条、「全部开启 / 全部关闭」按钮与核心能力说明区
+随模块页一起退役。
 
-- 页面装配：16 张功能卡、按 features 分组的 5 个分组、侧栏「功能」在「菜单」之后；
+覆盖：
+
+- 卡片构造：可停用模块全部出卡、全部由业务页承载（EXTERNAL_CARDS）；
+- 卡片归属：六张卡各落在正确的域页；
 - staged 语义：开关只改内存 pending 集，**不落盘**；
 - ``write_to_config``：有改动才 ``config.set``、未改动不碰配置（不触发无谓写盘）；
 - 「全部关闭」→ 保存后盘上 ``enabled=[]``（合法空集，不回退成全激活）；
-- 硬依赖提示：只勾 file_interpret 不勾 chat 时，chat 卡下出现「××需要它才能用」；
-- 快捷按钮：推荐套件 / 全部开启 / 全部关闭改的是 pending 集。
+- 硬依赖提示：只勾主动识屏不勾看看屏幕时，看看屏幕卡下出现「××需要它才能用」。
 """
 from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 import pet.modern_settings_dialog as settings_mod  # noqa: E402
 from pet.config import Config  # noqa: E402
 from pet.feature_activation import CURRENT_VERSION, pending_enabled  # noqa: E402
 from pet.features import (FEATURES, MIGRATION_BASELINE,  # noqa: E402
                           toggleable_features)
-from pet.settings_features import RECOMMENDED_SUITE, FeaturesPage  # noqa: E402
-from pet.settings_widgets import SettingsSection  # noqa: E402
+from pet.settings_features import EXTERNAL_CARDS, FeaturesPage  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 
@@ -42,7 +47,7 @@ def _dialog(tmp_path: Path, monkeypatch):
 
 def _page(dialog) -> FeaturesPage:
     page = dialog._features_page
-    assert isinstance(page, FeaturesPage), "「功能」页没有接线（_features_page）"
+    assert isinstance(page, FeaturesPage), "卡片构造器没有接线（_features_page）"
     return page
 
 
@@ -65,61 +70,91 @@ def dialog(tmp_path, monkeypatch):
         dlg.close()
 
 
-# ------------------------------------------------------------------ 页面装配
-def test_page_builds_all_feature_cards_grouped_by_category(dialog):
+def _page_title_of(dialog, widget) -> str | None:
+    """widget 所在域页的侧栏标题；未挂进任何域页返回 None。"""
+    for index in range(dialog.pages.count()):
+        page = dialog.pages.widget(index)
+        if page.isAncestorOf(widget):
+            return dialog.sidebar.item(index).text()
+    return None
+
+
+# ------------------------------------------------------------------ 卡片构造与归属
+def test_all_toggleable_cards_built_and_relocated(dialog):
     page = _page(dialog)
     specs = toggleable_features()
-    assert len(specs) == 8, (
-        "功能页只列可停用模块：13 - D86 pinned 4（天气/抽签/节日/语音）"
-        " - D88 pinned 1（待办）= 8；"
-        "music 已随 D27、灵动岛/直播捕获/跨屏/快捷启动已随 D51 摘除；live 随 D67 新增"
+    assert len(specs) == 6, (
+        "可停用模块：13 - D86/D88 pinned 5（天气/抽签/节日/语音/待办）"
+        " - D89 pinned 2（AI 对话/语音输入）= 6，全部由业务页承载"
     )
-    # D86：pinned 模块不再出卡，开关归各自设置页。
-    for pinned_id in ("weather", "divination", "festival", "voice", "todo"):
+    assert set(EXTERNAL_CARDS) == {spec.id for spec in specs}, (
+        "D91：全部卡片都挂在业务页（模块页已退役），EXTERNAL_CARDS 必须覆盖全集")
+    for pinned_id in ("weather", "divination", "festival", "voice", "todo", "chat", "voice_input"):
         assert page.findChild(settings_mod.QFrame, f"featureCard_{pinned_id}") is None
     for spec in specs:
-        card = page.findChild(settings_mod.QFrame, f"featureCard_{spec.id}")
-        assert card is not None, f"缺卡片：{spec.id}"
+        card = page._cards[spec.id]
+        assert card is page.external_cards[spec.id]
         assert card.label.text() == spec.name
         assert card.hint_label.text() == spec.desc
         if spec.id == "live":
             # D67：live 显式不进升级继承基线——未判定安装首次打开默认不激活。
             assert card.toggle.isChecked() is False
             continue
+        if spec.id == "proactive":
+            # D89 修订：主动识屏卡的初始勾选 = 行为总开关（出厂关），不是 pending 集。
+            continue
         assert card.toggle.isChecked() is True, "老用户首次打开 pending 即全激活"
-    sections = [s for s in page.findChildren(SettingsSection)]
-    titles = [s.findChild(settings_mod.QLabel, "sectionTitle").text() for s in sections]
-    assert titles == list(_grouped_specs()), f"分组不齐或顺序不对：{titles}"
-    # 组内卡片顺序 = toggleable_features() 声明顺序
-    for section, (category, group_specs) in zip(
-            sections, _grouped_specs().items(), strict=True):
-        assert section.rows == [page._cards[s.id] for s in group_specs], category
 
 
-def _grouped_specs() -> dict[str, list]:
-    grouped: dict[str, list] = {}
-    for spec in toggleable_features():
-        grouped.setdefault(spec.category, []).append(spec)
-    return grouped
+def test_cards_live_in_their_business_domains(dialog):
+    """D91 的卡片去向契约：每张卡各归其业务域，谁都不许无主。"""
+    expected = {
+        "agent_link": "Agent 联动",
+        "live": "DSH 连接",
+        "system_tools": "常规",
+        "vision": "功能",
+        "proactive": "功能",
+        "file_interpret": "功能",
+    }
+    for fid, domain in expected.items():
+        card = _page(dialog)._cards[fid]
+        assert _page_title_of(dialog, card) == domain, fid
+        assert not card.isHidden(), f"{fid} 卡不该处于显式隐藏态（业务页已认领）"
 
 
-def test_features_domain_sits_after_the_menu_domain_in_sidebar(dialog):
+def test_feature_cards_no_longer_have_a_modules_page(dialog):
+    """模块页退役：说明条、批量按钮与核心能力说明区都不许再出现。"""
+    page = _page(dialog)
+    from PySide6.QtWidgets import QPushButton
+    for name in ("featureEnableAll", "featureDisableAll", "featurePresetRecommended"):
+        assert page.findChild(QPushButton, name) is None
+    texts = " ".join(lb.text() for lb in page.findChildren(QLabel))
+    assert "勾选的功能重启桌宠后生效" not in texts
+    assert "始终开启的核心能力" not in texts
+    # 每张卡自己的「待重启生效」标记保留（拨动后仍要能看见改动尚未生效）
+    assert _page(dialog)._cards["system_tools"].pending_mark.text() == "· 待重启生效"
+
+
+def test_dsh_connection_domain_sits_after_features_and_agent_after_it(dialog):
     labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-    assert labels.index("功能") == labels.index("菜单") + 1
-    assert dialog.select_page("功能") is True
-    assert dialog.sidebar.currentItem().text() == "功能"
+    assert labels.index("DSH 连接") == labels.index("功能") + 1
+    assert labels.index("Agent 联动") == labels.index("DSH 连接") + 1
+    assert "AI 与对话" not in labels
+    assert "自动化与联动" not in labels
+    assert dialog.select_page("DSH 连接") is True
+    assert dialog.sidebar.currentItem().text() == "DSH 连接"
 
 
 def test_badges_follow_build_constraints(dialog):
     page = _page(dialog)
-    chat = page._cards["chat"]
-    badges = [lb.text() for lb in chat.findChildren(settings_mod.QLabel, "settingHint")]
-    # 对话要过 DSH，徽标是「对接」而不是泛泛的「联网」
+    # D89：chat 卡退役，改用文件解读卡验证「对接」徽标（它同样走 DSH）
+    file_card = page.external_cards["file_interpret"]
+    badges = [lb.text() for lb in file_card.findChildren(settings_mod.QLabel, "settingHint")]
     assert any("对接" in text for text in badges)
     assert not any("联网" in text for text in badges)
     assert any("可能要花钱/凭据" in text for text in badges)
     # D86：只做本地联网的天气/抽签已移出功能页，剩余模块的联网能力都经 DSH，
-    # 统一显示「对接」——功能页不再出现「联网」徽标。
+    # 统一显示「对接」——卡片不再出现「联网」徽标。
     hints = " ".join(
         lb.text() for lb in page.findChildren(settings_mod.QLabel, "settingHint"))
     assert "联网" not in hints
@@ -127,13 +162,6 @@ def test_badges_follow_build_constraints(dialog):
     system_text = " ".join(
         lb.text() for lb in system.findChildren(settings_mod.QLabel, "settingHint"))
     assert "会拉起外部程序" in system_text
-
-
-def test_info_bar_states_restart_semantics(dialog):
-    page = _page(dialog)
-    texts = " ".join(lb.text() for lb in page.findChildren(settings_mod.QLabel))
-    assert "勾选的功能重启桌宠后生效" in texts
-    assert "重启后生效" in texts
 
 
 # ------------------------------------------------------------------ staged 语义
@@ -185,19 +213,33 @@ def test_write_to_config_preserves_unknown_ids(dialog, tmp_path, monkeypatch):
     try:
         page2 = _page(dialog2)
         assert set(page2.pending()) == {"file_interpret"}
-        page2._cards["chat"].toggle.setChecked(True)
+        page2._cards["system_tools"].toggle.setChecked(True)
         page2.write_to_config(dialog2.config)
         saved = dialog2.config.data["feature_activation"]
-        assert saved["enabled"] == ["file_interpret", "chat", "future_module_x"], (
+        assert saved["enabled"] == ["file_interpret", "system_tools", "future_module_x"], (
             "未知模块 ID 必须原样保留（降级/再升级恢复）")
     finally:
         dialog2.close()
 
 
+def _uncheck_all(page) -> None:
+    """把全部卡片拨到关（模拟用户逐卡操作；批量按钮已随模块页退役）。
+
+    主动识屏卡的初始勾选跟行为总开关走（出厂关）但 pending 集里仍有它——
+    先勾上再关掉，让 pending 真正清空（程序化 setChecked 不受置灰影响）。
+    """
+    for card in page._cards.values():
+        card.toggle.setChecked(False)
+    proactive = page._cards["proactive"].toggle
+    proactive.setChecked(True)
+    proactive.setChecked(False)
+
+
 # ------------------------------------------------------------------ 全部关闭 = 合法空集
-def test_disable_all_then_save_persists_empty_enabled_list(dialog):
+def test_unchecking_every_card_then_save_persists_empty_enabled_list(dialog):
+    """逐卡关掉（批量按钮已随模块页退役）→ 保存后盘上 enabled=[]。"""
     page = _page(dialog)
-    page.findChild(QPushButton, "featureDisableAll").click()
+    _uncheck_all(page)
     app.processEvents()
     assert page.pending() == []
     assert dialog._write_config() is True
@@ -209,45 +251,101 @@ def test_disable_all_then_save_persists_empty_enabled_list(dialog):
     assert pending_enabled(dialog.config) == []
 
 
-def test_enable_all_and_recommended_suite_only_touch_pending(dialog):
-    page = _page(dialog)
-    page.findChild(QPushButton, "featureDisableAll").click()
-    page.findChild(QPushButton, "featurePresetRecommended").click()
-    app.processEvents()
-    assert page.pending() == list(RECOMMENDED_SUITE)
-    assert set(page.pending()) == {"chat"}
-    page.findChild(QPushButton, "featureEnableAll").click()
-    app.processEvents()
-    assert page.pending() == [spec.id for spec in toggleable_features()]
-    assert all(card.toggle.isChecked() for card in page._cards.values())
-
-
 # ------------------------------------------------------------------ 硬依赖提示
 def test_dependency_hint_names_checked_dependents(dialog):
     page = _page(dialog)
-    page.findChild(QPushButton, "featureDisableAll").click()
-    page._cards["file_interpret"].toggle.setChecked(True)
+    for card in page._cards.values():
+        card.toggle.setChecked(False)
+    # D89：chat 恒开，不再有「缺 chat」提示；新的硬依赖是主动识屏 → 看看屏幕。
+    # 真实可达路径：先开看看屏幕把主动识屏勾上，再关掉看看屏幕（卡片保留勾选但置灰）。
+    vision = page._cards["vision"].toggle
+    proactive = page._cards["proactive"].toggle
+    vision.setChecked(True)
+    proactive.setChecked(True)
+    vision.setChecked(False)
     app.processEvents()
-    chat_hint = page._cards["chat"].dep_hint
-    assert chat_hint.isVisible() or chat_hint.text(), "chat 卡下应有依赖提示行"
-    assert chat_hint.text() == "「文件解读」需要它才能用"
-    # 勾回 chat：提示消失
-    page._cards["chat"].toggle.setChecked(True)
+    vision_hint = page._cards["vision"].dep_hint
+    assert vision_hint.text() == "「主动识屏」需要它才能用"
+    assert proactive.isChecked() is True and proactive.isEnabled() is False
+    # 勾回看看屏幕：提示消失，主动识屏恢复可选
+    vision.setChecked(True)
     app.processEvents()
-    assert page._cards["chat"].dep_hint.text() == ""
-    assert page._cards["chat"].dep_hint.isVisible() is False
-    # 多个依赖者：vision 也硬依赖 chat
-    page._cards["chat"].toggle.setChecked(False)
-    page._cards["vision"].toggle.setChecked(True)
+    assert page._cards["vision"].dep_hint.text() == ""
+    assert page._cards["vision"].dep_hint.isVisible() is False
+    assert proactive.isEnabled() is True
+
+
+def test_proactive_toggle_is_not_selectable_without_vision(dialog):
+    """D89：看看屏幕关着 → 主动识屏开关不可选。"""
+    page = _page(dialog)
+    vision = page._cards["vision"].toggle
+    proactive = page._cards["proactive"].toggle
+    assert proactive.isEnabled() is vision.isChecked()
+
+    vision.setChecked(False)
     app.processEvents()
-    assert "「文件解读」" in page._cards["chat"].dep_hint.text()
-    assert "「看看屏幕」" in page._cards["chat"].dep_hint.text()
+    assert proactive.isEnabled() is False, "看看屏幕关着，主动识屏不该还能选"
+    assert dialog.findChild(
+        settings_mod.SettingRow, "settingRow_proactive_enabled"
+    ) is None, "「开启主动识屏」设置行应已退役（唯一开关 = 功能卡）"
+
+    vision.setChecked(True)
+    app.processEvents()
+    assert proactive.isEnabled() is True
+
+
+def test_proactive_card_initial_state_follows_behavior(dialog):
+    """D89 修订：唯一开关的初始勾选 = 行为总开关（不是模块激活集）。"""
+    if not hasattr(dialog, "pro_enabled_check"):
+        pytest.skip("主动识屏控件只在 Windows 构造")
+    page = _page(dialog)
+    assert page._cards["proactive"].toggle.isChecked() is dialog.pro_enabled_check.isChecked()
+
+
+def test_proactive_card_is_the_only_switch_and_drives_behavior(dialog):
+    """D89：唯一开关是功能卡；拨动它同步隐藏的行为总开关（保存时落盘）。"""
+    if not hasattr(dialog, "pro_enabled_check"):
+        pytest.skip("主动识屏控件只在 Windows 构造")
+    page = _page(dialog)
+    card = page._cards["proactive"].toggle
+    control = dialog.pro_enabled_check
+
+    card.setChecked(False)
+    app.processEvents()
+    assert control.isChecked() is False
+    card.setChecked(True)
+    app.processEvents()
+    assert control.isChecked() is True
+    assert dialog.findChild(settings_mod.SettingRow, "settingRow_proactive_enabled") is None
+
+
+def test_proactive_card_writes_behavior_even_before_module_is_active(tmp_path, monkeypatch):
+    """刚勾上功能卡、模块要重启才激活：行为键也必须写进去，否则重启后开着不跑。"""
+    from pet import feature_activation
+
+    if sys.platform != "win32":
+        pytest.skip("主动识屏控件只在 Windows 构造")
+    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
+    feature_activation.freeze_snapshot_for_tests([])
+    dlg = None
+    try:
+        dlg = settings_mod.ModernSettingsDialog(Config(base=tmp_path), include_ai=True)
+        card = dlg._features_page._cards["proactive"].toggle
+        dlg._features_page._cards["vision"].toggle.setChecked(True)
+        card.setChecked(True)
+        app.processEvents()
+        assert dlg._write_config() is True
+        assert (dlg.config.get("proactive_screen") or {}).get("enabled") is True
+    finally:
+        if dlg is not None:
+            dlg.close()
+        feature_activation.reset_snapshot_for_tests()
 
 
 def test_dependency_hint_does_not_block_saving(dialog):
     """blocked 不强制拦保存：UI 如实显示，运行时自然不可用（任务口径）。"""
     page = _page(dialog)
-    page.findChild(QPushButton, "featureDisableAll").click()
+    _uncheck_all(page)
     page._cards["file_interpret"].toggle.setChecked(True)
     page.write_to_config(dialog.config)
     dialog.config.save()
@@ -260,25 +358,21 @@ def test_discard_on_close_without_save_keeps_disk(dialog):
     page = _page(dialog)
     before = _read_disk(dialog.config)
     page._cards["file_interpret"].toggle.setChecked(False)
-    page._cards["chat"].toggle.setChecked(False)
+    page._cards["system_tools"].toggle.setChecked(False)
     app.processEvents()
     pinned = {fid for fid, spec in FEATURES.items() if spec.pinned}
-    assert set(page.pending()) == set(MIGRATION_BASELINE) - pinned - {"file_interpret", "chat"}
+    assert set(page.pending()) == set(MIGRATION_BASELINE) - pinned - {"file_interpret", "system_tools"}
     assert _read_disk(dialog.config) == before, "未走保存链就落盘（取消丢弃语义被破坏）"
 
 
-def test_card_shows_entry_names_and_core_note(tmp_path, monkeypatch):
-    """「对应：」行告诉用户关掉卡片会消失什么；底部说明区列出不可关的核心能力。"""
-    from PySide6.QtWidgets import QLabel
-
+def test_card_shows_entry_names(tmp_path, monkeypatch):
+    """「对应：」行告诉用户关掉卡片会消失什么。"""
     dlg = _dialog(tmp_path, monkeypatch)
     try:
         page = _page(dlg)
         file_card = page._cards["file_interpret"]
         texts = [lb.text() for lb in file_card.findChildren(QLabel)]
         assert any(t.startswith("对应：") and "拖文件" in t for t in texts)
-        page_texts = [lb.text() for lb in page.findChildren(QLabel)]
-        assert any("始终开启的核心能力" in t and "动画播放" in t for t in page_texts)
     finally:
         dlg.close()
         app.processEvents()
@@ -287,7 +381,7 @@ def test_card_shows_entry_names_and_core_note(tmp_path, monkeypatch):
 def test_card_marks_pending_restart_only_after_change(dialog):
     """拨动开关立刻点亮「待重启生效」，拨回原状就熄灭（用户能看见改动没生效）。"""
     page = _page(dialog)
-    card = page._cards["voice_input"]
+    card = page._cards["system_tools"]
     before = card.toggle.isChecked()
     # 页面本身没 show，用 isHidden 判显隐标记（isVisible 会连带父级）
     assert card.pending_mark.isHidden()

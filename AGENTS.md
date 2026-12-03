@@ -233,6 +233,17 @@ exact breakpoint there; see `docs/agents/handoff.md`.
 
 ## Context pointers
 
+> **fork 阅读纪律（2026-12-04，控 token）**：`docs/` 下 277 份文档（16MB）是上游编年史
+> （PR 报告 / RELEASE 说明 / 截图），**不在自动注入链，但整读会很贵**——遵守三条：
+> ① `docs/INDEX.md`（222KB）只当检索目录用：`grep -n` 定位条目后只读目标文件，**不整读**；
+> ② 指向 `PR-REPORT-*` / `RELEASE-*` / `ISSUE-*` 的「when changing」条目：只读**结论段或
+> 目标小节**（`grep -n` 找到再 `Read offset/limit`），不整读；历史报告描述的是上游当时的
+> 决策与事实，**fork 现状以 workspace `docs/fork-deltas.md` 为准，冲突时台账优先**；
+> ③ 残留排查 / 口径对齐类全仓 grep 一律加 `--glob '!docs/'`（上游历史文档里的旧口径
+> ——3080、音乐域、灵动岛、本地 LLM 等——会被大量命中，全部不是 fork 现状）。
+> 活规范文档（`ONEDIR_PACKAGING` / `SETTINGS-CHANGE-GATES` / `STABLE_BUILDS` /
+> `AGENT_LINK_PROTOCOL` / `ASSET-PIPELINE`）是「怎么做」的现行规范，改动前照常读。
+
 找文档先查 `docs/INDEX.md`（全文档入口索引：每条一句话 + 何时必读）；
 新文档入场必须按其中的规则登记并互链。高频专项指针：
 

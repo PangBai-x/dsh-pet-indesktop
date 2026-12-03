@@ -334,33 +334,27 @@ def test_v1_long_hints_fit_their_labels_at_compact_width(tmp_path, monkeypatch):
         dialog.close()
 
 
-# --------------------------------------------------------------------- V3 Agent 折叠框
-def test_v3_agent_box_is_collapsed_and_only_holds_the_chime_rows(tmp_path, monkeypatch):
-    """Agent 折叠框默认收起、只收提示音组，消费统计留在框外；展开后内容可见。"""
+# ------------------------------------------- V3 自定义台词折叠框（原 Agent 折叠框）
+def test_v3_phrase_box_is_collapsed_and_keyboard_expandable(tmp_path, monkeypatch):
+    """自定义台词折叠框默认收起；键盘 Space 也能展开，展开后行可见。
+
+    （Agent 提示音折叠框已随 D91 退役；本交互契约换到同页的台词折叠框上钉住。）
+    """
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
-        chime_keys = ("agent_sound_enabled", "agent_sound_start", "agent_sound_done",
-                      "agent_sound_error", "agent_sound_volume", "agent_sound_cooldown")
-        box: CollapsibleGroup = dialog.agent_link_box
+        box: CollapsibleGroup = dialog.dialogue_phrases_box
         assert box.is_expanded() is False
         assert box.body.isHidden()
-        for key in chime_keys:
-            assert box.isAncestorOf(_row(dialog, key)), f"{key} 必须留在提示音组里"
+        assert box.isAncestorOf(_row(dialog, "dialogue_start")), "逐事件文案行必须留在台词折叠框里"
 
-        page, _sections = _page_sections(dialog, "自动化与联动", "agent")
-        for key in chime_keys:
-            assert _row(dialog, key).isVisibleTo(page) is False, "收起时内容不该可见"
+        page, _sections = _page_sections(dialog, "Agent 联动")
+        assert _row(dialog, "dialogue_start").isVisibleTo(page) is False, "收起时内容不该可见"
 
         QTest.keyClick(box.toggle, Qt.Key.Key_Space)  # 键盘也能展开
         app.processEvents()
         assert box.is_expanded() is True
         assert box.body.isHidden() is False
-        assert _row(dialog, "agent_sound_enabled").isVisibleTo(page)
-
-        dialog.agent_sound_check.setChecked(True)  # 总开关打开：细项随之可见
-        app.processEvents()
-        for key in chime_keys:
-            assert _row(dialog, key).isVisibleTo(page), f"{key} 展开后必须可见"
+        assert _row(dialog, "dialogue_start").isVisibleTo(page)
     finally:
         dialog.close()
 
@@ -382,22 +376,16 @@ def test_v4_search_expands_pre_existing_advanced_groups(tmp_path, monkeypatch):
         dialog.close()
 
 
-def test_v4_search_expands_the_agent_box_multi_match(tmp_path, monkeypatch):
-    """搜「提示音」命中 5 行、全部落在同一折叠框内：折叠框自动展开且行可见。"""
+def test_v4_search_expands_the_phrase_box_multi_match(tmp_path, monkeypatch):
+    """搜「开始工作」（逐事件文案行）命中折叠框内部：折叠框自动展开且行可见。"""
     dialog, _cfg = _dialog(tmp_path, monkeypatch)
     try:
-        assert dialog.agent_link_box.is_expanded() is False, "先确认默认是收起的"
-        row = _search(dialog, "提示音")
-        assert dialog.agent_link_box.is_expanded() is True
-        assert dialog.sidebar.currentItem().text() == "自动化与联动"
+        assert dialog.dialogue_phrases_box.is_expanded() is False, "先确认默认是收起的"
+        row = _search(dialog, "开始工作")
+        assert dialog.dialogue_phrases_box.is_expanded() is True
+        assert dialog.sidebar.currentItem().text() == "Agent 联动"
         assert row.isVisibleTo(_current_page(dialog))
-
-        QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
-        app.processEvents()
-        second = _current_match(dialog)
-        assert dialog.search_status.text().startswith("2/")
-        assert dialog.agent_link_box.isAncestorOf(second)
+        assert dialog.search_status.text() == "1/1 · 开始工作"
     finally:
         dialog.close()
-
 

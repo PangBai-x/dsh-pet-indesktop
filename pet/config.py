@@ -239,16 +239,8 @@ def _default_agent_link_data() -> dict:
         # 自定义联动 Agent（协议见 docs/AGENT_LINK_PROTOCOL.md §4）：只读监听
         # 用户指定的事件文件，不写外部配置、无需授权弹窗，默认空
         "custom_agents": [],
-        # 音效配置
-        "sound_enabled": False,
-        "sound_start_path": "builtin:agent-start",
-        "sound_done_path": "builtin:agent-done",
-        "sound_error_path": "builtin:agent-error",
-        "sound_volume": 0.65,
-        "sound_cooldown_seconds": 2.0,
-        "sound_start_enabled": True,
-        "sound_done_enabled": True,
-        "sound_error_enabled": True,
+        # D91：Agent 提示音（sound_* 八键）整体退役——不再有设置入口，运行期
+        # 也不再播放；旧键由 _AGENT_LINK_REMOVED_KEYS 读入即丢弃。
     }
 
 
@@ -296,6 +288,10 @@ _AGENT_LINK_REMOVED_KEYS = (
     "exploration_watchdog_control_threshold", "exploration_watchdog_cooldown_steps",
     "exploration_watchdog_early_grace_minutes", "exploration_watchdog_long_run_minutes",
     "exploration_watchdog_long_think_seconds",
+    # D91：Agent 提示音整体退役（设置行、运行期播放与这些键一并删除）。
+    "sound_enabled", "sound_start_enabled", "sound_done_enabled", "sound_error_enabled",
+    "sound_start_path", "sound_done_path", "sound_error_path",
+    "sound_volume", "sound_cooldown_seconds",
 )
 
 
@@ -341,23 +337,12 @@ def _clean_agent_link_data(raw: Any) -> dict:
         "claude",
         "cursor",
         "opencode",
-        "sound_enabled",
-        "sound_start_enabled",
-        "sound_done_enabled",
-        "sound_error_enabled",
     ):
         if key in raw:
             result[key] = bool(raw[key])
-    for key in ("sound_start_path", "sound_done_path", "sound_error_path"):
-        if key in raw:
-            val = str(raw[key] or "").strip()[:500]
-            result[key] = val or defaults[key]
-    if "sound_volume" in raw:
-        result["sound_volume"] = _float_or_default(raw.get("sound_volume"), defaults["sound_volume"], 0.0, 1.0)
-    if "sound_cooldown_seconds" in raw:
-        result["sound_cooldown_seconds"] = _float_or_default(raw.get("sound_cooldown_seconds"), defaults["sound_cooldown_seconds"], 0.0, 30.0)
     # 减法后退役的键（概率门 / 卡住检测 / 行为模式 / 探索看门狗，含它们的旧
-    # 布尔/百分比前身）：读入即丢弃，保存时不再写回，配置里不留死键。
+    # 布尔/百分比前身；D91 起含 Agent 提示音八键）：读入即丢弃，保存时不再写回，
+    # 配置里不留死键。
     for dead_key in _AGENT_LINK_REMOVED_KEYS:
         result.pop(dead_key, None)
     return result
@@ -1000,14 +985,15 @@ class Config:
             # 全局快捷键（进程级，不随每宠不同）：空串 = 未绑定。
             # 动作见 pet/hotkeys.py 的 ACTIONS；写进来时按 hotkey_spec 收成
             # 规范形式，不认识的一律清空（配置里不存脏值）。
-            # 语音输入三件套（M3.3，D17）默认绑 F 区（F9/F10/F11）：吞键特性是
-            # 设计接受项；功能页关掉「语音输入」模块后这三颗键不注册（不吞键）。
+            # 语音输入三件套（M3.3，D17；D90 起出厂**不绑**）：裸 F 区热键会全局
+            # 吞键，新装用户还没决定要不要语音输入就被占掉三颗键——默认留空，
+            # 用户到「常规 → 快捷键」自己绑（hotkey_spec 放行 F1..F24 裸键）。
             "hotkey_open_chat": "",
             "hotkey_look_screen": "",
             "hotkey_screen_capture": "",
-            "hotkey_voice_record": "F9",
-            "hotkey_voice_send": "F10",
-            "hotkey_voice_capture": "F11",
+            "hotkey_voice_record": "",
+            "hotkey_voice_send": "",
+            "hotkey_voice_capture": "",
             # 语音输入录音上限（D17，2026-11-24 改为可调）：默认 60 秒；
             # 10–240 秒夹紧（240s × 32KB/s ≈ 7.68MB，留余量给插件 8MB 上限）；
             # 到上限 = 整段取消丢弃（不截断、不进待发送）。

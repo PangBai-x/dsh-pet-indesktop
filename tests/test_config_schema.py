@@ -79,7 +79,7 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "feature_activation",
         "ffmpeg_recycle_minutes",
         "first_frame_cache_max_mb",
-        # 全局快捷键（进程级；空串 = 不绑；语音三件套默认 F9/F10/F11，M3.3 D17）
+        # 全局快捷键（进程级；空串 = 不绑；语音三件套出厂不绑，M3.3 D17 / D90）
         "hotkey_open_chat",
         "hotkey_look_screen",
         "hotkey_screen_capture",

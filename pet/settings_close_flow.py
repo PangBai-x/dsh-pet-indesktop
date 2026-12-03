@@ -1,15 +1,19 @@
 # -*- coding: utf-8 -*-
-"""设置窗关闭前的保存闸门：失败不再是"关不掉"的死路，代次冲突也不再冒充写盘失败。
+"""设置窗「保存并退出」的落盘闸门：失败不再是"关不掉"的死路，代次冲突也不冒充写盘失败。
+
+**保存语义（D90 起）**：只有点「保存并退出」才写盘。直接关窗（X / Esc / 关闭按钮）
+**不保存**，本次窗口里的改动随窗口一起丢弃——这正是用户要的"没点保存就不落盘"。
+关闭路径上因此不再有任何写盘与失败框（Qt 的 ``closeEvent`` 自己收尾），本模块只服务
+「保存并退出」这一条显式保存链。
 
 问题（2026-10-10 实机 ``.scratch/product-approved-gui-20261010/REPORT.md`` §4）：设置窗
 开着的时候这只宠被托盘退出又重新生成（slot 代次 1 → 2，合法写者），旧窗口再点
-「保存并退出」/ X / Esc 时，代次防覆盖门拒绝旧表单落盘 → ``_write_config`` 返回 False →
-``closeEvent`` ignore、``reject`` 不关窗，用户手上只剩"杀进程"一条路；而提示还把
-"代次落后"说成"配置未能写入磁盘"，把排查方向指错。
+「保存并退出」时，代次防覆盖门拒绝旧表单落盘 → ``_write_config`` 返回 False，旧实现
+把窗口变成关不掉的死路；而提示还把"代次落后"说成"配置未能写入磁盘"，把排查方向指错。
 
-本模块把"关窗前的最后一次落盘"收口成一处，三种结局各自明确：
+本模块把"这次保存"收口成一处，三种结局各自明确：
 
-- **已落盘**：照常关窗，``_apply_autostart`` 一并应用（它抛异常时不放行异常——见下）；
+- **已落盘**：关闭窗口，``_apply_autostart`` 一并应用（它抛异常时不放行异常——见下）；
 - **失败 + 用户选「继续编辑」**：不关窗，草稿一个字节都不动（默认钮与 Esc 都落在这一支，
   误触不会丢改动）；
 - **失败 + 用户选「放弃未保存的改动并关闭」**：不再往磁盘写任何东西，窗口照常关闭。
@@ -25,33 +29,21 @@
 档案那一路被代次门挡住时，全局那一半通常已经落盘了——它不会撤回，文案必须如实说出来
 （``SaveFailure.slot_written`` / ``global_written``）。"已回滚"是做不到的承诺，界面不许许。
 
-**放弃必须真的作废草稿**（2026-10-11 增量审查 CF01）：关窗只关掉窗口，草稿留在配置面上
-——进程内 fallback（设置进程隔离关闭 / ``startDetached`` 失败）下，设置窗与运行期共用
-**同一个** ``SlotRoutedConfig``（``app.py`` 把它挂在 ``PetInstance`` 上，``modern_settings_
-dialog`` 的 ``route_settings_config`` 对已路由对象原样返回），而 ``Config.set()`` 改的就是
-那份内存。只记 ``_close_decided`` 就关窗，待写草稿会留在那里，下一次**无关**保存（改播放
-速度）把它一起 flush 落盘：用户明确放弃过的改动重新生效。所以选放弃时调用
-:func:`discard_unsaved_drafts`：作废两路待写区、把共享内存退回成功基线并重读核对（不写盘、
-不洗编辑代次、不回滚已写成功的那一半）。核对不上时**可见地**说明"这次没能核对磁盘"
-（:func:`notify_discard_unverified`）——作废是真的，磁盘现状没核对也是真的，两句话都要有。
+**放弃必须真的作废草稿**（2026-10-11 增量审查 CF01）：进程内 fallback（设置进程隔离关闭 /
+``startDetached`` 失败）下，设置窗与运行期共用**同一个** ``SlotRoutedConfig``（``app.py``
+把它挂在 ``PetInstance`` 上，``modern_settings_dialog`` 的 ``route_settings_config`` 对已路由
+对象原样返回），而 ``Config.set()`` 改的就是那份内存。只关窗不作废，待写草稿会留在那里，
+下一次**无关**保存（改播放速度）把它一起 flush 落盘：用户明确放弃过的改动重新生效。所以
+选放弃时调用 :func:`discard_unsaved_drafts`：作废两路待写区、把共享内存退回成功基线并重读
+核对（不写盘、不洗编辑代次、不回滚已写成功的那一半）。核对不上时**可见地**说明"这次没能
+核对磁盘"（:func:`notify_discard_unverified`）——作废是真的，磁盘现状没核对也是真的，
+两句话都要有。
 
 **未预期异常不静默**：``_write_config`` 抛异常时不再"记一笔日志就当作写成功放行"（那是
 静默丢草稿），而是同样把决定交回用户；此时是否已有部分写入**无法确认**，文案比"一项都
 没写"更弱。``_apply_autostart`` 是同一条纪律的第二处：它跑在落盘**之后**，抛异常时设置
-已经在盘上（所以文案是"设置已保存、自启没成"），但异常一旦穿出关闭路径，这一次关闭就
-永远没有结果（点 X 没反应）——同样收进这一组出口。
-
-**再入纪律**：Qt 的 ``closeEvent`` 内部会转成 ``reject()``，两者都会走本闸门；用户在关闭
-那一刻做的决定记在 ``host._close_decided`` 上（由本模块持有语义）：重入只关窗，不再保存、
-不再弹第二个框（历史实现里 X 关闭会把整表写回两次）。用户选「继续编辑」时**不**记这个
-决定——下一次关闭必须重新走一遍保存，否则草稿会被静默丢掉。
-
-**会话结束（注销/关机）另走一条**：Qt 在 ``aboutToQuit`` 之后还会 ``closeAllWindows``，
-设置窗因此照样进 ``closeEvent``；那时**不许**弹任何模态框（关机流程会被一个没人看的框挂
-住），也不重试、不碰系统登录项。判据用现成的进程级标记 ``pet.webm_clip.session_ending``
-（issue #111 的"关机窗口里不派生、不阻塞"纪律同一个标记），走 :func:`_session_end_close`：
-最大 best-effort 试一次落盘、失败只**如实记日志**、然后放行关窗——不假装保存成功，也不
-把旧快照盖到别人新值上（落盘仍走 ``Config.save`` 的目录锁 + 锁内重读递归合并）。
+已经在盘上（所以文案是"设置已保存、自启没成"），但异常一旦穿出保存路径，这一次保存就
+永远没有结果——同样收进这一组出口。
 """
 
 from __future__ import annotations
@@ -60,7 +52,6 @@ import logging
 
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
-from .webm_clip import session_ending
 from .settings_slot_config import (
     SAVE_FAILURE_AUTOSTART,
     SAVE_FAILURE_DISK,
@@ -114,7 +105,7 @@ PROFILE_HEADLINE = ("这只桌宠的设置档案不可信（已损坏或版本�
 DISK_HEADLINE = "配置未能写入磁盘，改动可能在重启后丢失。"
 UNKNOWN_HEADLINE = "保存时出现未预期的错误，改动可能没有完整写入，也可能一项都没写。"
 #: 开机自启是**落盘之后**的 OS 侧收尾：它出错时设置本身已经保存，所以既不能说"没写成"，
-#: 也不能让异常穿出关闭路径（那时窗口会变成"点 X 没反应"）。
+#: 也不能让异常穿出保存路径（那时窗口会变成"点保存没反应"）。
 AUTOSTART_TITLE = "开机自启未生效"
 AUTOSTART_HEADLINE = "设置已经保存，但应用「开机自启」时出错：登录项可能没有生效。"
 LAYOUT_TITLE = "菜单布局未保存"
@@ -239,16 +230,15 @@ def confirm_discard_unsaved(parent, failure) -> bool:
 
 
 def _decide(host, failure: SaveFailure) -> str:
-    """按用户的选择收口：放弃 → **作废还没写成功的草稿**并记下决定（调用方随即关窗）。
+    """按用户的选择收口：放弃 → **作废还没写成功的草稿**并关闭窗口。
 
-    放弃必须是"真的放弃"：关窗只关掉窗口，草稿还留在共享的配置面上（进程内 fallback
+    放弃必须是"真的放弃"：只关窗不作废，草稿还留在共享的配置面上（进程内 fallback
     下那份视图在设置窗关掉之后仍被运行期使用，见 ``discard_unsaved_drafts``）。作废
     要与磁盘核对，核对不上就**可见地**说明"这次没能核对磁盘"——不许只写日志、更不许
     假称放弃完全成功。
     """
     if not confirm_discard_unsaved(host, failure):
         return CLOSE_KEEP_EDITING
-    host._close_decided = True
     verified, path = discard_unsaved_drafts(host)
     if not verified:
         notify_discard_unverified(host, path)
@@ -263,7 +253,7 @@ def _host_failure(host, status: str, reason: str, *, kind: str) -> SaveFailure:
 
 
 def discard_unsaved_drafts(host) -> tuple[bool, str]:
-    """把"这次关闭里还没写成功"的草稿真的作废掉（配置面那一层见两个同名方法）。
+    """把"这次保存里还没写成功"的草稿真的作废掉（配置面那一层见两个同名方法）。
 
     宿主配置面没有这套 API（测试替身 / 老宿主）时返回 ``(True, "")``：那些宿主本来
     就没有"留在内存里、会被后续无关保存顺手 flush 的待写草稿"这一层。
@@ -304,59 +294,21 @@ def notify_discard_unverified(parent, path: str) -> None:
     QMessageBox.warning(parent, DISCARD_UNVERIFIED_TITLE, discard_unverified_copy(path))
 
 
-def _session_end_close(host) -> str:
-    """会话结束（注销/关机）时的关闭：最大 best-effort，**绝不**弹框、不重试、不延迟。
-
-    Qt 在 ``aboutToQuit`` 之后还会 ``closeAllWindows``，所以这条路径照样会进设置窗的
-    ``closeEvent``。普通闸门在这里是危险的：失败框 ``exec()`` 是模态循环，会把关机流程
-    挂在一个没人看的框上（系统最终强杀进程，用户看到的只是"关机卡住"）；重试同理。
-
-    做法：**试一次**落盘（仍然走 ``Config.save`` 的目录锁 + 锁内重读递归合并——不会把旧
-    快照盖到别人刚写的新值上），失败就如实记日志。既不假装保存成功，也不阻塞关机。
-    **跳过开机自启收尾**：那是 OS 侧写入，关机窗口里既无意义又可能卡住（`autostart.set_enabled`
-    失败时还会弹框），配置值本身已落盘，下次启动的 ``_check_autostart_wanted`` 会按新值收敛。
-
-    返回 :data:`CLOSE_SAVED` = "这次关闭已经做过决定，调用方照常关窗"（成功与否由日志如实
-    记录；关机后界面已不存在，能留下证据的只有日志）。
-    """
-    host._close_decided = True
-    logging.info("会话结束：设置窗按最大 best-effort 收口（不弹框、不重试、跳过开机自启收尾）")
-    try:
-        saved = bool(host._write_config())
-    except Exception:
-        logging.exception("会话结束：关闭设置时保存配置抛出未预期异常")
-        saved = False
-    if saved:
-        logging.info("会话结束：设置已写入磁盘（开机自启按新值在下次启动收敛）")
-    else:
-        logging.warning("会话结束：设置未能写入磁盘，本次不阻塞关机（未保存的改动会丢）")
-    return CLOSE_SAVED
-
-
 def save_before_close(host) -> str:
-    """关闭前的统一闸门：落盘 → 失败时弹「继续编辑（默认）/ 放弃未保存的改动并关闭」。
+    """「保存并退出」按钮的落盘闸门：落盘 → 失败时弹「继续编辑（默认）/ 放弃…并关闭」。
 
     返回 :data:`CLOSE_SAVED` / :data:`CLOSE_DISCARD` / :data:`CLOSE_KEEP_EDITING`。前两者
-    都表示"这次关闭已经做过决定"（``host._close_decided`` 记一次，重入只关窗），调用方
-    照常 ``accept()`` / ``reject()`` 即可；``CLOSE_KEEP_EDITING`` 时调用方**必须**不关窗
-    （草稿留在控件里）。
+    都表示这次保存已经收口，调用方照常 ``accept()``；``CLOSE_KEEP_EDITING`` 时调用方
+    **必须**不关窗（草稿留在控件里）。
 
-    **会话结束（注销/关机）先分支**：那时 Qt 正在 ``closeAllWindows``，本闸门的失败框是
-    模态循环——不许弹，走 :func:`_session_end_close` 的最大 best-effort 出口。
+    只有显式保存走这里：直接关窗（X / Esc）不调用本函数、不写盘（D90 保存语义）。
     """
-    if getattr(host, "_close_decided", False) or getattr(host, "_saved_via_button", False):
-        # 本次关闭已经做过决定；或落盘已由窗口外的入口完成（「恢复默认设置」）——后者
-        # 再走一遍 ``_write_config`` 就是拿控件里那份**重置前**的旧值覆盖刚写下的默认值。
-        return CLOSE_SAVED
-    if session_ending():
-        # 会话结束：不弹框、不重试、不延迟（见 ``_session_end_close``）。
-        return _session_end_close(host)
     try:
         ok = bool(host._write_config())
     except Exception:
         # 未预期异常：不知道写到哪一步了。**不许**记一笔日志就当成功放行（那是静默丢草稿），
         # 也不许自动重试/自动回滚——把决定交给用户，同时把"是否已部分写入无法确认"说清楚。
-        logging.exception("关闭设置时保存配置失败")
+        logging.exception("保存设置时写入配置失败")
         return _decide(host, _host_failure(host, "unexpected-exception",
                                            "保存过程中抛出未预期异常",
                                            kind=SAVE_FAILURE_UNKNOWN))
@@ -366,14 +318,13 @@ def save_before_close(host) -> str:
         host._apply_autostart()
     except Exception:
         # 开机自启在**落盘之后**，所以它抛异常时设置已经在盘上（草稿不丢）；但异常若穿出
-        # 关闭路径，Qt 槽这一拍就永远没有结果——窗口又变成"点 X 没反应"。同样走这一组出口，
+        # 保存路径，Qt 槽这一拍就永远没有结果——窗口又变成"点保存没反应"。同样走这一组出口，
         # 文案如实说"设置已保存、自启没成"（不能沿用"改动可能没写入"那套）。
         # 边界核实：``autostart.enable/disable`` 只吞 ``OSError``（pet/autostart.py:231/248/271），
         # ``plistlib.dump`` / ``_win_command`` / ``_linux_desktop_content`` 抛的其它异常、以及
         # 宿主或测试注入的 ``set_enabled`` 替身都会原样冒出来——**没有**"永不抛"的保证。
-        logging.exception("关闭设置时应用开机自启失败")
+        logging.exception("保存设置时应用开机自启失败")
         return _decide(host, _host_failure(host, "autostart-exception",
                                            "设置已写入磁盘，但应用「开机自启」时抛出未预期异常",
                                            kind=SAVE_FAILURE_AUTOSTART))
-    host._close_decided = True
     return CLOSE_SAVED

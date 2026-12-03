@@ -558,6 +558,9 @@ def test_settings_controls_roundtrip(tmp_path):
     host.file_interpret_enabled_check.setChecked(False)
     host.file_interpret_interval_spin.setValue(42)
     save_file_interpret_settings(host)
+    # D90：委托只写内存，落盘归「保存并退出」那一次 config.save()——这里手动补上，
+    # 仍然只测「控件值 → 配置 → 盘」这条往返。
+    assert cfg.save() is True
 
     cfg2 = Config(base=tmp_path)
     fi = cfg2.get("file_interpret")

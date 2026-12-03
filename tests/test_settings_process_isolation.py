@@ -220,7 +220,9 @@ def test_immediate_sound_toggles_do_not_roll_back_external_changes(tmp_path):
     ``Config.save()`` 写的是**整份内存视图**，而设置默认跑在独立进程里——内存
     快照从启动起就陈旧。用户开着设置窗时通过托盘改了别的键（这里用
     ``mouse_through`` 当探针），随手拨一下音效开关就把托盘改动回滚了。
-    ``_write_config`` 早就有这条 reload 契约，两个即存回调漏了同一步。
+    ``_write_config`` 早就有这条 reload 契约，即存回调漏了同一步。
+    （D91：``agent_link.sound_enabled`` 的即存回调已随提示音整体退役，
+    本契约只剩 ``click_sound_enabled`` 一个载体。）
     """
     from pet.modern_settings_dialog import ModernSettingsDialog
 
@@ -230,17 +232,10 @@ def test_immediate_sound_toggles_do_not_roll_back_external_changes(tmp_path):
     config = route_settings_config(Config(base=tmp_path, instance_id="slot-0"))
     dialog = ModernSettingsDialog(config, include_ai=False, standalone=True)
     try:
+        assert not hasattr(dialog, "_apply_agent_sound_enabled_now"), (
+            "提示音退役后不应再存在 agent 音效即存回调")
         external = Config(base=tmp_path)
         external.set("mouse_through", True)
-        assert external.save()
-
-        dialog._apply_agent_sound_enabled_now(True)
-        on_disk = json.loads(Path(config._main.path).read_text(encoding="utf-8"))
-        assert on_disk["agent_link"]["sound_enabled"] is True, "目标键要写进去"
-        assert on_disk["mouse_through"] is True, "外部改的他键被旧快照盖回去了"
-
-        external = Config(base=tmp_path)
-        external.set("mouse_through", False)
         assert external.save()
 
         dialog._apply_click_sound_enabled_now(False)
@@ -248,13 +243,17 @@ def test_immediate_sound_toggles_do_not_roll_back_external_changes(tmp_path):
         profile = json.loads(Path(config.path).read_text(encoding="utf8"))
         assert profile["click_sound_enabled"] is False
         assert "click_sound_enabled" not in on_disk
-        assert on_disk["agent_link"]["sound_enabled"] is True, "上一次即存写入不该被回滚"
+        assert on_disk["mouse_through"] is True, "外部改的他键被旧快照盖回去了"
+
+        external = Config(base=tmp_path)
+        external.set("mouse_through", False)
+        assert external.save()
+
+        dialog._apply_click_sound_enabled_now(True)
+        on_disk = json.loads(Path(config._main.path).read_text(encoding="utf-8"))
         assert on_disk["mouse_through"] is False, "外部改的他键被旧快照盖回去了"
     finally:
         dialog.deleteLater()
-
-
-# ------------------------------------------------------------ 3. config watcher
 
 def test_config_watcher_reloads_and_applies_external_change(tmp_path):
     """外部写 config.json → watcher 去抖后 reload 并触发应用链。"""
@@ -572,8 +571,16 @@ def test_modern_settings_finished_delegates_to_shell_apply_chain(tmp_path):
     owner.modern_settings_dialog = object()
     owner.config = Config(base=tmp_path)
     owner.win = None
-    PetInstance._modern_settings_finished(owner, 0)
+    from PySide6.QtWidgets import QDialog
+    # D90：只有 Accepted（点「保存并退出」）才应用配置；Rejected（X / Esc）纯丢弃。
+    PetInstance._modern_settings_finished(owner, QDialog.DialogCode.Accepted)
     assert calls == [1]
+    assert owner.modern_settings_dialog is None
+
+    calls.clear()
+    owner.modern_settings_dialog = object()
+    PetInstance._modern_settings_finished(owner, QDialog.DialogCode.Rejected)
+    assert calls == [], "直接关窗不刷新桌宠（D90）"
     assert owner.modern_settings_dialog is None
 
 

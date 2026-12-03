@@ -515,16 +515,8 @@ class ModernSettingsDialog(QDialog):
         behavior_layout.addWidget(self.collision_policy_note)
         # 「点击反馈」与「自言自语」两组归「互动」域（settings_interaction 构建，
         # 行数预算原因；组名与顺序的既有契约见 tests/test_menu_layout.py）。
-        # Agent 联动：音效设置
-        agent_sound_rows = [
-            SettingRow("agent_sound_enabled", "AI 编程助手提示音", "当 Agent 开始工作、任务完成或发生错误时播放提示音。", self.agent_sound_check),
-            SettingRow("agent_sound_start", "开始工作提示音", "Agent 进入工作状态时播放。", self.agent_sound_start_widget, stacked=True),
-            SettingRow("agent_sound_done", "任务完成提示音", "Agent 完成任务时播放。", self.agent_sound_done_widget, stacked=True),
-            SettingRow("agent_sound_error", "发生错误提示音", "Agent 出现错误异常时播放。", self.agent_sound_error_widget, stacked=True),
-            SettingRow("agent_sound_volume", "音效音量", "调整 Agent 提示音音量。", self.agent_sound_volume_spin),
-            SettingRow("agent_sound_cooldown", "冷却时间", "防止短时间内频繁触发音效；0 表示无时间冷却（仍单次去重）。", self.agent_sound_cooldown_spin),
-        ]
-        behavior_layout.addWidget(SettingsSection("Agent 联动 · 提示音效", agent_sound_rows, behavior_content))
+        # D91：AI 编程助手提示音（agent_sound_* 六行）整体退役——不再有提示音，
+        # 设置行、运行期播放与配置键一并删除（见 docs/fork-deltas.md D91）。
         labels = DIALOGUE_LABELS
         behavior_layout.addWidget(
             SettingsSection(
@@ -705,7 +697,7 @@ class ModernSettingsDialog(QDialog):
         self._add_page("菜单", "application", self._page_shell("菜单", menu_content))
 
         if sys.platform == "win32" and self.include_ai:
-            self._add_page("主动识屏", "screen", self._page_shell("主动识屏", self._proactive_page_content()))
+            self._add_page("看看屏幕", "screen", self._page_shell("看看屏幕", self._proactive_page_content()))
 
         # AI rows are composed directly into the final capability domain by
         # _rebuild_domain_navigation. Do not temporarily hand the controller
@@ -774,8 +766,6 @@ class ModernSettingsDialog(QDialog):
             self._update_proactive_controls(self.pro_enabled_check.isChecked())
         # 初始同步须在全部 SettingRow 构建完成后执行，否则 findChild 找不到行
         self._update_click_sound_controls(self.click_sound_check.isChecked())
-        self._update_agent_sound_controls(self.agent_sound_check.isChecked())
-        self._update_agent_sound_subcontrols()
 
         self.menu_theme_select.currentIndexChanged.connect(self._apply_selected_theme)
         self._apply_selected_theme()
@@ -821,6 +811,9 @@ class ModernSettingsDialog(QDialog):
 
         self.pro_enabled_check = ToggleSwitch(self)
         self.pro_enabled_check.setChecked(bool(pro["enabled"]))
+        # D89 修订：不再有「开启主动识屏」设置行（唯一开关是功能卡）——控件仍要
+        # 活着供保存读取，但必须显式隐藏，否则会以无布局子控件浮在窗口左上角。
+        self.pro_enabled_check.hide()
         self.pro_dryrun_check = ToggleSwitch(self)
         self.pro_dryrun_check.setChecked(bool(pro["dry_run"]))
 
@@ -983,14 +976,10 @@ class ModernSettingsDialog(QDialog):
         layout.setSpacing(18)
         layout.addWidget(
             SettingsSection(
-                "总开关与节奏",
+                "节奏与试运行",
                 [
-                    SettingRow(
-                        "proactive_enabled",
-                        "开启主动识屏",
-                        "她会偶尔看一眼你在用的软件并说句话。截图只在内存处理、不落盘、不写入会话。",
-                        self.pro_enabled_check,
-                    ),
+                    # D89 修订：总开关只剩「看看屏幕」页签里的「主动识屏」功能卡
+                    # （拨动即同步本页的行为开关），这里不再出第二个「开启主动识屏」。
                     SettingRow("proactive_dry_run", "试运行（只记日志、不花钱）", "开启后满足条件只写日志、不调用模型、不消耗额度。", self.pro_dryrun_check),
                     SettingRow(
                         "proactive_preset",
@@ -1229,33 +1218,6 @@ class ModernSettingsDialog(QDialog):
             vol = float(self.click_sound_volume_spin.value()) / 100.0
             play_sound(sound_file, volume=vol)
 
-    def _preview_agent_sound(self, event_name: str) -> None:
-        """试听当前填写的 Agent 音效（不保存配置、不触发 Agent 业务逻辑）。"""
-        from .click_sound import play_sound, resolve_builtin_sound
-
-        picker = {
-            "start": self.agent_sound_start_picker,
-            "done": self.agent_sound_done_picker,
-            "error": self.agent_sound_error_picker,
-        }.get(event_name)
-        if picker is None:
-            return
-        path_str = picker.text().strip()
-        if not path_str:
-            path_str = f"builtin:agent-{event_name}"
-
-        target = None
-        if path_str.startswith("builtin:"):
-            target = resolve_builtin_sound(path_str)
-        else:
-            p = Path(path_str).expanduser()
-            if p.is_file():
-                target = p
-
-        if target:
-            vol = float(self.agent_sound_volume_spin.value()) / 100.0
-            play_sound(target, volume=vol)
-
     def _import_dialogue_template_json(self) -> None:
         """Import a complete persona template from the inline JSON editor."""
         settings_pet_controls._import_dialogue_template_json(self)
@@ -1291,44 +1253,8 @@ class ModernSettingsDialog(QDialog):
                 if isinstance(card, SettingsCard):
                     card.refresh_separators()
 
-    def _update_agent_sound_controls(self, enabled: bool) -> None:
-        """Agent 音效总开关联动控制整组子项可见性/可用性。"""
-        for row_key in ("agent_sound_start", "agent_sound_done", "agent_sound_error", "agent_sound_volume", "agent_sound_cooldown"):
-            row = self.findChild(SettingRow, f"settingRow_{row_key}")
-            if row is not None:
-                row.setVisible(bool(enabled))
-                card = row.parentWidget()
-                if isinstance(card, SettingsCard):
-                    card.refresh_separators()
-        if enabled:
-            self._update_agent_sound_subcontrols()
-
-    def _update_agent_sound_subcontrols(self) -> None:
-        """单事件关闭时保留开关，仅隐藏其路径选择器和试听按钮。"""
-        for toggle, picker, preview in (
-            (self.agent_sound_start_check, self.agent_sound_start_picker, self.agent_sound_start_preview),
-            (self.agent_sound_done_check, self.agent_sound_done_picker, self.agent_sound_done_preview),
-            (self.agent_sound_error_check, self.agent_sound_error_picker, self.agent_sound_error_preview),
-        ):
-            visible = toggle.isChecked()
-            picker.setVisible(visible)
-            preview.setVisible(visible)
-
     def _update_translucency_controls(self, enabled: bool) -> None:
         self._set_setting_rows_visible(("menu_opacity",), enabled)
-
-    def _apply_agent_sound_enabled_now(self, checked: bool) -> None:
-        """音效总开关即时生效，不等对话框关闭（合并写回，不动其他 agent_link 键）。
-
-        写盘前先 reload（同 ``_write_config``）：``Config.save()`` 落的是整份内存
-        视图，而设置默认跑在独立进程里，内存快照从启动起就陈旧——不重读就会把
-        设置窗开着期间外部（托盘/主进程）改过的其他键一起盖回去。
-        """
-        self.config.reload()
-        agent_cfg = dict(self.config.get("agent_link", {}))
-        agent_cfg["sound_enabled"] = bool(checked)
-        self.config.set("agent_link", agent_cfg)
-        self.config.save()
 
     def _apply_click_sound_enabled_now(self, checked: bool) -> None:
         """点击音效开关即时生效，不等对话框关闭（写盘前 reload，理由同上）。"""
@@ -1483,6 +1409,15 @@ class ModernSettingsDialog(QDialog):
             layout.addStretch(1)
             return content
 
+        # D91：功能模块卡片不再有独立的「功能模块」页——卡片由 FeaturesPage 统一
+        # 构造 + staged 写回，分别挂到各业务域（Agent 联动 / DSH 连接 /
+        # 常规·窗口与系统 / 看看屏幕 / 文件识别）。必须在域装配前构造，
+        # 「窗口与系统」标签页要立刻认领系统工具卡。
+        from . import settings_features
+
+        self._features_page = settings_features.build_content(self)
+        feature_cards = self._features_page.external_cards
+
         general = SettingsTabContainer(self)
         # D87：域内按同级任务分页（与互动/桌宠/菜单同形态）。
         general.addTab(
@@ -1493,6 +1428,10 @@ class ModernSettingsDialog(QDialog):
                 ("应用启动", claim("autostart", "run_elevated")),
             ]),
         )
+        # D91：系统工具的模块开关从功能页挪到「窗口与系统」（用户口径：系统侧
+        # 工具与窗口/系统行为同域）。卡片仍是 staged 语义，重启后生效。
+        system_tools_card = feature_cards["system_tools"]
+        system_tools_card.setVisible(True)
         general.addTab(
             "window",
             "窗口与系统",
@@ -1501,6 +1440,7 @@ class ModernSettingsDialog(QDialog):
                 # 用户找它们会先看这一组。whale.10 起「光标隐藏时自动穿透」已退役（D50）。
                 ("窗口与系统", claim("dock_icon", "on_top", "auto_hide_fullscreen", "fullscreen_passthrough",
                                      "hide_from_capture", "cross_screen")),
+                system_tools_card,
             ]),
         )
         stream_capture_rows = claim("stream_capture")
@@ -1604,7 +1544,11 @@ class ModernSettingsDialog(QDialog):
             ),
         )
         menu.setProperty("contentMaxWidth", 1240)
-        ai_sections = None
+        # D91：DSH 连接升为一级域（用户口径：连接、通知、朗读、对话窗口、直播弹幕
+        # 都是「桌宠怎么接 DSH」的一组设置）。原「AI 与对话」域的三块内容全部
+        # 搬到这里，没有剩余——该域整体退役。
+        dsh_rows = claim("dsh_enabled", "dsh_base_url", "dsh_token")
+        dsh_sections = None
         if self.ai_page is not None:
             # 照常 claim（防掉「待分类」并保有控件），挂载与否由语音模块决定
             chat_reply_voice_rows = claim("chat_reply_voice_enabled")
@@ -1612,47 +1556,57 @@ class ModernSettingsDialog(QDialog):
             appearance_rows = claim(
                 "chat_ui_style", "chat_background", "chat_background_file", "chat_background_opacity", "chat_background_fill", "chat_bg_crops", "modern_chat_card_opacity"
             )
-            ai_tabs = SettingsTabContainer(self)
-            ai_tabs.addTab(
+            # D91：直播弹幕的模块开关从功能页挪来（它本来就寄生在 chat.dsh 上）。
+            live_card = feature_cards["live"]
+            live_card.setVisible(True)
+            dsh_tabs = SettingsTabContainer(self)
+            dsh_tabs.addTab(
                 "connection",
-                "连接与通知",
-                page_content([
-                    # M2.3：DSH 原生后端连接区（dsh.enabled 时对话走 /pet/v1，无本地回退）
-                    ("DSH 连接", claim("dsh_enabled", "dsh_base_url", "dsh_token")),
-                    ("系统通知", claim("system_notifications_enabled")),
-                ]),
+                "连接",
+                page_content([("DSH 连接", dsh_rows)]),
             )
-            # 回复朗读依赖语音模块（共用其音频通道）：语音未激活时不出标签
+            # 回复朗读依赖语音模块（共用其音频通道）：语音未激活时不出该组
+            notify_sections = [("系统通知", claim("system_notifications_enabled"))]
             if _fa.is_active("voice"):
-                ai_tabs.addTab(
-                    "voice",
-                    "回复朗读",
-                    page_content([("助手回复朗读", chat_reply_voice_rows)]),
-                )
-            ai_tabs.addTab(
+                notify_sections.append(("助手回复朗读", chat_reply_voice_rows))
+            dsh_tabs.addTab(
+                "notify",
+                "通知与朗读",
+                page_content(notify_sections),
+            )
+            dsh_tabs.addTab(
                 "window",
                 "对话窗口",
                 page_content([("对话窗口", appearance_rows)]),
             )
-            ai_tabs.setObjectName("settingsDomain_ai")
-            ai_sections = ai_tabs
+            dsh_tabs.addTab(
+                "live",
+                "直播弹幕",
+                page_content([live_card]),
+            )
+            dsh_tabs.setObjectName("settingsDomain_dsh")
+            dsh_sections = dsh_tabs
             # Keep the control owner alive for save/dependency behavior, but
             # visible rows now belong directly to the shared domain layout.
             self.ai_page.setParent(self)
             self.ai_page.hide()
 
         # 「主动识屏」「语音报时」「节日提醒」的旧页分区在域装配时被压平成单张卡片，这里按行键重组（行键以代码实际为准，顺序同旧页）。
+        #
+        # D90：四组**恒挂载**。此前模块本次未激活时整组不挂（proactive_sections = []），
+        # 用户打开开关后设置行也不出现——开关在「看看屏幕」页签拨动，行却无处可看，
+        # 只能重启后再来。模块激活与否是「下次启动」语义，不该决定设置能不能看见/编辑；
+        # 行本身仍受「主动识屏」总开关控制显隐（_update_proactive_controls），保存时
+        # 照常整体写回（_write_config 不再按激活态分叉）。
         proactive_sections = [
-            ("主动识屏 · 开关与节奏", claim("proactive_enabled", "proactive_preset")),
+            # D89 修订：「开启主动识屏」行退役——总开关是「看看屏幕」页签里的
+            # 「主动识屏」功能卡（拨动即同步行为键），这里只留节奏预设。
+            ("主动识屏 · 节奏", claim("proactive_preset")),
             ("主动识屏 · 什么时候看", claim("proactive_require_idle", "proactive_idle_seconds", "proactive_through", "proactive_pre_cue")),
             ("主动识屏 · 看哪些软件", claim("proactive_whitelist", "proactive_whitelist_add", "proactive_memory_clear")),
             ("主动识屏 · 细调（高级）", claim("proactive_dry_run", "proactive_dwell", "proactive_cooldown",
                                        "proactive_min_interval", "proactive_daily_cap"), True),
         ]
-        if not _fa.is_active("proactive"):
-            # 主动识屏模块停用：四组照常 claim（防掉「待分类」并保有控件），但不挂进
-            # 域页、不写回配置——重新激活后原样回来。
-            proactive_sections = []
         voice_chime_rows = (
             list(self.voice_chime_page.findChildren(SettingRow))
             if self.voice_chime_page is not None else []
@@ -1680,44 +1634,28 @@ class ModernSettingsDialog(QDialog):
             phrases_box.add_group("事件气泡文案", phrase_rows)
         phrases_box.set_expanded(False)
         self.dialogue_phrases_box = phrases_box
-        # 「Agent 联动」折叠框只装「提示音效」子组（默认折叠）。
-        agent_box = CollapsibleGroup("Agent 联动", self)
-        agent_box.add_group("提示音效", claim_prefix("agent_sound_"))
-        # 默认折叠：6 行提示音效不该首屏铺开。
-        agent_box.set_expanded(False)
-        self.agent_link_box = agent_box
-        if not _fa.is_active("agent_link"):
-            # 不进布局的顶层子控件会浮在对话框 (0,0)（用户实测「左上角莫名
-            # Agent 按钮」）——未挂载时必须显式隐藏
-            agent_box.setVisible(False)
-        # 这些行已被上面的折叠框认领，必须登记，否则会再落进「待分类」。
-        claimed.update(claim_prefix("agent_sound_"))
         # dialogue_* 里的全局风格控件（表达风格、专属文案对象、弹窗文案模板 JSON）
         # 不是某个事件的气泡文案，已被 claim_prefix("dialogue_") 认领（不再进
         # leftovers），若不显式放回本域就会从设置页里彻底消失。
-        # 顶层顺序就是下表顺序（没有倒插）；折叠框是已构造好的 QWidget，直接作为表元素进布局。
         # 待办模块未激活：行照常被 claim（防掉「待分类」并保有控件），但不挂进
         # 域页、不写回配置——重新激活后原样回来。
         todo_rows = claim("todo_reminder_enabled", "todo_reminder_lead_minutes", "todo_reminder_speak")
-        # D88：待办/主动识屏的设置搬进「功能」域；自动化与联动只剩 Agent 联动
-        # 与文案与台词（免打扰设置整节退役，全屏等效免打扰跟随 auto_hide_fullscreen）。
-        automation = SettingsTabContainer(self)
-        if _fa.is_active("agent_link"):
-            automation.addTab("agent", "Agent 联动", page_content([agent_box]))
-        automation.addTab(
-            "dialogue",
-            "文案与台词",
-            page_content([
-                ("文案风格与模板", ungated_dialogue_rows),
-                phrases_box,
-            ]),
-        )
+        # D91：Agent 联动升为一级域（用户口径：功能页的 Agent 联动开关 +
+        # 自动化与联动 → 文案与台词 同域）。原「自动化与联动」域整体退役：
+        # Agent 提示音已删、文案与台词搬走，没有剩余内容。
+        agent_link_card = feature_cards["agent_link"]
+        agent_link_card.setVisible(True)
+        agent_sections = page_content([
+            agent_link_card,
+            ("文案风格与模板", ungated_dialogue_rows),
+            phrases_box,
+        ])
 
         # 「语音」总域（2026-09-17 定稿口径）：只收鱼开口说话（TTS）类设置——
         # 语音报时整组 + 节日提醒整组（原「自动化与联动」域，带 speak/TTS 播报
         # 能力）。音效类回各自功能分组：点击音效 4 行回「互动 · 点击反馈」、
-        # 碰撞音效 2 行回「桌宠」碰撞组；Agent 提示音效（agent_sound_*）留在
-        # Agent 联动折叠框内不动。节日提醒整组（分组标题 + 折叠编排）由
+        # 碰撞音效 2 行回「桌宠」碰撞组；Agent 提示音效已随 D91 整体退役。
+        # 节日提醒整组（分组标题 + 折叠编排）由
         # festival_settings 自己建卡交给本域：本域不能按「一组行」收它——页面容器
         # 会散架、四段分组标题会跟着丢（见 docs/SETTINGS-CHANGE-GATES.md 节日提醒
         # 准入记录）。故这里不用 page_content，自己起一层容器。
@@ -1748,25 +1686,47 @@ class ModernSettingsDialog(QDialog):
 
         # 「文件识别」（D87 从独立侧栏域移入功能页）：拖文件解读的两行设置。
         # 行在本模块构建（settings_file_interpret，行数预算原因），不走 claim。
-        file_interpret = settings_file_interpret.build_file_interpret_page(self)
+        # D89 修订：主动识屏只留一个开关——「看看屏幕」页签里的功能卡。卡片拨动
+        # 同步隐藏的行为总开关（保存时由 _write_config 落盘）；不再有第二个
+        # 「开启主动识屏」设置行。
+        proactive_card = feature_cards.get("proactive")
+        if proactive_card is not None and hasattr(self, "pro_enabled_check"):
+            proactive_card.toggle.toggled.connect(self.pro_enabled_check.setChecked)
+            # 唯一开关的初始态 = 行为总开关「且」模块在启用集里：模块激活是「下次启动」
+            # 语义，不单独在开关上重复表达；两者都成立才显示为开，避免「行为开着但
+            # 模块早被停用」时用户以为一切正常。
+            proactive_card.toggle.blockSignals(True)
+            proactive_card.toggle.setChecked(
+                bool(self.pro_enabled_check.isChecked())
+                and "proactive" in self._features_page.pending()
+            )
+            proactive_card.toggle.blockSignals(False)
+        file_interpret = settings_file_interpret.build_file_interpret_page(
+            self, feature_cards.get("file_interpret") and [feature_cards["file_interpret"]]
+        )
 
-        # 「功能」域（2026-10-21 新增）：功能模块卡片 + 文件识别 + 截图翻译。
-        # 卡片 staged 语义：只改内存 pending 集，保存由 _write_config 末尾统一委托。
-        from . import settings_features
-
-        self._features_page = settings_features.build_content(self)
+        # 「功能」域（2026-10-21 新增）：待办提醒 + 看看屏幕 + 文件识别 + 截图翻译。
+        # D91：模块卡片页退役——每张卡跟着业务走，本域只留四块功能设置。
         features_tabs = SettingsTabContainer(self)
-        features_tabs.addTab("modules", "功能模块", self._features_page)
-        # D88：功能页是功能设置总入口——待办（pinned，恒激活）与主动识屏的设置
-        # 从自动化域搬来；主动识屏模块停用时不挂标签（控件与行仍 claim 保有）。
+        # D88：待办（pinned，恒激活）的设置在这里；模块停用时不挂标签
+        # （控件与行仍 claim 保有）。
         if _fa.is_active("todo") and todo_rows:
             features_tabs.addTab(
                 "todo", "待办提醒", page_content([("待办提醒", todo_rows)]),
             )
-        if proactive_sections:
-            features_tabs.addTab("proactive", "主动识屏", page_content(proactive_sections))
-        if file_interpret is not None:
-            features_tabs.addTab("file_interpret", "文件识别", file_interpret)
+        # D89：「主动识屏」页签改名「看看屏幕」，并把看看屏幕/主动识屏两个激活卡
+        # 从「功能模块」搬进来——同页即可看出前置关系（看看屏幕关 → 主动识屏不可选）。
+        look_screen_items = [
+            card for card in (feature_cards.get("vision"), feature_cards.get("proactive"))
+            if card is not None
+        ]
+        for card in look_screen_items:
+            card.setVisible(True)
+        features_tabs.addTab(
+            "look_screen", "看看屏幕", page_content([*look_screen_items, *proactive_sections])
+        )
+        # D89：页面恒存在（模块未激活时只剩激活卡），不再有「整域不存在」分支。
+        features_tabs.addTab("file_interpret", "文件识别", file_interpret)
         features_tabs.addTab(
             "translation", "截图翻译", settings_translation.build_translation_page(self),
         )
@@ -1774,7 +1734,7 @@ class ModernSettingsDialog(QDialog):
         # Preserve any newly added row until it receives an explicit domain decision.
         leftovers = [row for row in all_rows if row not in claimed and (self.ai_page is None or not self.ai_page.isAncestorOf(row))]
         if leftovers:
-            automation.addTab(
+            features_tabs.addTab(
                 "leftovers",
                 "待分类（开发期）",
                 page_content([("待分类（开发期）", leftovers)]),
@@ -1789,8 +1749,8 @@ class ModernSettingsDialog(QDialog):
             "互动": interaction,
             "菜单": menu,
             "功能": features_tabs,
-            "AI 与对话": ai_sections,
-            "自动化与联动": automation,
+            "DSH 连接": dsh_sections,
+            "Agent 联动": agent_sections,
             "语音": voice,
             "更新": self.update_page,
         }
@@ -1970,7 +1930,8 @@ class ModernSettingsDialog(QDialog):
     def _apply_autostart(self) -> None:
         """应用「开机自启」开关：仅在实际改动时写入系统登录项。
 
-        保存按钮与直接关闭（X / Esc）共用，保证三条路径行为一致。
+        D90 起只在「保存并退出」的写盘路径里调用（``_write_config`` 末尾）；X / Esc
+        丢弃草稿，不碰系统登录项。
         """
         if self.autostart_check.isChecked() != self._autostart_initial:
             # set_enabled 返回 bool（enable()/disable()）；仅在明确失败时提示。
@@ -1983,16 +1944,17 @@ class ModernSettingsDialog(QDialog):
                 )
 
     def _save(self) -> None:
-        """「保存并退出」：写入配置并关闭对话框（失败走同一条关闭闸门）。"""
-        if not self._save_before_close():
+        """「保存并退出」：写入配置并关闭对话框（失败走 ``settings_close_flow`` 的出口）。
+
+        D90 保存语义：只有这里写盘。直接关窗（X / Esc）不保存、不写盘——所以这条
+        路径落盘成功才 ``accept()``，失败时闸门会弹「继续编辑 / 放弃未保存的改动并关闭」。
+        """
+        if settings_close_flow.save_before_close(self) == settings_close_flow.CLOSE_KEEP_EDITING:
             return
-        # 闸门这次关闭已经做过决定（落盘成功，或用户明确选择放弃）：这里只负责关窗，
-        # 并闸住关闭路径再写一遍整表（放弃时尤其不能写——那正是要放弃的东西）。
-        self._saved_via_button = True
         self.accept()
 
     def _write_config(self) -> bool:
-        """把当前控件值写入 config 并落盘（按钮与直接关闭共用）。
+        """把当前控件值写入 config 并落盘（D90 起**只有「保存并退出」会走到这里**）。
 
         保存前从磁盘重读：吸收外部对本对话框未暴露字段的改动。
         standalone 下这条尤其关键——主进程在设置开着期间会自己写 config
@@ -2106,22 +2068,9 @@ class ModernSettingsDialog(QDialog):
             self.config.set("dialogue_phrases", new_global)
         # 记住上次编辑层：下次打开设置直接回到该 Agent 专属层（未知值回落全局）
         self.config.set("dialogue_last_scope", str(getattr(self, "_dialogue_scope", "") or ""))
-        # Agent 联动音效写回：模块未激活时折叠框未挂出——判活先于任何控件
-        # 读取（旧页 deleteLater 会连坐销毁未搬走的行控件，先读就是
-        # RuntimeError），整个字典不写回。
-        if _fa.is_active("agent_link"):
-            agent_cfg = dict(self.config.get("agent_link", {}))
-            agent_cfg["sound_enabled"] = self.agent_sound_check.isChecked()
-            agent_cfg["sound_start_enabled"] = self.agent_sound_start_check.isChecked()
-            agent_cfg["sound_start_path"] = self.agent_sound_start_picker.text().strip() or "builtin:agent-start"
-            agent_cfg["sound_done_enabled"] = self.agent_sound_done_check.isChecked()
-            agent_cfg["sound_done_path"] = self.agent_sound_done_picker.text().strip() or "builtin:agent-done"
-            agent_cfg["sound_error_enabled"] = self.agent_sound_error_check.isChecked()
-            agent_cfg["sound_error_path"] = self.agent_sound_error_picker.text().strip() or "builtin:agent-error"
-            agent_cfg["sound_volume"] = float(self.agent_sound_volume_spin.value()) / 100.0
-            agent_cfg["sound_cooldown_seconds"] = float(self.agent_sound_cooldown_spin.value())
-            self.config.set("agent_link", agent_cfg)
-        # 模块未激活的组未挂进页面（见 automation 装配），其键不写回
+        # D91：Agent 提示音已整体退役——不再写回 agent_link.sound_*（旧键由
+        # config._clean_agent_link_data 读入即丢弃）。
+        # 模块未激活的组未挂进页面（见功能/Agent 域装配），其键不写回
         if _fa.is_active("todo"):
             self.config.set("todo_reminder_enabled", self.todo_reminder_check.isChecked())
             self.config.set("todo_reminder_lead_minutes", int(self.todo_reminder_lead_spin.value()))
@@ -2178,8 +2127,11 @@ class ModernSettingsDialog(QDialog):
         if _fa.is_active("divination"):
             settings_divination.save_divination_settings(self)
         settings_hotkeys.save_hotkey_settings(self)
-        if sys.platform == "win32" and self.include_ai and hasattr(self, "pro_enabled_check") \
-                and _fa.is_active("proactive"):
+        if sys.platform == "win32" and self.include_ai and hasattr(self, "pro_enabled_check"):
+            # D90：不再按模块激活态分叉——设置行恒挂载、可编辑，保存时就整组写回。
+            # 此前未激活只写 ``enabled`` 一个键，用户在「下次启动生效」的窗口里改的
+            # 其它细项会被静默丢弃。写回值来自控件（构造时用 effective 配置初始化），
+            # 未改动时是同值覆盖，不会漂移。
             from .proactive import PRESET_DEFAULTS
 
             pro_data = dict(self.config.get("proactive_screen", {}) or {})
@@ -2248,31 +2200,19 @@ class ModernSettingsDialog(QDialog):
             cb(text)
 
     def _close_after_external_write(self) -> None:
-        """关窗，但跳过关闭路径的整表写回（``_write_config``）。
+        """关窗，跳过任何写回（``_write_config``）。
 
-        供"已在窗口外完成落盘"的入口使用（当前是「恢复默认设置」）：此时控件里
-        持有的仍是落盘前的旧值，关闭路径照常写回就会把刚写下的配置静默覆盖回去。
+        供"已在窗口外完成落盘"的入口使用（当前是「恢复默认设置」与「导入配置」）：
+        此时控件里持有的仍是落盘前的旧值，任何写回都会把刚写下的配置静默覆盖回去。
+        D90 起普通关窗本来就不写盘，本方法只负责把窗口以 Accepted 关掉（调用方据此
+        知道"这次是外部写盘后的收尾"）。
         """
-        self._saved_via_button = True
         self.accept()
 
-    def _save_before_close(self) -> bool:
-        """关闭前落盘（X / Esc / 关闭按钮 /「保存并退出」共用）；False = 要留在窗口里继续改。
-
-        落盘、失败文案与出口全在 ``pet/settings_close_flow``：保存成功或用户明确选择
-        「放弃未保存的改动并关闭」→ True（调用方照常 accept/reject），用户选「继续编辑」
-        → False（不关窗，草稿留在控件里）。这里只回答"这次关闭能不能真的关"。
-        """
-        outcome = settings_close_flow.save_before_close(self)
-        return outcome != settings_close_flow.CLOSE_KEEP_EDITING
-
     def reject(self) -> None:  # noqa: N802 - Qt API
-        """Esc / 关闭按钮与 X 同契约：保存失败不关窗，除非用户明确选择放弃改动。"""
-        if self._save_before_close():
-            super().reject()
+        """Esc / 关闭按钮：直接关窗，**不保存**（D90：没点「保存并退出」就不落盘）。"""
+        super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if not self._save_before_close():
-            event.ignore()
-            return
+        """X 关窗：不保存、不弹框，草稿随窗口一起丢弃（D90 保存语义）。"""
         super().closeEvent(event)

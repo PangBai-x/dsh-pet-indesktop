@@ -209,7 +209,12 @@ def build_translation_page(dialog) -> QWidget:
 
 
 def save_translation_settings(dialog) -> None:
-    """写回 ``translation`` 配置与两家密钥；控件未创建时整段跳过。"""
+    """写回 ``translation`` 配置与两家密钥；控件未创建时整段跳过。
+
+    只写内存、**不落盘**：落盘由 ``ModernSettingsDialog._write_config`` 末尾那一次
+    ``config.save()`` 负责（D90 起唯一写盘时机 = 点「保存并退出」）。此前这里自带的
+    ``config.save()`` 会让改一个下拉框就落到磁盘，绕过显式保存语义（已删）。
+    """
     if getattr(dialog, "translation_provider_select", None) is None:
         return
     data = dialog.config.get("translation") or {}
@@ -237,4 +242,3 @@ def save_translation_settings(dialog) -> None:
         dialog.translation_aliyun_cleared = False
 
     _refresh_status(dialog)
-    dialog.config.save()
