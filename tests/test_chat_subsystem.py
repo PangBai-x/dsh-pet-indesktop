@@ -1054,8 +1054,10 @@ def test_modern_message_surface_and_toolbar_are_separate_and_pin_and_copy():
     assert [button.objectName() for button in user.tools.findChildren(QToolButton)] == [
         "message-copy-button",
     ]
+    # D97：助手回复多一颗朗读（🔊），用户气泡不建——念自己的话没有意义。
     assert [button.objectName() for button in assistant.tools.findChildren(QToolButton)] == [
         "message-copy-button",
+        "message-speak-button",
     ]
 
 

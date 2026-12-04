@@ -788,6 +788,16 @@ class PetInstance:
                 pet_window=host,
                 notifier=self.shell.system_notify,
                 auth_callback=lambda: self.open_modern_settings("DSH 连接"),
+                # D97：朗读与语音输入。朗读复用「念出回复」那条音频通道（不新起
+                # 通道 = 结构上不可能叠音）；转写走 DSH 纯转写端点，未连 DSH 时
+                # 按钮不出现（`_transcribe_for_chat` 仍留显式报错兜底）。
+                # 四个能力都在进程级壳上（音频通道与 DSH 连接都是进程级的），
+                # 窗级只拿引用、不自己建通道。壳上取不到（拼壳替身）就传 None：
+                # 聊天窗按「没能力就不摆按钮」降级，不会摆一颗点了必然失败的。
+                speak=getattr(self.shell, "_speak_chat_reply", None),
+                channel_idle=getattr(self.shell, "_chat_reply_channel_idle", None),
+                stop_speaking=getattr(self.shell, "_stop_chat_speaking", None),
+                transcribe=getattr(self.shell, "_transcribe_for_chat", None),
             )
             self._own_chat_window(self.modern_chat_window)
         else:
@@ -1806,6 +1816,40 @@ class AppShell:
         if service is None:
             return False
         return bool(service.speak(sentence, log_tag="回复朗读", respect_quiet=False))
+
+    def _stop_chat_speaking(self) -> None:
+        """聊天窗「停止朗读」：停掉正在出声的那一句（通道不存在 = 无操作）。
+
+        停的是**整条音频通道**——报时/节日/待办与聊天朗读共用它，用户点了停止就是
+        不想再听见声音，让报时那一句继续念反而是惊吓。
+        """
+        service = getattr(self, "voice_chime_service", None)
+        if service is None:
+            return
+        try:
+            service.stop()
+        except Exception:  # noqa: BLE001 - 停止失败不该把窗口带崩
+            logging.exception("停止语音通道失败")
+
+    def _transcribe_for_chat(self, wav: bytes) -> str:
+        """聊天窗语音输入：16k mono wav → DSH 纯转写（**不入会话**，D97）。
+
+        与热键语音输入（``/voice``，转写作为用户消息进会话并回话）是两条路：
+        这里只取文字填进输入框，等用户改完自己按发送（D25 口径，与 DSH Web 的
+        麦克风按钮同一个端点、同一语义）。
+
+        STT 归 core（红线 8）：桌宠不认模型、不拼供应商，只上传音频。
+        """
+        dsh = self.config.chat_settings().dsh
+        if not dsh.enabled:
+            raise RuntimeError("语音输入需要先连接 DSH（设置 → DSH 连接）")
+        from .chat.dsh_backend import DshProvider
+
+        provider = DshProvider(dsh)
+        # 带上会话 id：插件按该会话所属档计 D22 stt 闸门（不给 = 纯调试调用、
+        # 不占档频次，等于绕过用户配的开关）。解析不到就让异常显式冒出去。
+        session_id = provider.resolve_session()
+        return provider.transcribe(wav, session_id=session_id)
 
     def ensure_audio_channel(self):
         """对外暴露的音频通道（节日提醒语音 / 每日一签复用报时服务的合成与播放）。

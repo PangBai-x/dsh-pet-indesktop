@@ -6,13 +6,14 @@ import logging
 import mimetypes
 import re
 import tempfile
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QMouseEvent, QPainter, QPainterPath, QPalette, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QMouseEvent, QPainter, QPainterPath, QPalette, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -178,6 +179,10 @@ def _session_group(session, now: datetime | None = None) -> str:
     if age < timedelta(days=30):
         return "30 天内"
     return "更早"
+
+
+#: 输入区提示栏的常态文案（语音录音/识别中会临时占用这一行，结束后回到它）。
+_HINT_DEFAULT = "内容会保存到当前角色的本地会话"
 
 
 def _chat_tool_button(parent, object_name: str, icon_name: str, tooltip: str, dark: bool = False) -> QToolButton:
@@ -379,6 +384,8 @@ class ChatTitleBar(QFrame):
 
 class MessageBubble(QFrame):
     retry_requested = Signal()
+    #: D97：点「朗读」——带本条原文（父级拿去按句滴灌进音频通道）。
+    speak_requested = Signal(str)
 
     def __init__(self, role: str, content: str = "", character_id: str = "", parent=None):
         super().__init__(parent)
@@ -493,6 +500,17 @@ class MessageBubble(QFrame):
             lambda: QApplication.clipboard().setText(self._raw_text)
         )
         tools.addWidget(self.copy_button)
+        # D97：朗读按钮——位置与 DSH Web 的 🔊（assistant-actions）一致：挂在助手回复的
+        # 动作行上，与「复制」同排。用户气泡**不建**这颗按钮（念自己的话没有意义，
+        # 也与 Web 端一致）；不建而不是建了隐藏，动作行里不留空占位。
+        self.speak_button = None
+        if role == "assistant":
+            self.speak_button = _chat_tool_button(
+                self.tools, "message-speak-button", "volume", "朗读这条回复")
+            self.speak_button.clicked.connect(
+                lambda: self.speak_requested.emit(self._raw_text)
+            )
+            tools.addWidget(self.speak_button)
         if role == "user":
             tools.insertStretch(0, 1)
         else:
@@ -523,6 +541,20 @@ class MessageBubble(QFrame):
     def content(self) -> str:
         """原始文本（Markdown 源码）；复制按钮与外部读取都用它，而不是渲染后的 HTML。"""
         return self._raw_text
+
+    def set_speaking(self, speaking: bool) -> None:
+        """D97 朗读状态：播放中把图标换成「喇叭+叉」、提示改成「停止朗读」。
+
+        再点同一条 = 停止（与 DSH Web 的 🔊 一致）；换一条 = 停旧的、念新的
+        （编排在 :class:`ChatWindow`，气泡只负责自己的看相）。
+        """
+        if self.role != "assistant" or self.speak_button is None:
+            return
+        self.speak_button.setIcon(
+            vector_widget_icon(self.speak_button, "volume_off" if speaking else "volume", 16))
+        tip = "停止朗读" if speaking else "朗读这条回复"
+        self.speak_button.setToolTip(tip)
+        self.speak_button.setAccessibleName(tip)
 
     def set_content(self, text: str, *, markdown: bool | None = None) -> None:
         self._raw_text = str(text)
@@ -874,6 +906,9 @@ class AttachmentChip(QFrame):
 class ChatComposer(QFrame):
     send_requested = Signal()
     notice = Signal(str)  # 附件超限等需要明确提示用户的事件
+    #: D97：麦克风按钮（开始/结束录音）；录音中的 ✕ 是取消并丢弃。
+    voice_toggle_requested = Signal()
+    voice_cancel_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -912,10 +947,22 @@ class ChatComposer(QFrame):
         self.attach_button.clicked.connect(self.choose_attachments)
         self.mode_button = None
         footer.addWidget(self.attach_button)
-        self.hint = QLabel("内容会保存到当前角色的本地会话")
+        self.hint = QLabel(_HINT_DEFAULT)
         self.hint.setObjectName("composer-hint")
         footer.addWidget(self.hint)
         footer.addStretch(1)
+        # D97：语音输入——位置与 DSH Web 的 🎤 一致：发送按钮左边。录音中同一颗
+        # 按钮变成「结束并转写」，旁边多一个 ✕（取消并丢弃这段录音）。
+        self.voice_button = _chat_tool_button(
+            self.toolbar, "composer-voice-button", "mic", "语音输入")
+        self.voice_button.clicked.connect(self.voice_toggle_requested)
+        self.voice_button.hide()
+        footer.addWidget(self.voice_button)
+        self.voice_cancel_button = _chat_tool_button(
+            self.toolbar, "composer-voice-cancel", "remove", "取消录音")
+        self.voice_cancel_button.clicked.connect(self.voice_cancel_requested)
+        self.voice_cancel_button.hide()
+        footer.addWidget(self.voice_cancel_button)
         self.send = QToolButton(self)
         self.send.setObjectName("send-button")
         self.send.setProperty("modernDark", True)  # 强调色底 → 浅色图标
@@ -955,7 +1002,77 @@ class ChatComposer(QFrame):
             self.hint.setText(message)
             # 带上下文对象：hint 销毁（聊天窗关闭即销毁）时定时器自动取消，
             # 不再回调到已删控件（关闭即销毁前窗口永不销毁，此隐患是潜伏态）
-            QTimer.singleShot(5000, self.hint, lambda: self.hint.setText("内容会保存到当前角色的本地会话"))
+            QTimer.singleShot(5000, self.hint, lambda: self.hint.setText(_HINT_DEFAULT))
+
+    # ------------------------------------------------------------ 语音输入（D97）
+    def set_voice_available(self, available: bool) -> None:
+        """有没有转写能力（DSH 连接可用）。没有就不摆这颗按钮——不摆比摆着
+        点了必然失败好（与「打开 DSH 界面」只在有 chat 时出现同一条口径）。"""
+        self.voice_button.setVisible(bool(available))
+
+    def set_recording(self, recording: bool) -> None:
+        """录音态：麦克风变「结束并转写」（⏹），旁边出现 ✕（取消并丢弃）。
+
+        结束用方框、取消用叉：两颗按钮并排时不能都画成叉——一个是「这段要了，
+        转成文字」，一个是「这段不要了」，图形一样就等于让用户猜。
+        """
+        self._recording = bool(recording)
+        # 录音中这颗按钮是强调色底 → 图标必须换成浅色墨（`modernDark` 是发送键
+        # 已有的同一条约定），否则深灰方框压在蓝底上几乎看不见。
+        self.voice_button.setProperty("modernDark", self._recording)
+        self.voice_button.setIcon(vector_widget_icon(
+            self.voice_button, "stop" if recording else "mic", 16))
+        # 录音中换强调色（QSS 的 [recording="true"]）：动态属性改了必须重刷样式，
+        # 否则那条规则不会重新求值。
+        self.voice_button.setProperty("recording", self._recording)
+        self.voice_button.style().unpolish(self.voice_button)
+        self.voice_button.style().polish(self.voice_button)
+        tip = "结束并转写" if recording else "语音输入"
+        self.voice_button.setToolTip(tip)
+        self.voice_button.setAccessibleName(tip)
+        self.voice_cancel_button.setVisible(self._recording)
+        self.hint.setText("正在录音… 点麦克风结束并转写，✕ 取消"
+                          if recording else _HINT_DEFAULT)
+
+    def set_voice_busy(self, busy: bool, message: str = "") -> None:
+        """转写中：麦克风暂时不可点，提示栏说明在做什么（失败不静默，红线 7）。"""
+        self.voice_button.setEnabled(not busy)
+        if busy:
+            self.hint.setText(message or "识别中…")
+        elif not getattr(self, "_recording", False):
+            self.hint.setText(_HINT_DEFAULT)
+
+    def show_voice_status(self, message: str, *, restore_ms: int = 6000) -> None:
+        """在状态行说一句「刚才发生了什么」（失败 / 取消 / 到上限）。
+
+        必须放在 ``set_recording(False)`` 与 ``set_voice_busy(False)`` **之后**调用
+        ——那两个都会把状态行刷回默认文案，先写就被盖掉了。``restore_ms`` 后自动
+        回到默认（与 ``_flash_notice`` 同一套「短暂提示」口径，但只动状态行、不重
+        复发 ``notice`` 信号）。
+        """
+        body = str(message or "").strip()
+        if not body:
+            return
+        self.hint.setText(body)
+        QTimer.singleShot(restore_ms, self.hint, lambda: self.hint.setText(_HINT_DEFAULT))
+
+    def insert_transcript(self, text: str) -> None:
+        """把转写结果填进输入框（**不发送**，D25 口径：用户还要能改）。
+
+        插到光标处并移到末尾；已有内容且不以空白结尾时补一个空格，避免和上一条
+        半句话粘成一个词。
+        """
+        body = str(text or "").strip()
+        if not body:
+            return
+        cursor = self.input.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        current = self.input.toPlainText()
+        if current and not current.endswith(("\n", " ", "\t")):
+            body = " " + body
+        self.input.insertPlainText(body)
+        self.input.setFocus()
 
     def _refresh_attachments(self) -> None:
         while self.attachment_layout.count():
@@ -1069,12 +1186,32 @@ class SidebarScrim(QFrame):
 
 
 class ChatWindow(QDialog):
-    def __init__(self, config, character_id: str, parent=None, pet_window=None, notifier=None, auth_callback=None):
+    #: D97：语音识别结果回 GUI 线程（worker 里只发信号，不碰控件）
+    _voice_text_ready = Signal(str)
+    _voice_failed = Signal(str)
+
+    def __init__(self, config, character_id: str, parent=None, pet_window=None, notifier=None,
+                 auth_callback=None, *, speak=None, channel_idle=None,
+                 stop_speaking=None, transcribe=None, recorder_factory=None):
         super().__init__(parent)
         self.config = config
         self.character_id = str(character_id)
         self._system_notifier = notifier
         self._auth_callback = auth_callback
+        # D97：朗读与语音输入的能力由宿主注入（聊天窗不自己建音频通道，也不自己
+        # 拼 DSH 请求——红线 8：配置与协议都在 DSH 侧）。三个都可能为 None：
+        # 无聊天构建 / 语音总开关关闭 / 未连 DSH 时对应按钮不出现或点了显式报错。
+        self._speak = speak
+        self._channel_idle = channel_idle
+        self._stop_speaking = stop_speaking
+        self._transcribe = transcribe
+        #: 录音器工厂（测试注入喂字节替身；生产走 ``VoiceRecorder`` 的真麦克风）
+        self._recorder_factory = recorder_factory
+        self._reader = None
+        self._speaking_bubble: MessageBubble | None = None
+        self._speak_idle_ticks = 0
+        self._recorder = None
+        self._discard_next_wav = False
         self.setObjectName("chat-window")
         self.setWindowTitle("AI 对话")
         # 窗口级图标主题：QSS 表面为浅色，深色系统 palette 前景是白色，
@@ -1160,6 +1297,7 @@ class ChatWindow(QDialog):
 
         self._build()
         self._connect()
+        self._setup_voice()
         self._apply_character_theme()
         # D80：先拉 DSH（含会话标题）再刷会话列表 —— 头部/侧栏首帧就显示 DSH 名
         self._refresh_history_from_dsh()
@@ -1589,12 +1727,192 @@ class ChatWindow(QDialog):
         self.batch_pin_button.clicked.connect(self.pin_selected_sessions)
         self.batch_delete_button.clicked.connect(self.delete_selected_sessions)
         self.composer.send_requested.connect(self.send_message)
+        # D97：输入区的语音输入（麦克风 / ✕ 取消）
+        self.composer.voice_toggle_requested.connect(self._toggle_voice)
+        self.composer.voice_cancel_requested.connect(self._cancel_voice)
         self.service.started.connect(self._started)
         self.service.delta.connect(self._delta)
         self.service.activity.connect(self._activity)
         self.service.finished.connect(self._finished)
         self.service.error.connect(self._error)
         self.service.stopped.connect(self._stopped)
+
+    # ------------------------------------------------------------ 语音（D97）
+    def _setup_voice(self) -> None:
+        """按宿主注入的能力装两颗按钮。
+
+        * 朗读（气泡动作行）：需要 ``speak`` + ``channel_idle``；缺一个就不装朗读器
+          ——气泡按钮点了没反应比不摆更糟，所以 `_on_speak_requested` 里也有兜底。
+        * 语音输入（输入区）：需要 ``transcribe``；没有就不摆麦克风（与「打开 DSH
+          界面只在有 chat 时出现」同一条口径：不摆比摆着点了必然失败好）。
+        """
+        self._speak_watch = None
+        if self._speak is not None and self._channel_idle is not None:
+            from ..chat_reply_voice import ChatReplyReader
+
+            self._reader = ChatReplyReader(
+                speak=self._speak,
+                channel_idle=self._channel_idle,
+                # 手动按钮不受「助手回复朗读」那个自动开关约束：用户点了就是要念。
+                enabled=lambda: True,
+            )
+            self._speak_watch = QTimer(self)
+            self._speak_watch.setInterval(400)
+            self._speak_watch.timeout.connect(self._on_speak_watch)
+        if self._transcribe is not None:
+            from ..voice_input import MAX_RECORD_SECONDS, VoiceRecorder
+
+            factory = self._recorder_factory
+            if factory is None:
+                self._recorder = VoiceRecorder(max_seconds=MAX_RECORD_SECONDS, parent=self)
+            else:
+                self._recorder = factory()
+            self._recorder.stopped.connect(self._on_voice_wav)
+            self._recorder.failed.connect(self._on_voice_error)
+            self._recorder.auto_cancelled.connect(self._on_voice_auto_cancelled)
+            self._voice_text_ready.connect(self._on_voice_text)
+            self._voice_failed.connect(self._on_voice_error)
+            self.composer.set_voice_available(True)
+        else:
+            self.composer.set_voice_available(False)
+
+    def _on_speak_requested(self, text: str) -> None:
+        """气泡上的 🔊：同一条再点 = 停止；换一条 = 停旧的念新的。"""
+        bubble = self.sender() if isinstance(self.sender(), MessageBubble) else None
+        if bubble is not None and bubble is self._speaking_bubble:
+            self.stop_speaking()
+            return
+        body = str(text or "").strip()
+        if not body:
+            return
+        if self._speaking_bubble is not None:
+            # 换一条：先停旧的（通道 + 旧按钮），再念新的。
+            self.stop_speaking()
+        elif self._reader is not None:
+            # 没在念：只清可能残留的排队，不碰通道——没出声时去停通道是一次
+            # 无意义的打扰（通道有别的使用者在播时，这一下会把它们掐掉）。
+            self._reader.stop()
+        if self._reader is None:
+            self.composer.notice.emit("朗读不可用：语音功能未启用")
+            return
+        self._reader.feed(body)
+        self._set_speaking_bubble(bubble)
+
+    def stop_speaking(self) -> None:
+        """停当前朗读：清排队（朗读器）+ 停通道 + 复位按钮。"""
+        if self._reader is not None:
+            self._reader.stop()
+        if self._stop_speaking is not None:
+            try:
+                self._stop_speaking()
+            except Exception:  # noqa: BLE001 - 停止失败不该把窗口带崩
+                logging.exception("停止朗读失败")
+        self._set_speaking_bubble(None)
+
+    def _set_speaking_bubble(self, bubble: MessageBubble | None) -> None:
+        old = self._speaking_bubble
+        if old is not None and old is not bubble:
+            old.set_speaking(False)
+        self._speaking_bubble = bubble
+        if bubble is None:
+            if self._speak_watch is not None:
+                self._speak_watch.stop()
+            return
+        bubble.set_speaking(True)
+        self._speak_idle_ticks = 0
+        if self._speak_watch is not None:
+            self._speak_watch.start()
+
+    def _on_speak_watch(self) -> None:
+        """念完自动复位：队列空 **且** 通道空闲，连续两拍才算。
+
+        只看通道空闲会在刚 feed、第一句还在合成时就判「念完了」——合成要 1–2s，
+        按钮会立刻弹回喇叭。两拍（约 0.8s）是留给定时的合成往返的余量。
+        """
+        if self._reader is None or self._speaking_bubble is None:
+            if self._speak_watch is not None:
+                self._speak_watch.stop()
+            return
+        try:
+            idle = bool(self._channel_idle())
+        except Exception:  # noqa: BLE001 - 判据读不到就当空闲，别让按钮永远卡在「停止」
+            idle = True
+        if idle and self._reader.pending == 0:
+            self._speak_idle_ticks += 1
+            if self._speak_idle_ticks >= 2:
+                self._set_speaking_bubble(None)
+        else:
+            self._speak_idle_ticks = 0
+
+    def _toggle_voice(self) -> None:
+        """麦克风：空闲 → 开录；录音中 → 结束并转写（D25：填输入框不自动发送）。"""
+        if self._recorder is None:
+            return
+        if self._recorder.recording:
+            self._discard_next_wav = False
+            self.composer.set_recording(False)
+            self.composer.set_voice_busy(True, "识别中…")
+            self._recorder.stop()  # → stopped(bytes) → worker 转写
+            return
+        self._discard_next_wav = False
+        if self._recorder.start():
+            self.composer.set_recording(True)
+        # 启动失败走 failed 信号显式提示，不在这里重复报
+
+    def _cancel_voice(self) -> None:
+        """✕：停止并**丢弃**这段录音（不转写、不发请求）。"""
+        if self._recorder is None or not self._recorder.recording:
+            return
+        self._discard_next_wav = True
+        self.composer.set_recording(False)
+        self.composer.set_voice_busy(False)
+        self.composer.show_voice_status("已取消这段录音")
+        self._recorder.stop()
+        self.composer.notice.emit("已取消这段录音")
+
+    def _on_voice_wav(self, wav: bytes) -> None:
+        if self._discard_next_wav:
+            self._discard_next_wav = False
+            return
+        if not wav:
+            self._on_voice_error("录音为空（没有采到声音）")
+            return
+        self.composer.set_voice_busy(True, "识别中…")
+        threading.Thread(
+            target=self._transcribe_worker,
+            args=(bytes(wav),),
+            name="chat-stt",
+            daemon=True,
+        ).start()
+
+    def _transcribe_worker(self, wav: bytes) -> None:
+        """转写（worker 线程）：只发信号，控件一律由槽在 GUI 线程碰。"""
+        try:
+            text = self._transcribe(wav)
+        except Exception as exc:  # noqa: BLE001 - 失败细节显式冒泡（红线 7）
+            self._voice_failed.emit(str(exc) or exc.__class__.__name__)
+            return
+        self._voice_text_ready.emit(str(text or ""))
+
+    def _on_voice_text(self, text: str) -> None:
+        self.composer.set_voice_busy(False)
+        self.composer.insert_transcript(text)
+
+    def _on_voice_error(self, message: str) -> None:
+        """录音/转写失败：麦克风恢复可点，状态行把原因说清楚（红线 7）。"""
+        body = str(message) or "语音输入失败"
+        self.composer.set_recording(False)
+        self.composer.set_voice_busy(False)
+        self.composer.show_voice_status(body)
+        self.composer.notice.emit(body)
+
+    def _on_voice_auto_cancelled(self, message: str) -> None:
+        """到录音上限：整段丢弃（不截断、不转写），状态行显式说明。"""
+        body = str(message) or "录音超过上限，已取消"
+        self.composer.set_recording(False)
+        self.composer.set_voice_busy(False)
+        self.composer.show_voice_status(body)
+        self.composer.notice.emit(body)
 
     def toggle_sidebar(self) -> None:
         if self._compact_layout:
@@ -1903,6 +2221,12 @@ class ChatWindow(QDialog):
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         bubble = MessageBubble(role, text, self.character_id)
+        # D97：每条助手气泡的 🔊 走本窗口的朗读编排（同一时刻只念一条）。
+        # 没有朗读能力就整颗不摆——摆着点了必然失败，比不摆更糟（麦克风同口径）。
+        if bubble.speak_button is not None:
+            if self._reader is None:
+                bubble.speak_button.setVisible(False)
+            bubble.speak_requested.connect(self._on_speak_requested)
         if role == "user":
             row.addStretch(1)
             row.addWidget(bubble)
@@ -2756,9 +3080,32 @@ class ChatWindow(QDialog):
             self._complete_finished(self._pending_finish_text)
         self._typewriter_timer.stop()
         self.service.stop()
+        self._release_voice()
         self.set_pet_window(None)
         super().done(result)
         release_window_when_idle(self, self.service)
+
+    def _release_voice(self) -> None:
+        """关窗收尾（D97）：麦克风立刻关、朗读立刻停。
+
+        录音不关就是隐私事故（窗都销毁了还在采音）；朗读不停就是从已关闭的窗口
+        里继续说话。只在「本窗正在念」时才停通道——通道是进程级共享的，报时 /
+        节日 / 待办在念时不该被这一下掐掉。
+        """
+        recorder = self._recorder
+        if recorder is not None:
+            try:
+                if recorder.recording:
+                    self._discard_next_wav = True
+                    recorder.stop()
+            except Exception:  # noqa: BLE001 - 收尾失败不该挡住关窗
+                logging.exception("关窗时停止录音失败")
+        if self._speak_watch is not None:
+            self._speak_watch.stop()
+        if self._speaking_bubble is not None:
+            self.stop_speaking()
+        elif self._reader is not None:
+            self._reader.stop()  # 清残留排队；没在念就不碰共享通道
 
     def closeEvent(self, event) -> None:
         """收尾与销毁统一在 ``done()``（X 与 Esc 的公共出口），这里只转发。

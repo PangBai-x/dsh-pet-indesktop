@@ -468,6 +468,25 @@ def vector_menu_icon(menu: QMenu, name: str, size: int | None = None) -> QIcon:
     elif name == "send":
         painter.drawPolygon(QPolygonF([QPointF(2.0, 8.0), QPointF(13.5, 2.5), QPointF(10.8, 13.5), QPointF(7.7, 9.0)]))
         painter.drawLine(QPointF(2.0, 8.0), QPointF(7.7, 9.0)); painter.drawLine(QPointF(7.7, 9.0), QPointF(13.5, 2.5))
+    elif name in {"volume", "volume_off"}:
+        # D97：聊天窗「朗读」按钮。喇叭 = 梯形箱体 + 两道声弧；volume_off（正在念 =
+        # 再点停止）同一箱体加斜杠——与 eye / eye_off 的成对写法一致。
+        painter.drawPolygon(QPolygonF([
+            QPointF(2.2, 6.0), QPointF(4.6, 6.0), QPointF(7.4, 3.2),
+            QPointF(7.4, 12.8), QPointF(4.6, 10.0), QPointF(2.2, 10.0),
+        ]))
+        if name == "volume":
+            painter.drawArc(QRectF(6.2, 4.6, 4.6, 6.8), -60 * 16, 120 * 16)
+            painter.drawArc(QRectF(5.0, 2.6, 8.4, 10.8), -60 * 16, 120 * 16)
+        else:
+            painter.drawLine(QPointF(9.4, 5.4), QPointF(14.0, 10.4))
+            painter.drawLine(QPointF(14.0, 5.4), QPointF(9.4, 10.4))
+    elif name == "mic":
+        # D97：聊天输入框旁的语音输入按钮。胶囊头 + 托架 + 底座支脚（16 单位语言）。
+        painter.drawRoundedRect(QRectF(6.1, 1.8, 3.8, 7.0), 1.9, 1.9)
+        painter.drawArc(QRectF(3.9, 4.6, 8.2, 7.2), 180 * 16, 180 * 16)
+        painter.drawLine(QPointF(8.0, 11.8), QPointF(8.0, 13.9))
+        painter.drawLine(QPointF(5.4, 13.9), QPointF(10.6, 13.9))
     elif name == "stop":
         painter.drawRoundedRect(QRectF(4.0, 4.0, 8.0, 8.0), 1.3, 1.3)
     elif name == "sidebar":

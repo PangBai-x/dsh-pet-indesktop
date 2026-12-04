@@ -365,6 +365,42 @@ class DshProvider:
             raise DshBackendError("DSH 附件上传失败：响应缺少 attachmentId")
         return ref
 
+    # ── 纯转写（D97）：wav → /stt → 文本，不入会话 ────────────────────────
+
+    def transcribe(self, audio: bytes, session_id: str | None = None) -> str:
+        """纯转写：16k mono wav → ``POST /pet/v1/stt`` → ``{text}``。
+
+        与 :meth:`send_voice` 的区别是**不入会话、不产生回复**——聊天窗输入框旁的
+        麦克风按钮用它：转写结果填进输入框等用户编辑（D25 口径，与 DSH Web 的
+        ``voice.mjs`` 同一个端点、同一语义）。
+
+        ``session_id`` 给了且映射到档时，插件按该档的 D22 stt 闸门计次；不给 =
+        纯调试调用、不占档频次。调用方（桌宠聊天窗）应尽量给：用户在哪个会话里
+        按的麦克风，就该按那个会话所属档计。
+
+        STT 未配置 / 档禁用 / 供应商失败都是 HTTP 错误（插件原样给中文 detail），
+        统一转成 :class:`DshBackendError` 显式报出（红线 7）。
+        """
+        if not audio:
+            raise DshBackendError("语音识别失败：音频为空")
+        payload: dict[str, Any] = {"audio": base64.b64encode(audio).decode("ascii")}
+        if session_id:
+            payload["session_id"] = session_id
+        # 识别是同步阻塞的（供应商链最长要跑十几秒），超时给足；短于 30s 会把
+        # 正常的云端识别误判成连接失败。
+        response = self._open("/pet/v1/stt", payload, timeout=120.0)
+        with response:
+            try:
+                body = json.loads(response.read().decode("utf-8"))
+            except (ValueError, OSError) as exc:
+                raise DshBackendError(f"语音识别失败：响应不是合法 JSON（{exc}）") from exc
+        text = str((body or {}).get("text") or "").strip()
+        if not text:
+            # 静音 / 没听清：插件回空串是合法结果，但对用户必须显式说清楚，
+            # 不能表现为「按了没反应」（红线 7）。
+            raise DshBackendError("语音识别没有结果（可能是没听清或麦克风静音）")
+        return text
+
     # ── 语音输入（M3.3，D17）：wav → /voice → SSE 同 messages 事件面 ──────
 
     def send_voice(

@@ -127,6 +127,18 @@ QToolButton#composer-attach-button {
     color: #252a32;
 }
 QToolButton#composer-attach-button:hover { background: #f0f2f5; }
+/* D97 语音输入：麦克风与 ✕ 与「添加附件」同一副看相（29×29 圆形、无边框、
+   悬停淡底）；录音中的麦克风转成强调色，一眼能看出「正在采音」。 */
+QToolButton#composer-voice-button, QToolButton#composer-voice-cancel {
+    width: 29px; height: 29px; border: none; border-radius: 14px; background: transparent;
+    color: #252a32;
+}
+QToolButton#composer-voice-button:hover, QToolButton#composer-voice-cancel:hover {
+    background: #f0f2f5;
+}
+QToolButton#composer-voice-button[recording="true"] { color: #ffffff; background: @ACCENT@; }
+QToolButton#composer-voice-button:disabled { color: #b6bcc6; }
+QToolButton#composer-voice-cancel:hover { background: #fbe8e8; color: #d34f48; }
 QToolButton#send-button {
     width: 34px; height: 34px; border: none; border-radius: 17px;
     color: #ffffff; background: @ACCENT@;
