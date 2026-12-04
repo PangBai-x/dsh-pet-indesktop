@@ -105,6 +105,9 @@ ROW_ALIASES: dict[str, tuple[str, ...]] = {
     #    DSH 连接（D91 新一级域，原「AI 与对话」）= 「启用 DSH 原生后端」+
     #    对话窗口（对话外观也在这域）。键写小写：查询在 ``find_matches`` 里已
     #    lowered，别名表按小写比对（同 ``dry-run``）。
+    #    TTS（D92 起「语音」域改名）：照侧栏念 TTS 的人落到语音总开关。
+    "tts": ("voice_enabled",),
+    "语音合成": ("voice_enabled",),
     "dsh 连接": ("dsh_enabled", "chat_ui_style"),
     "dsh连接": ("dsh_enabled", "chat_ui_style"),
     #    旧域名「AI 与对话」（D91 已退役，内容并入 DSH 连接）：老用户照旧念法搜，
@@ -116,21 +119,28 @@ ROW_ALIASES: dict[str, tuple[str, ...]] = {
     "agent联动": ("dialogue_mode",),
     "文案与台词": ("dialogue_mode",),
     "自动化与联动": ("dialogue_mode",),
-    #    功能卡不进搜索候选（它们不是 SettingRow）：系统工具卡（D91 起在
-    #    常规·窗口与系统）与直播弹幕卡（D91 起在 DSH 连接）用别名落到同页/同域
-    #    的代表行，至少把用户带到正确的域页。
-    "系统工具": ("cross_screen",),
+    #    功能卡不进搜索候选（它们不是 SettingRow）：直播弹幕卡（D91 起在 DSH 连接）
+    #    用别名落到同域的代表行，至少把用户带到正确的域页。
+    #    D96：系统工具卡已退役（模块 pinned，入口只剩右键「回收内存」），「系统工具」
+    #    这个词不再有设置落点——搜索「回收内存」由行内别名指不到任何行，属于菜单
+    #    能力，不在这里硬凑一个假落点。
     "直播弹幕": ("dsh_enabled",),
     "弹幕": ("dsh_enabled",),
     #    文件识别 = 「拖文件后询问解读」（该域只有 2 行，它就是整个域的功能本体，
     #    「进度汇报间隔」是它的从属参数）。
     "文件识别": ("file_interpret_enabled",),
     #    截图翻译（D87）：域名不是侧栏域（是「功能」域里的页内标签），照标签名念
-    #    也要能命中——「翻译」指主用服务行，两家具体服务名指到各自的凭据行。
-    "截图翻译": ("translation_provider",),
-    "翻译": ("translation_provider",),
-    "百度翻译": ("translation_baidu_appid",),
-    "阿里云翻译": ("translation_aliyun_access_key_id",),
+    #    也要能命中——D92 起「翻译」指「添加供应商」行；具体服务名指到它的凭据行，
+    #    同时带上「添加供应商」兜底：D93 起供应商是实例列表，用户可能把某一家的卡
+    #    全删了（那时凭据行不存在，仍要把他带到能加回来的那一行）。
+    "截图翻译": ("translation_add_provider",),
+    "翻译": ("translation_add_provider",),
+    "百度翻译": ("translation_baidu_appid", "translation_add_provider"),
+    "阿里云翻译": ("translation_aliyun_access_key_id", "translation_add_provider"),
+    #    D94 起凭据行的标题直接写字段名（appid / key），中文「密钥」不再出现在行文案里，
+    #    照中文念的人会 0 命中——用别名落到同页的「添加供应商」行（那里能一眼看到
+    #    下面每张卡的 key 框）。
+    "密钥": ("translation_add_provider",),
     # 「检查更新」**有意不收**：它是「更新」页上的按钮（`pet/update_settings.py` 的
     # `check_button`），不是 `SettingRow`——命令类控件不进搜索候选集（与侧栏的
     # 「恢复默认设置 / 保存并退出」同一口径）。要让它可搜得先给按钮建落点，另一件事。

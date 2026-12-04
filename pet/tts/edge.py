@@ -324,7 +324,7 @@ class EdgeTtsProvider(TtsProvider):
             note = (
                 f"音色「{voice_label(voice)}」已不在微软在线音色表里（多半被下架了），"
                 f"本次改用默认音色「{voice_label(DEFAULT_VOICE)}」；"
-                "可在 设置 → 语音 → 语音报时 → 音色 里换一个可用的。"
+                "可在 设置 → TTS → 音色 里换一个可用的。"
             )
             return {**values, "voice": DEFAULT_VOICE}, note
         return values, ""

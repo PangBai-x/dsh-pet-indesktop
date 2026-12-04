@@ -54,10 +54,12 @@ def _build_dialog(tmp_path, monkeypatch):
 
 
 def test_pure_core_save_and_reenable_module_works(tmp_path, monkeypatch):
-    """纯核心（全模块关）：设置能保存，且能在功能页启用一个可停用模块后再次保存。
+    """纯核心（全模块关）：设置能保存，且能在业务页启用一个可停用模块后再次保存。
 
-    D89：chat 已 pinned 恒开，不再出现在功能页；这里改用 system_tools 验证同一条
+    D89：chat 已 pinned 恒开，不再出现在功能页；这里改用 agent_link 验证同一条
     “纯核心 → 勾选 → 保存”链路。
+    D96：原样本 system_tools 也 pinned 了（只剩右键「回收内存」一个入口），改用
+    agent_link——requires 为空，纯核心场景下能直接勾起来。
     """
     from pet.config import Config
 
@@ -69,16 +71,16 @@ def test_pure_core_save_and_reenable_module_works(tmp_path, monkeypatch):
         _exec_pump(app)  # 让任何 DeferredDelete 落地
         assert dlg._write_config() is True  # P1-1 修复前：岛控件读取先炸
         page = dlg._features_page
-        card = page._cards["system_tools"]
+        card = page._cards["agent_link"]
         card.toggle.setChecked(True)
-        assert "system_tools" in page.pending()
+        assert "agent_link" in page.pending()
         assert dlg._write_config() is True
         import json
 
         # feature_activation 是全局键：真值在主 config.json（dlg.config.path
         # 是 slot0 档案 config-slot-0.json，不存它）
         disk = json.loads((dlg.config.dir / "config.json").read_text(encoding="utf-8"))
-        assert "system_tools" in disk["feature_activation"]["enabled"]
+        assert "agent_link" in disk["feature_activation"]["enabled"]
     finally:
         dlg.close()
         app.processEvents()

@@ -79,7 +79,7 @@ def test_baidu_translation_sends_sign_and_joins_line_results(monkeypatch):
 
     monkeypatch.setattr(translate_api, "_read_json", fake_read)
     result = translate_api._translate_baidu(
-        "hello\nworld", {"baidu_appid": "appid"}, "中文"
+        "hello\nworld", {"id": "baidu", "type": "baidu", "appid": "appid"}, "中文"
     )
     assert result == "你好\n世界"
     assert seen["body"]["appid"] == "appid"
@@ -94,7 +94,7 @@ def test_baidu_error_code_maps_to_a_readable_message(monkeypatch):
     _ready_secrets(monkeypatch, "REF_BAIDU")
     monkeypatch.setattr(translate_api, "_read_json", lambda request, provider: {"error_code": "54001"})
     with pytest.raises(translate_api.TranslateApiError, match="签名错误"):
-        translate_api._translate_baidu("hello", {"baidu_appid": "appid"}, "中文")
+        translate_api._translate_baidu("hello", {"id": "baidu", "type": "baidu", "appid": "appid"}, "中文")
 
 
 def test_baidu_empty_translation_is_an_error_not_success(monkeypatch):
@@ -104,7 +104,7 @@ def test_baidu_empty_translation_is_an_error_not_success(monkeypatch):
         lambda request, provider: {"trans_result": [{"dst": ""}]},
     )
     with pytest.raises(translate_api.TranslateApiError, match="没有返回译文"):
-        translate_api._translate_baidu("hello", {"baidu_appid": "appid"}, "中文")
+        translate_api._translate_baidu("hello", {"id": "baidu", "type": "baidu", "appid": "appid"}, "中文")
 
 
 def test_baidu_chunks_are_translated_separately(monkeypatch):
@@ -122,7 +122,7 @@ def test_baidu_chunks_are_translated_separately(monkeypatch):
     monkeypatch.setattr(translate_api, "_read_json", fake_read)
     assert translate_api._translate_baidu(
         "a" * (translate_api.BAIDU_CHUNK_CHARS * 2 + 5),
-        {"baidu_appid": "appid"},
+        {"id": "baidu", "type": "baidu", "appid": "appid"},
         "中文",
     )
     assert len(calls) == len(chunks)
@@ -140,7 +140,7 @@ def test_aliyun_translation_sends_expected_params_and_reads_translated(monkeypat
 
     monkeypatch.setattr(translate_api, "_read_json", fake_read)
     assert translate_api._translate_aliyun(
-        "hello", {"aliyun_access_key_id": "ak"}, "中文"
+        "hello", {"id": "aliyun", "type": "aliyun", "access_key_id": "ak"}, "中文"
     ) == "你好"
     params = seen["params"]
     assert params["Action"] == "TranslateGeneral"
@@ -164,16 +164,16 @@ def test_aliyun_error_code_maps_to_a_readable_message(monkeypatch):
         lambda request, provider: {"Code": "10008", "Message": "text too long"},
     )
     with pytest.raises(translate_api.TranslateApiError, match="文本过长"):
-        translate_api._translate_aliyun("hello", {"aliyun_access_key_id": "ak"}, "中文")
+        translate_api._translate_aliyun("hello", {"id": "aliyun", "type": "aliyun", "access_key_id": "ak"}, "中文")
 
 
 # ------------------------------------------------------------------ 供应商链
 def _config(**overrides):
     data = {
-        "provider": "baidu",
-        "fallback": True,
-        "baidu_appid": "appid",
-        "aliyun_access_key_id": "ak",
+        "providers": [
+            {"id": "baidu", "type": "baidu", "appid": "appid"},
+            {"id": "aliyun", "type": "aliyun", "access_key_id": "ak"},
+        ],
     }
     data.update(overrides)
     return {"translation": data}
@@ -195,7 +195,8 @@ def test_primary_failure_falls_back_to_the_other_provider(monkeypatch):
     assert translate_api.translate_with_api("hello", _config()) == "备用译文"
 
 
-def test_failure_does_not_fall_back_when_the_switch_is_off(monkeypatch):
+def test_single_provider_failure_is_final(monkeypatch):
+    """链里只有一家时失败即终局：没添加的供应商不参与（D92：没有 fallback 开关）。"""
     _ready_secrets(monkeypatch, "REF_BAIDU", "REF_ALIYUN")
     called = []
     monkeypatch.setattr(
@@ -207,8 +208,36 @@ def test_failure_does_not_fall_back_when_the_switch_is_off(monkeypatch):
         lambda *args, **kwargs: called.append(True) or "备用译文",
     )
     with pytest.raises(translate_api.TranslateApiError, match="百度挂了"):
-        translate_api.translate_with_api("hello", _config(fallback=False))
+        translate_api.translate_with_api(
+            "hello", _config(providers=[{"id": "baidu", "type": "baidu", "appid": "appid"}]))
     assert called == []
+
+
+def test_order_decides_priority(monkeypatch):
+    """D92：列表顺序就是优先级——阿里云排前面就先调阿里云。"""
+    _ready_secrets(monkeypatch, "REF_BAIDU", "REF_ALIYUN")
+    called: list[str] = []
+    monkeypatch.setattr(translate_api, "_translate_baidu",
+                        lambda *args, **kwargs: called.append("baidu") or "百度译文")
+    monkeypatch.setattr(translate_api, "_translate_aliyun",
+                        lambda *args, **kwargs: called.append("aliyun") or "阿里云译文")
+    result = translate_api.translate_with_api("hello", _config(providers=[
+        {"id": "aliyun", "type": "aliyun", "access_key_id": "ak"},
+        {"id": "baidu", "type": "baidu", "appid": "appid"},
+    ]))
+    assert result == "阿里云译文"
+    assert called == ["aliyun"]
+
+
+def test_unready_provider_is_skipped_in_the_chain(monkeypatch):
+    """加了但没配齐（缺密钥）的供应商跳过，由下一家顶上。"""
+    _ready_secrets(monkeypatch, "REF_ALIYUN")  # 百度缺密钥
+    monkeypatch.setattr(
+        translate_api, "_translate_baidu",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("不该调用百度")),
+    )
+    monkeypatch.setattr(translate_api, "_translate_aliyun", lambda *args, **kwargs: "阿里云译文")
+    assert translate_api.translate_with_api("hello", _config()) == "阿里云译文"
 
 
 def test_configured_secondary_is_used_when_primary_is_missing(monkeypatch):
@@ -216,7 +245,41 @@ def test_configured_secondary_is_used_when_primary_is_missing(monkeypatch):
     monkeypatch.setattr(
         translate_api, "_translate_aliyun", lambda *args, **kwargs: "只有阿里云"
     )
-    assert translate_api.translate_with_api("hello", _config(fallback=False)) == "只有阿里云"
+    assert translate_api.translate_with_api("hello", _config()) == "只有阿里云"
+
+
+def test_same_provider_twice_uses_its_own_secret(monkeypatch):
+    """D93：同一家可以加两个账号——各自按实例 id 取密钥，前一个失败才轮到后一个。"""
+    mapping = {
+        translation_secrets.ref_for("baidu"): "secret-1",
+        translation_secrets.ref_for("baidu-2"): "secret-2",
+    }
+    monkeypatch.setattr(translation_secrets, "get", lambda ref: mapping.get(ref, ""))
+    seen: list[tuple[str, str]] = []
+
+    def fake(text, entry, label):
+        seen.append((entry["id"], entry["appid"]))
+        if entry["id"] == "baidu":
+            raise translate_api.TranslateApiError("第一个账号额度用完了")
+        return "第二个账号的译文"
+
+    monkeypatch.setattr(translate_api, "_translate_baidu", fake)
+    config = {"translation": {"providers": [
+        {"id": "baidu", "type": "baidu", "appid": "app-1"},
+        {"id": "baidu-2", "type": "baidu", "appid": "app-2"},
+    ]}}
+    assert translate_api.translate_with_api("hello", config) == "第二个账号的译文"
+    assert seen == [("baidu", "app-1"), ("baidu-2", "app-2")]
+    # 同一家在链上出现两次是合法的（不是去重后的「一家一次」）
+    assert translate_api.configured_provider_ids(config) == ["baidu", "baidu"]
+
+
+def test_legacy_string_providers_are_still_understood(monkeypatch):
+    """D92 的字符串列表（+ 顶层编号键）不经 Config 归一也要能跑（旧配置/旧调用）。"""
+    _ready_secrets(monkeypatch, "REF_BAIDU")
+    monkeypatch.setattr(translate_api, "_translate_baidu", lambda *args, **kwargs: "旧形状译文")
+    legacy = {"translation": {"providers": ["baidu"], "baidu_appid": "appid"}}
+    assert translate_api.translate_with_api("hello", legacy) == "旧形状译文"
 
 
 def test_explicit_target_is_passed_to_the_provider(monkeypatch):

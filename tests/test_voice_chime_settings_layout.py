@@ -128,8 +128,8 @@ def _fold_header(page, provider_id: str) -> SettingRow:
     return page.findChild(SettingRow, f"settingRow_tts_backend_fold_{provider_id}")
 
 
-def test_current_backend_fields_are_flat_and_the_rest_are_folded(tmp_path):
-    """默认（edge）：它的字段可见，其余后端的行全部收起，但折叠头看得见。"""
+def test_current_backend_fields_are_flat_and_the_rest_are_hidden(tmp_path):
+    """默认（edge）：它的字段可见，其余后端的行与折叠头**都不显示**（D94 机主口径）。"""
     page = _page(tmp_path)
     assert page.backend_select.currentData() == "edge"
 
@@ -140,30 +140,35 @@ def test_current_backend_fields_are_flat_and_the_rest_are_folded(tmp_path):
 
     for provider_id in ("sapi",):
         header = _fold_header(page, provider_id)
-        assert header.isVisibleTo(page), "折起来≠藏起来：折叠头必须看得见"
-        assert header.label.text() == f"{tts.get(provider_id).label.split('（')[0]}{DISABLED_SUFFIX}"
-        assert header.control.text() == EXPAND_TEXT, "默认收起：按钮该写着「展开」"
+        assert not header.isVisibleTo(page), "未启用的后端不该在界面上留展开项"
         for spec in tts.get(provider_id).fields:
             assert not page._field_rows[(provider_id, spec.name)].isVisibleTo(page), (
-                f"非当前后端 {provider_id} 的 {spec.name} 必须默认收起"
+                f"非当前后端 {provider_id} 的 {spec.name} 必须隐藏"
             )
 
 
-def test_fold_button_expands_and_collapses_a_backend(tmp_path):
-    """点「展开」看得见别人的字段，再点「收起」收回去（字段键/读写不因此改变）。"""
+def test_folded_backend_rows_stay_reachable_programmatically(tmp_path):
+    """折叠机制仍在（搜索命中要能露出字段），但界面上没有可点的展开头。"""
     page = _page(tmp_path)
     header = _fold_header(page, "sapi")
-    button = header.control
+    assert not header.isVisibleTo(page), "头行只是占位，不呈现"
+    assert page._tts_panel.is_expanded("sapi") is False
 
-    button.click()
-    assert button.text() == COLLAPSE_TEXT
+    # 搜索命中折叠里的行时走的就是这条程序化展开路径
+    page._tts_panel.expand("sapi")
     for spec in tts.get("sapi").fields:
         assert page._field_rows[("sapi", spec.name)].isVisibleTo(page), (
-            f"展开后 {spec.name} 必须可见"
+            f"程序化展开后 {spec.name} 必须可见"
         )
 
-    button.click()
-    assert button.text() == EXPAND_TEXT
+    # 切到该后端：它的字段平铺（折叠状态在换后端时统一复位）
+    page.backend_select.setCurrentData("sapi")
+    assert page._tts_panel.is_expanded("sapi") is False
+    for spec in tts.get("sapi").fields:
+        assert page._field_rows[("sapi", spec.name)].isVisibleTo(page)
+
+    # 再切走：旧的回到隐藏态（不需要用户手动收起）
+    page.backend_select.setCurrentData("edge")
     for spec in tts.get("sapi").fields:
         assert not page._field_rows[("sapi", spec.name)].isVisibleTo(page)
 
@@ -360,7 +365,7 @@ def test_default_backend_is_edge_and_free_of_credentials(tmp_path):
 
 
 def test_domain_card_keeps_the_current_backend_on_top(tmp_path, monkeypatch):
-    """行被搬进「语音」域的平卡后，折叠与行序仍然成立（容器在那一步会散架）。"""
+    """行被搬进 TTS 域的平卡后，折叠与行序仍然成立（容器在那一步会散架）。"""
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog
@@ -370,7 +375,7 @@ def test_domain_card_keeps_the_current_backend_on_top(tmp_path, monkeypatch):
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        voice_page = dialog.pages.widget(labels.index("语音"))
+        voice_page = dialog.pages.widget(labels.index("TTS"))
         card = _block_card(voice_page)
 
         keys = _keys(card)
@@ -382,7 +387,7 @@ def test_domain_card_keeps_the_current_backend_on_top(tmp_path, monkeypatch):
         for key in tuple(f"tts_backend_fold_{provider_id}" for provider_id in BACKEND_IDS):
             row = dialog.findChild(SettingRow, f"settingRow_{key}")
             assert row is not None, f"{key} 行必须存在"
-            assert voice_page.isAncestorOf(row), f"{key} 必须在「语音」域"
+            assert voice_page.isAncestorOf(row), f"{key} 必须在 TTS 域"
     finally:
         dialog.reject()
         app.processEvents()
@@ -399,7 +404,7 @@ def test_search_reveals_a_row_inside_a_folded_backend(tmp_path, monkeypatch):
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        voice_page = dialog.pages.widget(labels.index("语音"))
+        voice_page = dialog.pages.widget(labels.index("TTS"))
         match_key = "settingRow_voice_chime_sapi_rate"
         assert not dialog.findChild(SettingRow, match_key).isVisibleTo(voice_page), (
             "前提：默认（edge）下 Windows 本地引擎的字段是收起的"
@@ -411,7 +416,7 @@ def test_search_reveals_a_row_inside_a_folded_backend(tmp_path, monkeypatch):
         matched = dialog._search_matches[dialog._search_index]
         assert matched.objectName() == match_key
         assert matched.isVisibleTo(voice_page), "命中折叠里的行必须自动展开"
-        assert dialog.sidebar.currentItem().text() == "语音"
+        assert dialog.sidebar.currentItem().text() == "TTS"
     finally:
         dialog.reject()
         app.processEvents()

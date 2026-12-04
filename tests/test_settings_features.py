@@ -83,13 +83,15 @@ def _page_title_of(dialog, widget) -> str | None:
 def test_all_toggleable_cards_built_and_relocated(dialog):
     page = _page(dialog)
     specs = toggleable_features()
-    assert len(specs) == 6, (
+    assert len(specs) == 5, (
         "可停用模块：13 - D86/D88 pinned 5（天气/抽签/节日/语音/待办）"
-        " - D89 pinned 2（AI 对话/语音输入）= 6，全部由业务页承载"
+        " - D89 pinned 2（AI 对话/语音输入） - D96 pinned 1（系统工具）= 5，"
+        "全部由业务页承载"
     )
     assert set(EXTERNAL_CARDS) == {spec.id for spec in specs}, (
         "D91：全部卡片都挂在业务页（模块页已退役），EXTERNAL_CARDS 必须覆盖全集")
-    for pinned_id in ("weather", "divination", "festival", "voice", "todo", "chat", "voice_input"):
+    for pinned_id in ("weather", "divination", "festival", "voice", "todo", "chat",
+                      "voice_input", "system_tools"):
         assert page.findChild(settings_mod.QFrame, f"featureCard_{pinned_id}") is None
     for spec in specs:
         card = page._cards[spec.id]
@@ -107,11 +109,14 @@ def test_all_toggleable_cards_built_and_relocated(dialog):
 
 
 def test_cards_live_in_their_business_domains(dialog):
-    """D91 的卡片去向契约：每张卡各归其业务域，谁都不许无主。"""
+    """D91 的卡片去向契约：每张卡各归其业务域，谁都不许无主。
+
+    D96：system_tools 改 pinned（入口只剩右键「回收内存」），不再有卡——
+    因此也不再出现在这张去向表里。
+    """
     expected = {
         "agent_link": "Agent 联动",
         "live": "DSH 连接",
-        "system_tools": "常规",
         "vision": "功能",
         "proactive": "功能",
         "file_interpret": "功能",
@@ -132,7 +137,7 @@ def test_feature_cards_no_longer_have_a_modules_page(dialog):
     assert "勾选的功能重启桌宠后生效" not in texts
     assert "始终开启的核心能力" not in texts
     # 每张卡自己的「待重启生效」标记保留（拨动后仍要能看见改动尚未生效）
-    assert _page(dialog)._cards["system_tools"].pending_mark.text() == "· 待重启生效"
+    assert _page(dialog)._cards["agent_link"].pending_mark.text() == "· 待重启生效"
 
 
 def test_dsh_connection_domain_sits_after_features_and_agent_after_it(dialog):
@@ -158,10 +163,10 @@ def test_badges_follow_build_constraints(dialog):
     hints = " ".join(
         lb.text() for lb in page.findChildren(settings_mod.QLabel, "settingHint"))
     assert "联网" not in hints
-    system = page._cards["system_tools"]
-    system_text = " ".join(
-        lb.text() for lb in system.findChildren(settings_mod.QLabel, "settingHint"))
-    assert "会拉起外部程序" in system_text
+    # D96：system_tools 改 pinned 后不再有卡——「会拉起外部程序」这条徽标在 D95
+    # 就已随 harness 退役消失，现在连承载它的卡片都没有了。
+    assert "system_tools" not in page._cards
+    assert "会拉起外部程序" not in hints
 
 
 # ------------------------------------------------------------------ staged 语义
@@ -213,10 +218,10 @@ def test_write_to_config_preserves_unknown_ids(dialog, tmp_path, monkeypatch):
     try:
         page2 = _page(dialog2)
         assert set(page2.pending()) == {"file_interpret"}
-        page2._cards["system_tools"].toggle.setChecked(True)
+        page2._cards["agent_link"].toggle.setChecked(True)
         page2.write_to_config(dialog2.config)
         saved = dialog2.config.data["feature_activation"]
-        assert saved["enabled"] == ["file_interpret", "system_tools", "future_module_x"], (
+        assert saved["enabled"] == ["file_interpret", "agent_link", "future_module_x"], (
             "未知模块 ID 必须原样保留（降级/再升级恢复）")
     finally:
         dialog2.close()
@@ -358,10 +363,10 @@ def test_discard_on_close_without_save_keeps_disk(dialog):
     page = _page(dialog)
     before = _read_disk(dialog.config)
     page._cards["file_interpret"].toggle.setChecked(False)
-    page._cards["system_tools"].toggle.setChecked(False)
+    page._cards["agent_link"].toggle.setChecked(False)
     app.processEvents()
     pinned = {fid for fid, spec in FEATURES.items() if spec.pinned}
-    assert set(page.pending()) == set(MIGRATION_BASELINE) - pinned - {"file_interpret", "system_tools"}
+    assert set(page.pending()) == set(MIGRATION_BASELINE) - pinned - {"file_interpret", "agent_link"}
     assert _read_disk(dialog.config) == before, "未走保存链就落盘（取消丢弃语义被破坏）"
 
 
@@ -381,7 +386,7 @@ def test_card_shows_entry_names(tmp_path, monkeypatch):
 def test_card_marks_pending_restart_only_after_change(dialog):
     """拨动开关立刻点亮「待重启生效」，拨回原状就熄灭（用户能看见改动没生效）。"""
     page = _page(dialog)
-    card = page._cards["system_tools"]
+    card = page._cards["agent_link"]
     before = card.toggle.isChecked()
     # 页面本身没 show，用 isHidden 判显隐标记（isVisible 会连带父级）
     assert card.pending_mark.isHidden()

@@ -58,9 +58,10 @@ NO_DEFAULT_ROWS = frozenset({
     "dsh_token",
     # 台词编辑器的「上次打开的层」是 UI 记忆，不是偏好
     "dialogue_scope",
-    # D87：翻译密钥/清除按钮是复合控件（钥匙串，无「默认值」可比较），本身不是
-    # 四类受支持控件，因此不进本表；AppID / AccessKeyId / 主用服务 / 失败换家
-    # 四行有映射，照常参与标记。
+    # D87：翻译密钥行是钥匙串里的密文，没有「出厂默认」可比。
+    # D95：密钥行不再是复合控件（眼镜按钮改成输入框内的 trailing action），成了
+    # 四类受支持控件，于是从「自动不参与」变成「必须显式说明」——按动态前缀规则
+    # 排除（``is_no_default_row``），见下。
 })
 
 
@@ -421,7 +422,12 @@ def test_supported_rows_without_default_are_a_frozen_set(env):
         if _is_supported(row.control)
     }
     registered = {_row_key(row) for row, _c, _d in dialog._default_mark_rows}
-    assert supported - registered == set(NO_DEFAULT_ROWS)
+    # 动态行（带实例 id 的翻译密钥行）由前缀规则排除，静态名单只装固定行键
+    unregistered = {
+        key for key in supported - registered
+        if not settings_default_marks.is_no_default_row(key)
+    }
+    assert unregistered == set(NO_DEFAULT_ROWS)
 
 
 def test_macos_only_rows_align_with_the_same_snapshot(tmp_path, monkeypatch):
@@ -445,7 +451,10 @@ def test_macos_only_rows_align_with_the_same_snapshot(tmp_path, monkeypatch):
         }
         registered = {_row_key(row) for row, _c, _d in dialog._default_mark_rows}
         assert "dock_icon" in supported, "前提：darwin 下 Dock 图标行真的建出来了"
-        unregistered = supported - registered
+        unregistered = {
+            key for key in supported - registered
+            if not settings_default_marks.is_no_default_row(key)
+        }
         assert unregistered == set(NO_DEFAULT_ROWS), (
             f"darwin 专属行缺默认值映射：{sorted(unregistered - set(NO_DEFAULT_ROWS))}"
         )

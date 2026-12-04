@@ -891,7 +891,11 @@ def test_divination_draw_reports_where_to_turn_it_back_on(tmp_path):
 
 
 def test_pure_pet_context_menu_keeps_web_but_hides_harness():
-    """纯桌宠（无 Chat/DSH 联动）右键菜单去掉 DeepSeek Harness，保留网页版。"""
+    """桌宠右键不出现 DeepSeek Harness，网页版照旧。
+
+    D95 起这条对**所有**桌宠都成立（不再区分纯桌宠/带 Chat）：harness 子菜单
+    整体退役，只留托盘里的「打开 DSH 界面」。
+    """
     from PySide6.QtWidgets import QApplication, QMenu
 
     from pet.context_menu import populate_context_menu
@@ -1292,7 +1296,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     # 2026-09-19 新增「文件识别」域（拖文件解读，settings_file_interpret）。
     # 2026-10-21 新增「功能」域（功能模块启用/停用卡片，settings_features）。
     # D91：「AI 与对话 / 自动化与联动」退役，由「DSH 连接 / Agent 联动」顶上。
-    expected_pages = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "语音", "更新"]
+    expected_pages = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "TTS", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_pages
     assert dialog.pages.count() == len(expected_pages)
     assert dialog.search_edit.placeholderText() == "搜索设置…"
@@ -1307,11 +1311,9 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
         "显示", "菜单外观", "对话窗口", "内容与布局",
         # D83：视觉能力组退役，视觉模型配置归 DSH 插件设置
         "DSH 连接",
-        # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）：语音报时 + 节日提醒。
-        # 2026-10-14 起两页各自**自建卡片**交给本域（语音报时 = 基础设置/语音总开关/
-        # 本地引擎/报时音与气泡/台词歌词，节日提醒 = 何时提醒/提醒哪些日子/怎么提醒/
-        # 你的生日/少用项）：D86 把「语音合成」开关改名为「语音」并升格为总开关。
-        "语音报时", "基础设置", "语音", "本地语音引擎", "报时音与气泡", "台词/歌词",
+        # D92：「语音」域改名 TTS，只留引擎/凭据（语音合成 + 本地语音引擎）；
+        # 语音报时与节日提醒搬进「功能」域，各自成页（报时一张平卡 + 节日五张卡）。
+        "语音合成", "本地语音引擎", "语音报时",
         "何时提醒", "提醒哪些日子", "怎么提醒", "你的生日", "少用项",
     }.issubset(set(section_titles))
     if hasattr(dialog, "pro_enabled_check"):

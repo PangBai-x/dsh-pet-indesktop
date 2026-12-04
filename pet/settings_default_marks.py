@@ -42,10 +42,11 @@ from .settings_widgets import ModernSelect, SettingRow, ToggleSwitch
 _ROW_DEFAULT_PATHS: dict[str, str | tuple[str, float]] = {
     "file_interpret_enabled": "file_interpret.enabled",
     # D87：截图翻译（嵌套 dict；密钥走钥匙串，本表只比非敏感项）
-    "translation_provider": "translation.provider",
-    "translation_fallback": "translation.fallback",
-    "translation_baidu_appid": "translation.baidu_appid",
-    "translation_aliyun_access_key_id": "translation.aliyun_access_key_id",
+    # D92：translation.provider / fallback 两键退役（有序供应商链取代），
+    # 行也随之下线；顺序由列表位置表达，没有可比默认值。
+    # D93：供应商改成可重复的实例列表，编号行的键带实例 id（translation_baidu_appid、
+    # translation_baidu-2_appid…）——静态表登记不了，改由 _dynamic_default_path 的
+    # 前缀规则统一给「出厂为空」。见 ``_row_default_value``。
     # 主动识屏（嵌套 dict；preset 会在保存时按数值自动落为 custom）
     # D89 修订：`proactive_enabled` 行退役（唯一开关是「看看屏幕」页签的功能卡），
     # 行为键改由卡片同步，不再有可加默认标记的设置行。
@@ -146,10 +147,42 @@ def _apply_control_value(control: QWidget, value) -> None:
         control.setText(str(value))
 
 
+def _dynamic_default_path(row_key: str) -> str | None:
+    """动态行的默认值规则（D93）：截图翻译每个供应商实例的编号行，出厂都是空串。
+
+    这类行的键带实例 id（``translation_baidu_appid`` / ``translation_baidu-2_appid``
+    / ``translation_aliyun-3_access_key_id``），静态表无法穷举；它们没有「另一个
+    默认值」可言，只有「填过 / 没填」两种状态，所以固定比空串。
+    """
+    if not row_key.startswith("translation_"):
+        return None
+    if row_key.endswith(("_appid", "_access_key_id")):
+        return ""
+    return None
+
+
+#: 动态行里「没有可比较默认值」的（前缀, 后缀）规则（D95）：截图翻译每个供应商
+#: 实例的密钥行（``translation_baidu_secret`` / ``translation_aliyun-2_secret``…）。
+#: 值是钥匙串里的密文，不在 config 里，没有「出厂默认」可比；把它算成「默认为空」
+#: 反而危险——那一行的「改回默认」等于删密钥，不是恢复某个偏好。
+NO_DEFAULT_DYNAMIC_ROWS = (("translation_", "_secret"),)
+
+
+def is_no_default_row(row_key: str) -> bool:
+    """该行是否属于「没有可比较默认值」（静态名单之外的动态行补充规则）。"""
+    return any(
+        row_key.startswith(prefix) and row_key.endswith(suffix)
+        for prefix, suffix in NO_DEFAULT_DYNAMIC_ROWS
+    )
+
+
 def _row_default_value(control: QWidget, row_key: str) -> tuple[bool, object]:
     """该行的配置默认值（按控件口径换算），返回值 ``(是否可比, 默认值)``。"""
     entry = _ROW_DEFAULT_PATHS.get(row_key)
     if entry is None:
+        dynamic = _dynamic_default_path(row_key)
+        if dynamic is not None:
+            return True, dynamic
         if row_key not in _config_default_data():
             return False, None
         entry = row_key

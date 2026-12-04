@@ -579,7 +579,7 @@ class ModernSettingsDialog(QDialog):
                         "todo_reminder_lead_minutes", "提前提醒", "到点前提前提醒的分钟数（0~60，0 = 不提前，仅准点提醒一次）。", self.todo_reminder_lead_spin
                     ),
                     SettingRow(
-                        "todo_reminder_speak", "语音播报", "到点时把提醒念出来；音色 / 语速 / 音量与「语音报时」共用同一套（设置 → 语音），本项只控制开与关。免打扰期间不出声，也不在结束后补播。", self.todo_reminder_speak_check
+                        "todo_reminder_speak", "语音播报", "到点时把提醒念出来；音色 / 语速 / 音量与「语音报时」共用同一套（设置 → TTS），本项只控制开与关。免打扰期间不出声，也不在结束后补播。", self.todo_reminder_speak_check
                     ),
                 ],
                 behavior_content,
@@ -704,7 +704,7 @@ class ModernSettingsDialog(QDialog):
         # widget to a QScrollArea: that creates a second Qt ownership path when
         # its rows are reparented into the shared card system.
 
-        # 语音报时设置页（行在 _rebuild_domain_navigation 中拾入「语音」总域）
+        # 语音报时设置页（D92：行拆两套归属——TTS 域 / 功能·语音报时）
         # 语音模块未激活：整页不构造（「语音」域随之只剩节日组/整个隐藏）
         self.voice_chime_page = None
         if _fa.is_active("voice"):
@@ -713,7 +713,7 @@ class ModernSettingsDialog(QDialog):
             self.voice_chime_page = VoiceChimeSettingsPage(self.config, self)
             self.voice_chime_page.preview_requested.connect(self._on_voice_chime_preview)
 
-        # 节日提醒设置页（行在 _rebuild_domain_navigation 中拾入「语音」总域）
+        # 节日提醒设置页（D92：行在 _rebuild_domain_navigation 中拾入「功能」域）
         # 模块未激活：整页不构造（不挂载、不写回；「语音」域只剩语音报时组）
         self.festival_page = None
         if _fa.is_active("festival"):
@@ -1411,8 +1411,8 @@ class ModernSettingsDialog(QDialog):
 
         # D91：功能模块卡片不再有独立的「功能模块」页——卡片由 FeaturesPage 统一
         # 构造 + staged 写回，分别挂到各业务域（Agent 联动 / DSH 连接 /
-        # 常规·窗口与系统 / 看看屏幕 / 文件识别）。必须在域装配前构造，
-        # 「窗口与系统」标签页要立刻认领系统工具卡。
+        # 看看屏幕 / 文件识别）。必须在域装配前构造。
+        # D96：系统工具卡退役（模块 pinned），「窗口与系统」不再认领卡片。
         from . import settings_features
 
         self._features_page = settings_features.build_content(self)
@@ -1428,10 +1428,8 @@ class ModernSettingsDialog(QDialog):
                 ("应用启动", claim("autostart", "run_elevated")),
             ]),
         )
-        # D91：系统工具的模块开关从功能页挪到「窗口与系统」（用户口径：系统侧
-        # 工具与窗口/系统行为同域）。卡片仍是 staged 语义，重启后生效。
-        system_tools_card = feature_cards["system_tools"]
-        system_tools_card.setVisible(True)
+        # D96：系统工具的模块卡退役（入口只剩右键「回收内存」，模块改 pinned 恒
+        # 激活）——「窗口与系统」页不再挂卡，只剩窗口旗标类偏好。
         general.addTab(
             "window",
             "窗口与系统",
@@ -1440,7 +1438,6 @@ class ModernSettingsDialog(QDialog):
                 # 用户找它们会先看这一组。whale.10 起「光标隐藏时自动穿透」已退役（D50）。
                 ("窗口与系统", claim("dock_icon", "on_top", "auto_hide_fullscreen", "fullscreen_passthrough",
                                      "hide_from_capture", "cross_screen")),
-                system_tools_card,
             ]),
         )
         stream_capture_rows = claim("stream_capture")
@@ -1607,15 +1604,18 @@ class ModernSettingsDialog(QDialog):
             ("主动识屏 · 细调（高级）", claim("proactive_dry_run", "proactive_dwell", "proactive_cooldown",
                                        "proactive_min_interval", "proactive_daily_cap"), True),
         ]
-        voice_chime_rows = (
-            list(self.voice_chime_page.findChildren(SettingRow))
-            if self.voice_chime_page is not None else []
-        )
-        claimed.update(voice_chime_rows)
+        # D92：语音页的行拆两套归属——TTS 域只留「语音总开关 + 本地引擎/凭据」，
+        # 报时（基础设置/报时音与气泡/台词歌词）整组归「功能 · 语音报时」。
+        voice_tts_rows: list[SettingRow] = []
+        voice_chime_rows: list[SettingRow] = []
+        if self.voice_chime_page is not None:
+            voice_tts_rows, voice_chime_rows = self.voice_chime_page.split_rows()
+            claimed.update(voice_tts_rows)
+            claimed.update(voice_chime_rows)
         # 节日提醒的行**也要在这里登记**：本页的行从构造起就挂在自己的持有容器里
         # （无父的 SettingRow 一旦 setVisible 就是个顶层窗口，用户会看到无标题小窗闪
         # ——上游 #261 修的就是这个），因此 findChildren 现在取得到它们。不登记就会
-        # 掉进「待分类（开发期）」——它们稍后由 build_domain_page 现造卡片收进「语音」域。
+        # 掉进「待分类（开发期）」——它们稍后由 build_domain_page 现造卡片收进「功能」域。
         if self.festival_page is not None:
             festival_rows = list(self.festival_page.findChildren(SettingRow))
             claimed.update(festival_rows)
@@ -1651,38 +1651,17 @@ class ModernSettingsDialog(QDialog):
             phrases_box,
         ])
 
-        # 「语音」总域（2026-09-17 定稿口径）：只收鱼开口说话（TTS）类设置——
-        # 语音报时整组 + 节日提醒整组（原「自动化与联动」域，带 speak/TTS 播报
-        # 能力）。音效类回各自功能分组：点击音效 4 行回「互动 · 点击反馈」、
-        # 碰撞音效 2 行回「桌宠」碰撞组；Agent 提示音效已随 D91 整体退役。
-        # 节日提醒整组（分组标题 + 折叠编排）由
-        # festival_settings 自己建卡交给本域：本域不能按「一组行」收它——页面容器
-        # 会散架、四段分组标题会跟着丢（见 docs/SETTINGS-CHANGE-GATES.md 节日提醒
-        # 准入记录）。故这里不用 page_content，自己起一层容器。
-        # 语音与节日两个模块都未激活：域内容 None（侧栏整域自动隐藏）。
-        voice = None
-        if self.voice_chime_page is not None or self.festival_page is not None:
-            # D87：语音域按任务分页（语音报时 / 节日提醒），不再是一张长平卡。
-            voice = SettingsTabContainer(self)
-            if voice_chime_rows:
-                voice.addTab(
-                    "chime",
-                    "语音报时",
-                    page_content([("语音报时", voice_chime_rows)]),
-                )
-            if self.festival_page is not None:
-                voice.addTab(
-                    "festival",
-                    "节日提醒",
-                    self.festival_page.build_domain_page(voice),
-                )
-            # 语音报时的行刚被搬进标签页（容器散架、行序即创建序）：让设置页按当前
-            # 后端重新排一遍——当前后端平铺在最上面，其余后端各占一行折叠头。
-            if self.voice_chime_page is not None:
-                self.voice_chime_page.refresh_backend_rows()
-            if self.festival_page is not None:
-                # 节日提醒的行同样被搬进标签页：摆正「常用项在前 + 少用项折叠」的行序。
-                self.festival_page.refresh_backend_rows()
+        # 「TTS」总域（D92 改名 + 收口）：只留 TTS 自身的配置——语音总开关 +
+        # 本地引擎/凭据；报时与节日提醒整组已搬进「功能」域。引擎参数行仍由
+        # TtsBackendPanel 折叠编排（当前引擎平铺、其余折叠），域构建后重排一次。
+        tts_sections = None
+        if voice_tts_rows:
+            tts_sections = page_content([
+                ("语音合成", [row for row in voice_tts_rows
+                             if row.objectName() == "settingRow_voice_enabled"]),
+                ("本地语音引擎", [row for row in voice_tts_rows
+                                 if row.objectName() != "settingRow_voice_enabled"]),
+            ])
 
         # 「文件识别」（D87 从独立侧栏域移入功能页）：拖文件解读的两行设置。
         # 行在本模块构建（settings_file_interpret，行数预算原因），不走 claim。
@@ -1727,9 +1706,25 @@ class ModernSettingsDialog(QDialog):
         )
         # D89：页面恒存在（模块未激活时只剩激活卡），不再有「整域不存在」分支。
         features_tabs.addTab("file_interpret", "文件识别", file_interpret)
-        features_tabs.addTab(
-            "translation", "截图翻译", settings_translation.build_translation_page(self),
-        )
+        # D92：截图翻译的供应商卡是动态容器（顺序/添加按钮也是 SettingRow），
+        # 先统一 claim 掉，否则会掉进「待分类（开发期）」并被二次搬家。
+        translation_page = settings_translation.build_translation_page(self)
+        claimed.update(claim_prefix("translation_"))
+        features_tabs.addTab("translation", "截图翻译", translation_page)
+        # D92：语音报时与节日提醒从「语音」域搬进「功能」（功能页 = 功能设置总入口）。
+        if voice_chime_rows:
+            features_tabs.addTab(
+                "chime", "语音报时", page_content([("语音报时", voice_chime_rows)]),
+            )
+        if self.festival_page is not None:
+            features_tabs.addTab(
+                "festival", "节日提醒", self.festival_page.build_domain_page(features_tabs),
+            )
+        # 语音报时的引擎参数与节日提醒的行刚被搬进标签页：按当前后端重排一次。
+        if self.voice_chime_page is not None:
+            self.voice_chime_page.refresh_backend_rows()
+        if self.festival_page is not None:
+            self.festival_page.refresh_backend_rows()
 
         # Preserve any newly added row until it receives an explicit domain decision.
         leftovers = [row for row in all_rows if row not in claimed and (self.ai_page is None or not self.ai_page.isAncestorOf(row))]
@@ -1751,7 +1746,7 @@ class ModernSettingsDialog(QDialog):
             "功能": features_tabs,
             "DSH 连接": dsh_sections,
             "Agent 联动": agent_sections,
-            "语音": voice,
+            "TTS": tts_sections,
             "更新": self.update_page,
         }
         for label, icon in SETTINGS_DOMAIN_NAV:

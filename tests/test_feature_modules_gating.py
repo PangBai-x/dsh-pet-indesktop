@@ -665,7 +665,7 @@ def test_pinned_voice_settings_pages_present_even_when_snapshot_excludes(
         assert dlg.voice_chime_page is not None
         assert dlg.festival_page is not None
         labels = [dlg.sidebar.item(i).text() for i in range(dlg.sidebar.count())]
-        assert "语音" in labels
+        assert "TTS" in labels  # D92：语音域改名 TTS（只留引擎/凭据）
         from pet.modern_settings_dialog import SettingRow
 
         assert dlg.findChild(SettingRow, "settingRow_click_self_talk") is not None
@@ -740,21 +740,70 @@ def test_chat_module_always_on_enables_chat(tmp_path):
     assert shell3.enable_chat is False
 
 
-def test_harness_action_available_without_chat_callback():
-    """harness 解耦：chat 运行回调缺席（模块关）时仍可用；构建变体缺失才隐藏。"""
+def test_harness_and_quark_retired_from_pet_menu():
+    """D95：桌宠右键退役 DeepSeek Harness 与夸克网盘下载。
+
+    桌宠已出测试环境，基本不可能和 dsh 装在同一台机器上，本机拉起/重启 DSH
+    服务没有意义；「打开 DSH 界面」只留在托盘菜单（``app._build_tray``）。
+    老用户布局里残留的这两个 id 由 populate 的「查不到 spec 就跳过」降级，
+    不做布局迁移。
+    """
     from pet.context_menus.registry import MENU_ACTIONS
+
+    assert "harness" not in MENU_ACTIONS.ids
+    assert "quark_download" not in MENU_ACTIONS.ids
 
     class _NoChatPet(_FakePet):
         on_open_chat = None
 
-    ids = MENU_ACTIONS.available_ids(_NoChatPet())
-    assert "harness" in ids
-    assert "chat" not in ids  # chat 自己的可用性仍跟回调走
+    # 退役的是菜单项，不是 chat：chat 自己的可用性仍跟宿主回调走。
+    assert "chat" not in MENU_ACTIONS.available_ids(_NoChatPet())
 
-    class _NoChatBuildPet(_NoChatPet):
-        chat_build_capable = False  # no-chat 打包变体（既有语义：不出场）
 
-    assert "harness" not in MENU_ACTIONS.available_ids(_NoChatBuildPet())
+def test_system_tools_module_only_has_memory_trim():
+    """system_tools 模块的菜单入口只剩「回收内存」（harness 已退役）。
+
+    D96（机主口径）：入口只剩一个之后模块卡退役——pinned 恒激活，「系统工具」
+    这个开关不再出现在设置里。
+    """
+    from pet import features as features_mod
+
+    spec = features_mod.get("system_tools")
+    assert spec is not None
+    assert spec.menu_action_ids == ("memory_trim",)
+    # 不依赖外部进程：不再需要拉起 DSH 服务
+    assert spec.needs_external_process is False
+    assert spec.pinned is True, "只剩一个入口，模块卡没有可停用的东西"
+
+
+def test_system_tools_card_retired_and_menu_entry_always_there(monkeypatch):
+    """D96：卡片退役后右键「回收内存」照旧恒在（pinned 不看启用集）。"""
+    from PySide6.QtWidgets import QMenu
+
+    import pet.memory_trim as memory_trim_mod
+    from pet.context_menus import shared as menu_shared
+
+    _qapp()
+    started: list = []
+    monkeypatch.setattr(memory_trim_mod, "run_in_background",
+                        lambda *_a, **_k: started.append(1))
+    monkeypatch.setattr(memory_trim_mod, "is_supported", lambda: True)
+
+    class _Pet:
+        cfg = _Cfg(mem_min_size_mb=50.0, mem_skip_foreground=True)
+
+    # 启用集里**没有** system_tools（模拟纯核心老配置）：pinned ⇒ 菜单照旧、
+    # 执行层照旧起线程。
+    _freeze_all_but("file_interpret")
+    menu = QMenu()
+    try:
+        assert menu_shared.add_memory_trim(menu, _Pet()) is not None
+        menu_shared.trigger_memory_trim(_Pet())
+        assert started == [1]
+    finally:
+        menu_shared._MEMORY_TRIM_BRIDGES.clear()
+        menu.deleteLater()
+        _qapp().processEvents()
 
 
 # ---------------------------------------------------------------- 期 4b：file_interpret
@@ -1481,38 +1530,10 @@ def test_agent_link_card_checked_when_active(tmp_path, monkeypatch):
         app.processEvents()
 
 
-def test_memory_trim_blocked_when_system_tools_inactive(monkeypatch):
-    """执行层：菜单投影之外的两条直达路（builder 直调 / 回调直调）都不起回收线程。"""
-    from PySide6.QtWidgets import QMenu
-
-    import pet.memory_trim as memory_trim_mod
-    from pet.context_menus import shared as menu_shared
-
-    app = _qapp()
-    started: list = []
-    monkeypatch.setattr(memory_trim_mod, "run_in_background",
-                        lambda *_a, **_k: started.append(1))
-    monkeypatch.setattr(memory_trim_mod, "is_supported", lambda: True)
-
-    class _Pet:
-        cfg = _Cfg(mem_min_size_mb=50.0, mem_skip_foreground=True)
-
-    _freeze_all_but("system_tools")
-    menu = QMenu()
-    try:
-        assert menu_shared.add_memory_trim(menu, _Pet()) is None
-        menu_shared.trigger_memory_trim(_Pet())
-        assert started == []
-
-        fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
-        assert menu_shared.add_memory_trim(menu, _Pet()) is not None
-        menu_shared.trigger_memory_trim(_Pet())
-        assert started == [1]
-    finally:
-        # 被替身的 worker 不会回发 _worker_done，手动摘掉本轮留下的桥
-        menu_shared._MEMORY_TRIM_BRIDGES.clear()
-        menu.deleteLater()
-        app.processEvents()
+# D96：原 `test_memory_trim_blocked_when_system_tools_inactive` 删除——system_tools
+# 改 pinned 后「未激活」这一态不再可达（用户也没有开关能让它不激活）。这条产品
+# 路径的反面（pinned ⇒ 菜单照旧、执行层照旧起线程）由上面的
+# `test_system_tools_card_retired_and_menu_entry_always_there` 钉住。
 
 
 def test_hidden_chat_row_follows_chat_module(tmp_path, monkeypatch):
@@ -1644,7 +1665,7 @@ CORE_MENU_ACTION_IDS = frozenset({
     "animations_hub", "autostart", "character", "check_update",
     "deepseek_web", "drag_physics", "edge_probe", "github_project",
     "hide_pet", "modern_settings", "network_info", "no_move", "ojingjing", "on_top",
-    "playback_speed", "quark_download", "quiet_mode", "quit", "return_corner", "size",
+    "playback_speed", "quiet_mode", "quit", "return_corner", "size",
 })
 
 

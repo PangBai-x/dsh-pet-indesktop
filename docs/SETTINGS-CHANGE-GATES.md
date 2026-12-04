@@ -83,6 +83,50 @@ recovery
 
 ## 变更记录
 
+### 2026-12-04 — D96：「系统工具」模块卡退役，回收内存恒可用
+
+- **准入复核**：这不是新增/删除设置项，而是把一个**已经没有可停用内容**的模块开关撤掉——harness 退役（D95）后 `system_tools` 只剩右键「回收内存」一个入口，且它是用户主动点的动作（不会自动打扰、不联网、不花钱），关掉它只会让菜单少一条，收益为零。按 D86/D88/D89 的既有口径处置：`pinned=True`，模块恒激活，卡片退役。
+- **模块**：`features.py` 的 `system_tools` 加 `pinned=True`；`FEATURES` 清单、`menu_action_ids`（`memory_trim`）、`config_keys`（`mem_skip_foreground` / `mem_min_size_mb`）都不变——归属仍在这里登记（一键一主），只是不再给第二套停用开关。
+- **设置页**：`modern_settings_dialog` 的「常规 · 窗口与系统」不再挂这张卡（该页只剩窗口旗标组）；`settings_features.EXTERNAL_CARDS` 删 `system_tools`（可停用模块 6 → 5）。
+- **搜索**：删 `"系统工具": ("cross_screen",)`——卡片没了，这个词不再有设置落点；「回收内存」是菜单能力，不为它硬凑一个假落点。
+- **门控（保留）**：`add_memory_trim` / `trigger_memory_trim` 的 `is_active("system_tools")` 判断保留（今天恒真）。理由与 `app.py` 对 todo/divination/festival 等 pinned 模块的写法一致：执行层与菜单层共用同一判据，将来真要 unpin 时不必再补门。
+- **顺带修一处语义错位**：托盘「打开 DSH 界面」此前挂在 `is_active("system_tools")` 门里（那是 harness 还归这个模块时的遗留）。D95 之后这个入口已不归该模块，改为只由构建能力 `enable_chat` 决定。
+- **证据**：`test_system_tools_module_only_has_memory_trim` 补 `pinned is True`；新增 `test_system_tools_card_retired_and_menu_entry_always_there`（启用集里没有它，菜单项与执行线程照旧）；删除 `test_memory_trim_blocked_when_system_tools_inactive`（该产品路径已不可达，反面由上一条钉住）；`test_settings_features` 的卡片总数 6→5、去向表与多处「可停用模块样本」由 `system_tools` 换成 `agent_link`（`requires` 为空，纯核心场景能直接勾起来）；`test_release_blockers_p1` 同换。ruff 净。
+
+### 2026-12-04 — D95：翻译卡两行对齐 + 桌宠右键退役 harness / 夸克网盘下载
+
+- **设置页（纯几何，无键变更）**：`appid` / `key` 两行统一为非堆叠行（左标题右控件），输入框 `setMinimumWidth(240)` 同宽右对齐；眼镜按钮由「旁边独立的 `QPushButton`」改为 `QLineEdit.addAction(..., TrailingPosition)` 的行内图标（`_eye_icon()` 自绘，避免 emoji 在缺字字体下变方框）。密钥行的状态句在已持久化时返回空串，不再多占一行——两行高度因此一致。
+- **保存语义不变**：仍是 D94 的三态（没动不碰 / 非空替换 / 空则删除），眼镜只切 `EchoMode`，不写任何配置。
+- **菜单项退役（Menu Action Model 变更，需记档）**：`context_menus/registry.py` 删 `harness` 与 `quark_download` 两条 `MenuActionSpec`、对应 `ACTION_LABELS` / `ACTION_ICONS` 条目与 `_build_quark`；`context_menus/shared.py` 删 `add_harness()`（含「打开 DSH 界面 / 重启服务 / 停止服务」子菜单）与 `harness_launcher` 导入；`menu_templates/modern-default-v1.json` 的「工具与帮助」子菜单删这两项。`features.py` 的 `system_tools` 模块只剩 `memory_trim` 一个入口，`needs_external_process` 改 `False`。
+- **不迁移用户布局**：老布局里残留的这两个 id 由 `populate` 的「查不到 spec 就跳过」降级（既有行为），用户的自定义布局不被改写。托盘菜单的 `open_connected_dsh` 保留——「打开 DSH 界面」只在托盘出现。
+- **证据**：`test_translation_settings` 17 条（含新增「两行同构」）；`test_menu_layout` 的「工具与帮助」期望列表删两项、harness 子菜单断言整段删除；`test_feature_modules_gating` 的 `test_harness_action_available_without_chat_callback` 改写为 `test_harness_and_quark_retired_from_pet_menu` + `test_system_tools_module_only_has_memory_trim`；`test_desktop_pet_features` 的 harness 用例只更新说明（断言本就在钉「不出现」）。ruff 净。
+
+### 2026-12-04 — D94：截图翻译卡片文案/密钥交互收口 + TTS 隐藏未启用的展开项
+
+- **文案（呈现层，无键变更）**：供应商卡标题由短名改**服务全称**（「供应商 1 · 百度通用文本翻译」）；卡内两行标题直接写字段名 `appid`（阿里云 `access_key_id`）/ `key`，删掉中文长名与整段说明；`顺序` 行只留「第 N 优先」状态句。
+- **密钥交互（commit 语义变更）**：「清除」按钮退役，密钥框改为**预填已存值**（默认打码）+ 框尾 `👁` 明文开关。保存规则：与预填值相同 = 不写（一个字节都不碰）；不同且非空 = 替换；不同且为空 = 从钥匙串删除。这条「没动不碰」是安全底线——设置页跑独立进程，钥匙串读不出来时框为空，若把空一律当清除，一次普通保存就会删掉密钥。
+- **TTS**：`TtsBackendPanel` 的非当前后端折叠头（「X（未启用）[展开]」）不再显示，其余后端字段整体隐藏；换引擎时当前后端平铺、其余隐藏。头行保留在卡内当占位，`expand()` 仅剩搜索命中这一条程序化路径。
+- **搜索**：`ROW_ALIASES` 新增 `密钥` → `translation_add_provider`（行文案里已无中文「密钥」）。
+- **证据**：`test_translation_settings` 16 条（全称标题 / 字段名标签 / 预填打码 / 眼镜只影响本卡 / 清空即删 / 没动不写 / 移除延迟清 / 复用 id 防护 / 旧形状迁移）；`test_voice_chime_settings_layout` 改为「折叠头恒隐藏 + 程序化展开可用 + 切后端复位」；`test_settings_search_aliases` 的「密钥」落点同步。ruff 净。
+
+### 2026-12-04 — D93：截图翻译供应商改为「可重复添加的实例卡」（同类型多账号）
+
+- **准入复核**：这是对 D92 供应商模型的**修正**而非新增设置项——「每种服务一家」的假设挡不住真实用法（主号/副号、公司号/个人号；额度用尽时希望自动轮到同类型的第二个账号）。域名与分组不变（功能 · 截图翻译 · 翻译服务 + 每实例一张卡）。
+- **键级变更（`translation.providers`）**：元素由类型字符串改为条目字典 `{"id": 稳定实例 id, "type": "baidu"|"aliyun", "appid"|"access_key_id": 非敏感编号}`。id：第一家 `baidu`/`aliyun`，之后 `baidu-2`/`baidu-3`…；**排序不改 id**。迁移：D92 字符串列表（编号取顶层 `baidu_appid`/`aliyun_access_key_id`）与 D15 `provider`+`fallback` 在 `Config` 归一化时就地展开；顶层两个编号键迁移后不再写回。
+- **凭据**：钥匙串 ref 由「每种服务一条」改为**按实例 id**（`translate.<id>.secret`）。D87–D92 的 `translate.baidu.secret` / `translate.aliyun.secret` 与 `ref_for("baidu")` / `ref_for("aliyun")` 同名，升级后老密钥照旧可读。移除实例时，其条目在**保存**那一刻删除（关窗不保存 = 无副作用）；「清除」按钮保持即时显式删除。移除后再加同一家分配新 id（`aliyun` → `aliyun-2`），避免「写新密钥 / 清同 ref」自相矛盾。
+- **UI**：「添加供应商」下拉**始终**列全两家（加过不消失），每加一次追加一张卡；卡标题「供应商 N · 百度/阿里云」随位置重编号，顺序行 hint 同步「第 N 优先」。动态卡的行键带实例 id（`translation_baidu-2_appid` 等），`SettingsSection.set_title()` 支持标题跟位置变；`settings_page_guide.SECTION_PREFIX_GUIDE` 给「供应商 」前缀统一描述（新加的卡也有描述，不必逐条登记）。
+- **搜索/默认标记**：「百度翻译 / 阿里云翻译」改为「凭据行 + `translation_add_provider`」双落点（把某家卡全删后仍能搜到入口）；`settings_default_marks` 用前缀规则给 `translation_*_appid` / `translation_*_access_key_id` 统一「出厂为空」，动态实例的编号行保留「已修改 / 改回默认」。
+- **证据**：`test_translation_settings` 重写 14 条（清单不消耗 / 同类型可重复 / 编号标题 / 增删移重编号 / 空态 / 保存实例列表 / 移除延迟清密钥 / 移除后不复用 id / 空密钥不覆盖 / 清除只删本实例 / 三种旧形状迁移）；`test_translate_api` 20 条（新增「同家两账号各用各密钥」「D92 字符串列表仍可跑」）；受影响设置切片全绿；ruff 净。
+
+### 2026-12-04 — D92：语音域收口为 TTS（报时/节日搬进功能）+ 截图翻译改有序供应商链
+
+- **域名与归属**：「语音」一级域改名「TTS」，只保留 TTS 自身的配置（`语音合成` 总开关 + `本地语音引擎` 引擎/回退/字段/凭据）；「语音报时」（9 行）与「节日提醒」（五张卡）整组搬进「功能」域两个新页签（功能域 6 页签）。无新增/删除持久键，`voice_chime_*` / `festival_*` 的键与默认值不变。
+- **页签栏**：6 个四字页签在 720 最小宽下超视口 ~70px（水平滚动条被关闭 ⇒ 页签点不到）。`SettingsTabContainer` 改流式换行布局（`_WrappingTabLayout`）：`sizeHint` 按一行上报、`minimumSize` 取最宽按钮，父布局宽度不足时自动换行；`heightForWidth` 按实际宽度上报页签栏高度。720 宽实测两行（5+1）、内容宽 = 视口宽、零裁切；更宽窗口仍是一行。
+- **截图翻译（键级变更）**：`translation.provider`（主用）与 `translation.fallback`（失败换另一家）**退役**，改为 `translation.providers`（有序列表，顺序 = 优先级）。迁移：读入旧形状时就地展开（`fallback=True` → `[主用, 另一家]`；`False` → `[主用]`），保存只写 `providers`。执行语义：按列表顺序尝试**已配齐**的供应商（缺应用编号/密钥的跳过），全失败显式报错、不回落聊天模型（D15）；空列表 = 未配置 → 聊天模型兜底。
+- **翻译设置页**：新增「添加供应商」行（下拉 + 添加），每个已添加供应商一张卡（`顺序` 行：上移/下移/移除 + 优先级说明；`应用编号/访问密钥` + `密钥` 行）；空列表显示空态提示。密钥纪律不变（只进钥匙串、留空不改、清除显式删）。
+- **搜索/文案**：`ROW_ALIASES` 新增 `tts` / `语音合成` → `voice_enabled`，「截图翻译/翻译」改指 `translation_add_provider`；`SECTION_GUIDE` 新增「语音合成」「本地语音引擎」、改写「语音报时」；`todo_reminder_speak` 文案引用侧栏产品名「TTS」，补行级 lint 豁免。
+- **证据**：`test_translation_settings` 重写（6 条：有序加载/增删移/空态/保存/旧形状迁移/密钥纪律）；`test_translate_api` 18 条（含顺序即优先级、未配齐跳过）；`test_voice_chime_settings_layout` / `test_festival_settings_layout` / `test_menu_layout` / `test_settings_page_guide` / `test_desktop_pet_features` / `test_feature_modules_gating` 同步；`test_architecture` 行数预算注释校准（2216/2639）。ruff 净；全量 pytest **7141 passed / 16 skipped**（985.95s，零失败）。
+
 ### 2026-12-04 — D91：AI 编程助手提示音退役 + 「DSH 连接 / Agent 联动」两个新一级域
 
 - **退役（键级）**：`agent_link.sound_*` 九键全部进入「读入即丢弃」（`_AGENT_LINK_REMOVED_KEYS`），设置行/控件/运行期播放/内置音效资产与生成脚本一并删除——存量配置升级后无死键、无声音出口。不迁移：提示音是纯呈现偏好，退役后无等价语义。

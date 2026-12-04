@@ -36,7 +36,8 @@ from .settings_widgets import ToggleSwitch
 log = logging.getLogger(__name__)
 
 #: D91：全部可停用模块的卡片都由业务页承载（本模块只负责构造与 staged 写回）：
-#: Agent 联动 / DSH 连接 / 常规·窗口与系统 / 看看屏幕 / 文件识别。
+#: Agent 联动 / DSH 连接 / 看看屏幕 / 文件识别。
+#: D96：system_tools 改 pinned（入口只剩右键「回收内存」），不再有卡。
 #: 保留这个常量是为了让测试与调用方有一个「卡片去向」的单一真相源。
 EXTERNAL_CARDS: tuple[str, ...] = (
     "vision",
@@ -44,7 +45,6 @@ EXTERNAL_CARDS: tuple[str, ...] = (
     "file_interpret",
     "agent_link",
     "live",
-    "system_tools",
 )
 
 

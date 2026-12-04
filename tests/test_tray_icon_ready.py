@@ -233,8 +233,10 @@ def test_tray_menu_keeps_flat_dsh_open_item(app, tmp_path):
     """托盘里的 DSH 入口是**一个平铺项**，不是右键那个三项子菜单。
 
     D78（2026-12-01 用户裁定）：该项语义改为「打开 DSH 界面」——打开桌宠所连接的
-    DSH 地址（chat.dsh.base_url），不再拉起本机服务。右键菜单仍提供 DeepSeek
-    Harness 子菜单（打开界面 / 重启服务 / 停止服务），托盘菜单只平铺「打开 DSH 界面」。
+    DSH 地址（chat.dsh.base_url），不再拉起本机服务。
+    D95：右键菜单的 DeepSeek Harness 子菜单（打开界面 / 重启服务 / 停止服务）整体
+    退役，托盘只平铺「打开 DSH 界面」；D96 起这一项只由构建能力 `enable_chat`
+    决定（不再挂在 system_tools 模块门上）。
     """
     _shell, _win, tray = _build(Config(tmp_path), QPixmap())
     try:

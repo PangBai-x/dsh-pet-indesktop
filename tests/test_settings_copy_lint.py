@@ -45,10 +45,10 @@ _DOMAIN_WHITELIST: dict[str, frozenset[str]] = {
     # DSH 连接域（D91 起，原「AI 与对话」）：用户在这里就是在配对话后端，
     # 「AI 对话 / AI 回复」是这些行要描述的对象本身。
     "DSH 连接": frozenset({"AI", "API", "JSON", "SSL"}),
-    # 语音域的用户在这里就要去服务商拿 Key：带上 Key 的后端（豆包 / MiMo）若不写
-    # 「API Key」，用户根本不知道该填什么、去哪儿找（2026-10-14 随 provider 注册表
-    # 进来：凭据行按后端声明生成）。这是他要处理的对象，不是实现黑话。
-    "语音": frozenset({"API"}),
+    # TTS 域（D92 起「语音」改名）的用户在这里就要去服务商拿 Key：带上 Key 的后端
+    # 若不写「API Key」，用户根本不知道该填什么、去哪儿找（2026-10-14 随 provider
+    # 注册表进来：凭据行按后端声明生成）。这是他要处理的对象，不是实现黑话。
+    "TTS": frozenset({"API"}),
 }
 
 #: 行级豁免：行 key（去掉 ``settingRow_`` 前缀）→ 允许出现在该行文案里的 token。
@@ -94,6 +94,8 @@ _ROW_WHITELIST: dict[str, frozenset[str]] = {
     "network_info_menu": frozenset({"IP", "KB"}),
     # 键盘按键名：用户要按的就是它。
     "shift_drag": frozenset({"SHIFT"}),
+    # D92：语音域改名 TTS 后，跨域引用写的是侧栏上那个产品名（设置 → TTS）。
+    "todo_reminder_speak": frozenset({"TTS"}),
     # 直播软件名（用户自己的工具）。
     "stream_capture": frozenset({"OBS"}),
 }

@@ -77,7 +77,7 @@ SETTINGS_DOMAIN_NAV = (
     ("功能", "template"),
     ("DSH 连接", "chat"),
     ("Agent 联动", "automation"),
-    ("语音", "sound"),
+    ("TTS", "sound"),
     ("更新", "update"),
 )
 
@@ -1330,6 +1330,9 @@ class SettingsSection(QWidget):
             label = QLabel(title, self)
             label.setObjectName("sectionTitle")
             layout.addWidget(label)
+        #: 普通组的标题标签（高级组在 ``toggle`` 上）：动态标题（如「供应商 2 · 百度」）
+        #: 走 ``set_title`` 改文案，不再重建整组。
+        self.title_label = None if advanced else label
         # 描述是标题的兄弟而不是卡片的一部分：高级组收起时它照常看得见（否则
         # 「这里是什么」要先展开才知道）。空串＝整条收起，与改动前逐位一致。
         self.description_label = _section_description_label(description, self)
@@ -1343,6 +1346,13 @@ class SettingsSection(QWidget):
     def set_description(self, text: str) -> None:
         self.description_label.setText(str(text))
         self.description_label.setVisible(bool(text))
+
+    def set_title(self, text: str) -> None:
+        """改组标题（普通组改标签；高级组改折叠头）——供位置相关的动态标题用。"""
+        if self.toggle is not None:
+            self.toggle.setText(str(text))
+        elif self.title_label is not None:
+            self.title_label.setText(str(text))
 
     def refresh_dependency_visibility(self) -> None:
         """Hide a section when every row is suppressed by a parent setting."""
@@ -1470,6 +1480,93 @@ class _CurrentPageStack(QStackedWidget):
         height = current.heightForWidth(width)
         return height if height >= 0 else current.sizeHint().height()
 
+class _WrappingTabLayout(QLayout):
+    """页签按钮的流式布局：一行放不下就换行（D92，功能域 6 个页签）。
+
+    为什么不用 ``QHBoxLayout``：按钮的 ``minimumSizeHint`` 是文字宽 + 内边距，
+    6 个四字页签在 720 宽窗口下需要 ~532px，而内容视口只有 ~462px——横排会把
+    最后一两个页签裁到视口外（水平滚动条被显式关掉，用户点不到）。流式布局把
+    放不下的按钮换到第二行，最小宽度只取决于**最宽的那个按钮**，内容不再撑爆
+    视口；高度经 ``heightForWidth`` 如实上报给页容器。
+    """
+
+    def __init__(self, parent=None, margin: int = 3, hspacing: int = 2, vspacing: int = 2):
+        super().__init__(parent)
+        self._items: list = []
+        self._hspacing = int(hspacing)
+        self._vspacing = int(vspacing)
+        self.setContentsMargins(margin, margin, margin, margin)
+
+    # QLayout 接口
+    def addItem(self, item) -> None:  # noqa: N802 - Qt API
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):  # noqa: N802 - Qt API
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):  # noqa: N802 - Qt API
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):  # noqa: N802 - Qt API
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt API
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt API
+        return self._do_layout(QRect(0, 0, max(0, int(width)), 0), test_only=True)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802 - Qt API
+        super().setGeometry(rect)
+        self._do_layout(rect, test_only=False)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        """自然尺寸 = 全部按钮**一行**排开（父布局据此决定实际宽度，放不下才换行）。"""
+        width, height = 0, 0
+        for item in self._items:
+            hint = item.sizeHint()
+            width += hint.width() + self._hspacing
+            height = max(height, hint.height())
+        if self._items:
+            width -= self._hspacing
+        margins = self.contentsMargins()
+        return QSize(
+            width + margins.left() + margins.right(),
+            height + margins.top() + margins.bottom(),
+        )
+
+    def minimumSize(self) -> QSize:  # noqa: N802 - Qt API
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        return size + QSize(
+            margins.left() + margins.right(), margins.top() + margins.bottom())
+
+    def alignment(self):  # 供既有用例断言「左对齐」
+        return Qt.AlignmentFlag.AlignLeft
+
+    def _do_layout(self, rect: QRect, *, test_only: bool) -> int:
+        margins = self.contentsMargins()
+        effective = rect.adjusted(
+            margins.left(), margins.top(), -margins.right(), -margins.bottom())
+        x, y, line_height = effective.x(), effective.y(), 0
+        for item in self._items:
+            hint = item.sizeHint()
+            if line_height and x + hint.width() > effective.right() + 1:
+                x = effective.x()
+                y += line_height + self._vspacing
+                line_height = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x += hint.width() + self._hspacing
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + margins.bottom()
+
+
 class SettingsTabContainer(QWidget):
     """Keyboard-accessible in-page tabs for peer tasks within one domain."""
 
@@ -1484,9 +1581,9 @@ class SettingsTabContainer(QWidget):
         self._buttons: list[QPushButton] = []
         self.tab_bar = QWidget(self)
         self.tab_bar.setObjectName("settingsTaskTabBar")
-        self.tab_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        self.tab_layout = QHBoxLayout(self.tab_bar)
-        self.tab_layout.setContentsMargins(3, 3, 3, 3)
+        # D92：横排改流式——放不下换行，最小宽度只取决于最宽按钮（6 页签也不裁切）。
+        self.tab_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.tab_layout = _WrappingTabLayout(self.tab_bar)
         self.tab_layout.setSpacing(2)
         self.tab_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.stack = _CurrentPageStack(self)
@@ -1543,7 +1640,9 @@ class SettingsTabContainer(QWidget):
         page_height = self.stack.heightForWidth(width) if self.stack.count() else 0
         if page_height < 0:
             page_height = self.stack.sizeHint().height()
-        return self.tab_bar.sizeHint().height() + spacing + max(0, page_height)
+        # D92：页签栏会换行，高度按实际可用宽度算（一行放不下时多一行）。
+        tab_height = self.tab_bar.heightForWidth(width) if width > 0 else self.tab_bar.sizeHint().height()
+        return tab_height + spacing + max(0, page_height)
 
     def currentKey(self) -> str:  # noqa: N802
         index = self.stack.currentIndex()

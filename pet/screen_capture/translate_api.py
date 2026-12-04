@@ -12,7 +12,9 @@
 
 选择这两家的**通用文本**接口：手动截图翻译的文本量很小，免费额度足够；
 图片翻译会把原图送云（违背本地 OCR 的隐私口径），文档/领域/大模型翻译
-则是长文本/领域/高价场景，不属于本功能。供应商链与兜底规则见 D15 / D87。
+则是长文本/领域/高价场景，不属于本功能。供应商链与兜底规则见 D15 / D87；
+D93 起链上元素是**实例**（``translation.providers[*]``，同一家可以有多个账号，
+各自按条目 id 取自己的密钥），列表顺序仍是优先级。
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ log = logging.getLogger("dsh-pet-standalone")
 __all__ = [
     "TranslateApiError",
     "configured_provider_ids",
+    "configured_providers",
     "translate_with_api",
     "split_text",
     "resolve_target_label",
@@ -201,9 +204,10 @@ def baidu_sign(appid: str, text: str, salt: str, secret: str) -> str:
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
 
-def _translate_baidu(text: str, config: dict, target_label: str) -> str:
-    appid = str(config.get("baidu_appid", "") or "").strip()
-    secret = translation_secrets.get(translation_secrets.REF_BAIDU)
+def _translate_baidu(text: str, entry: dict, target_label: str) -> str:
+    """百度条目：``entry`` = ``{"id": 实例 id, "type": "baidu", "appid": ...}``。"""
+    appid = str(entry.get("appid", "") or "").strip()
+    secret = translation_secrets.get(translation_secrets.ref_for(entry.get("id", "")))
     if not appid or not secret:
         raise TranslateApiError("百度翻译未配置（缺 AppID 或密钥）")
     to_code = _target_code("baidu", target_label)
@@ -266,9 +270,10 @@ def aliyun_signature(params: dict[str, str], secret: str, *, method: str = "GET"
     return base64.b64encode(digest).decode("ascii")
 
 
-def _translate_aliyun(text: str, config: dict, target_label: str) -> str:
-    access_key_id = str(config.get("aliyun_access_key_id", "") or "").strip()
-    secret = translation_secrets.get(translation_secrets.REF_ALIYUN)
+def _translate_aliyun(text: str, entry: dict, target_label: str) -> str:
+    """阿里云条目：``entry`` = ``{"id": 实例 id, "type": "aliyun", "access_key_id": ...}``。"""
+    access_key_id = str(entry.get("access_key_id", "") or "").strip()
+    secret = translation_secrets.get(translation_secrets.ref_for(entry.get("id", "")))
     if not access_key_id or not secret:
         raise TranslateApiError("阿里云翻译未配置（缺 AccessKeyId 或 Secret）")
     target_code = _target_code("aliyun", target_label)
@@ -316,60 +321,99 @@ def _translate_aliyun(text: str, config: dict, target_label: str) -> str:
     return "\n".join(translated)
 
 
-def _provider_ready(provider: str, config: dict) -> bool:
-    if provider == "baidu":
-        return bool(
-            str(config.get("baidu_appid", "") or "").strip()
-            and translation_secrets.get(translation_secrets.REF_BAIDU)
-        )
-    if provider == "aliyun":
-        return bool(
-            str(config.get("aliyun_access_key_id", "") or "").strip()
-            and translation_secrets.get(translation_secrets.REF_ALIYUN)
-        )
-    return False
+def _entry_ready(entry: dict) -> bool:
+    """该条目的编号与密钥是否都在（缺一项就不参与链）。"""
+    kind = entry.get("type")
+    field = "appid" if kind == "baidu" else "access_key_id"
+    if not str(entry.get(field, "") or "").strip():
+        return False
+    return bool(translation_secrets.get(translation_secrets.ref_for(entry.get("id", ""))))
 
 
-def configured_provider_ids(config) -> list[str]:
-    """按「主用 → 另一家」返回已配置齐全的供应商 id（空 = 未配置，走聊天兜底）。
+def _provider_entries(data: dict) -> list[dict]:
+    """有序供应商条目（D93）：``translation.providers`` 列表顺序即优先级。
 
-    ``fallback`` 只决定**失败后**要不要换另一家；主用没配、另一家配齐时，那一家
-    就是唯一的可用供应商（不能因为主用缺凭据就退回聊天模型）。
+    同一家可以出现多次（多个账号），各自有稳定 id（密钥按 id 存）。
+    未经 ``Config`` 归一的旧形状就地兜底：D92 的字符串列表（编号取顶层键）与
+    D15 的 ``provider`` + ``fallback``。
+    """
+    raw = data.get("providers")
+    if not isinstance(raw, list):
+        primary = "aliyun" if str(data.get("provider", "baidu")).strip().lower() == "aliyun" else "baidu"
+        other = "baidu" if primary == "aliyun" else "aliyun"
+        raw = [primary, other] if bool(data.get("fallback", True)) else [primary]
+    entries: list[dict] = []
+    taken: set[str] = set()
+    for item in raw:
+        if isinstance(item, dict):
+            kind = str(item.get("type") or "").strip().lower()
+            if kind not in ("baidu", "aliyun"):
+                continue
+            field = "appid" if kind == "baidu" else "access_key_id"
+            entry_id = str(item.get("id") or "").strip().lower() or kind
+            entry = {"id": entry_id, "type": kind, field: str(item.get(field, "") or "").strip()}
+        else:
+            kind = str(item or "").strip().lower()
+            if kind not in ("baidu", "aliyun"):
+                continue
+            field = "appid" if kind == "baidu" else "access_key_id"
+            legacy_key = "baidu_appid" if kind == "baidu" else "aliyun_access_key_id"
+            entry = {
+                "id": kind,
+                "type": kind,
+                field: str(data.get(legacy_key, "") or "").strip(),
+            }
+        # id 撞车（手改配置）：后到的那条让位，避免两条共用同一份钥匙串密钥。
+        base = entry["id"]
+        index = 2
+        while entry["id"] in taken:
+            entry["id"] = f"{base}-{index}"
+            index += 1
+        taken.add(entry["id"])
+        entries.append(entry)
+    return entries
+
+
+def configured_providers(config) -> list[dict]:
+    """按**列表顺序**返回已配置齐全的供应商条目（空 = 未配置，走聊天兜底）。
+
+    列表里没配齐（缺编号/密钥）的条目跳过——用户加了但还没填完的那一家不参与；
+    全都未配齐才回退聊天模型。已配齐的按顺序依次尝试（顺序本身就是降级链）。
     """
     data = config.get("translation") if hasattr(config, "get") else config
     if not isinstance(data, dict):
         return []
-    primary = "aliyun" if str(data.get("provider", "baidu")).strip().lower() == "aliyun" else "baidu"
-    other = "baidu" if primary == "aliyun" else "aliyun"
-    return [provider for provider in (primary, other) if _provider_ready(provider, data)]
+    return [entry for entry in _provider_entries(data) if _entry_ready(entry)]
+
+
+def configured_provider_ids(config) -> list[str]:
+    """链上已配齐的供应商**类型**序列（诊断/兼容用；同一家多账号会重复出现）。"""
+    return [str(entry["type"]) for entry in configured_providers(config)]
 
 
 def translate_with_api(text: str, config, *, target: str | None = None) -> str | None:
     """用官方 API 翻译；返回 ``None`` = 一家都没配置（调用方回退聊天模型）。
 
-    已配置但全部失败 → 抛 :class:`TranslateApiError`，**不**回退聊天模型
-    （D15：用户选了翻译这条路，失败就是这条路的失败，显式报错）。
+    按 ``translation.providers`` 的顺序依次尝试（顺序即优先级；同一家的多个账号
+    各自是一条，前一个失败才轮到后一个）。已配置但全部失败 → 抛
+    :class:`TranslateApiError`，**不**回退聊天模型（D15：用户选了翻译这条路，
+    失败就是这条路的失败，显式报错）。
     """
-    providers = configured_provider_ids(config)
-    if not providers:
+    entries = configured_providers(config)
+    if not entries:
         return None
     source = str(text or "").strip()
     if not source:
         raise TranslateApiError("没有可翻译的文字")
     label = resolve_target_label(source, target)
-    data = config.get("translation") if hasattr(config, "get") else config
-    if not isinstance(data, dict):
-        data = {}
-    fallback = bool(data.get("fallback", True))
     failures: list[str] = []
-    for index, provider in enumerate(providers):
-        if index and not fallback:
-            break
+    for entry in entries:
+        kind = entry["type"]
         try:
-            if provider == "baidu":
-                return _translate_baidu(source, data, label)
-            return _translate_aliyun(source, data, label)
+            if kind == "baidu":
+                return _translate_baidu(source, entry, label)
+            return _translate_aliyun(source, entry, label)
         except TranslateApiError as exc:
-            log.warning("翻译供应商失败（%s）：%s", provider, exc)
-            failures.append(f"{'百度' if provider == 'baidu' else '阿里云'}：{exc}")
+            log.warning("翻译供应商失败（%s / %s）：%s", entry.get("id"), kind, exc)
+            failures.append(f"{'百度' if kind == 'baidu' else '阿里云'}：{exc}")
     raise TranslateApiError("；".join(failures) or "翻译失败")

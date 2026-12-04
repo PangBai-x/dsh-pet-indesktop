@@ -251,7 +251,9 @@ def test_agent_domain_holds_the_toggle_card_and_dialogue_groups(tmp_path, monkey
         assert dialog.dialogue_phrases_box.is_expanded() is False
         # 待办/DSH 连接/看看屏幕（含主动识屏设置）都在功能域。
         feature_tabs = _tabs_of(dialog, "功能")
-        assert feature_tabs.keys() == ("todo", "look_screen", "file_interpret", "translation")
+        assert feature_tabs.keys() == (
+            "todo", "look_screen", "file_interpret", "translation", "chime", "festival",
+        )
         assert _top_level_titles(_content(dialog, "功能", "todo")) == ["待办提醒"]
         assert "免打扰" not in [
             title for title, _widget in _all_groups(dialog)]
@@ -273,60 +275,49 @@ def test_dialogue_phrase_box_is_mounted_in_the_agent_domain(tmp_path, monkeypatc
 
 
 # ------------------------------------------------------------------- 语音域：3 + 3 组
-def test_voice_and_festival_domains_split_into_groups(tmp_path, monkeypatch):
-    """语音报时与节日提醒各自**自建卡片**交给「语音」域：语音报时整组占一张平卡
-    （含基础设置 / 合成后端折叠编排 / 凭据组 / 语音 / 台词歌词的全部行），节日提醒按
-    何时提醒 / 提醒哪些日子 / 怎么提醒 / 你的生日 / 少用项 分卡。行数与行归属一个不变
-    ——只是不再由本域按「一组行」拼小分组（那样页面容器会散架、分组标题会跟着丢）。"""
+def test_tts_domain_and_feature_chime_festival_tabs(tmp_path, monkeypatch):
+    """D92：「语音」域改名 TTS，只留引擎/凭据；语音报时与节日提醒搬进「功能」域。
+
+    TTS 域 = 语音合成（总开关）+ 本地语音引擎（引擎/回退/音色/凭据）；
+    功能域新增「语音报时」「节日提醒」两个页签，各自的卡片组原样保留。
+    """
     dialog = _dialog(tmp_path, monkeypatch)
     try:
-        # 「语音」域现在是一层自建容器：顶层放一张「语音报时」平卡 + 节日页自建的卡片组。
-        # _top_level_titles 只看直接子块，所以这里分两段断言：顶层第一块是语音报时，
-        # 其余（节日提醒那几张）在它下面的子容器里。
-        top = _top_level_titles(_content(dialog, "语音", "chime"))
-        assert top[:1] == ["语音报时"], top
-        all_titles = [label.text() for label in _content(dialog, "语音", "festival").findChildren(QLabel, "sectionTitle")]
-        for title in ("何时提醒", "提醒哪些日子", "怎么提醒", "你的生日", "少用项"):
-            assert title in all_titles, f"「语音」域丢了卡片：{title}"
-        # 语音报时整组：既有行一个不少，外加 provider 化带来的引擎/后端字段行。
-        voice_rows = [row.objectName().replace("settingRow_", "")
-                      for row in _section(dialog, "语音", "语音报时", "chime").rows]
+        # TTS 域：两个分区，行一个不少。
+        tts_titles = [title for title, _rows in settings_page_guide.sections_in_layout_order(
+            _content(dialog, "TTS"))]
+        assert tts_titles == ["语音合成", "本地语音引擎"]
+        assert [row.objectName().replace("settingRow_", "")
+                for row in _section(dialog, "TTS", "语音合成").rows] == ["voice_enabled"]
+        engine_rows = [row.objectName().replace("settingRow_", "")
+                       for row in _section(dialog, "TTS", "本地语音引擎").rows]
+        for key in ("voice_chime_tts_backend", "voice_chime_tts_fallback",
+                    "voice_chime_voice", "voice_chime_rate", "voice_chime_pitch"):
+            assert key in engine_rows, f"TTS 域缺引擎行：{key}"
+
+        # 功能域：报时页签一张平卡（报时功能 9 行），节日页签五张卡。
+        chime_rows = [row.objectName().replace("settingRow_", "")
+                      for row in _section(dialog, "功能", "语音报时", "chime").rows]
         for key in ("voice_chime_enabled", "voice_chime_schedule", "voice_chime_custom_times",
                     "voice_chime_volume", "voice_chime_show_bubble", "voice_chime_show_quote",
-                    "voice_chime_custom_quotes_zh", "voice_chime_custom_quotes_en",
-                    "voice_chime_preview", "voice_chime_voice", "voice_chime_rate",
-                    "voice_chime_pitch"):
-            assert key in voice_rows, f"「语音报时」丢了既有行：{key}"
-        # D54：本地引擎只剩 edge / sapi（doubao/mimo 退役）；D86：插件优先/本地兜底
-        # 合并为语音总开关（voice_enabled），不占引擎参数行。
-        for key in ("voice_chime_tts_backend", "voice_chime_tts_fallback",
-                    "voice_enabled",
-                    "voice_chime_sapi_voice", "voice_chime_sapi_rate"):
-            assert key in voice_rows, f"「语音报时」缺后端字段行：{key}"
-        # 节日提醒按卡归属
-        expected = {
-            "何时提醒": ("festival_reminder_enabled", "festival_reminder_mode",
-                     "festival_reminder_count", "festival_reminder_times"),
-            "提醒哪些日子": ("festival_reminder_cn", "festival_reminder_solar_terms",
-                        "festival_reminder_west"),
-            "怎么提醒": ("festival_reminder_speak", "festival_reminder_animation",
-                     "festival_reminder_show_quote"),
-            "你的生日": ("festival_birthday",),
-            "少用项": ("festival_custom_quotes_cn", "festival_custom_quotes_west",
-                    "festival_preview"),
-        }
-        for title, keys in expected.items():
-            rows = [row.objectName().replace("settingRow_", "")
-                    for row in _section(dialog, "语音", title, "festival").rows]
-            for key in keys:
-                assert key in rows, f"「{title}」丢了行：{key}"
+                    "voice_chime_preview", "voice_chime_custom_quotes_zh",
+                    "voice_chime_custom_quotes_en"):
+            assert key in chime_rows, f"「语音报时」丢了行：{key}"
+        festival_titles = [label.text() for label in _content(
+            dialog, "功能", "festival").findChildren(QLabel, "sectionTitle")]
+        for title in ("何时提醒", "提醒哪些日子", "怎么提醒", "你的生日", "少用项"):
+            assert title in festival_titles, f"「节日提醒」丢了卡片：{title}"
+        # 报时/节日不再落在 TTS 域。
+        tts_page = _page(dialog, "TTS")
+        assert not tts_page.isAncestorOf(_row(dialog, "voice_chime_enabled"))
+        assert not tts_page.isAncestorOf(_row(dialog, "festival_reminder_enabled"))
+        assert _page(dialog, "功能").isAncestorOf(_row(dialog, "voice_chime_enabled"))
         # 「立即试听」仍在 SettingRow 里（历史事故：没包进行里就不会被域收集搬运）。
-        assert _page(dialog, "语音").isAncestorOf(_row(dialog, "voice_chime_preview"))
+        assert _page(dialog, "功能").isAncestorOf(_row(dialog, "voice_chime_preview"))
         assert "待分类（开发期）" not in [
             label.text() for label in dialog.findChildren(QLabel)]
     finally:
         dialog.close()
-
 
 
 # ------------------------------------------------------- 页内标签容器（D90：跳转条已删）
@@ -550,7 +541,7 @@ def test_feature_tab_rows_are_searchable_and_switch_to_their_tab(tmp_path, monke
     try:
         tabs = _tabs_of(dialog, "功能")
         for query, key, tab_key in (
-            ("翻译", "translation_provider", "translation"),
+            ("翻译", "translation_add_provider", "translation"),
             ("百度翻译", "translation_baidu_appid", "translation"),
             ("文件识别", "file_interpret_enabled", "file_interpret"),
         ):

@@ -1897,7 +1897,7 @@ class AppShell:
     def precache_self_talk_voice(self, reason: str = "") -> bool:
         """把还没有本地音频的点击台词（含点击动画绑定台词）交给后台补齐。
 
-        合成走「设置 → 语音报时」同一条链路（``pet/tts`` 注册表 + 同一音色），所以
+        合成走「设置 → 功能 → 语音报时」同一条链路（``pet/tts`` 注册表 + 同一音色），所以
         试听能出声就等于这里能生成；本机可选的自建 TTS 服务只由 ``DSH_PET_TTS_URL``
         覆盖，不在线会自动落回注册表。为什么必须后台：一句在线合成要几秒（自建服务
         更慢），保存设置或点击那一刻同步做必然卡顿。开关
@@ -4265,9 +4265,11 @@ class AppShell:
 
         menu.addSeparator()
         if self.enable_chat:
-            if feature_activation_mod.is_active("system_tools"):
-                # D78：打开桌宠所连接的 DSH 地址（可能是远端宿主），不拉起本机服务
-                menu.addAction('打开 DSH 界面', lambda: open_connected_dsh(win))
+            # D78：打开桌宠所连接的 DSH 地址（可能是远端宿主），不拉起本机服务。
+            # D95/D96：这个入口不再归 system_tools（harness 已退役，模块只剩「回收
+            # 内存」并已 pinned）——只由构建能力 enable_chat 决定：no-chat 变体没有
+            # DSH 可开，给个点了必然失败的入口没有意义。
+            menu.addAction('打开 DSH 界面', lambda: open_connected_dsh(win))
         else:
             # 纯桌宠版本不提供本地 DSH 启动入口，只保留网页版入口
             menu.addAction('打开网页版 DeepSeek', open_deepseek_web)

@@ -97,7 +97,7 @@ def _qapp():
 def _rows_by_name(widget) -> dict[str, SettingRow]:
     """行按 key 索引。
 
-    域构建前这些行还没有 parent（页面自身不挂它们，整块要被「语音」域收走），
+    域构建前这些行还没有 parent（页面自身不挂它们，整块要被「功能」域收走），
     所以不能只靠 ``findChildren``；域构建后两者一致。
     """
     page = getattr(widget, "festival_page", None) or widget
@@ -111,7 +111,7 @@ def _rows_by_name(widget) -> dict[str, SettingRow]:
 
 
 def _domain(tmp_path, monkeypatch):
-    """真实设置对话框里「语音」域的节日提醒卡片（域构建后的真实形态）。"""
+    """真实设置对话框里「功能」域的节日提醒卡片（D92 起从语音域搬来）。"""
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog
@@ -120,15 +120,15 @@ def _domain(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-    voice_page = dialog.pages.widget(labels.index("语音"))
-    # D87：节日提醒在「语音」域的第二个页内标签里；测试量的是可见几何，先切过去。
+    features_page = dialog.pages.widget(labels.index("功能"))
+    # D92：节日提醒在「功能」域的 festival 页签里；测试量的是可见几何，先切过去。
     from pet.settings_widgets import SettingsTabContainer
 
-    tabs = voice_page.findChild(SettingsTabContainer, "settingsTaskTabs")
+    tabs = features_page.findChild(SettingsTabContainer, "settingsTaskTabs")
     assert tabs is not None
     tabs.setCurrentKey("festival")
     page = dialog.festival_page
-    return dialog, voice_page, page, FestivalFoldPanel.card_of(voice_page)
+    return dialog, features_page, page, FestivalFoldPanel.card_of(features_page)
 
 
 def _keys(card: SettingsCard) -> list[str]:
@@ -136,15 +136,21 @@ def _keys(card: SettingsCard) -> list[str]:
 
 
 def _section_card_keys(page) -> list[list[str]]:
-    """域页里各分段卡片的行 key，按分段顺序（每个 ``SettingsSection`` 一张卡）。"""
+    """**当前页签**里各分段卡片的行 key，按分段顺序（每个 ``SettingsSection`` 一张卡）。
+
+    D92：节日提醒搬进「功能」域的页签后，整页还包含其它页签与翻译供应商卡；
+    这里只量当前页签（调用方都已先切到 festival），否则标题与卡片对不上。
+    """
     from PySide6.QtWidgets import QLabel
 
-    from pet.settings_widgets import SettingsSection
+    from pet.settings_widgets import SettingsSection, SettingsTabContainer
 
+    tabs = page.findChild(SettingsTabContainer, "settingsTaskTabs")
+    target = tabs.stack.currentWidget() if tabs is not None else page
     ordered: list[list[str]] = []
-    for section in page.findChildren(SettingsSection):
+    for section in target.findChildren(SettingsSection):
         ordered.append(_keys(section.card))
-    titles = [label.text() for label in page.findChildren(QLabel, "sectionTitle")]
+    titles = [label.text() for label in target.findChildren(QLabel, "sectionTitle")]
     assert len(ordered) == len(titles), "每个分段标题都该配一张卡片"
     return ordered
 
@@ -273,7 +279,7 @@ def test_search_reveals_a_row_inside_the_fold(tmp_path, monkeypatch):
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        voice_page = dialog.pages.widget(labels.index("语音"))
+        voice_page = dialog.pages.widget(labels.index("功能"))
         match_key = "settingRow_festival_custom_quotes_cn"
         assert not dialog.findChild(SettingRow, match_key).isVisibleTo(voice_page), (
             "前提：自定义文案默认是收起的"
@@ -284,7 +290,7 @@ def test_search_reveals_a_row_inside_the_fold(tmp_path, monkeypatch):
         matched = dialog._search_matches[dialog._search_index]
         assert matched.objectName() == match_key
         assert matched.isVisibleTo(voice_page), "命中折叠里的行必须自动展开"
-        assert dialog.sidebar.currentItem().text() == "语音"
+        assert dialog.sidebar.currentItem().text() == "功能"
     finally:
         dialog.reject()
         app.processEvents()

@@ -649,7 +649,7 @@ class VoiceChimeService:
         if not self._cfg.get("voice_enabled", True):
             # D86 语音总开关关闭：手动试听/立即报时也**不发声**，但要给可见反馈，
             # 不能让按钮看起来没反应（红线 7）。
-            self._bubble("语音已关闭：设置 → 语音 里打开「语音」")
+            self._bubble("语音已关闭：设置 → TTS 里打开「语音」")
             return
         now = datetime.now()
         stripped = text.strip()

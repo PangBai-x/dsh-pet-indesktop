@@ -96,10 +96,12 @@ class FeatureSpec:
     #: 是否依赖桌宠大脑（DSH）。True 时功能页徽标写「对接」——它不是普通联网，
     #: 而是把请求交给 DSH（会话/人格/模型/记忆/STT/TTS 都在那边）。
     needs_brain: bool = False
-    #: 功能页是否隐藏这张卡（D86/D88/D89）。pinned 模块**恒激活**（`is_active` 直接返回
-    #: True），开关归各自设置页或入口本身：天气→互动·天气、抽签→互动·趣味、节日→
-    #: 语音·节日提醒、语音→语音·总开关、待办→功能·待办提醒（`todo_reminder_enabled`）、
-    #: AI 对话→构建能力（`enable_chat`）、语音输入→热键有没有绑（`hotkey_voice_*`）。
+    #: 功能页是否隐藏这张卡（D86/D88/D89/D96）。pinned 模块**恒激活**（`is_active`
+    #: 直接返回 True），开关归各自设置页或入口本身：天气→互动·天气、抽签→互动·趣味、
+    #: 节日→语音·节日提醒、语音→语音·总开关、待办→功能·待办提醒
+    #: （`todo_reminder_enabled`）、AI 对话→构建能力（`enable_chat`）、语音输入→
+    #: 热键有没有绑（`hotkey_voice_*`）、系统工具→入口本身（右键「回收内存」，
+    #: 只剩一个入口时模块卡没有可停用的东西）。
     #: 保留在 FEATURES 里是因为菜单动作/配置键的归属
     #: 仍由它登记（一键一主），只是不再给用户第二套「模块停用」开关。
     pinned: bool = False
@@ -472,7 +474,7 @@ FEATURES: dict[str, FeatureSpec] = {
     # Agent 联动 agent_link —— ENTRY-INVENTORY §agent_link
     #   菜单：registry.py:363（agent_link）。
     #   配置：config.py:253-272（`agent_link` 字典，14 个子键）
-    #         + config.py:1204（pnpm_bin，与系统工具的 Harness 共用）
+    #         + config.py:1204（pnpm_bin；D95 起与系统工具的 Harness 不再共用）
     #   needs_network：联动本身只读本地，但桥接安装/状态探测会走网络，所以记 True。
     "agent_link": FeatureSpec(
         id="agent_link",
@@ -524,31 +526,33 @@ FEATURES: dict[str, FeatureSpec] = {
         batch=BATCH_THIRD,
         entry_names=("直播回复的头顶气泡与朗读（配置在 DSH 插件 live 页）",),
     ),
-    # 系统工具 system_tools —— ENTRY-INVENTORY §系统工具（D1 回收内存 + D2 Harness）
-    #   菜单：registry.py:346（memory_trim，非 Windows 整条不出现）、
-    #         358（harness）。⚠️ harness 的可用性今天绑在 on_open_chat 上
-    #         （registry.py:358）——chat 一停连带 harness 消失，这是现存耦合，
-    #         模块化时要显式解绑（SPEC §6 期 4 的验收项）。
+    # 系统工具 system_tools —— ENTRY-INVENTORY §系统工具（D1 回收内存）
+    #   菜单：registry.py 的 memory_trim（非 Windows 整条不出现）。
+    #   D95：harness 菜单项退役（桌宠通常不与 DSH 同机，本机拉起/重启服务无意义），
+    #        模块只剩「回收内存」这一个入口；打开 DSH 界面留在托盘菜单里，不归本模块。
+    #   D96（机主口径「就剩一个回收内存了，那把开关删了吧，默认开」）：入口只剩一个
+    #        之后，再让用户为它维护一张「重启才生效」的模块卡就是纯负担——pinned
+    #        恒激活，卡片退役，右键「回收内存」永远在（Windows 上）。
     #   配置：config.py（mem_*，无设置行，只存在于 config.json）
-    #         + config.py（pnpm_bin，与 agent_link 共用）
     "system_tools": FeatureSpec(
         id="system_tools",
         name="系统工具",
-        desc="回收内存、启动或停止 DSH Harness 服务。",
+        desc="把其它程序暂时用不到的物理内存交还系统（Windows）。",
         category=CATEGORY_SYSTEM,
-        search_aliases=("系统工具", "回收内存", "内存", "harness", "dsh 服务", "memory"),
+        search_aliases=("系统工具", "回收内存", "内存", "memory"),
         requires=(),
         optional_deps=(),
-        menu_action_ids=("memory_trim", "harness"),
+        menu_action_ids=("memory_trim",),
         config_keys=(
             "mem_skip_foreground",
             "mem_min_size_mb",
-        ),  # pnpm_bin 唯一归 agent_link（归属守卫：一键一主）
+        ),
         needs_network=False,
         needs_paid=False,
-        needs_external_process=True,  # 拉起 dsh 子进程（harness_launcher.py:503-556）
+        needs_external_process=False,
         batch=BATCH_TOOLS,
-        entry_names=("「回收内存」「DeepSeek Harness」",),
+        entry_names=("「回收内存」",),
+        pinned=True,
     ),
 }
 

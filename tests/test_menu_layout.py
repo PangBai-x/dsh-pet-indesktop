@@ -318,12 +318,10 @@ def test_missing_user_layout_resolves_versioned_default():
         "return_corner",
         "hide_pet",
         "edge_probe",
-        "harness",
         "deepseek_web",
         "check_update",
         "network_info",
         "github_project",
-        "quark_download",
         "agent_link",
         "proactive_screen",
         "todo_panel",
@@ -570,28 +568,13 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "边缘探头",
     ]
     tools = next(action.menu() for action in menu.actions() if action.text() == "工具与帮助")
-    expected_tools = [
-        "DeepSeek Harness",
+    # D95：桌宠已出测试环境，同一台机器上装 dsh 的假设不再成立——
+    # 「DeepSeek Harness」子菜单与「夸克网盘下载」从桌宠右键退役（后者只在托盘保留入口）。
+    assert [action.text() for action in tools.actions() if not action.isSeparator()] == [
         "打开网页版 DeepSeek",
         "检查更新",
         "网络信息",
         "GitHub 项目页",
-    ]
-    if sys.platform == "win32":
-        expected_tools.append("夸克网盘下载")
-    assert [action.text() for action in tools.actions() if not action.isSeparator()] == expected_tools
-    # Harness 现在是子菜单（挂在既有 harness id 上，用户老布局无需迁移）：
-    # 启动（只有 dsh web 界面）+ 重启 / 停止必须齐全——
-    # 「停止」是用户关掉静默常驻服务的唯一入口。
-    harness_action = next(
-        action for action in tools.actions() if action.text() == "DeepSeek Harness"
-    )
-    harness_menu = harness_action.menu()
-    assert harness_menu is not None
-    assert [action.text() for action in harness_menu.actions()] == [
-        "打开 DSH 界面",
-        "重启服务",
-        "停止服务",
     ]
     menu.close()
     app.processEvents()
@@ -856,7 +839,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     # D87：「文件识别」并进「功能」页内标签，侧栏回到 10 个域。
-    expected = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "语音", "更新"]
+    expected = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "TTS", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected
 
     def owner(setting_id):
@@ -874,7 +857,10 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     assert owner("self_talk_image_chance") == "互动"
     assert owner("menu_theme") == "菜单"
     assert owner("dsh_base_url") == "DSH 连接"  # D91：DSH 连接升为一级域
-    assert owner("voice_chime_enabled") == "语音"
+    # D92：「语音」域改名 TTS，只留引擎/凭据；报时功能归「功能」域。
+    assert owner("voice_enabled") == "TTS"
+    assert owner("voice_chime_tts_backend") == "TTS"
+    assert owner("voice_chime_enabled") == "功能"
     assert owner("file_interpret_enabled") == "功能"
     assert "待分类（开发期）" not in [
         label.text() for label in dialog.findChildren(settings_mod.QLabel)
@@ -883,9 +869,8 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     app.processEvents()
 
 
-def test_voice_chime_rows_live_only_in_their_own_sidebar_domain(tmp_path, monkeypatch):
-    """「语音报时」自 2026-09-17 起收在「语音」总域：voice_chime_* 行只落在该域，
-    automation 页不再持有。
+def test_voice_chime_rows_live_in_the_features_domain(tmp_path, monkeypatch):
+    """D92：语音报时从「语音」域搬进「功能」域（TTS 域只留引擎/凭据）。
 
     历史事故：设置页里没包进 SettingRow 的控件不会被域收集机制搬运，页面移出
     pages 后直接消失——这里把「立即试听」按钮所在行也一起断言。
@@ -901,26 +886,33 @@ def test_voice_chime_rows_live_only_in_their_own_sidebar_domain(tmp_path, monkey
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        assert "语音" in labels
-        chime_page = dialog.pages.widget(labels.index("语音"))
+        assert "TTS" in labels
+        features_page = dialog.pages.widget(labels.index("功能"))
+        tts_page = dialog.pages.widget(labels.index("TTS"))
         automation_page = dialog.pages.widget(labels.index("Agent 联动"))
 
-        rows = [
-            row for row in dialog.findChildren(SettingRow)
-            if row.objectName().startswith("settingRow_voice_chime_")
-        ]
-        assert rows, "语音报时设置行必须存在"
-        for row in rows:
-            assert chime_page.isAncestorOf(row), f"{row.objectName()} 不在「语音」域"
-            assert not automation_page.isAncestorOf(row), (
-                f"{row.objectName()} 仍残留在「自动化与联动」域"
-            )
+        chime_keys = (
+            "voice_chime_enabled", "voice_chime_schedule", "voice_chime_custom_times",
+            "voice_chime_volume", "voice_chime_show_bubble", "voice_chime_show_quote",
+            "voice_chime_preview", "voice_chime_custom_quotes_zh", "voice_chime_custom_quotes_en",
+        )
+        for key in chime_keys:
+            row = dialog.findChild(SettingRow, f"settingRow_{key}")
+            assert row is not None, f"{key} 行必须存在"
+            assert features_page.isAncestorOf(row), f"{key} 必须在「功能」域"
+            assert not tts_page.isAncestorOf(row), f"{key} 不该留在 TTS 域"
+            assert not automation_page.isAncestorOf(row), f"{key} 不该落在「Agent 联动」域"
 
         preview_row = dialog.findChild(SettingRow, "settingRow_voice_chime_preview")
         assert preview_row is not None, "「立即试听」必须在 SettingRow 内才不会被域收集漏掉"
-        assert chime_page.isAncestorOf(preview_row)
-        assert chime_page.isAncestorOf(dialog.voice_chime_page.preview_btn)
-        assert dialog.voice_chime_page.preview_btn.isVisibleTo(chime_page), (
+        assert features_page.isAncestorOf(preview_row)
+        assert features_page.isAncestorOf(dialog.voice_chime_page.preview_btn)
+        from pet.settings_widgets import SettingsTabContainer  # noqa: PLC0415
+
+        feature_tabs = features_page.findChild(SettingsTabContainer, "settingsTaskTabs")
+        feature_tabs.setCurrentKey("chime")  # 报时页签是默认页之外，先切过去
+        app.processEvents()
+        assert dialog.voice_chime_page.preview_btn.isVisibleTo(features_page), (
             "试听按钮在新域里必须可见（历史事故：打包版不可见）"
         )
         previews: list[str] = []
@@ -933,7 +925,7 @@ def test_voice_chime_rows_live_only_in_their_own_sidebar_domain(tmp_path, monkey
 
 
 def test_voice_chime_search_jumps_to_its_own_sidebar_domain(tmp_path, monkeypatch):
-    """搜索命中语音报时行时，侧边栏应跳到「语音」总域。"""
+    """搜索命中语音报时行时，侧边栏应跳到「功能」域（D92 起报时归功能）。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -946,7 +938,7 @@ def test_voice_chime_search_jumps_to_its_own_sidebar_domain(tmp_path, monkeypatc
     try:
         dialog.search_edit.setText("报时频率")
         app.processEvents()
-        assert dialog.sidebar.currentItem().text() == "语音"
+        assert dialog.sidebar.currentItem().text() == "功能"
         assert dialog.search_status.text() == "1/1 · 报时频率"
     finally:
         dialog.reject()
@@ -976,12 +968,12 @@ def _section_title(section) -> str:
     return label.text()
 
 
-def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
-    """「语音」域按 2026-09-17 定稿口径只收鱼开口说话（TTS）类设置：
-    语音报时组 + 节日提醒组（节日提醒原在「自动化与联动」域，但带 speak/TTS 播报）。
+def test_tts_domain_owns_only_engine_rows(tmp_path, monkeypatch):
+    """D92：「TTS」域（原「语音」）只收 TTS 自身的配置——语音总开关 + 本地引擎/凭据；
+    报时与节日提醒整组归「功能」域。
 
     音效类不属此域：点击音效回「互动 · 点击反馈」、碰撞音效回「桌宠」碰撞组
-    （见下面两个用例），Agent 提示音效仍留在 Agent 联动折叠框。
+    （见下面两个用例）；Agent 提示音效已随 D91 整体退役。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -994,63 +986,54 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        voice_page = dialog.pages.widget(labels.index("语音"))
+        tts_page = dialog.pages.widget(labels.index("TTS"))
+        features_page = dialog.pages.widget(labels.index("功能"))
         automation_page = dialog.pages.widget(labels.index("Agent 联动"))
 
-        all_rows = dialog.findChildren(SettingRow)
-        chime_rows = [r for r in all_rows if r.objectName().startswith("settingRow_voice_chime_")]
-        festival_rows = [r for r in all_rows if r.objectName().startswith("settingRow_festival")]
-        # 语音报时与节日提醒的行**整组都在**：锁「一个不漏、也不留在自动化与联动」。
-        # 行数不再写死（2026-10-14 provider 化后语音报时多了引擎与四家后端的字段行），
-        # 改为与两页自己卡片里的行数对齐——本用例要钉的是「归属」，不是「行数」。
-        from pet.settings_widgets import SettingsSection  # noqa: PLC0415
+        # TTS 域：语音总开关 + 引擎/回退 + provider 字段/凭据行。
+        tts_keys = (
+            "voice_enabled", "voice_chime_tts_backend", "voice_chime_tts_fallback",
+            "tts_credentials",
+        )
+        for key in tts_keys:
+            row = dialog.findChild(SettingRow, f"settingRow_{key}")
+            if row is None:  # tts_credentials 只在有钥匙串字段时出现（本地引擎免凭据）
+                continue
+            assert tts_page.isAncestorOf(row), f"{key} 必须在 TTS 域"
+            assert not features_page.isAncestorOf(row), f"{key} 不该在「功能」域"
 
-        def _card(title: str):
-            """标题为 ``title`` 的那张卡（找不到返回 None，交给断言报出来）。"""
-            for section in dialog.findChildren(SettingsSection):
-                label = section.findChild(settings_mod.QLabel, "sectionTitle")
-                if label is not None and label.text() == title:
-                    return section
-            return None
-
-        # 语音报时那张卡里的每一行都要在「语音」域：卡里除 `voice_chime_*` 行外还有
-        # 折叠头与凭据组行（`tts_backend_fold_*` / `tts_credentials`），所以这里比的是
-        # 「卡里没有一行掉队」而不是行数相等。本用例要钉的是**归属**，不是行数。
-        card = _card("语音报时")
-        assert card is not None, "「语音」域必须有「语音报时」这张卡"
-        for row in card.rows:
-            assert voice_page.isAncestorOf(row), f"{row.objectName()} 必须在「语音」域"
-        assert len(chime_rows) >= 12, "语音报时既有 12 行一个都不能少"
-        # 节日提醒整组（含 provider 化前后就有的 12 行 + 生日/动画/折叠头等新增行）
-        # 同样一行不留地进「语音」域；具体分卡见 test_festival_settings_layout。
-        for row in festival_rows:
-            assert voice_page.isAncestorOf(row), f"{row.objectName()} 必须在「语音」域"
+        # 报时与节日提醒的行整组都在「功能」域（一个不漏、也不留在 TTS）。
+        chime_keys = (
+            "voice_chime_enabled", "voice_chime_schedule", "voice_chime_custom_times",
+            "voice_chime_volume", "voice_chime_show_bubble", "voice_chime_show_quote",
+            "voice_chime_preview", "voice_chime_custom_quotes_zh", "voice_chime_custom_quotes_en",
+        )
+        chime_rows = [dialog.findChild(SettingRow, f"settingRow_{key}") for key in chime_keys]
+        festival_rows = [r for r in dialog.findChildren(SettingRow)
+                         if r.objectName().startswith("settingRow_festival")]
+        # 报时功能 9 行（引擎/音色/凭据行归 TTS，不在此列）
+        assert all(chime_rows), "语音报时既有行一个都不能少"
         for item in chime_rows + festival_rows:
-            assert voice_page.isAncestorOf(item), f"{item.objectName()} 必须在「语音」域"
+            assert features_page.isAncestorOf(item), f"{item.objectName()} 必须在「功能」域"
+            assert not tts_page.isAncestorOf(item), f"{item.objectName()} 不该留在 TTS 域"
             assert not automation_page.isAncestorOf(item), (
-                f"{item.objectName()} 仍残留在「自动化与联动」域"
+                f"{item.objectName()} 不该落在「Agent 联动」域"
             )
 
-        section_titles = [
-            label.text()
-            for label in voice_page.findChildren(settings_mod.QLabel, "sectionTitle")
-        ]
-        # 2026-10-14 起两页各自**自建卡片**交给本域：语音报时整组占一张「语音报时」
-        # （页内再分基础设置/合成后端/语音/台词歌词，见 test_voice_chime_settings_layout），
-        # 节日提醒整组由 festival_settings.build_domain_page 现造卡片收走
-        # （何时提醒/提醒哪些日子/怎么提醒/你的生日/少用项）。本域不再按「一组行」
-        # 拼小分组——那样页面容器会散架、分组标题会丢。
-        # D87 起两页是页内标签：各自标签里只列自己的卡。
+        # 功能域页签：报时与节日各占一页；各自卡片组保持原样。
         from pet.settings_widgets import SettingsTabContainer  # noqa: PLC0415
 
-        voice_tabs = voice_page.findChild(SettingsTabContainer, "settingsTaskTabs")
-        assert voice_tabs is not None
+        feature_tabs = features_page.findChild(SettingsTabContainer, "settingsTaskTabs")
+        assert feature_tabs is not None
+        assert feature_tabs.keys() == (
+            "todo", "look_screen", "file_interpret", "translation", "chime", "festival",
+        )
         per_tab = {}
-        for key in voice_tabs.keys():
-            voice_tabs.setCurrentKey(key)
+        for key in feature_tabs.keys():
+            feature_tabs.setCurrentKey(key)
             per_tab[key] = [
                 label.text()
-                for label in voice_tabs.stack.currentWidget().findChildren(
+                for label in feature_tabs.stack.currentWidget().findChildren(
                     settings_mod.QLabel, "sectionTitle")
             ]
         assert per_tab["chime"] == ["语音报时"]
@@ -1061,8 +1044,11 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
             "你的生日",
             "少用项",
         ]
+        # TTS 域是两个分区：语音合成 + 本地语音引擎。
+        assert [label.text() for label in tts_page.findChildren(
+            settings_mod.QLabel, "sectionTitle")] == ["语音合成", "本地语音引擎"]
 
-        # 音效类三组都不在「语音」域（各自回原功能分组，行本身仍照常存在）。
+        # 音效类三组都不在 TTS 域（各自回原功能分组，行本身仍照常存在）。
         for setting_id in (
             "click_sound",
             "click_sound_pack",
@@ -1073,8 +1059,8 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
         ):
             voice_row = dialog.findChild(SettingRow, f"settingRow_{setting_id}")
             assert voice_row is not None, f"{setting_id} 行必须存在"
-            assert not voice_page.isAncestorOf(voice_row), (
-                f"{setting_id} 是音效类，不该落在「语音」域"
+            assert not tts_page.isAncestorOf(voice_row), (
+                f"{setting_id} 是音效类，不该落在 TTS 域"
             )
         assert "待分类（开发期）" not in [
             label.text() for label in dialog.findChildren(settings_mod.QLabel)
@@ -1088,7 +1074,7 @@ def test_click_sound_rows_return_to_interaction_click_feedback(tmp_path, monkeyp
     """点击音效 4 行回「互动 · 点击反馈」，且保持原有行顺序（在 click_self_talk 之前）。
 
     整组走 click_ 前缀认领（与 HEAD 一致，本批未动认领规则本身）；域归属必须
-    唯一——不能同时被「语音」域或「待分类（开发期）」收走。
+    唯一——不能同时被 TTS 域或「待分类（开发期）」收走。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -1102,7 +1088,7 @@ def test_click_sound_rows_return_to_interaction_click_feedback(tmp_path, monkeyp
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
         interaction_page = dialog.pages.widget(labels.index("互动"))
-        voice_page = dialog.pages.widget(labels.index("语音"))
+        voice_page = dialog.pages.widget(labels.index("TTS"))
 
         section = _section_of(dialog, settings_mod, "click_sound")
         assert _section_title(section) == "点击反馈"
@@ -1122,7 +1108,7 @@ def test_click_sound_rows_return_to_interaction_click_feedback(tmp_path, monkeyp
         assert keep_row is not None, "click_talk_bindings 行必须存在"
         assert interaction_page.isAncestorOf(keep_row), "click_talk_bindings 必须留在「互动」域"
         for item in section.rows:
-            assert not voice_page.isAncestorOf(item), f"{item.objectName()} 不该落在「语音」域"
+            assert not voice_page.isAncestorOf(item), f"{item.objectName()} 不该落在 TTS 域"
     finally:
         dialog.reject()
         app.processEvents()
@@ -1130,7 +1116,7 @@ def test_click_sound_rows_return_to_interaction_click_feedback(tmp_path, monkeyp
 
 def test_collision_sound_rows_return_to_pet_collision_groups(tmp_path, monkeypatch):
     """碰撞音效 2 行回「桌宠」：开关紧随碰撞开关（多开碰撞组），音量随物理参数进
-    「碰撞参数（高级）」；「语音」域不再持有。"""
+    「碰撞参数（高级）」；TTS 域不再持有。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -1143,7 +1129,7 @@ def test_collision_sound_rows_return_to_pet_collision_groups(tmp_path, monkeypat
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
         pet_page = dialog.pages.widget(labels.index("桌宠"))
-        voice_page = dialog.pages.widget(labels.index("语音"))
+        voice_page = dialog.pages.widget(labels.index("TTS"))
 
         primary = _section_of(dialog, settings_mod, "collision_sound_enabled")
         assert _section_title(primary) == "多开碰撞"
@@ -1164,7 +1150,7 @@ def test_collision_sound_rows_return_to_pet_collision_groups(tmp_path, monkeypat
             item = dialog.findChild(settings_mod.SettingRow, f"settingRow_{setting_id}")
             assert item is not None, f"{setting_id} 行必须存在"
             assert pet_page.isAncestorOf(item)
-            assert not voice_page.isAncestorOf(item), f"{setting_id} 不该落在「语音」域"
+            assert not voice_page.isAncestorOf(item), f"{setting_id} 不该落在 TTS 域"
     finally:
         dialog.reject()
         app.processEvents()
@@ -1209,7 +1195,7 @@ def test_agent_sound_rows_are_retired(tmp_path, monkeypatch):
 
 def test_sound_and_festival_search_jump_to_owning_domains(tmp_path, monkeypatch):
     """搜索按「语音」定稿口径跳域：点击音效 → 互动、碰撞音效 → 桌宠、
-    节日提醒 / 语音报时 → 语音（Agent 提示音已随 D91 退役，不再有落点）。"""
+    节日提醒 / 语音报时 → 功能（D92 搬家；Agent 提示音已随 D91 退役）。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -1234,9 +1220,9 @@ def test_sound_and_festival_search_jump_to_owning_domains(tmp_path, monkeypatch)
             ("click_sound_volume", "互动", True),
             ("碰撞音效", "桌宠", True),
             ("碰撞音量", "桌宠", False),
-            ("报时频率", "语音", True),
-            ("节日提醒", "语音", True),
-            ("立即试听", "语音", True),
+            ("报时频率", "功能", True),
+            ("节日提醒", "功能", True),
+            ("立即试听", "功能", True),
         )
         for query, domain, should_be_visible in cases:
             dialog.search_edit.setText(query)
@@ -1267,7 +1253,7 @@ def test_menu_domain_uses_in_page_task_tabs_without_changing_sidebar(tmp_path, m
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "语音", "更新"]
+    expected_sidebar = ["常规", "桌宠", "互动", "菜单", "功能", "DSH 连接", "Agent 联动", "TTS", "更新"]
     assert [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())] == expected_sidebar
     tabs = dialog.pages.widget(3).findChild(SettingsTabContainer, "settingsTaskTabs")
     assert tabs is not None
@@ -1655,7 +1641,7 @@ def test_settings_domains_use_semantic_sidebar_icons():
         ("功能", "template"),
         ("DSH 连接", "chat"),
         ("Agent 联动", "automation"),
-        ("语音", "sound"),
+        ("TTS", "sound"),
         ("更新", "update"),
     )
 

@@ -404,14 +404,11 @@ def test_no_chat_build_skips_aliases_whose_rows_are_absent(tmp_path, monkeypatch
     try:
         assert dialog.ai_page is None
         # 「密钥」现在有「功能 → 截图翻译」的落点（翻译配置不依赖 AI 包）；
+        # D94 起凭据行标题改写成 appid / key，中文「密钥」由别名落到「添加供应商」
+        # 那一行（同页，下面就是每张卡的 key 框）。
         # 「壁纸」的目标行仍在 AI 页里，这个变体里没有落点 → 照常「未找到」
-        assert _keys(_matches(dialog, "密钥")) == [
-            "settingRow_translation_fallback",
-            "settingRow_translation_baidu_secret",
-            "settingRow_translation_aliyun_access_key_id",
-            "settingRow_translation_aliyun_secret",
-        ]
-        assert dialog.search_status.text() == "1/4 · 失败后换另一家"
+        assert _keys(_matches(dialog, "密钥")) == ["settingRow_translation_add_provider"]
+        assert dialog.search_status.text() == "1/1 · 添加供应商"
         assert _matches(dialog, "壁纸") == []
         assert dialog.search_status.text() == "未找到匹配的设置"
         # 与 AI 页无关的别名和组标题照常命中

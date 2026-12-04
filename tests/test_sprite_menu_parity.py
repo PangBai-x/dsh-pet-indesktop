@@ -15,8 +15,8 @@
 
 覆盖：
 1. overlay 树 ≡ build_modern_menu(PetWindow)（注册表 + 用户编排 + 图标分组）；
-2. 显式清单：用户点名的缺失条目（AI 对话/边缘探头/大小/DeepSeek Harness/
-   打开网页版 DeepSeek/主动识屏/Agent 联动/网络信息）逐项在树里；
+2. 显式清单：用户点名的缺失条目（AI 对话/边缘探头/大小/打开网页版 DeepSeek/
+   主动识屏/Agent 联动/网络信息）逐项在树里；
 3. 无聊天变体：聊天门条目在两侧一起消失；
 5. 点击路由：每项落到窗口侧同一服务方法（等价性见 sprite_menu_facade 的
    方法 docstring）；
@@ -68,11 +68,11 @@ POOLS = {
 ALLOWED_EXTRAS = frozenset({"退出这只"})
 
 # 用户点名的缺失条目（窗口侧清单 → overlay 菜单必须逐项存在）
+# D95：DeepSeek Harness 随桌宠右键退役（桌宠通常不与 DSH 同机），不再进清单。
 REQUIRED_LABELS = (
     "AI 对话",
     "边缘探头",
     "大小",
-    "DeepSeek Harness",
     "打开网页版 DeepSeek",
     "主动识屏",
     "Agent 联动",
@@ -368,9 +368,10 @@ def test_capabilities_exposed_in_the_overlay_menu(tmp_path):
                       "拖动物理", "边缘探头", "桌宠设置"):
             assert label in labels, f"modern 树缺项：{label}"
         tools = _find(menu, "工具与帮助").menu()
-        for label in ("DeepSeek Harness", "打开网页版 DeepSeek", "网络信息",
-                      "GitHub 项目页"):
+        for label in ("打开网页版 DeepSeek", "网络信息", "GitHub 项目页"):
             assert _find(tools, label) is not None
+        # D95：Harness 子菜单退役，工具与帮助里不该再有它
+        assert all(a.text() != "DeepSeek Harness" for a in tools.actions())
     finally:
         shell._delete_runtime_marker()
 
@@ -399,47 +400,23 @@ def test_divination_entry_appears_when_app_shell_provides_the_callback(tmp_path)
         shell._delete_runtime_marker()
 
 
-def test_harness_open_uses_host_and_lifecycle_keeps_widget_dialog_parent(tmp_path, monkeypatch):
-    """D78：harness 三个入口——「打开 DSH 界面」拿宿主（读 cfg / 气泡面，打开连接地址），
-    重启/停止仍拿 QWidget 模态父（facade 不能当 QMessageBox parent）。
+def test_host_shaped_bubble_surface_reaches_the_window(tmp_path, monkeypatch):
+    """宿主形 facade 的气泡面必须转发到真实窗口。
 
-    同时锁住宿主形气泡面：``launch_harness_gui`` 用 ``parent.show_bubble`` 反馈。
+    D95：原来这条同时钉住 harness 三入口的 parent 类型（打开界面拿宿主、
+    重启/停止拿 QWidget 模态父）；harness 子菜单退役后只剩气泡面这一半——
+    菜单建造器仍把 ``SpriteMenuFacade`` 当 pet 用，``show_bubble`` 是最常被
+    调到的一面，缺了就是静默无反馈。
     """
-    from PySide6.QtWidgets import QWidget
-
-    import pet.context_menus.shared as shared_mod
-
     shell, _instance, _config = _make_overlay(tmp_path)
-    opened: list = []
-    captured: list[tuple] = []
     bubbles: list[tuple] = []
     try:
-        monkeypatch.setattr(
-            shared_mod, "open_connected_dsh",
-            lambda pet: opened.append(pet) or True)
-        monkeypatch.setattr(
-            shared_mod, "launch_harness_gui",
-            lambda parent=None, action="start", target="auto": captured.append(
-                (parent, action, target)))
         monkeypatch.setattr(
             shell, "show_bubble",
             lambda text, duration_ms=3200, **kw: bubbles.append((text, duration_ms)))
         facade = SpriteMenuFacade(shell)
         facade.show_bubble("宿主形气泡", 1234)
         assert bubbles == [("宿主形气泡", 1234)]
-
-        menu = build_sprite_full_menu(shell)
-        harness = _require(menu, "DeepSeek Harness").menu()
-        for action in harness.actions():
-            action.trigger()            # 菜单未弹出 → 回调立即执行
-        assert len(opened) == 1, "「打开 DSH 界面」必须走 open_connected_dsh（不拉本机服务）"
-        assert all(isinstance(pet, SpriteMenuFacade) for pet in opened), \
-            "打开界面拿宿主本尊（cfg 与气泡面都在 facade 上）"
-        assert [(action, target) for _, action, target in captured] == [
-            ("restart", "auto"), ("stop", "auto"),
-        ]
-        assert all(isinstance(parent, QWidget) for parent, _, _ in captured)
-        assert all(parent is shell.overlay for parent, _, _ in captured)
     finally:
         shell._delete_runtime_marker()
 

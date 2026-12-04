@@ -5,9 +5,10 @@
 四个后端一共 12 个参数字段全铺开，等于让所有人都先读三套自己用不上的参数。现在：
 
 1. **当前后端**的字段平铺在最上面（它的凭据行进「要你自己去拿的凭据」组）；
-2. **其余后端**各占一个折叠头行（标题＝后端短名＋「（未启用）」），成员行默认收起，
-   点「展开」才看得见——是折起来，不是藏起来；
-3. 换后端时其余后端一律回到收起态，当前后端永远在最上面。
+2. **其余后端**整体不显示（D94 机主口径：「TTS 里不要显示未启用的展开项」）——
+   它们的行仍登记在卡里（保存链要读、换后端要就地复位），只是 ``setVisible(False)``；
+   折叠头行同样隐藏，只当占位用。想配另一家就把「引擎」下拉切过去；
+3. 换后端时当前后端永远在最上面，其余后端的行回到隐藏态。
 
 **为什么折叠做成「行 + 行显隐」，而不是 ``CollapsibleGroup``**：设置页的行会被
 ``modern_settings_dialog._rebuild_domain_navigation`` 收进「语音」域的一张平卡，那一步只搬
@@ -199,7 +200,10 @@ class TtsBackendPanel:
             expanded = is_current or self.is_expanded(provider_id)
             header = self._headers.get(provider_id)
             if header is not None:
-                header.setVisible(not is_current)
+                # D94（机主口径「TTS 里不要显示未启用的展开项」）：非当前后端的
+                # 折叠头不再露出——想配另一家就把「引擎」切过去，它的字段自然平铺。
+                # 头行仍留在卡里当占位（换后端时它要变回自己的位置）。
+                header.setVisible(False)
             button = self._buttons.get(provider_id)
             if button is not None:
                 button.setText(COLLAPSE_TEXT if expanded else EXPAND_TEXT)

@@ -376,26 +376,128 @@ def _merge_file_interpret_data(raw: Any) -> dict:
     return result
 
 
+#: 截图翻译支持的供应商**类型**（顺序与 UI「添加供应商」的清单一致）。
+TRANSLATION_PROVIDERS: tuple[str, ...] = ("baidu", "aliyun")
+
+#: 类型 → 该类型条目的「非敏感编号」字段名。行键也按它拼
+#: （``translation_<id>_appid`` / ``translation_<id>_access_key_id``）。
+TRANSLATION_CRED_FIELDS: dict[str, str] = {"baidu": "appid", "aliyun": "access_key_id"}
+#: 编号字段的长度上限（官方格式后台才知道，这里只防手滑粘进一整段文本）。
+_TRANSLATION_CRED_LIMITS: dict[str, int] = {"appid": 64, "access_key_id": 128}
+
+
+def _translation_cred(raw: Any, field: str) -> str:
+    return str(raw or "").strip()[:_TRANSLATION_CRED_LIMITS[field]]
+
+
+def _translation_entry_id(kind: str, taken: set[str]) -> str:
+    """新条目的稳定 id：第一家就叫 ``baidu``，之后 ``baidu-2`` / ``baidu-3``……
+
+    id 同时是钥匙串条目名（``translate.<id>.secret``）与设置行键的一部分，所以
+    只允许 ``[a-z0-9-_]``；顺序调整不改变 id（凭据因此不会跟着位置漂移）。
+    """
+    if kind not in taken:
+        return kind
+    index = 2
+    while f"{kind}-{index}" in taken:
+        index += 1
+    return f"{kind}-{index}"
+
+
+def _clean_translation_entry_id(raw: Any, kind: str, taken: set[str]) -> str:
+    candidate = str(raw or "").strip().lower()
+    safe = "".join(ch for ch in candidate if ch.isalnum() or ch in "-_")[:32]
+    if not safe or safe in taken:
+        return _translation_entry_id(kind, taken)
+    return safe
+
+
+def _translation_entry(item: Any, legacy: dict, taken: set[str]) -> dict | None:
+    """单条供应商条目归一：``{"id": 稳定 id, "type": 类型, <编号字段>: 值}``。
+
+    接受两种形状：**字符串**（D92 的 ``providers: ["baidu", ...]``，编号取自旧
+    顶层键）与**字典**（D93 起，编号在条目里）。
+    """
+    if isinstance(item, str):
+        kind = item.strip().lower()
+        if kind not in TRANSLATION_PROVIDERS:
+            return None
+        field = TRANSLATION_CRED_FIELDS[kind]
+        legacy_key = "baidu_appid" if kind == "baidu" else "aliyun_access_key_id"
+        return {
+            "id": _translation_entry_id(kind, taken),
+            "type": kind,
+            field: _translation_cred(legacy.get(legacy_key, ""), field),
+        }
+    if not isinstance(item, dict):
+        return None
+    kind = str(item.get("type") or "").strip().lower()
+    if kind not in TRANSLATION_PROVIDERS:
+        return None
+    field = TRANSLATION_CRED_FIELDS[kind]
+    return {
+        "id": _clean_translation_entry_id(item.get("id"), kind, taken),
+        "type": kind,
+        field: _translation_cred(item.get(field, ""), field),
+    }
+
+
+def _translation_providers_from(raw: dict) -> list[dict]:
+    """读有序供应商列表；三种历史形状就地迁移，顺序原样保留（顺序即优先级）。
+
+    - D93：``providers: [{"id","type","appid"|"access_key_id"}, ...]``（可重复类型）
+    - D92：``providers: ["baidu", "aliyun"]`` + 顶层 ``baidu_appid`` / ``aliyun_access_key_id``
+    - D15：``provider`` + ``fallback``（主用 + 是否换另一家）
+
+    未知类型丢弃、id 冲突时重新编号；凭据值只做去空白与长度收敛。
+    """
+    items = raw.get("providers")
+    if not isinstance(items, list):
+        primary = "aliyun" if str(raw.get("provider", "baidu")).strip().lower() == "aliyun" else "baidu"
+        other = "baidu" if primary == "aliyun" else "aliyun"
+        fallback = _bool_or_default(raw.get("fallback", True), True)
+        items = [primary, other] if fallback else [primary]
+    taken: set[str] = set()
+    entries: list[dict] = []
+    for item in items:
+        entry = _translation_entry(item, raw, taken)
+        if entry is None:
+            continue
+        taken.add(entry["id"])
+        entries.append(entry)
+    return entries
+
+
+def _default_translation_entry(kind: str) -> dict:
+    field = TRANSLATION_CRED_FIELDS[kind]
+    return {"id": kind, "type": kind, field: ""}
+
+
 def _default_translation_data() -> dict:
     """截图翻译（官方翻译 API）默认值；消费方 pet/screen_capture/translate.py。
 
-    D87：百度/阿里云通用文本翻译，多供应商按顺序降级。密钥不入配置文件：
-    ``translation_secrets`` 固定 ref 写系统钥匙串；这里只存非敏感的
-    AppID / AccessKeyId。未填任何一家（或密钥读不到）= 未配置，走聊天模型兜底；
-    已配置但调用失败 = 显式报错，不再换路（D15）。
+    D93：供应商是**可重复的实例列表**（``providers`` 每项
+    ``{"id", "type", 编号字段}``，列表顺序 = 优先级）；同一家可以加多个账号，
+    条目 id 稳定（改顺序不影响它）。出厂默认两家各一条空账号——用户填编号与
+    密钥即可用，也可以移除后只留自己有的那家。
+
+    密钥不入配置文件：``translation_secrets`` 按条目 id 写系统钥匙串
+    （``translate.<id>.secret``）；这里只存非敏感的应用编号 / 访问密钥编号。
+    一家都没配齐（或密钥读不到）= 未配置，走聊天模型兜底；已配置但调用失败 =
+    显式报错，不再换路（D15）。
     """
-    return {
-        "provider": "baidu",   # baidu / aliyun：主用服务
-        "fallback": True,      # 主用失败时自动换另一家（另一家已配置才参与）
-        "baidu_appid": "",
-        "aliyun_access_key_id": "",
-    }
+    return {"providers": [_default_translation_entry(kind) for kind in TRANSLATION_PROVIDERS]}
 
 
 def _merge_translation_data(raw: Any) -> dict:
     result = _default_translation_data()
-    if isinstance(raw, dict):
-        result.update(raw)
+    if not isinstance(raw, dict):
+        return result
+    result.update(raw)
+    result["providers"] = _translation_providers_from(raw)
+    # 迁移后不再保留：D15 的 provider/fallback、D92 的顶层两个编号键。
+    for retired in ("provider", "fallback", "baidu_appid", "aliyun_access_key_id"):
+        result.pop(retired, None)
     return result
 
 
@@ -1710,17 +1812,16 @@ class Config:
             fi["progress_interval_seconds"] = _float_or_default(
                 fi.get("progress_interval_seconds"), 15.0, 5.0, 120.0
             )
-        # 截图翻译（D87）：嵌套键归一化；非法 provider 回落 baidu，凭据只做
-        # 去空白/长度收敛，不在这里校验格式（官方后台才知道格式对不对）。
+        # 截图翻译（D87/D92/D93）：嵌套键归一化——供应商是**实例列表**
+        # （每项 {"id","type",编号字段}，列表顺序 = 优先级；D92 的字符串列表与
+        # D15 的 provider+fallback 都在这里就地迁移），凭据只做去空白/长度收敛，
+        # 不在这里校验格式（官方后台才知道格式对不对）。
         tr = self.data.get("translation")
         if not isinstance(tr, dict):
             tr = {}
-        tr["provider"] = (
-            "aliyun" if str(tr.get("provider", "baidu")).strip().lower() == "aliyun" else "baidu"
-        )
-        tr["fallback"] = _bool_or_default(tr.get("fallback", True), True)
-        tr["baidu_appid"] = str(tr.get("baidu_appid", "") or "").strip()[:64]
-        tr["aliyun_access_key_id"] = str(tr.get("aliyun_access_key_id", "") or "").strip()[:128]
+        tr["providers"] = _translation_providers_from(tr)
+        for retired in ("provider", "fallback", "baidu_appid", "aliyun_access_key_id"):
+            tr.pop(retired, None)
         self.data["translation"] = {**_default_translation_data(), **tr}
         self.data.update(_clean_collision_data(self.data))
 

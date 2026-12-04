@@ -148,8 +148,11 @@ SECTION_GUIDE: dict[str, str] = {
     # 本地语音引擎 / 报时音与气泡 / 台词歌词）**不进域**——它们的行被收进这张平卡，
     # 容器本身被丢弃，所以那些标题在界面上永远不会出现，不能在这里留条目
     # （会被防腐烂用例判为过期）。
-    "语音报时": "几点说话、多久说一次；合成引擎（优先用插件合成，连不上时用本地）与音色参数；"
-              "以及报完时间加不加台词、冒不冒气泡。",
+    # D92：语音报时归「功能」域（TTS 域只留引擎/凭据），描述只讲报时本身。
+    "语音报时": "几点报时、多久报一次；报的时候出不出声、冒不冒气泡、念不念台词。",
+    # D92：TTS 域（原「语音」域改名）两个分区
+    "语音合成": "总开关：开 = 优先用插件的语音合成、连不上退回本地引擎；关 = 全部语音静音（音效不受影响）。",
+    "本地语音引擎": "插件合成不可用时的兜底：用哪个本地引擎、失败要不要回退，以及各引擎的音色与凭据。",
     "何时提醒": "一天提醒几次，或者自己排几个时间点。",
     "提醒哪些日子": "开不开节日提醒、提醒哪些节日。",
     "怎么提醒": "出声念、播动画、附一句诗词，各自开不开。",
@@ -159,10 +162,29 @@ SECTION_GUIDE: dict[str, str] = {
     "待办提醒": "到点了提醒你该做什么；待办条目在右键菜单「待办提醒」面板里增删改。",
     "拖文件解读": "把文件拖到桌宠身上，它会读一遍并说点什么。",
     # 截图翻译（D87）
-    "翻译服务": "截图动作条上那个「翻译」按钮用哪家机器翻译；只把识别出的文字发出去，截图原图不出本机。",
-    "百度通用文本翻译": "百度翻译开放平台给的应用编号与密钥；填好就能用。",
-    "阿里云机器翻译通用版": "阿里云机器翻译的访问密钥编号与 Secret；填好就能用。",
+    "翻译服务": "截图动作条上那个「翻译」按钮按列表顺序依次尝试；只把识别出的文字发出去，截图原图不出本机。",
 }
+
+#: 标题带位置编号的组（D93 起截图翻译的供应商卡是「供应商 1 · 百度」这类动态标题）：
+#: 静态表按标题逐字对不上，用前缀兜一句通用的「这里是什么」。前缀命中即用，
+#: 不再要求 ``SECTION_GUIDE`` 里逐条登记——否则加一张卡就漏一条描述。
+SECTION_PREFIX_GUIDE: tuple[tuple[str, str], ...] = (
+    (
+        "供应商 ",
+        "这一家的编号与密钥；位置就是优先级，排在前面的先尝试，失败才换下一家。",
+    ),
+)
+
+
+def guide_text(title: str) -> str:
+    """组标题 → 一句描述（先查静态表，再查动态标题前缀；都没有返回空串）。"""
+    text = SECTION_GUIDE.get(title, "")
+    if text:
+        return text
+    for prefix, description in SECTION_PREFIX_GUIDE:
+        if title.startswith(prefix):
+            return description
+    return ""
 
 
 def apply_descriptions(root) -> None:
@@ -170,12 +192,12 @@ def apply_descriptions(root) -> None:
 
     ``root`` 是域页 ``settingsScroll`` 的 widget，不是整个对话框：域装配末尾旧的散页
     已被 ``deleteLater``，整框遍历会顺手碰这些待销毁的壳（无害，但没有一处需要它们）。
-    标题做键，缺项留空。
+    标题做键（动态标题走 ``SECTION_PREFIX_GUIDE`` 前缀），缺项留空。
     """
     for section in root.findChildren(SettingsSection):
-        section.set_description(SECTION_GUIDE.get(section_title(section), ""))
+        section.set_description(guide_text(section_title(section)))
     for box in root.findChildren(CollapsibleGroup):
-        box.set_description(SECTION_GUIDE.get(box.toggle.text(), ""))
+        box.set_description(guide_text(box.toggle.text()))
 
 
 

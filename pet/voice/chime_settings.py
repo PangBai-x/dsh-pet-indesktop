@@ -191,21 +191,19 @@ class VoiceChimeSettingsPage(QWidget):
         self.preview_btn.clicked.connect(self._on_preview_clicked)
 
         # ---- Layout ----
+        # D92：行分两套归属——TTS 域只留「语音总开关 + 本地引擎/凭据」；报时
+        # （基础设置 / 报时音与气泡 / 台词歌词）整组归「功能 · 语音报时」。
+        # 本页自身不显示（行会被域装配搬走），这里保留分区只为控件持有与显隐编排。
+        base_rows = [
+            SettingRow("voice_chime_enabled", "启用语音报时", "到点念一句时间。免打扰期间不出声，气泡照旧攒着。", self.enabled_check),
+            SettingRow("voice_chime_schedule", "报时频率", "多久报一次。", self.schedule_select),
+            SettingRow("voice_chime_custom_times", "自定义时间点", "选了「自定义时间点」才生效。", self.custom_edit),
+        ]
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(18)
 
-        root.addWidget(
-            SettingsSection(
-                "基础设置",
-                [
-                    SettingRow("voice_chime_enabled", "启用语音报时", "到点念一句时间。免打扰期间不出声，气泡照旧攒着。", self.enabled_check),
-                    SettingRow("voice_chime_schedule", "报时频率", "多久报一次。", self.schedule_select),
-                    SettingRow("voice_chime_custom_times", "自定义时间点", "选了「自定义时间点」才生效。", self.custom_edit),
-                ],
-                self,
-            )
-        )
+        root.addWidget(SettingsSection("基础设置", base_rows, self))
 
         local_engine_rows = [
             SettingRow(
@@ -226,23 +224,6 @@ class VoiceChimeSettingsPage(QWidget):
             local_engine_rows.append(self.credential_group_row)
         root.addWidget(
             SettingsSection(
-                "语音",
-                [
-                    SettingRow(
-                        "voice_enabled",
-                        "语音",
-                        "开启后所有语音都优先用鲸鱼娘插件的语音合成（音色在插件里配），"
-                        "连不上或插件没配供应商时自动退回下面的本地引擎；关闭后所有语音"
-                        "都不发声。",
-                        self.voice_enabled_check,
-                    ),
-                ],
-                self,
-                description="总开关：开 = 插件优先、本地兜底；关 = 全部语音静音（音效不受影响）。",
-            )
-        )
-        root.addWidget(
-            SettingsSection(
                 "本地语音引擎",
                 local_engine_rows,
                 self,
@@ -250,41 +231,47 @@ class VoiceChimeSettingsPage(QWidget):
             )
         )
 
-        root.addWidget(
-            SettingsSection(
-                "报时音与气泡",
-                [
-                    SettingRow("voice_chime_volume", "音量", "报时的声音大小。", self.volume_spin),
-                    SettingRow("voice_chime_show_bubble", "报时气泡", "报时时在头顶显示文字。", self.bubble_check),
-                    SettingRow("voice_chime_show_quote", "台词/歌词", "顺带念一句台词，每天整套换新。", self.quote_check),
-                    SettingRow("voice_chime_preview", "立即试听", "马上按当前配置念一句。", self.preview_btn),
-                ],
-                self,
-            )
-        )
+        sound_rows = [
+            SettingRow("voice_chime_volume", "音量", "报时的声音大小。", self.volume_spin),
+            SettingRow("voice_chime_show_bubble", "报时气泡", "报时时在头顶显示文字。", self.bubble_check),
+            SettingRow("voice_chime_show_quote", "台词/歌词", "顺带念一句台词，每天整套换新。", self.quote_check),
+            SettingRow("voice_chime_preview", "立即试听", "马上按当前配置念一句。", self.preview_btn),
+        ]
+        root.addWidget(SettingsSection("报时音与气泡", sound_rows, self))
 
-        root.addWidget(
-            SettingsSection(
-                "台词/歌词",
-                [
-                    SettingRow(
-                        "voice_chime_custom_quotes_zh",
-                        "自定义台词/歌词（中文）",
-                        "每行一条；填了替换内置，中文音色用。",
-                        self.custom_zh_edit,
-                        stacked=True,
-                    ),
-                    SettingRow(
-                        "voice_chime_custom_quotes_en",
-                        "自定义台词/歌词（英文）",
-                        "每行一条；填了替换内置，英文音色用。",
-                        self.custom_en_edit,
-                        stacked=True,
-                    ),
-                ],
-                self,
-            )
-        )
+        quote_rows = [
+            SettingRow(
+                "voice_chime_custom_quotes_zh",
+                "自定义台词/歌词（中文）",
+                "每行一条；填了替换内置，中文音色用。",
+                self.custom_zh_edit,
+                stacked=True,
+            ),
+            SettingRow(
+                "voice_chime_custom_quotes_en",
+                "自定义台词/歌词（英文）",
+                "每行一条；填了替换内置，英文音色用。",
+                self.custom_en_edit,
+                stacked=True,
+            ),
+        ]
+        root.addWidget(SettingsSection("台词/歌词", quote_rows, self))
+
+        #: TTS 域行（总开关 + 本地引擎/凭据）：D92 起「语音」域改名 TTS，只留这些。
+        self.tts_rows = [
+            SettingRow(
+                "voice_enabled",
+                "语音",
+                "开启后所有语音都优先用鲸鱼娘插件的语音合成（音色在插件里配），"
+                "连不上或插件没配供应商时自动退回下面的本地引擎；关闭后所有语音"
+                "都不发声。",
+                self.voice_enabled_check,
+                parent=self,
+            ),
+            *local_engine_rows,
+        ]
+        #: 报时功能行：归「功能 · 语音报时」。
+        self.chime_rows = [*base_rows, *sound_rows, *quote_rows]
 
         self._refresh_custom_enabled()
         self._refresh_backend_controls()
@@ -412,8 +399,12 @@ class VoiceChimeSettingsPage(QWidget):
         self._refresh_secret_hints()
 
     def refresh_backend_rows(self) -> None:
-        """行被「语音」域搬进平卡后重新编排一次折叠与行序（域构建完由对话框调用）。"""
+        """行被域装配搬进共享卡片后重新编排一次折叠与行序（域构建完由对话框调用）。"""
         self._refresh_backend_controls()
+
+    def split_rows(self) -> tuple[list[SettingRow], list[SettingRow]]:
+        """D92：(TTS 域行, 功能·语音报时行)——两套归属互不重叠。"""
+        return list(self.tts_rows), list(self.chime_rows)
 
     def _current_field_values(self, provider) -> dict:
         """读当前控件值（已按 provider 规则清洗），供依赖显隐判断。"""

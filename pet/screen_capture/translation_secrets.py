@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """截图翻译凭据（百度密钥 / 阿里云 AccessKeySecret）的存取。
 
+D93 起供应商是**可重复的实例列表**：每个实例一条凭据（``translate.<id>.secret``），
+所以同一家的两个账号各存各的密钥，调整顺序也不会串。``REF_BAIDU`` /
+``REF_ALIYUN`` 保留给 D87–D92 的旧调用与迁移（它们恰好等于 ``ref_for("baidu")``
+/ ``ref_for("aliyun")``，老密钥升级后照旧读得到）。
+
 与 ``pet/tts_secrets.py`` 同一形态：系统钥匙串优先，keyring 不可用时退化为
 **写它的那个进程**的内存（重启即丢）。设置页默认跑在独立进程，主宠进程读不到
 那份内存，所以调用方（设置页）必须据 ``set()`` 的返回值与 ``persisted()``
@@ -14,9 +19,24 @@ from __future__ import annotations
 
 SERVICE_NAME = "dsh-pet-standalone"
 
-#: 固定 ref：两家密钥各一条（AppID / AccessKeyId 是非敏感值，存 config）
-REF_BAIDU = "translate.baidu.secret"
-REF_ALIYUN = "translate.aliyun.secret"
+#: 每个供应商**实例**一条钥匙串条目（D93：同一家可以有多个账号，各存各的密钥）。
+#: 实例 id 来自 ``translation.providers[*].id``（``baidu`` / ``baidu-2`` / …）。
+_REF_PREFIX = "translate."
+_REF_SUFFIX = ".secret"
+
+
+def ref_for(instance_id: str) -> str:
+    """实例 id → 钥匙串条目名；空 id 返回空串（调用方按「没有凭据」处理）。"""
+    text = str(instance_id or "").strip()
+    if not text:
+        return ""
+    return f"{_REF_PREFIX}{text}{_REF_SUFFIX}"
+
+
+#: D87 时代的两条固定 ref：等于 ``ref_for("baidu")`` / ``ref_for("aliyun")``，
+#: 所以 D92 及更早存的密钥在迁移后照旧读得到（迁移把第一家命名为 ``baidu``/``aliyun``）。
+REF_BAIDU = ref_for("baidu")
+REF_ALIYUN = ref_for("aliyun")
 
 #: keyring 不可用时的进程内兜底（只活到进程退出，绝不落盘）
 _memory: dict[str, str] = {}

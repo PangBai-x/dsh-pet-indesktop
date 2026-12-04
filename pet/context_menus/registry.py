@@ -22,7 +22,6 @@ from .fun_entry import add_ojingjing_entry
 from .icons import custom_file_menu_icon, vector_menu_icon
 from .shared import (
     NETWORK_INFO_DISABLED_REASON,
-    QUARK_PAN_URL,
     REPO_URL,
     add_action,
     add_agent_link_menu,
@@ -30,7 +29,6 @@ from .shared import (
     add_deepseek_web,
     add_drag_physics,
     add_edge_probe,
-    add_harness,
     add_hide_pet,
     add_look_screen,
     add_memory_trim,
@@ -60,9 +58,9 @@ ACTION_LABELS = {
     "return_corner": "回到右下角", "hide_pet": "隐藏桌宠",
     "edge_probe": "边缘探头",
     "memory_trim": "回收内存",
-    "harness": "启动 DeepSeek Harness", "deepseek_web": "打开网页版 DeepSeek",
+    "deepseek_web": "打开网页版 DeepSeek",
     "check_update": "检查更新", "github_project": "GitHub 项目页",
-    "quark_download": "夸克网盘下载", "agent_link": "Agent 联动",
+    "agent_link": "Agent 联动",
     "proactive_screen": "主动识屏", "todo_panel": "待办提醒",
     "quiet_mode": "免打扰",
     "weather": "查看天气", "weather_cities": "天气城市",
@@ -84,10 +82,9 @@ ACTION_ICONS = {
     "on_top": "pin", "autostart": "autostart",
     "return_corner": "corner", "hide_pet": "hide",
     "edge_probe": "corner",
-    "harness": "harness",
     "memory_trim": "clear",
     "deepseek_web": "web", "check_update": "update", "github_project": "web",
-    "quark_download": "download", "agent_link": "automation",
+    "agent_link": "automation",
     "proactive_screen": "screen", "todo_panel": "todo",
     "quiet_mode": "pause",
     "weather": "weather", "weather_cities": "weather",
@@ -226,16 +223,6 @@ def _build_github(menu, _pet):
     )
 
 
-def _build_quark(menu, _pet):
-    return add_action(
-        menu,
-        "夸克网盘下载",
-        "download",
-        lambda: QDesktopServices.openUrl(QUrl(QUARK_PAN_URL)),
-        close_on_trigger=True,
-    )
-
-
 class MenuActionRegistry:
     """Resolve capability-aware action IDs and render a resolved menu tree."""
 
@@ -271,18 +258,13 @@ class MenuActionRegistry:
             # 整条不出现）；builder 自身也有同一道门，legacy 扁平布局直接调它。
             "memory_trim": MenuActionSpec(add_memory_trim, _memory_trim_available),
             "edge_probe": MenuActionSpec(add_edge_probe),
-            # harness 属系统工具模块：可用性按**构建变体能力**判（no-chat 变体
-            # 不出场是既有语义，test_sprite_menu_parity 钉着），不再误绑 chat 的
-            # 运行回调——chat 模块停用时它照常出现，模块显隐归功能投影
-            # （system_tools）负责。
-            "harness": MenuActionSpec(
-                add_harness,
-                lambda pet: bool(getattr(pet, "chat_build_capable", True)),
-            ),
+            # D95（机主口径）：桌宠右键「工具与帮助」不再给 DeepSeek Harness 与
+            # 夸克网盘下载——桌宠通常不跟 DSH 装在同一台机器上，本机拉起/重启 DSH
+            # 服务没有意义；打开 DSH 界面留在托盘菜单里（`app._build_tray`）。
+            # 老用户布局里残留的这两个 id 会因查不到 spec 被跳过（populate 的既有降级）。
             "deepseek_web": MenuActionSpec(lambda menu, pet: add_deepseek_web(menu)),
             "check_update": MenuActionSpec(_build_check_update, _callback_available("on_check_update")),
             "github_project": MenuActionSpec(_build_github),
-            "quark_download": MenuActionSpec(_build_quark, lambda _pet: sys.platform == "win32"),
             "agent_link": MenuActionSpec(add_agent_link_menu),
             "proactive_screen": MenuActionSpec(
                 add_proactive_menu,

@@ -14,7 +14,6 @@ from PySide6.QtWidgets import QMenu
 from .. import autostart as autostart_mod
 from .. import catalog
 from .. import feature_activation
-from ..harness_launcher import launch_harness_gui
 from ..updater import QUARK_PAN_URL as QUARK_PAN_URL, REPO_URL as REPO_URL
 from .icons import fitted_pet_pixmap_icon, vector_menu_icon
 from .menu_styles.common import inherit_menu_style
@@ -732,7 +731,7 @@ def add_proactive_menu(menu: QMenu, pet) -> None:
 def add_quiet_mode_menu(menu: QMenu, pet, *, icons: bool = True) -> QMenu:
     """「免打扰」子菜单：四档时长 + 提前结束，开启期间显示剩余时间。
 
-    为什么是一个 id 挂子菜单（同 ``add_harness``）：
+    为什么是一个 id 挂子菜单（同 ``add_agent_link_menu``）：
     菜单模板与用户自己编排过的布局里只会出现 ``quiet_mode`` 这一个 id，新增 id
     对老布局不生效。
 
@@ -1016,45 +1015,6 @@ def confirm_destructive_action(pet, *, title: str, text: str, informative: str =
     return box.clickedButton() is confirm
 
 
-def add_harness(menu: QMenu, pet, *, icons: bool = True):
-    """DeepSeek Harness 子菜单：打开界面 / 重启 / 停止。
-
-    为什么用子菜单而不是三个平级项：菜单默认布局（pet/menu_templates/
-    modern-default-v1.json）与用户自己编排过的布局里只有 ``harness`` 这一个 id，
-    新增 id 对老布局不生效；子菜单挂在既有 id 上，老用户的菜单立刻拿到完整生命周期
-    入口。
-
-    「打开 DSH 界面」= 打开桌宠所连接的 DSH 地址（``chat.dsh.base_url``，D78：
-    2026-12-01 用户裁定），不再拉起本机 web 服务；重启/停止仍是本机服务生命周期
-    （破坏性动作，带确认框）。
-    """
-    start_icon = "harness" if icons else None
-    submenu = add_submenu(menu, "DeepSeek Harness", start_icon)
-
-    def _launch(action: str = "start", target: str = "auto") -> None:
-        # 父窗口在**点击时**解析：宿主（facade）可能在菜单关闭后被回收，
-        # 这里只读它自报的 dialog_parent 面，不缓存对象。
-        launch_harness_gui(_dialog_parent(pet), action=action, target=target)
-
-    # 所有动作都 close_on_trigger：菜单先关闭、回调延迟到菜单关闭后执行——
-    # 重启/停止的确认框是模态框，macOS 原生菜单跟踪会话中弹模态框会被
-    # AppKit 抑制（与设置对话框首次点击无反应同源）。
-    # 打开界面 = 桌宠连接的 DSH 地址（D78；可能是远端宿主，绝不再拉起本机服务）；
-    # 重启/停止只作用于本机 web 服务进程。
-    add_action(submenu, "打开 DSH 界面", start_icon,
-               lambda: open_connected_dsh(pet),
-               close_on_trigger=True)
-    add_action(
-        submenu, "重启服务", "play" if icons else None,
-        lambda: _launch("restart"),
-        close_on_trigger=True,
-    )
-    add_action(
-        submenu, "停止服务", "quit" if icons else None,
-        lambda: _launch("stop"),
-        close_on_trigger=True,
-    )
-    return submenu
 class _MemoryTrimBridge(QObject):
     """「回收内存」worker → GUI 线程的气泡桥（保活口径同既有的跨线程气泡桥）。
 
@@ -1108,9 +1068,11 @@ def trigger_memory_trim(pet) -> None:
     读配置、起 worker、把结果经队列信号送回 GUI 线程弹气泡。**菜单点击路径必须
     立刻返回**——枚举几百个进程 + 逐个 OpenProcess 放在 GUI 线程跑就是卡菜单。
 
-    ``system_tools`` 模块未激活：本函数是「回收内存」的唯一执行落点（注册表投影
-    之外还有 builder 直调与旧布局残留两条路），不读配置、不起 ``memory-trim``
-    线程、不枚举进程。
+    ``system_tools`` 门控：本函数是「回收内存」的唯一执行落点（注册表投影之外还有
+    builder 直调与旧布局残留两条路），未激活时不读配置、不起 ``memory-trim`` 线程、
+    不枚举进程。D96 起该模块 pinned 恒激活，这道判断今天恒真——保留是为了让执行层
+    与菜单层共用同一判据（`app.py` 对 todo/divination/festival 等 pinned 模块同样
+    留着 `is_active` 调用），将来真要 unpin 时不必再补门。
     """
     if not feature_activation.is_active("system_tools"):
         log.info("系统工具模块未激活，忽略「回收内存」请求")
@@ -1147,8 +1109,9 @@ def add_memory_trim(menu: QMenu, pet, *, icons: bool = True):
     自己 / 当前前台 / 自己的子进程 / 系统关键进程一律不碰（见
     ``pet/memory_trim.py`` 的模块 docstring）；这里只负责菜单项与触发。
 
-    ``system_tools`` 模块未激活整条不建——与平台门同址（builder 是注册表投影
-    之外的第二条入口，只挡注册表会被直调路径绕过）。
+    ``system_tools`` 门控：未激活整条不建——与平台门同址（builder 是注册表投影
+    之外的第二条入口，只挡注册表会被直调路径绕过）。D96 起该模块 pinned 恒激活，
+    所以实际只剩平台门在起作用（非 Windows 没有这条）；判断保留的理由同上。
     """
     from .. import memory_trim
 
