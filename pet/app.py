@@ -1806,16 +1806,21 @@ class AppShell:
             logging.exception("读取音频通道空闲状态失败")
             return True
 
-    def _speak_chat_reply(self, sentence: str) -> bool:
+    def _speak_chat_reply(self, sentence: str, session_id: str = "") -> bool:
         """把一句回复送进音频通道。
 
         口径与「点击自言自语朗读」一致：``respect_quiet=False``——这是对用户刚发出
         那条消息的回应，属于交互应答，不该在免打扰期间被静默丢弃。
+
+        ``session_id``（D98）由聊天窗从自己的 DshBackend 解析后随朗读传来：插件据此
+        走 D64 档级 TTS 绑定，与 DSH Web 同一档算出同一个内容哈希缓存键，跨端同文
+        不再重复合成。没有 DSH 连接/拿不到会话的调用方不带即可（未绑定档口径）。
         """
         service = self.ensure_audio_channel()
         if service is None:
             return False
-        return bool(service.speak(sentence, log_tag="回复朗读", respect_quiet=False))
+        return bool(service.speak(sentence, log_tag="回复朗读", respect_quiet=False,
+                                  session_id=session_id))
 
     def _stop_chat_speaking(self) -> None:
         """聊天窗「停止朗读」：停掉正在出声的那一句（通道不存在 = 无操作）。

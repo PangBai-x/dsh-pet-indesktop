@@ -249,11 +249,17 @@ class DshProvider:
 
     # ── 会话解析（缓存；409 = D22 档未配置 → 显式报错） ─────────────────────
 
-    def resolve_session(self, force: bool = False) -> str:
+    def resolve_session(self, force: bool = False, entry: str | None = None) -> str:
+        """解析（或缓存）某入口当前绑定档的会话 id。
+
+        ``entry`` 默认本后端配置的那个入口；侧栏点开「看看屏幕」等其它入口的
+        会话时传该入口，换档检测才对得是**那一条**（D103）。
+        """
+        channel = entry or self.settings.entry
         with self._session_lock:
-            if self._session_id and not force:
+            if self._session_id and not force and channel == self.settings.entry:
                 return self._session_id
-            response = self._open("/pet/v1/sessions", {"channel": self.settings.entry})
+            response = self._open("/pet/v1/sessions", {"channel": channel})
             with response:
                 body = json.loads(response.read().decode("utf-8"))
             session_id = str((body or {}).get("sessionId") or "")
@@ -265,6 +271,18 @@ class DshProvider:
                 self._session_title = title.strip()
             self._session_id = session_id
             return session_id
+
+    def pin_session(self, session_id: str) -> None:
+        """把发送目标钉到指定会话（D103）。
+
+        侧栏里点开的是「某个入口某档」的那条真会话，用户在那儿打字就该进那条
+        ——`stream()` 走 ``resolve_session()``，所以发送前把缓存改成它即可。
+        """
+        session_id = str(session_id or "").strip()
+        if not session_id:
+            return
+        with self._session_lock:
+            self._session_id = session_id
 
     def session_title(self) -> str:
         """DSH 会话标题（D80；最近一次 resolve 响应值，未解析/旧插件为空串）。

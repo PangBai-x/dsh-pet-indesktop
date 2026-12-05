@@ -94,6 +94,54 @@ def test_no_capabilities_means_no_buttons(tmp_path):
         win.close()
 
 
+def test_speak_passes_session_id_from_provider(tmp_path):
+    """D98：朗读经 _speak_with_session 带本窗会话 id → 插件走 D64 档绑定。
+
+    注入的 speak 是双参（app._speak_chat_reply 的签名）；provider 拿不到会话时
+    退化为空串，仍照常朗读。单参注入的旧替身由 TypeError 回退兼容（见下一条）。
+    """
+    _app()
+    spoken = []
+
+    def speak(sentence, session_id=""):
+        spoken.append((sentence, session_id))
+        return True
+
+    win = _window(tmp_path, speak=speak, channel_idle=lambda: True,
+                  stop_speaking=lambda: None)
+    try:
+        class _Provider:
+            def resolve_session(self):
+                return "sess-from-window"
+
+        win.service.provider = _Provider()
+        bubble = win._add("assistant", "这条回复要跨端共享缓存。")
+        bubble.speak_button.click()
+        assert spoken == [("这条回复要跨端共享缓存。", "sess-from-window")]
+
+        # 拿不到会话（未连 DSH / provider 无该方法）仍照常朗读，只是不带 id。
+        spoken.clear()
+        win.service.provider = object()
+        bubble2 = win._add("assistant", "第二条回复。")
+        bubble2.speak_button.click()
+        assert spoken == [("第二条回复。", "")]
+    finally:
+        win.close()
+
+
+def test_speak_accepts_legacy_single_arg_injection(tmp_path):
+    """D98：只收一个参数的注入（旧测试替身/拼壳）不被双参调用打断。"""
+    _app()
+    spoken = []
+    win = _window(tmp_path, speak=lambda s: spoken.append(s) or True,
+                  channel_idle=lambda: True, stop_speaking=lambda: None)
+    try:
+        win._add("assistant", "单参注入照常朗读。").speak_button.click()
+        assert spoken == ["单参注入照常朗读。"]
+    finally:
+        win.close()
+
+
 def test_user_bubble_never_has_speak_button(tmp_path):
     """念自己的话没有意义——用户气泡**不建** 🔊（与 Web 端一致）。"""
     _app()
@@ -105,6 +153,80 @@ def test_user_bubble_never_has_speak_button(tmp_path):
         assert user.copy_button.isVisible() or not user.copy_button.isHidden()
         assistant = win._add("assistant", "在的")
         assert assistant.speak_button is not None
+    finally:
+        win.close()
+
+
+def test_bubble_action_icons_stay_visible_on_dark_system_theme(tmp_path):
+    """D97/D103：深色系统主题下，复制/朗读两颗按钮不能被画成白底白图标。
+
+    气泡先无父构造、再塞进聊天窗布局，构造图标那一刻沿 parent 链看不到聊天窗的
+    ``menuStyle=modern``，旧实现退回系统前景色（深色系统 = 白），画在浅色动作行
+    上就彻底隐形。气泡自己挂 modern 标记后应固定用 #595959 描边色。
+    """
+    from PySide6.QtGui import QColor, QPalette
+
+    from pet.chat.widgets import MessageBubble
+
+    app = _app()
+    old_palette = app.palette()
+    dark = QPalette(old_palette)
+    for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+        dark.setColor(group, QPalette.ColorRole.WindowText, QColor("#ffffff"))
+    app.setPalette(dark)
+    try:
+        bubble = MessageBubble("assistant", "看得见我吗")
+        assert bubble.property("menuStyle") == "modern"
+        for button in (bubble.copy_button, bubble.speak_button):
+            assert button is not None
+            image = button.icon().pixmap(24, 24).toImage()
+            ink = [
+                image.pixelColor(x, y)
+                for x in range(image.width())
+                for y in range(image.height())
+                if image.pixelColor(x, y).alpha() > 0
+            ]
+            assert ink, f"{button.objectName()} 的图标是空的"
+            assert min(color.lightness() for color in ink) < 150, (
+                f"{button.objectName()} 的图标太浅，浅色气泡上看不见"
+            )
+    finally:
+        app.setPalette(old_palette)
+
+
+def test_prepended_bubble_can_speak_too(tmp_path):
+    """D103：「加载更早」翻出来的气泡与实时新消息同口径。
+
+    旧实现只有 ``_add`` 接了朗读，翻页走 ``_prepend`` 没接——于是历史里那条
+    助手消息的 🔊 摆在那儿点了没反应（比不摆更糟）。
+    """
+    _app()
+    spoken: list[str] = []
+    win = _window(
+        tmp_path,
+        speak=lambda sentence: spoken.append(sentence) or True,
+        channel_idle=lambda: True,
+        stop_speaking=lambda: None,
+    )
+    try:
+        bubble = win._prepend("assistant", "这是更早的一条。")
+        assert bubble.speak_button is not None
+        assert not bubble.speak_button.isHidden(), "有朗读能力时翻页气泡要摆 🔊"
+        bubble.speak_button.click()
+        assert spoken == ["这是更早的一条。"], spoken
+        assert win._speaking_bubble is bubble
+    finally:
+        win.close()
+
+
+def test_prepended_bubble_hides_speak_without_capability(tmp_path):
+    """没有朗读能力时翻页气泡也不摆 🔊（与 ``_add`` 同一条口径）。"""
+    _app()
+    win = _window(tmp_path)
+    try:
+        bubble = win._prepend("assistant", "更早的一条。")
+        assert bubble.speak_button is not None
+        assert bubble.speak_button.isHidden()
     finally:
         win.close()
 

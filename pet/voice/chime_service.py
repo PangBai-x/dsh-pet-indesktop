@@ -466,6 +466,8 @@ class VoiceChimeService:
         # 本次合成是否尊重免打扰（True = 免打扰期间丢弃结果）。与 _synthesis_role
         # 同生命周期：合成开始时置位、回调里消费后复位为默认值。
         self._synthesis_respect_quiet = True
+        # D98：与本次合成随行的会话 id（朗读按钮带的）；播放被接管回队时随队带回。
+        self._synthesis_session_id = ""
         # 本次合成的时间戳：只在"播放时刻通道被接管、报时项回队"时原样带回
         # _queued_fire（气泡文本随队携带，该字段本身对播放无影响）。同生命周期。
         self._synthesis_now: datetime | None = None
@@ -489,6 +491,10 @@ class VoiceChimeService:
         # 出声）。与 _pending_speech 同生命周期：入队时随文本一起置位，出队消费后
         # 复位为默认值 True。
         self._pending_respect_quiet = True
+        # D98：随待播语音一起排队的会话 id（朗读按钮带的，供插件走 D64 档绑定）。
+        # 与 _pending_speech 同生命周期：入队置位、出队消费后清空；无会话的调用方
+        # （报时/节日）留空。
+        self._pending_session_id = ""
         # D86：当前在播的 `speak()` 文本（None = 当前在播的不是外部播报）。
         # 媒体终止/播放错误时据此回报「哪一段真的念完了」——语音输入的回答气泡
         # 靠它决定何时收起；报时（role="play"）不参与。
@@ -604,6 +610,7 @@ class VoiceChimeService:
         self._stop_current_segment()
         # 待播队列同样作废：关掉开关/退出后不该再补播一条排队的语音。
         self._pending_speech = None
+        self._pending_session_id = ""
         self._queued_fire = None
         # 合成锁一并松开：当前产品路径 stop() 之后这个对象即被丢（``_sync_chime_service``
         # 把引用置 None，下次懒创建的是新实例），所以这不是可达路径的修复，而是**防复用**：
@@ -658,7 +665,8 @@ class VoiceChimeService:
             return
         self._fire(build_chime_sentence(now, self._cfg), now, build_bubble_sentence(now, self._cfg))
 
-    def speak(self, text: str, *, log_tag: str = "外部播报", respect_quiet: bool = True) -> bool:
+    def speak(self, text: str, *, log_tag: str = "外部播报", respect_quiet: bool = True,
+              session_id: str = "") -> bool:
         """向本服务（进程内唯一的音频通道）提交一段**纯语音**播报，不含气泡。
 
         供节日提醒等功能复用：合成、缓存、播放与报时**共用同一套**，因此结构上
@@ -705,10 +713,11 @@ class VoiceChimeService:
                 return True
             self._pending_speech = stripped
             self._pending_respect_quiet = respect_quiet
+            self._pending_session_id = str(session_id or "")
             logger.info("%s：音频通道忙，已排队待播", log_tag)
             return True
         self._fire(stripped, datetime.now(), None, show_bubble=False, role="speak",
-                   respect_quiet=respect_quiet)
+                   respect_quiet=respect_quiet, session_id=str(session_id or ""))
         return True
 
     @property
@@ -977,7 +986,7 @@ class VoiceChimeService:
 
     def _fire(self, sentence: str, now: datetime, bubble_text: str | None = None,
               *, show_bubble: bool = True, role: str = "play",
-              respect_quiet: bool = True) -> None:
+              respect_quiet: bool = True, session_id: str = "") -> None:
         """播报一次。
 
         语音用口播文本 ``sentence``（同时作为合成输入与缓存键）；气泡用
@@ -1003,6 +1012,16 @@ class VoiceChimeService:
         if not attempts:
             self._notify_missing_tts()
             return
+        if session_id:
+            # D98：会话 id 经每次新建的 attempt.plan 透传给 DSH provider（它据此让
+            # 插件走 D64 档绑定，与 Web 同文同键）。plan 不进 flavor/缓存键，桌面
+            # 本地缓存行为不变；attempts 由 _usable_attempts() 每次新建，改它不污染
+            # 其它合成。无会话的调用方（报时/节日等）不带，行为逐字同旧。
+            attempts = tuple(
+                tts.TtsAttempt(provider=a.provider, values=dict(a.values),
+                               plan={**a.plan, "session_id": session_id})
+                for a in attempts
+            )
         bubble = bubble_text if bubble_text is not None else build_bubble_sentence(now, self._cfg)
         if self._recording_pause or (respect_quiet and self._quiet_muted()):
             # 丢弃而不是补播：报时/节日语音是时间敏感的（14:00 的报时 15:00 再响没有
@@ -1053,6 +1072,7 @@ class VoiceChimeService:
         self._busy_since = time.monotonic()
         self._synthesis_role = role
         self._synthesis_respect_quiet = respect_quiet
+        self._synthesis_session_id = session_id
         self._synthesis_now = now
         self._pending_bubble = bubble if show_bubble else None
         # 本次合成有效：清掉上一次 stop() 留下的作废标记，
@@ -1151,13 +1171,15 @@ class VoiceChimeService:
         self._synthesis_role = "play"
         respect_quiet = self._synthesis_respect_quiet
         self._synthesis_respect_quiet = True
+        session_id = getattr(self, "_synthesis_session_id", "")
+        self._synthesis_session_id = ""
         self._busy = False
         # 本次合成已有结局：**结算**看门狗表（不是裸撤）——播放接管那一支可能还挂着
         # （手动通道没有 tick，撤了就再也没人续命），由 _disarm_unlock_timer 按剩余
         # 期限重算。若 drain 又起了新合成，_fire 会重新布一道。
         self._disarm_unlock_timer()
         try:
-            self._handle_synthesized(role, path, text, error, respect_quiet)
+            self._handle_synthesized(role, path, text, error, respect_quiet, session_id)
         finally:
             # 任何结局（完成/失败/已停止）都必须结算排队项：_stopped 时
             # _drain 内部丢弃，其余情况补播——不能让到点报时静默消失。
@@ -1190,7 +1212,7 @@ class VoiceChimeService:
                    respect_quiet=respect_quiet)
 
     def _handle_synthesized(self, role: str, path: str, text: str, error: str,
-                            respect_quiet: bool = True) -> None:
+                            respect_quiet: bool = True, session_id: str = "") -> None:
         if self._stopped:
             # stop()（关闭开关 / 应用退出）之后才回来的结果：不再回放/气泡——
             # 否则「关掉语音报时之后又响一声」，退出路径上还可能触碰正在析构的窗口。
@@ -1265,6 +1287,7 @@ class VoiceChimeService:
                 logger.debug("播放时刻通道已被占用，外部播报回队待播：%s", text[:20])
                 self._pending_speech = text
                 self._pending_respect_quiet = respect_quiet
+                self._pending_session_id = session_id
                 return
             self._current_respect_quiet = respect_quiet
             self._playing_speech_text = text
@@ -1535,10 +1558,13 @@ class VoiceChimeService:
         # 随队携带的免打扰口径一并取出、并复位为默认值（与 _pending_speech 同生命周期）。
         respect_quiet = getattr(self, "_pending_respect_quiet", True)
         self._pending_respect_quiet = True
+        # D98：随队携带的会话 id 一并取出并复位（与 _pending_speech 同生命周期）。
+        session_id = getattr(self, "_pending_session_id", "")
+        self._pending_session_id = ""
         if not pending or self._stopped:
             return
         self._fire(pending, datetime.now(), None, show_bubble=False, role="speak",
-                   respect_quiet=respect_quiet)
+                   respect_quiet=respect_quiet, session_id=session_id)
 
     def _ensure_player(self) -> bool:
         if self._player is not None:

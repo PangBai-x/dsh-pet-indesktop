@@ -881,6 +881,24 @@ def test_cached_speech_reports_finished(tmp_path, monkeypatch):
     assert reports == [text]
 
 
+def test_speak_carries_session_id_in_plan_without_touching_cache_path(tmp_path, monkeypatch):
+    """D98：朗读的 session_id 随 attempt.plan 下传，但不改桌面缓存键（只取 values）。"""
+    import pet.voice.chime_service as svc_mod
+
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    _WorkerSpy.instances.clear()
+    monkeypatch.setattr(svc_mod, "_TTSWorker", _WorkerSpy)
+    text = "这条回复要跨端共享缓存。"
+    path_without = service._cache_path(text, service._usable_attempts()[0])
+
+    assert service.speak(text, session_id="sess-abc") is True
+    worker = _WorkerSpy.instances[-1]
+    assert all(a.plan.get("session_id") == "sess-abc" for a in worker.attempts), \
+        "每个尝试都要带上会话 id，回退环也一样（D64 档绑定在服务端解析）"
+    assert worker.paths[0] == path_without, "session_id 不得进桌面本地缓存键"
+
+
 def test_speak_queues_instead_of_interrupting_when_channel_is_busy(tmp_path, monkeypatch):
     service, app, cfg = _service(tmp_path, monkeypatch)
     service.apply_config()

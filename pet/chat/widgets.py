@@ -184,6 +184,43 @@ def _session_group(session, now: datetime | None = None) -> str:
 #: 输入区提示栏的常态文案（语音录音/识别中会临时占用这一行，结束后回到它）。
 _HINT_DEFAULT = "内容会保存到当前角色的本地会话"
 
+# ── D103：侧栏 = 桌宠四入口的 DSH 会话投影 ───────────────────────────────────
+#: 入口 → 侧栏分组名，顺序即显示顺序。**只投影这四类**：QQ 私聊 / QQ 群 /
+#: 直播是别的通道（各有自己的窗），塞进 AI 对话只会让列表变杂（用户口径：
+#: 「只要桌宠这几个功能的对话」）。
+_DSH_ENTRY_LABELS: tuple[tuple[str, str], ...] = (
+    ("pet-ai", "AI 对话"),
+    ("pet-screen", "看看屏幕"),
+    ("pet-shot", "截图提问"),
+    ("pet-files", "文件解读"),
+)
+_DSH_ENTRY_LABEL_MAP = dict(_DSH_ENTRY_LABELS)
+_DSH_ENTRY_ORDER = {entry: rank for rank, (entry, _label) in enumerate(_DSH_ENTRY_LABELS)}
+#: 只有这个入口的会话可以继续聊；其余入口的会话只读（看历史可以，别把闲聊
+#: 灌进「看看屏幕」「文件解读」——那会污染它们自己的对话面）。
+_DSH_CHAT_ENTRY = "pet-ai"
+#: 规范标题 `鲸鱼娘｜档名｜桌宠·看看屏幕` 的中段（D80 标题真相在 DSH）。
+_DSH_TITLE_RE = re.compile(r"^鲸鱼娘｜(.+?)｜")
+
+
+def _slot_label(row: dict) -> str:
+    """映射行 → 档的显示名（D109：档已由工作区文件夹区分，标题只剩功能名）。
+
+    优先级：插件回传的 slotName（档名）> slotId > 旧标题中段（D80/D103 老数据）。
+    用户在 DSH 里手改标题后依旧按档分组，不会被误当成新档。
+    """
+    name = str(row.get("slotName") or "").strip()
+    if name:
+        return name
+    slot_id = str(row.get("slotId") or "").strip()
+    if slot_id:
+        return slot_id
+    title = str(row.get("title") or "")
+    match = _DSH_TITLE_RE.match(title)
+    if match and match.group(1).strip():
+        return match.group(1).strip()
+    return "默认档"
+
 
 def _chat_tool_button(parent, object_name: str, icon_name: str, tooltip: str, dark: bool = False) -> QToolButton:
     button = QToolButton(parent)
@@ -200,7 +237,7 @@ class SessionListRow(QFrame):
     action_requested = Signal(str, str)
     selection_requested = Signal(str, bool)
 
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, title: str | None = None):
         super().__init__(parent)
         self.session_id = session.session_id
         self.setObjectName("session-row")
@@ -218,7 +255,7 @@ class SessionListRow(QFrame):
         )
         self.selector.hide()
         layout.addWidget(self.selector)
-        self.title = QLabel(_short_title(session), self)
+        self.title = QLabel(title if title is not None else _short_title(session), self)
         self.title.setObjectName("session-row-title")
         self.title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.title, 1)
@@ -395,6 +432,12 @@ class MessageBubble(QFrame):
         self.setObjectName("message-bubble")
         self.setProperty("role", role)
         self.setProperty("state", self.state)
+        # D97/D103：气泡是**先无父构造**、再由 _add/_prepend 塞进聊天窗布局的，
+        # 造图标那一刻沿 parent 链找不到聊天窗的 menuStyle=modern，于是退回系统
+        # 调色板前景色——深色系统上是白的，画在浅色气泡动作行上就是白底白图标
+        # （复制/朗读两颗都看不见）。气泡自己挂上 modern 标记，图标取固定的
+        # #595959 描边色，不随系统主题翻白。
+        self.setProperty("menuStyle", "modern")
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding if role == "assistant" else QSizePolicy.Policy.Maximum,
             # 纵向必须可收缩（Preferred）：Minimum 会把 sizeHint 当最小高度，而折行文本的
@@ -1165,7 +1208,9 @@ class ChatComposer(QFrame):
         return super().eventFilter(obj, event)
 
     def _update_enabled(self) -> None:
-        self.send.setEnabled(self._busy or bool(self.input.toPlainText().strip()) or bool(self.attachment_paths))
+        self.send.setEnabled(
+            self._busy or bool(self.input.toPlainText().strip()) or bool(self.attachment_paths)
+        )
 
     def set_busy(self, busy: bool) -> None:
         self._busy = bool(busy)
@@ -1248,6 +1293,11 @@ class ChatWindow(QDialog):
         self.store = SessionStore(config.dir, getattr(config, "instance_id", ""))
         self.session = self._get_session()
         self.service = ChatService(provider=chat_provider_for(self.settings), parent=self)
+        #: D103：侧栏是否已切到「DSH 四入口会话投影」。False = DSH 未连/投影失败，
+        #: 完全退回旧的本地会话行为（离线兜底，红线 7 不静默）。
+        self._dsh_projection = False
+        #: 投影模式下复用的 DSH 后端（会话 id 缓存在实例上，不能每次新建）
+        self._dsh_provider_cache = None
         self.pet_link = PetChatLink(pet_window)
         self._bubble: MessageBubble | None = None
         self._bubbles: list[MessageBubble] = []
@@ -1299,10 +1349,12 @@ class ChatWindow(QDialog):
         self._connect()
         self._setup_voice()
         self._apply_character_theme()
-        # D80：先拉 DSH（含会话标题）再刷会话列表 —— 头部/侧栏首帧就显示 DSH 名
-        self._refresh_history_from_dsh()
+        # D103：先对齐 DSH（侧栏 = 四入口会话投影，当前会话 = 插件当前绑定的档），
+        # 再刷侧栏与消息区 —— 首帧就是 DSH 的会话名与记录，不是本地缓存残影。
+        self._sync_from_dsh()
         self._refresh_sessions()
         self._load()
+        self._apply_session_controls()
         self._style()
         self.set_follow_pet(self.follow_pet, persist=False)
 
@@ -1393,6 +1445,243 @@ class ChatWindow(QDialog):
     def _get_session(self):
         sessions = self.store.list(self.character_id)
         return sessions[0] if sessions else self._new_session()
+
+    # ------------------------------------------------- DSH 会话投影（D103）
+    def _dsh_provider(self):
+        """本窗共用的 DSH 后端（会话 id 缓存在实例上，不能每次新建）。
+
+        DSH 未启用 / 装的是本地 provider（含测试替身）时返回 None —— 调用方
+        一律「没有就不做」，退回旧的本地会话行为。
+        """
+        dsh = getattr(self.settings, "dsh", None)
+        if dsh is None or not bool(getattr(dsh, "enabled", False)):
+            return None
+        from .dsh_backend import DshProvider, chat_provider_for
+
+        provider = getattr(self.service, "provider", None)
+        if isinstance(provider, DshProvider):
+            return provider
+        if not isinstance(self._dsh_provider_cache, DshProvider):
+            self._dsh_provider_cache = chat_provider_for(self.settings)
+        return self._dsh_provider_cache if isinstance(self._dsh_provider_cache, DshProvider) else None
+
+    def _chat_entry(self) -> str:
+        """聊天窗自己绑的那个入口（配置里的 ``dsh.entry``，出厂 pet-ai）。"""
+        dsh = getattr(self.settings, "dsh", None)
+        entry = str(getattr(dsh, "entry", "") or "").strip()
+        return entry or _DSH_CHAT_ENTRY
+
+    def _sync_from_dsh(self) -> None:
+        """开窗对齐 DSH：列表 = 四入口会话投影，当前会话 = 插件当前绑定的档。"""
+        self._dsh_projection = self._sync_sessions_from_dsh()
+        if not self._dsh_projection:
+            # 旧路径（DSH 未连 / 映射拉不到）：行为与 D103 之前完全一致
+            self._refresh_history_from_dsh()
+            return
+        self._bind_chat_session()
+        if not getattr(self.session, "dsh_slot", ""):
+            # 首次绑档：解析时插件刚建了映射，补一次投影把档名/分组补上
+            self._sync_sessions_from_dsh()
+            self._refresh_current_session()
+
+    def _sync_sessions_from_dsh(self) -> bool:
+        """把插件会话映射投影成侧栏行；True = 侧栏从此以 DSH 为准。
+
+        只取桌宠四入口（``_DSH_ENTRY_LABELS``）。每 (入口, 档) 一条真会话，
+        本地只留一份副本（DSH 才是真相）：新会话建缓存行、老行补入口/标题，**不动消息**
+        （消息由 ``_apply_dsh_history`` 单独拉）。
+        """
+        provider = self._dsh_provider()
+        if provider is None:
+            return False
+        try:
+            rows = provider.list_sessions()
+        except Exception as exc:  # noqa: BLE001 - DshBackendError / 拼壳替身缺方法
+            log.warning("DSH 会话映射拉取失败，回退本地会话列表：%s", exc)
+            self._dsh_offline_hint = str(exc)
+            return False
+        self._dsh_offline_hint = None
+        known = {
+            session.dsh_session_id: session
+            for session in self.store.list(self.character_id)
+            if getattr(session, "dsh_session_id", "")
+        }
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            entry = str(row.get("entry") or "")
+            dsh_session_id = str(row.get("sessionId") or "")
+            if entry not in _DSH_ENTRY_LABEL_MAP or not dsh_session_id:
+                continue
+            session = known.get(dsh_session_id)
+            dirty = session is None
+            if session is None:
+                session = self.store.create(
+                    self.character_id,
+                    self.settings.active_provider,
+                    self.prompt_builder.effective_system_prompt(self.settings, self.character_id),
+                )
+                session.dsh_session_id = dsh_session_id
+                known[dsh_session_id] = session
+                created = str(row.get("createdAt") or "")
+                if created:
+                    try:
+                        session.created_at = datetime.fromisoformat(created).isoformat()
+                    except (TypeError, ValueError):
+                        pass
+            if session.dsh_entry != entry:
+                session.dsh_entry = entry
+                dirty = True
+            slot = _slot_label(row)
+            if session.dsh_slot != slot:
+                session.dsh_slot = slot
+                dirty = True
+            title = str(row.get("title") or "").strip()
+            if title and title != session.custom_title:
+                session.custom_title = title
+                dirty = True
+            if dirty:
+                self.store.save(session)
+        return True
+
+    def _refresh_current_session(self) -> None:
+        """把内存里的当前会话换成刚落盘的最新副本（投影可能刚补了档名/分组）。"""
+        fresh = self.store.load(self.session.session_id, self.character_id)
+        if fresh is not None:
+            self.session = fresh
+
+    def _session_for_dsh(self, dsh_session_id: str, entry: str = ""):
+        """取（或建）某条 DSH 会话的本地副本行。"""
+        for session in self.store.list(self.character_id):
+            if getattr(session, "dsh_session_id", "") == dsh_session_id:
+                if entry and session.dsh_entry != entry:
+                    session.dsh_entry = entry
+                    self.store.save(session)
+                return session
+        session = self.store.create(
+            self.character_id,
+            self.settings.active_provider,
+            self.prompt_builder.effective_system_prompt(self.settings, self.character_id),
+        )
+        session.dsh_session_id = dsh_session_id
+        session.dsh_entry = entry
+        self.store.save(session)
+        return session
+
+    def _apply_dsh_history(self, session) -> bool:
+        """把该会话的 DSH 历史**整页覆盖**到本地缓存（真相在 DSH，红线 6）。
+
+        空历史也要覆盖：新档刚建会话时是空的，留着旧档的消息就是「标题是新档、
+        内容还是旧档」的混合态（D103 修的就是这个）。失败保留原缓存并留痕。
+        """
+        provider = self._dsh_provider()
+        if provider is None:
+            return False
+        dsh_session_id = getattr(session, "dsh_session_id", "")
+        try:
+            if dsh_session_id:
+                rows = provider.fetch_history(session_id=dsh_session_id, limit=_PAGE_SIZE)
+            else:
+                rows = provider.fetch_history(limit=_PAGE_SIZE)
+        except Exception as exc:  # noqa: BLE001 - DshBackendError / 替身缺方法
+            log.warning("DSH 历史拉取失败，降级本地缓存展示：%s", exc)
+            self._dsh_offline_hint = str(exc)
+            return False
+        self._dsh_offline_hint = None
+        session.messages = [
+            ChatMessage(role=row["role"], content=row["text"]) for row in rows
+        ]
+        self.store.save(session)
+        return True
+
+    def _bind_chat_session(self, *, force: bool = False, entry: str | None = None) -> bool:
+        """把当前会话对齐到插件「当前绑定的档」；返回是否真的换了会话。
+
+        插件里换档 = 换 ``(入口, 档)`` 对应的 DSH 会话，桌宠这边跟着换过去
+        （用户口径：换档时对话也要换，且记录和 DSH 一致）。``entry`` 默认本窗
+        绑的那个入口；点开别的入口的会话时按那条入口解析（D103）。
+        """
+        provider = self._dsh_provider()
+        if provider is None:
+            return False
+        channel = entry or self._chat_entry()
+        try:
+            dsh_session_id = provider.resolve_session(force=force, entry=channel)
+        except Exception as exc:  # noqa: BLE001 - 含 SLOT_NOT_CONFIGURED 降级
+            log.warning("DSH 会话解析失败，保留本地缓存：%s", exc)
+            self._dsh_offline_hint = str(exc)
+            return False
+        if not dsh_session_id:
+            return False
+        session = self._session_for_dsh(dsh_session_id, channel)
+        switched = session.session_id != self.session.session_id
+        self.session = session
+        title = provider.session_title()
+        if title and title != session.custom_title:
+            session.custom_title = title
+            self.store.save(session)
+        self._apply_dsh_history(session)
+        self._pin_current_session()
+        if switched:
+            self._load()
+            self._apply_session_controls()
+        return switched
+
+    def _pin_current_session(self) -> None:
+        """把发送目标钉到当前会话：在哪条会话里打字，消息就进哪条（D103）。"""
+        provider = self._dsh_provider()
+        session_id = getattr(self.session, "dsh_session_id", "")
+        if provider is None or not session_id:
+            return
+        try:
+            provider.pin_session(session_id)
+        except Exception:  # noqa: BLE001 - 替身没有这个方法就不钉（本地/旧后端）
+            log.debug("后端不支持指定会话，按默认会话发送", exc_info=True)
+
+    def _check_slot_change(self) -> bool:
+        """发送前对一次当前绑定档：插件里换了档，这条消息就该进新档。"""
+        if not self._dsh_projection:
+            return False
+        if self.service.busy:
+            # 在飞那一轮还挂在旧会话上，等它收尾（别把流式输出撕成两半）
+            return False
+        provider = self._dsh_provider()
+        if provider is None:
+            return False
+        # 对的是**当前这条会话所属入口**：在「看看屏幕」里打字，就查看看屏幕
+        # 那个入口现在绑到哪个档（各入口各自绑定，不能一律查 pet-ai）
+        entry = getattr(self.session, "dsh_entry", "") or self._chat_entry()
+        try:
+            dsh_session_id = provider.resolve_session(force=True, entry=entry)
+        except Exception as exc:  # noqa: BLE001 - 探测失败不该拦住发送
+            log.warning("换档探测失败，按当前会话发送：%s", exc)
+            return False
+        if not dsh_session_id or dsh_session_id == getattr(self.session, "dsh_session_id", ""):
+            return False
+        if not self._bind_chat_session(entry=entry):
+            return False
+        # 新档的会话可能还没进侧栏（刚在插件里绑的档），补一次投影
+        self._sync_sessions_from_dsh()
+        self._refresh_current_session()
+        self._refresh_sessions()
+        self.composer.show_voice_status("档已切换，这条消息进新档的对话", restore_ms=5000)
+        return True
+
+    def _apply_session_controls(self) -> None:
+        """会话管理面：连上 DSH 后新建/删除/清空归 DSH（本地删了下次投影又回来）。
+
+        可聊性**不按入口区分**（D103 修正）：点开「看看屏幕」那条也能直接接着聊，
+        消息发进那条会话本身——拉过来看却不能说话，等于只是只读预览。
+        """
+        self.new_session_button.setVisible(not self._dsh_projection)
+        self.delete_session_button.setEnabled(not self._dsh_projection)
+        self.clear_button.setEnabled(not self._dsh_projection)
+        if self._dsh_projection:
+            for button, tip in (
+                (self.delete_session_button, "会话由 DSH 按档管理，桌宠这边不能删"),
+                (self.clear_button, "会话由 DSH 按档管理，桌宠这边不能清空"),
+            ):
+                button.setToolTip(tip)
 
     def _refresh_history_from_dsh(self) -> None:
         """DSH 模式（M2.3 当前会话视图）：开窗即拉 DSH 历史最后一页覆盖本地缓存。
@@ -1751,7 +2040,10 @@ class ChatWindow(QDialog):
             from ..chat_reply_voice import ChatReplyReader
 
             self._reader = ChatReplyReader(
-                speak=self._speak,
+                # D98：朗读的句子经这层现取本窗会话 id → app → 音频通道 → DSH provider
+                # → 插件按 D64 档绑定算缓存键，与 Web 同文同键。取不到会话就退化为
+                # 不带 id（未绑定档口径），朗读照常；provider 每次重建都现读，不快照。
+                speak=self._speak_with_session,
                 channel_idle=self._channel_idle,
                 # 手动按钮不受「助手回复朗读」那个自动开关约束：用户点了就是要念。
                 enabled=lambda: True,
@@ -1775,6 +2067,31 @@ class ChatWindow(QDialog):
             self.composer.set_voice_available(True)
         else:
             self.composer.set_voice_available(False)
+
+    def _speak_with_session(self, sentence: str) -> bool:
+        """朗读句投通道前现取本窗会话 id（D98）。
+
+        从 ``self.service.provider``（DshProvider）拿 session_id：它是本窗自己的
+        DSH 会话，与 DSH Web 上同一档的会话经 resolveEntry 落同一个 slot，插件
+        据此算出的 TTS 绑定音色一致 → 两端同文命中同一份缓存。取不到（未连 DSH /
+        本地 provider / 拼壳替身）就传空，插件按「未绑定档」处理，朗读照常。
+        """
+        session_id = ""
+        try:
+            provider = getattr(self.service, "provider", None)
+            resolve = getattr(provider, "resolve_session", None)
+            if callable(resolve):
+                session_id = str(resolve() or "")
+        except Exception:
+            logging.getLogger(__name__).debug("朗读取会话 id 失败，按未绑定档朗读", exc_info=True)
+            session_id = ""
+        if self._speak is None:
+            return False
+        try:
+            return bool(self._speak(sentence, session_id))
+        except TypeError:
+            # 兼容只收一个参数的旧注入（测试替身 / 拼壳）：退化为不带 id 的朗读。
+            return bool(self._speak(sentence))
 
     def _on_speak_requested(self, text: str) -> None:
         """气泡上的 🔊：同一条再点 = 停止；换一条 = 停旧的念新的。"""
@@ -2172,6 +2489,12 @@ class ChatWindow(QDialog):
         bubble = MessageBubble(role, text, self.character_id)
         if reasoning or activity:
             bubble.restore_thinking(reasoning, activity)
+        # D97/D103：加载更早翻出来的气泡与 _add 同口径接朗读——不接的话，历史
+        # 里那条助手消息的 🔊 点了没有任何反应，而视口里它和新消息长得一样。
+        if bubble.speak_button is not None:
+            if self._reader is None:
+                bubble.speak_button.setVisible(False)
+            bubble.speak_requested.connect(self._on_speak_requested)
         if role == "user":
             row.addStretch(1)
             row.addWidget(bubble)
@@ -2318,6 +2641,21 @@ class ChatWindow(QDialog):
 
     def _refresh_sessions(self) -> None:
         sessions = self.store.list(self.character_id)
+        projection = self._dsh_projection
+        if projection:
+            # 只列 DSH 四入口的真会话：DSH 接入前的老本地会话不再出现在列表里
+            # （文件留在磁盘不删，只是不再是「会话列表」的一部分）。
+            sessions = [
+                session
+                for session in sessions
+                if getattr(session, "dsh_session_id", "")
+                and getattr(session, "dsh_entry", "") in _DSH_ENTRY_LABEL_MAP
+            ]
+            if not sessions:
+                # 投影成功但一条映射都没有（档还没建）：退回本地列表，不摆空侧栏
+                projection = False
+                sessions = self.store.list(self.character_id)
+        self._dsh_projection = projection
         if not sessions:
             self.session = self._new_session()
             sessions = [self.session]
@@ -2336,29 +2674,66 @@ class ChatWindow(QDialog):
                 stamp = datetime.fromisoformat(value.updated_at).timestamp()
             except (TypeError, ValueError):
                 stamp = 0.0
+            # 组顺序按「组里最新那条」走（置顶仍优先）：最近用过的档排在最上面，
+            # 组内再按功能名固定次序（D103）。
             return (not bool(getattr(value, "pinned", False)), -stamp)
 
         sessions.sort(key=session_order)
+        # 侧栏条目：(分组名, session)；session 为 None 表示这是一条分组表头。
+        # 投影模式下分组 = **档**，组内行 = **功能名**（一个档最多四条：AI 对话 /
+        # 看看屏幕 / 截图提问 / 文件解读）——档是记忆单位，用户先找档再找功能。
+        entries: list[tuple[str, object | None]] = []
+        if projection:
+            buckets: dict[str, list] = {}
+            order: list[str] = []
+            for session in sessions:
+                label = getattr(session, "dsh_slot", "") or "未命名档"
+                if label not in buckets:
+                    buckets[label] = []
+                    order.append(label)
+                buckets[label].append(session)
+            for label in order:
+                entries.append((label, None))
+                for session in sorted(
+                    buckets[label],
+                    key=lambda value: _DSH_ENTRY_ORDER.get(getattr(value, "dsh_entry", ""), 99),
+                ):
+                    entries.append((label, session))
+        else:
+            current_group = None
+            for session in sessions:
+                group = _session_group(session)
+                if group != current_group:
+                    entries.append((group, None))
+                    current_group = group
+                entries.append((group, session))
         selected = -1
         first_session_row = -1
-        current_group = None
-        for session in sessions:
-            group = _session_group(session)
-            if group != current_group:
+        for group, session in entries:
+            if session is None:
                 header = QListWidgetItem(group)
                 header.setFlags(Qt.ItemFlag.NoItemFlags)
                 header.setData(Qt.ItemDataRole.UserRole, None)
                 header.setSizeHint(QSize(1, 27))
                 self.session_list.addItem(header)
-                current_group = group
+                continue
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, session.session_id)
-            item.setToolTip(session.session_id)
+            # 行上是功能名（分组已经说明是哪个档）；完整 DSH 标题进 tooltip
+            item.setToolTip(session.custom_title or session.session_id)
             item.setSizeHint(QSize(1, 36))
             self.session_list.addItem(item)
             if first_session_row < 0:
                 first_session_row = self.session_list.row(item)
-            row = SessionListRow(session, self.session_list)
+            row = SessionListRow(
+                session,
+                self.session_list,
+                title=(
+                    _DSH_ENTRY_LABEL_MAP.get(getattr(session, "dsh_entry", ""), "对话")
+                    if projection
+                    else None
+                ),
+            )
             row.action_requested.connect(self._session_action)
             row.selection_requested.connect(self.set_session_selected)
             row.set_selection_mode(
@@ -2371,6 +2746,8 @@ class ChatWindow(QDialog):
         if selected < 0:
             selected = first_session_row
             self.session = sessions[0]
+            # 当前会话被换掉（原会话不在投影里）：可聊/只读也要跟着换
+            self._apply_session_controls()
         self.session_list.setCurrentRow(selected)
         self.session_list.blockSignals(False)
         self.title_label.setText(_short_title(self.session))
@@ -2444,6 +2821,12 @@ class ChatWindow(QDialog):
         session = self.store.load(session_id, self.character_id)
         if session is None:
             return
+        if self._dsh_projection and operation in ("rename", "delete"):
+            # 本地改名/删除只会被下一次投影覆盖回来（标题真相、会话归属都在 DSH）
+            self.composer.show_voice_status(
+                "会话由 DSH 按档管理：改名/删除请在 DSH 里做", restore_ms=5000,
+            )
+            return
         if operation == "rename":
             title, accepted = QInputDialog.getText(
                 self, "重命名会话", "会话名称", text=_short_title(session),
@@ -2461,6 +2844,12 @@ class ChatWindow(QDialog):
         self._refresh_sessions()
 
     def new_session(self) -> None:
+        if self._dsh_projection:
+            # 新对话 = 在 DSH 里新建一个档并绑到这个入口（会话归 DSH 所有）
+            self.composer.show_voice_status(
+                "会话由 DSH 按档创建：在 DSH 里新建档即可开新对话", restore_ms=5000,
+            )
+            return
         if self.service.busy:
             self._active_request_id = None
             self.service.stop()
@@ -2481,7 +2870,12 @@ class ChatWindow(QDialog):
             self._refresh_sessions()
             return
         self.session = session
+        if getattr(session, "dsh_session_id", ""):
+            # 点开哪条就拉哪条的真历史：本地缓存只是上次看到的那一页
+            self._apply_dsh_history(session)
+        self._pin_current_session()
         self._load()
+        self._apply_session_controls()
         self._refresh_sessions()
         self._reset()
 
@@ -2489,6 +2883,12 @@ class ChatWindow(QDialog):
         self._delete_sessions((self.session.session_id,))
 
     def _delete_sessions(self, session_ids) -> bool:
+        if self._dsh_projection:
+            # 删本地缓存 ≠ 删 DSH 会话：下次投影又回来了，不如直接说清楚
+            self.composer.show_voice_status(
+                "会话由 DSH 按档管理：删除请在 DSH 里做", restore_ms=5000,
+            )
+            return False
         sessions = [
             session
             for session_id in dict.fromkeys(str(value) for value in session_ids)
@@ -2525,6 +2925,11 @@ class ChatWindow(QDialog):
         return True
 
     def clear_session(self) -> None:
+        if self._dsh_projection:
+            self.composer.show_voice_status(
+                "会话由 DSH 按档管理：清空请在 DSH 里做", restore_ms=5000,
+            )
+            return
         if self.service.busy:
             self._active_request_id = None
             self.service.stop()
@@ -2536,7 +2941,13 @@ class ChatWindow(QDialog):
 
     def append_look_sync(self, user_text: str, reply: str) -> None:
         """「看看屏幕」的问答同步进当前会话，之后可在聊天历史里回看。
-        正在生成回答时不插入，避免与在飞请求的流式输出交错。"""
+        正在生成回答时不插入，避免与在飞请求的流式输出交错。
+
+        D103：DSH 投影下**不写**——看看屏幕有自己的 DSH 会话（侧栏「看看屏幕」
+        分组里就是它），再往 AI 对话里塞一份，两处记录必然与 DSH 不一致。
+        """
+        if self._dsh_projection:
+            return
         if self.service.busy:
             return
         synced, absorbed = self.store.append_messages(
@@ -2558,10 +2969,16 @@ class ChatWindow(QDialog):
         # DSH 连接可能刚改过（地址/口令/开关）：换掉服务里的 provider 让下一次发送
         # 立刻走新配置。在飞 worker 自己持有旧 provider 引用，不受影响。
         self.service.provider = chat_provider_for(self.settings)
+        self._dsh_provider_cache = None
         self.provider_label.setText(self.settings.active_config.model)
         self.provider_label.setToolTip(self.settings.active_config.model)
         self._apply_character_theme()
         self._style()
+        # D103：连接/档绑定可能刚变过 —— 重新对齐会话投影（断开则退回本地会话）
+        self._sync_from_dsh()
+        self._refresh_sessions()
+        self._load()
+        self._apply_session_controls()
         self._refresh_sessions()
         desired_pin = bool(self.config.get("chat_always_on_top", False))
         if desired_pin != bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint):
@@ -2578,8 +2995,12 @@ class ChatWindow(QDialog):
         self.character_id = str(character_id)
         self._apply_character_theme()
         self.session = self._get_session()
+        # D103：缓存按角色隔离，换角色要重新投影一次（DSH 会话还是那条，
+        # 只是本地副本换到新角色名下）
+        self._sync_from_dsh()
         self._refresh_sessions()
         self._load()
+        self._apply_session_controls()
         self._style()
         self._reset()
 
@@ -2587,6 +3008,8 @@ class ChatWindow(QDialog):
         if self.service.busy:
             self.service.stop()
             return
+        # D103：插件里刚换过档的话，这条消息必须进新档的会话（先切再发）
+        self._check_slot_change()
         text = self.input.toPlainText().strip()
         if not text and not self.composer.attachment_paths:
             return
@@ -2664,6 +3087,8 @@ class ChatWindow(QDialog):
         # 恒命中 → 不进忙态、按钮不变停止、桌宠不切思考态。
         request_id = uuid.uuid4().hex
         self._active_request_id = request_id
+        # D103：发送前钉住会话 —— 侧栏点开哪条，消息就进哪条（不只是 pet-ai）
+        self._pin_current_session()
         self.service.send(messages, config, request_id=request_id)
         self._bottom()
 
@@ -3063,6 +3488,13 @@ class ChatWindow(QDialog):
         # （如从最小化还原）保留阅读位置。
         if not event.spontaneous():
             self._bottom(always=True)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        # D103：窗口重新拿到焦点时对一次绑定档——用户在 DSH Web 里换了档，
+        # 回到桌宠这边第一眼就该是新档的对话，不用等到发消息才发现。
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._check_slot_change()
 
     def done(self, result: int) -> None:
         """所有收口路径（X / Esc / reject）统一「收尾 + 收起即销毁」。

@@ -32,11 +32,29 @@ def _dsh_config(tmp_path):
 
 
 class _FakeProvider:
-    def __init__(self, title: str):
+    """D80 标题契约 + D103 会话投影：一条 pet-ai 会话的映射与历史。"""
+
+    def __init__(self, title: str, session_id: str = "s-ai"):
         self._title = title
+        self._session_id = session_id
         self.history_calls = 0
 
-    def fetch_history(self, limit: int = 50):
+    def list_sessions(self):
+        return [{
+            "entry": "pet-ai",
+            "slotId": "default",
+            "sessionId": self._session_id,
+            "createdAt": "2026-12-04T08:00:00+00:00",
+            "title": self._title,
+        }]
+
+    def resolve_session(self, force: bool = False, entry: str | None = None):
+        return self._session_id
+
+    def pin_session(self, session_id: str):
+        self._session_id = str(session_id)
+
+    def fetch_history(self, session_id=None, before=None, limit: int = 50):
         self.history_calls += 1
         return [{"role": "user", "text": "你好呀", "time": 1, "seq": 1}]
 
@@ -45,10 +63,12 @@ class _FakeProvider:
 
 
 def _install_provider(monkeypatch, provider):
-    from pet.chat import dsh_backend
+    from pet.chat import dsh_backend, widgets
 
     monkeypatch.setattr(dsh_backend, "DshProvider", _FakeProvider)
     monkeypatch.setattr(dsh_backend, "chat_provider_for", lambda settings: provider)
+    # widgets 顶部同名别名（ChatService 构造用）一并替换，免得拿到用 settings 构造的替身
+    monkeypatch.setattr(widgets, "chat_provider_for", lambda settings: provider)
     return _FakeProvider
 
 
@@ -65,12 +85,13 @@ def test_chat_header_and_sidebar_use_dsh_session_title(tmp_path, monkeypatch):
         assert win.session.custom_title == TITLE
         # 头部（会话名）首帧 = DSH 名，不是「你好呀」/「新会话」
         assert win.title_label.text() == TITLE
-        # 侧栏当前会话行同一串
+        # 侧栏行是功能名（分组是档），完整 DSH 标题在 tooltip（D103）
         current = win.session_list.currentItem()
         assert current is not None
         row = win.session_list.itemWidget(current)
         assert row is not None
-        assert row.title.text() == TITLE
+        assert row.title.text() == "AI 对话"
+        assert current.toolTip() == TITLE
         # 任务栏窗口名保持「AI 对话」（会话名不抢窗口名）
         assert win.windowTitle() == "AI 对话"
         assert provider.history_calls == 1

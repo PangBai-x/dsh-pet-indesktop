@@ -4,10 +4,16 @@
 红线 8：TTS 的供应商 / 凭据 / 音色配置全在 DSH 插件（tts row）；桌宠这里只有一个
 连接面（`chat.dsh` 的地址与口令）和两个可选覆盖（音色 / 语速）。请求形状：
 
-    POST {base_url}/pet/v1/tts   {text, voice?, speed?}
+    POST {base_url}/pet/v1/tts   {text, session_id?}
       → 200 {ok, url: "/pet/v1/tts/<key>.mp3", cached, ms, ring}
       → 4xx/5xx {error: {code, message}}（插件按红线 7 显式报错，这里原样上抛）
     GET  {base_url}{url}         → audio/mpeg 字节
+
+    ``session_id`` 由合成调用方经 ``plan["session_id"]`` 透传（D98）：插件据此解析
+    出档走 D64 档级 TTS 绑定，与 DSH Web 的朗读请求算出同一份内容哈希缓存键，
+    跨端同文不再重复合成。懒得拿/拿不到会话的调用方（报时、节日等）不带即可，
+    插件按「未绑定档」处理，与旧行为逐字一致。它只放 ``plan``（每次合成的独立
+    字典），**不进 ``values``/``flavor``**——桌面本地缓存键不受影响。
 
 服务层（`pet/voice/chime_service`）把本 provider 放在尝试链链首：DSH 连不上 / tts
 组件未启用 / 未配置供应商时按既有链路回退到 edge / sapi / 豆包 / MiMo，并在日志
@@ -112,6 +118,11 @@ class DshTtsProvider(TtsProvider):
         payload = {
             "text": str(text or ""),
         }
+        # D98：朗读按钮带的会话 id → 插件按 D64 档绑定算缓存键，与 Web 同文同键。
+        # 只认非空字符串；报时/节日等无会话的合成不带这个字段，行为同旧。
+        session_id = str(plan.get("session_id") or "").strip() if isinstance(plan, dict) else ""
+        if session_id:
+            payload["session_id"] = session_id
         headers = {"content-type": "application/json"}
         if token:
             headers["authorization"] = f"Bearer {token}"

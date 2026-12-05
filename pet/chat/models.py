@@ -125,11 +125,23 @@ class ChatMessage:
 @dataclass
 class ChatSession:
     session_id: str; character_id: str; provider_id: str; system_prompt: str; messages: list[ChatMessage]=field(default_factory=list); created_at: str=field(default_factory=utc_now); updated_at: str=field(default_factory=utc_now); custom_title: str=''; pinned: bool=False
+    # D103：DSH 会话投影。非空 = 这条缓存是 DSH 里一条真会话的**本地副本**
+    # （`dsh_entry` = 它属于桌宠哪个入口，`dsh_slot` = 它绑在哪个档，侧栏按档
+    # 分组、组内按功能名列；`dsh_session_id` = 插件会话映射里的 sessionId）。
+    # 空 = DSH 接入前的老本地会话，投影模式下不再列出（文件保留，不删）。
+    dsh_session_id: str=''; dsh_entry: str=''; dsh_slot: str=''
     @classmethod
     def create(cls,character_id,provider_id,system_prompt): return cls(uuid.uuid4().hex,character_id,provider_id,system_prompt)
-    def to_dict(self): return {'session_id':self.session_id,'character_id':self.character_id,'provider_id':self.provider_id,'system_prompt':self.system_prompt,'created_at':self.created_at,'updated_at':self.updated_at,'title':self.custom_title,'pinned':self.pinned,'messages':[m.to_dict() for m in self.messages]}
+    def to_dict(self):
+        data = {'session_id':self.session_id,'character_id':self.character_id,'provider_id':self.provider_id,'system_prompt':self.system_prompt,'created_at':self.created_at,'updated_at':self.updated_at,'title':self.custom_title,'pinned':self.pinned,'messages':[m.to_dict() for m in self.messages]}
+        # 空值不落盘：纯本地老会话的文件格式与旧版一致
+        if self.dsh_session_id:
+            data['dsh_session_id'] = self.dsh_session_id
+            data['dsh_entry'] = self.dsh_entry
+            data['dsh_slot'] = self.dsh_slot
+        return data
     @classmethod
-    def from_dict(cls,raw): return cls(str(raw['session_id']),str(raw['character_id']),str(raw.get('provider_id','')),str(raw.get('system_prompt','')),[ChatMessage.from_dict(x) for x in raw.get('messages',[]) if isinstance(x,dict)],str(raw.get('created_at',utc_now())),str(raw.get('updated_at',utc_now())),str(raw.get('title',raw.get('custom_title',''))),bool(raw.get('pinned',False)))
+    def from_dict(cls,raw): return cls(str(raw['session_id']),str(raw['character_id']),str(raw.get('provider_id','')),str(raw.get('system_prompt','')),[ChatMessage.from_dict(x) for x in raw.get('messages',[]) if isinstance(x,dict)],str(raw.get('created_at',utc_now())),str(raw.get('updated_at',utc_now())),str(raw.get('title',raw.get('custom_title',''))),bool(raw.get('pinned',False)),str(raw.get('dsh_session_id','') or ''),str(raw.get('dsh_entry','') or ''),str(raw.get('dsh_slot','') or ''))
 
     @property
     def title(self):

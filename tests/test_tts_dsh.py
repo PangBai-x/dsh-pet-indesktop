@@ -117,6 +117,31 @@ def test_synth_posts_text_then_downloads_audio(monkeypatch, tmp_path):
     assert calls[1].full_url == "http://127.0.0.1:3080/pet/v1/tts/abc.mp3"
 
 
+def test_synth_sends_session_id_from_plan_for_slot_binding(monkeypatch, tmp_path):
+    """D98：plan 里的 session_id → POST payload，让插件走 D64 档绑定算缓存键。
+
+    不带时 payload 仍只有 text（报时/节日等无会话合成的旧行为逐字不变）。
+    """
+    dsh_mod.configure(_Config(_Dsh()))
+    posted = []
+
+    def fake_urlopen(request, timeout=0):
+        if request.full_url.endswith("/pet/v1/tts"):
+            posted.append(json.loads(request.data.decode("utf-8")))
+            return _Response(json.dumps({"ok": True, "url": "/pet/v1/tts/abc.mp3"}).encode())
+        return _Response(b"ID3-audio")
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+    dsh_mod.PROVIDER.synth("你好。", {"session_id": "sess-web-1"}, tmp_path / "a.mp3")
+    dsh_mod.PROVIDER.synth("你好。", {"session_id": ""}, tmp_path / "b.mp3")
+    dsh_mod.PROVIDER.synth("你好。", {}, tmp_path / "c.mp3")
+    assert posted == [
+        {"text": "你好。", "session_id": "sess-web-1"},
+        {"text": "你好。"},
+        {"text": "你好。"},
+    ]
+
+
 def test_synth_surfaces_plugin_error_body(monkeypatch, tmp_path):
     import urllib.error
 
