@@ -829,15 +829,6 @@ class _InfoRow(QWidget):
         if control is not None:
             layout.addWidget(control)
 
-    def set_hint(self, text: str) -> None:
-        """改说明文字（包行下载进度用：不展开分件明细也看得到）。"""
-        if self._hint_label is None:
-            self._hint_label = QLabel(text, self)
-            self._hint_label.setObjectName("settingHint")
-            self._hint_label.setWordWrap(True)
-            self.layout().insertWidget(1, self._hint_label)
-        else:
-            self._hint_label.setText(text)
 
 
 def build_content(dialog=None) -> QWidget:
@@ -897,7 +888,3 @@ def build_content(dialog=None) -> QWidget:
     content.setProperty("contentMaxWidth", 720)
     return content
 
-
-def build_section(dialog=None) -> QWidget:
-    """给「桌宠」域用的一整块内容（与 build_content 同一份数据，供页面装配复用）。"""
-    return build_content(dialog)

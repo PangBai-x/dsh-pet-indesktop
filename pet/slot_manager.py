@@ -115,14 +115,6 @@ def seed_slot_config_from_main(config_dir: Path | str, slot_id: int) -> bool:
     # 副槽不继承主桌宠的位置/屏幕，避免新鱼叠在旧鱼身上；自启仍仅主槽。
     seed["autostart_wanted"] = False
     # 单宠化（D51）：不再有"子肥鱼"尺寸/灵动岛策略，槽配置与主配置一致。
-    chat = seed.get("chat")
-    if isinstance(chat, dict):
-        providers = chat.get("providers")
-        if isinstance(providers, dict):
-            for provider in providers.values():
-                if isinstance(provider, dict):
-                    provider.pop("api_key", None)
-                    provider.pop("vision_api_key", None)
     # 落种/刷新永不写位置键：剔除从主配置继承的位置键，再还原本 slot 自存的位置。
     for key in _SEED_EXCLUDE_KEYS:
         seed.pop(key, None)
@@ -335,7 +327,6 @@ def pid_alive(pid: int) -> bool:
             # 句柄打得开 ≠ 进程还活着：进程被 TerminateProcess 后，只要还有人
             # 持着它的句柄（如父进程的 Popen 尚未 reap），进程对象不会销毁，
             # OpenProcess 一路成功。只有退出码仍是 STILL_ACTIVE 才算存活。
-            # 同 pet/harness_launcher.py::_windows_pid_alive 的既有判定口径。
             code = wintypes.DWORD()
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
                 return False

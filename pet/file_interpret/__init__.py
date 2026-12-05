@@ -9,7 +9,6 @@ ChatService 的信号链本身是 QueuedConnection（worker→service 已跨线�
 """
 from __future__ import annotations
 
-import copy
 import logging
 import time
 from pathlib import Path
@@ -166,12 +165,11 @@ class FileInterpretController(QObject):
     不触碰 PetWindow 私有成员（架构红线）。
     """
 
-    def __init__(self, win, *, service_factory=None, store_factory=None, prompt_builder=None):
+    def __init__(self, win, *, service_factory=None, store_factory=None):
         super().__init__(win)
         self._win = win
         self._service_factory = service_factory
         self._store_factory = store_factory
-        self._prompt_builder = prompt_builder
         self._service: Any = None
         self._store: Any = None
         self._state = "idle"  # idle / awaiting（确认气泡挂起）/ running（请求中）
@@ -233,8 +231,8 @@ class FileInterpretController(QObject):
     # ---------------------------------------------------------- 主链路
     def _start(self, paths: list[Path]) -> None:
         try:
+            from ..chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE, chat_provider_for, dsh_settings_if_enabled
             from ..chat.models import ChatMessage
-            from ..chat.prompt import PromptBuilder
             from ..chat.service import ChatService
             from ..chat.session_store import SessionStore
         except ModuleNotFoundError:
@@ -244,26 +242,21 @@ class FileInterpretController(QObject):
             return
 
         settings = self._win.cfg.chat_settings()
-        # M3.2：dsh.enabled → 大脑在 DSH（红线 8：连接配置在插件设置）——
-        # 本地 api_key 门不适用，provider 换 DshProvider（无本地回退，红线 7）。
-        dsh_enabled = bool(getattr(getattr(settings, "dsh", None), "enabled", False))
-        provider = copy.copy(settings.active_config)
-        provider.api_key = self._win.cfg.resolve_api_key(provider)
-        if not dsh_enabled and not str(provider.api_key or "").strip():
+        # D124：桌宠没有本地 provider——没连 DSH 就在这里明说，不建会话、不起服务
+        # （M3.2 的「本地 api_key 门」与指向上游设置页的提示一并删除）。
+        if dsh_settings_if_enabled(settings) is None:
             self._state = "idle"
-            self._bubble("还没配置 AI 模型的 API Key，先到设置里配好吧")
+            self._bubble(DSH_NOT_ENABLED_MESSAGE)
             return
 
         if self._service is None:
-            # 工厂无参调用 + setParent：与测试替身（无 kwargs 构造）和真
-            # ChatService(parent=None) 都兼容，生命周期仍随窗口销毁。
-            # DSH 模式例外：必须带 provider 构造（dsh_backend.chat_provider_for）。
-            if dsh_enabled:
-                from ..chat.dsh_backend import chat_provider_for
-
-                self._service = ChatService(provider=chat_provider_for(settings))
-            else:
-                self._service = (self._service_factory or ChatService)()
+            # 工厂带 provider 构造 + setParent：与测试替身（provider=None 关键字）和真
+            # ChatService 都兼容，生命周期仍随窗口销毁。大脑在 DSH（红线 8）。
+            # D126：文件解读固定走 pet-files 入口（插件为它单列「桌宠·文件识别」会话），
+            # 不再混进 AI 对话的 pet-ai 会话里。
+            self._service = (self._service_factory or ChatService)(
+                provider=chat_provider_for(settings, entry="pet-files")
+            )
             self._service.setParent(self)
             self._service.started.connect(self._on_started)
             self._service.delta.connect(self._on_delta)
@@ -274,14 +267,9 @@ class FileInterpretController(QObject):
             self._store = (self._store_factory or SessionStore)(
                 self._win.cfg.dir, getattr(self._win.cfg, "instance_id", "")
             )
-        if self._prompt_builder is None:
-            self._prompt_builder = PromptBuilder(
-                Path(__file__).resolve().parent.parent.parent / "assets" / "characters"
-            )
-
         character_id = str(self._win.cfg.get("character", DEFAULT_CHARACTER))
-        system_prompt = self._prompt_builder.effective_system_prompt(settings, character_id)
-        session = self._store.create(character_id, settings.active_provider, system_prompt)
+        # 缓存行的 provider_id / system_prompt 自 D124 起恒为空（人格在 DSH）
+        session = self._store.create(character_id)
         session.custom_title = (
             f"文件解读：{paths[0].name}" if len(paths) == 1 else f"文件解读：{len(paths)} 个文件"
         )
@@ -297,10 +285,9 @@ class FileInterpretController(QObject):
         else:
             self._session = synced
 
-        messages = self._prompt_builder.build_messages(
-            settings, character_id, self._session.messages[:-1], user_text
-        )
-        self._request_id = self._service.send(messages, provider)
+        # D124：历史与人格都在 DSH 会话里，桌宠只发最新这一条用户消息。
+        messages = [{"role": "user", "content": user_text}]
+        self._request_id = self._service.send(messages, None)
 
         self._state = "running"
         self._chars = 0

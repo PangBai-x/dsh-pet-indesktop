@@ -103,13 +103,11 @@ class FakeBubble(QObject):
 
     def show_text(self, text, anchor, duration_ms, *, pet_scale=None,
                   subtitle="", sticky=False, buttons=None,
-                  title_first=False, width_locked=False, accent=None):
+                  accent=None):
         self.shown.append({
             "text": str(text), "sticky": bool(sticky),
             "duration_ms": int(duration_ms), "buttons": buttons,
             "subtitle": str(subtitle or ""),
-            "title_first": bool(title_first),
-            "width_locked": bool(width_locked),
         })
 
     def reposition(self, anchor_rect):

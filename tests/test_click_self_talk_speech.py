@@ -187,11 +187,8 @@ def _click_once(*, click_self_talk: bool, periodic: bool, speak_enabled: bool = 
     class _Pet:
         _just_dragged = False
         clicks = ["click-1"]
-        click_show_balance = False
-        on_show_balance = None
         on_restore_fun_windows = None
         _effects_consume_click = None
-        _effects_route_click_golden_spin = None
 
         def __init__(self):
             self.cfg = _ClickCfg({

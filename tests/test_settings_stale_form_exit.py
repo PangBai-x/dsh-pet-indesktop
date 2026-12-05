@@ -1238,7 +1238,7 @@ def test_discard_unverified_notice_is_a_real_visible_box(tmp_path):
     assert len(result["boxes"]) == 2, "先确认框、后通知框，各一个"
     notice = result["boxes"][1]
     # 标题不能单独当判据：macOS 的 QMessageBox 走系统原生对话框，``windowTitle()``
-    # 在那边恒为空（仓库既有结论见 tests/test_harness_lifecycle.py）。「没能核对磁盘」
+    # 在那边恒为空（仓库既有结论）。「没能核对磁盘」
     # 这句话标题与正文都说了，按标题+正文拼起来的可见文案钉。
     assert "磁盘" in "\n".join((notice["title"], notice["text"]))
     assert "已经作废" in notice["text"] and result["main_path"] in notice["text"]

@@ -8,9 +8,8 @@
 
 2) 无人值守环境（CI/自动化）下，模态 QMessageBox 弹窗会永久阻塞或直接崩溃
    （Fatal: Aborted）。设置对话框（如 modern_settings_dialog）保存开机自启失败时会弹模态
-   QMessageBox.warning，所有调用 _save() 的测试在 CI 上都会因此卡死
-   （定位手段：pytest -o timeout_method=thread --timeout=90 可 dump 出
-   卡住的线程堆栈）。这里用 autouse fixture 全局把 QMessageBox 的静态弹窗
+   QMessageBox.warning，所有调用 _save() 的测试在 CI 上都会因此卡死。
+   这里用 autouse fixture 全局把 QMessageBox 的静态弹窗
    方法替换为 no-op——任何测试都不会因模态弹窗卡死。需要断言弹窗行为的
    测试可自行 monkeypatch.setattr 覆盖。
 
@@ -19,6 +18,22 @@
    StandardButton、会改变调用方分支语义，因此默认返回 StandardButton.No
    （安全拒绝，等同用户点“否”）。需要 Yes/No 特定答案的测试必须局部
    monkeypatch（test_agent_link / test_proactive 已如此）。
+
+3) 角色包注册表默认不联网（``_no_real_pack_registry_network``）：每建设一次设置页，
+   产品都会起一个线程去拉「可下载」角色包的注册表（四个源、各 20 秒超时）。测试里
+   有四十多个文件直接建设置页，联网线程在网络慢时大量堆积——全量套件因此偶发
+   永久挂起（堆积的加载线程里触发垃圾回收，与主线程互等 Qt 锁 / GIL；用 py-spy
+   抓到过完整现场）。默认把这一个出口换成「立即失败」：线程起完即退，全量不再
+   依赖网络。确实要测这个出口的用例加 ``@pytest.mark.real_pack_registry``。
+
+4) 挂起看门狗（配置在 ``pytest.ini``：``faulthandler_timeout`` +
+   ``faulthandler_exit_on_timeout``）：任何一条用例（setup + call + teardown）超过时限
+   还没结束，就把**所有线程的栈**转储到真实 stderr 并结束整个 pytest 进程——挂起从
+   「干等」变成「到点自曝现场」。用的是 pytest 内置的 faulthandler 插件：C 层看门狗
+   线程，不需要 GIL，主线程抱着 GIL 死锁时照样触发；stderr 的 fd 也由它在
+   ``pytest_configure`` 时 dup 好，不受输出捕获影响。临时改时限：
+   ``pytest -o faulthandler_timeout=60``（不要在 conftest 里另起一套
+   ``dump_traceback_later``——内置插件每条用例结束都会把那唯一的定时器取消掉）。
 """
 
 import sys
@@ -43,6 +58,28 @@ def non_macos_overlay_topology(monkeypatch):
     import pet.overlay_shell as overlay_mod
 
     monkeypatch.setattr(overlay_mod, "_IS_MACOS", False, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_pack_registry_network(request, monkeypatch):
+    """「角色包注册表」的联网出口默认切断（理由见模块 docstring 第 3 条）。
+
+    只换 ``_fetch_registry_text`` 这一个出口——``_RegistryLoader`` 的线程照常起、
+    照常经 ``failed`` 信号回报，设置页「拉取失败」这条产品路径仍是真跑的；只是
+    不再真发请求、不再有线程堆在网络读写上。要测这个出口本身的用例打标记
+    ``@pytest.mark.real_pack_registry``（它仍然应当自己打桩网络，不出网）。
+    """
+    if request.node.get_closest_marker("real_pack_registry") is not None:
+        return
+    try:
+        import pet.character_packs_page as packs_page
+    except Exception:  # 无该模块的构建变体：没有可切的出口
+        return
+
+    def _blocked(url):
+        raise OSError("测试默认不联网拉角色包注册表（要测这个出口加 real_pack_registry 标记）")
+
+    monkeypatch.setattr(packs_page, "_fetch_registry_text", _blocked)
 
 
 @pytest.fixture(autouse=True)

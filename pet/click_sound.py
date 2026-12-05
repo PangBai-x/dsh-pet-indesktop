@@ -909,25 +909,6 @@ def _play_with_system_player(path: Path) -> bool:
         return False
 
 
-def resolve_builtin_sound(sound_id: str) -> Path | None:
-    """统一解析内置音频路径（支持源码目录与 PyInstaller sys._MEIPASS）。"""
-    s_id = str(sound_id or "").strip()
-    if s_id.startswith("builtin:"):
-        s_id = s_id[len("builtin:"):]
-
-    root = _sounds_root()
-    sounds_dir = root / "assets" / "sounds"
-
-    # D91：Agent 提示音（builtin:agent-*）随联动提示音整体退役——别名与
-    # assets/sounds/agent/ 三段 wav 一并删除，不再有内置联动音效。
-
-    # 点击音效内置包
-    if s_id == "default":
-        target = sounds_dir / "click.wav"
-        return target if target.is_file() else None
-
-    return None
-
 
 _duck_candidates_cache: dict[str, tuple[Path, ...]] = {}
 

@@ -14,11 +14,8 @@ QtMultimedia）。
 - 碰撞音效：collision event.j >= 真撞击门槛（真撞击量级）→ 音量 =
   ``collision_sound_volume``（缺省 0.70），每次碰撞同一音量、与撞击强度无关
   （旧架构即如此；本文件曾有的轻档 0.45 / 重档 0.9 是新设计，已删除），
-  80ms 节流（碰碰车一次接触连发多个事件）。门槛按 pair 取：普通对 =
-  ``world.hit_min_dv``，pair 含静态成员 = ``world.static_hit_min_dv``
-  ——世界侧对静态成员接触放宽带（``sprite_collision.py`` 的 ``_apply_results``：
-  ``other_id in self._static_members`` 时取 static_hit_min_dv），音效门不跟
-  就会"轻撞静态成员有 bump 无声"（静态成员是通用碰撞 API；D52 后产品侧暂无注册者）。
+  80ms 节流（碰碰车一次接触连发多个事件）。门槛 = 事件所在世界的
+  ``world.hit_min_dv``（与世界侧真撞击判定同源，见 ``_hit_floor``）。
 - 启用门（旧契约 window.py:770-783）：点击 = ``click_sound_enabled``、碰撞 =
   ``collision_sound_enabled``，两门独立、缺省 True；事件发生时与真正 ``play_sound``
   前各查一次（旧实现门判就在 play 之前），故关掉再打开立即恢复、排队中的音效在
@@ -40,11 +37,6 @@ import time
 from pathlib import Path
 
 from . import click_sound
-from . import collision
-from .sprite_collision import STATIC_HIT_MIN_DV
-
-# 成员质量下界（collision.calculate_mass 的下钳），用于把世界侧 dv 门换算成 j 门。
-_MIN_MEMBER_MASS = collision.calculate_mass(0.0, 0.0, scale=0.0)
 
 _THROTTLE_S = 0.08
 #: 候选列表缓存上限（键 = (gate, pack, data_dir)；多 sprite 各自的音效包各占一项）
@@ -259,9 +251,8 @@ class SpriteSoundPlayer:
         （旧契约：每次碰撞同一音量，无分档），门 = collision_sound_enabled
         （旧契约 window.py:3526，与点击门独立）。
 
-        闸门按 pair 取（见 ``_hit_floor``）：pair 含静态成员（岛）时用世界侧同一条
-        放宽带，否则普通对阈值——静态成员轻撞在世界侧算真撞击（``static_hit_min_dv``），
-        音效不该被更紧的通用阈值吃掉。
+        闸门 = 事件所在世界的 ``hit_min_dv``（见 ``_hit_floor``），与世界侧
+        真撞击判定同源。
 
         ``sprite`` = 本次碰撞的宠物（壳按事件成员 id 解析；旧版每进程播自己那只，
         单进程壳取参与碰撞的第一只宠物）。
@@ -278,33 +269,18 @@ class SpriteSoundPlayer:
                    "collision_sound_enabled", cfg)
 
     def _hit_floor(self, event, world=None) -> float:
-        """该事件的音效闸门：pair 含静态成员用 ``static_hit_min_dv``，否则通用值。
+        """该事件的音效闸门：事件所在世界的真撞击阈值（``hit_min_dv``）。
 
         与 ``sprite_collision`` 的判定同源——世界侧对同一 pair 就是
-        ``other_id in world._static_members`` 时取放宽档（``_apply_results``），
-        静态成员集合没有公开访问器，只从世界登记表读；读不到就退回通用阈值
-        （不猜、不新增机制）。世界对象缺失（``world=None``，直调/脚本场景）时
-        闸门为 0，与改动前一致。``world`` 入参用于多屏：撞出事件的屏与构造期
-        缺省世界不同时以入参为准。
+        ``hit_dv >= world.hit_min_dv``。世界对象缺失（``world=None``，直调/脚本
+        场景）时闸门为 0，与改动前一致。``world`` 入参用于多屏：撞出事件的屏
+        与构造期缺省世界不同时以入参为准。
         """
+        del event  # 闸门只看世界，不看是哪一对
         world = self._world if world is None else world
         if world is None:
             return 0.0
         try:
-            hit_min = float(getattr(world, "hit_min_dv", 0.0) or 0.0)
+            return float(getattr(world, "hit_min_dv", 0.0) or 0.0)
         except (TypeError, ValueError):
-            hit_min = 0.0
-        static_ids = getattr(world, "_static_members", None)
-        if not static_ids:
-            return hit_min
-        ids = (getattr(event, "a", None), getattr(event, "b", None))
-        if not any(member_id in static_ids for member_id in ids if member_id is not None):
-            return hit_min
-        # 世界侧岛击按 dv 放行，事件只带 j = dv × mass：换算成冲量门时取成员
-        # 质量下界，否则轻量小鱼（mass 0.5）的岛击过了世界门却被音效门吞掉
-        # （与 island_bridge._impulse_floor 同口径）。
-        try:
-            dv_floor = float(getattr(world, "static_hit_min_dv", STATIC_HIT_MIN_DV))
-        except (TypeError, ValueError):
-            dv_floor = float(STATIC_HIT_MIN_DV)
-        return dv_floor * _MIN_MEMBER_MASS
+            return 0.0

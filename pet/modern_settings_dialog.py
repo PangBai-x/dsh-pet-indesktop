@@ -1867,7 +1867,7 @@ class ModernSettingsDialog(QDialog):
         # ① CollapsibleGroup / 高级组 / 页内标签是 QWidget 嵌套（判祖先即可）；
         # ② 语音报时与节日提醒的后端参数行是**行级**折叠（那批行会被搬进一张
         #    平卡，容器活不下来，所以折叠状态落在行上的 _reveal_fold 回调里）。
-        # 只判祖先会漏掉 ②：搜索命中「豆包音色」这类行时它仍藏在折叠后端里。
+        # 只判祖先会漏掉 ②：搜索命中「Edge 音色」这类行时它仍藏在折叠后端里。
         reveal_settings_row(row, page)
         scroll = page.findChild(QScrollArea, "settingsScroll")
         if scroll is not None:

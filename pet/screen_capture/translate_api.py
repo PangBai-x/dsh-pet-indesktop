@@ -375,10 +375,11 @@ def _provider_entries(data: dict) -> list[dict]:
 
 
 def configured_providers(config) -> list[dict]:
-    """按**列表顺序**返回已配置齐全的供应商条目（空 = 未配置，走聊天兜底）。
+    """按**列表顺序**返回已配置齐全的供应商条目（空 = 一家都没添加）。
 
     列表里没配齐（缺编号/密钥）的条目跳过——用户加了但还没填完的那一家不参与；
-    全都未配齐才回退聊天模型。已配齐的按顺序依次尝试（顺序本身就是降级链）。
+    全都未配齐时调用方显式报「要先添加翻译服务」（D124 起没有聊天模型兜底）。
+    已配齐的按顺序依次尝试（顺序本身就是降级链）。
     """
     data = config.get("translation") if hasattr(config, "get") else config
     if not isinstance(data, dict):
@@ -392,7 +393,7 @@ def configured_provider_ids(config) -> list[str]:
 
 
 def translate_with_api(text: str, config, *, target: str | None = None) -> str | None:
-    """用官方 API 翻译；返回 ``None`` = 一家都没配置（调用方回退聊天模型）。
+    """用官方 API 翻译；返回 ``None`` = 一家都没添加（调用方显式报错，不换路）。
 
     按 ``translation.providers`` 的顺序依次尝试（顺序即优先级；同一家的多个账号
     各自是一条，前一个失败才轮到后一个）。已配置但全部失败 → 抛

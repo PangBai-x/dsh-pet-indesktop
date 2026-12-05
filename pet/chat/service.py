@@ -3,8 +3,7 @@ import threading, uuid
 from typing import Any
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtWidgets import QApplication
-from .models import ProviderConfig
-from .providers import OpenAICompatibleProvider, StreamEvent
+from .dsh_backend import DshNotEnabledProvider, StreamEvent
 
 class _Worker(QThread):
     delta_received=Signal(str); completed=Signal(str); failed=Signal(str); stopped_by_user=Signal()
@@ -45,7 +44,7 @@ class ChatService(QObject):
     started=Signal(str); delta=Signal(str,str); finished=Signal(str,str); error=Signal(str,str); stopped=Signal(str)
     # (request_id, kind, text)：kind='reasoning' 思考过程增量 / 'status' 工具活动进度
     activity=Signal(str,str,str)
-    # 进程级「回复完成」订阅（灵动岛事件动效等）：AppShell 注册一次，
+    # 进程级「回复完成」订阅（念出回复等）：AppShell 注册一次，
     # 回调总在 GUI 线程执行（worker→本对象的链路全是 QueuedConnection）。
     _global_finished_listeners: list = []
 
@@ -74,7 +73,10 @@ class ChatService(QObject):
                 pass
 
     def __init__(self,provider=None,parent=None):
-        super().__init__(parent); self.provider=provider or OpenAICompatibleProvider(); self._request_id=None; self._cancel=None; self._worker=None; self._workers=set()
+        super().__init__(parent)
+        # 没给 provider = 没有可用后端：显式报「还没连接 DSH」（D124 之前这里默认
+        # 落到上游的本地 provider；桌宠侧的本地路径已整体删除）
+        self.provider=provider or DshNotEnabledProvider(); self._request_id=None; self._cancel=None; self._worker=None; self._workers=set()
         self._detached=False
         # 退出时先取消并短等在飞 worker，避免 QThread 运行中被销毁导致崩溃
         app = QApplication.instance()
@@ -115,7 +117,9 @@ class ChatService(QObject):
         """
         self._detached = True
         self.stop()
-    def send(self,messages:list[dict[str,Any]],config:ProviderConfig,request_id=None):
+    def send(self,messages:list[dict[str,Any]],config=None,request_id=None):
+        """``config`` 是 provider 契约里的第三个入参位（DshProvider 不读它；
+        测试替身可以放任意对象），D124 起产品调用方一律传 ``None``。"""
         self.stop(); rid=request_id or uuid.uuid4().hex; cancel=threading.Event()
         # D68：worker **过继给 QApplication**（C++ 持有，agent_link 的
         # _adopt_to_app_for_gc 同款）。它身上挂着 6 条 queued 回调、还有一条

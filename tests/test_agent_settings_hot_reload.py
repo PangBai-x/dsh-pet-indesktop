@@ -18,10 +18,9 @@ OBS-1）实测：overlay 拓扑下外部（独立设置进程 / 手改）把 ``c
 启停 / 在飞完成确认退役 / 无重启重开。
 
 装配口径与 ``tests/test_background_service_gates.py`` 同款：只有"起桌宠"那一层
-（合成窗 / 托盘 / 会话结束探测器 / 灵动岛 / 可选服务）置空。出机边界（loopback
-端口探活、pnpm 执行、真实 ``~/.dsh/profiles``、harness 拉起/收口）全部钉在替身
-上——本用例会真的把 DshMonitor 启起来，绝不允许它去连用户机器上的真实 dsh web
-（38080）或读用户的真实 profile。
+（合成窗 / 托盘 / 会话结束探测器 / 可选服务）置空。出机边界（loopback
+端口探活、pnpm 执行、真实 ``~/.dsh/profiles``）全部钉在替身上——本用例会真的
+把 DshMonitor 启起来，绝不允许它去连用户机器上的真实 dsh web 或读用户的真实 profile。
 """
 from __future__ import annotations
 
@@ -54,18 +53,11 @@ def out_of_box(tmp_path, monkeypatch):
       「dummyport 误连用户 loopback」偏离，不许重演）；
     - ``DSH_PROFILE_HOME`` 指向空目录：``_real_profiles()`` 恒空 →
       自检链根本走不到 pnpm；
-    - ``_run_pnpm*`` 一律记录（不为空即失败，见 ``assert_no_process_side_effects``）；
-    - harness 拉起/收口记录：自启策略只按原门判定，不许被本改动放大。
+    - ``_run_pnpm*`` 一律记录（不为空即失败，见 ``assert_no_process_side_effects``）。
     """
     probed: list[int] = []
     monkeypatch.setattr(harness_launcher, "is_running",
                         lambda port: probed.append(port) or False)
-    stopped: list[int] = []
-    monkeypatch.setattr(harness_launcher, "stop_self_launched_harness",
-                        lambda: stopped.append(1) or [])
-    launches: list[dict] = []
-    monkeypatch.setattr(harness_launcher, "launch_harness",
-                        lambda **kw: launches.append(kw) or [])
     home = tmp_path / "dsh-home"
     home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(agent_link_mod, "DSH_PROFILE_HOME", home)
@@ -74,7 +66,7 @@ def out_of_box(tmp_path, monkeypatch):
                         lambda *a, **k: pnpm.append(a) or (1, "blocked-by-test"))
     monkeypatch.setattr(agent_link_mod, "_run_pnpm_repairing_specs",
                         lambda *a, **k: pnpm.append(a) or (1, "", []))
-    return SimpleNamespace(probed=probed, launches=launches, pnpm=pnpm, stopped=stopped)
+    return SimpleNamespace(probed=probed, pnpm=pnpm)
 
 
 def assert_no_process_side_effects(env) -> None:
@@ -190,7 +182,6 @@ def _start_shell(tmp_path, monkeypatch, *, dsh=True, topology="overlay", win=Non
     shell.instance._create_ui = lambda cid: None
     shell.instance._sync_animation_prewarm = lambda: None
     shell.instance._refresh_chat_windows = lambda: None
-    shell._sync_dynamic_island = lambda: None
     shell._install_session_watcher = lambda: None
     shell._sync_todo_service = lambda: None
     shell._sync_chime_service = lambda: None

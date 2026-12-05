@@ -268,7 +268,7 @@ class _TTSWorker(threading.Thread):
 
     ``attempts`` 是本模块外的纯逻辑产物（``voice_chime.synth_attempts``），已排好
     主/备顺序；``paths`` 与之等长——每个后端各自的缓存路径（扩展名由 provider 的
-    合成计划给出：edge mp3、MiMo wav）。
+    合成计划给出：edge mp3、sapi wav）。
 
     真正的合成本体在 ``TtsProvider.synth()`` 里（provider 自己惰性导入依赖、自己
     组请求），所以本类**不需要**知道任何后端的细节：加后端不用动这里。
@@ -1892,7 +1892,7 @@ class VoiceChimeService:
             if not self._cache_dir.is_dir():
                 return
             files = sorted(
-                # 各后端的产物都要算进上限：edge 出 mp3、MiMo 出 wav；
+                # 各后端的产物都要算进上限：edge 出 mp3、sapi 出 wav；
                 # 只 glob mp3 会让 wav 缓存无上限地涨下去（新增产物格式时
                 # 这里与 _sweep_orphan_temp_files 都要跟着认）。
                 (p for p in self._cache_dir.iterdir()

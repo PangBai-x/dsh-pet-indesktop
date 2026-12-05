@@ -520,7 +520,7 @@ class ResourcePathPicker(QWidget):
         self.directory = bool(directory)
         self.name_filter = name_filter
         # 选择对话框标题：默认沿用图片语义（既有调用方不变），非图片用途可覆盖
-        # （例如「音乐播放器程序」选 .exe 时不该写「选择图片」）。
+        # （例如选程序文件时不该写「选择图片」）。
         self.dialog_title = str(
             dialog_title or ("选择图片目录" if self.directory else "选择图片")
         )
@@ -765,9 +765,6 @@ class ModernSelect(QAbstractButton):
         self._index = -1
         self._hovered = False
         self._popup: QMenu | None = None
-        # 置灰项（能力暂不可用）：只影响弹窗里
-        # 该项能否被点中。自绘文本区永远是当前值，调用方保证当前值不是置灰项。
-        self._disabled: set[int] = set()
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedHeight(BROWSER_CONTROL_SPEC["field_height"])
@@ -784,22 +781,11 @@ class ModernSelect(QAbstractButton):
 
     def clear(self) -> None:
         self._items.clear()
-        self._disabled.clear()
         self._index = -1
         self.setText("")
         self.update()
 
-    def setItemDisabled(self, index: int, disabled: bool = True) -> None:  # noqa: N802
-        """置灰单项：弹窗里点不动（平台能力暂不可用，见 docs/SETTINGS-CHANGE-GATES.md §4）。"""
-        if not 0 <= index < len(self._items):
-            return
-        if disabled:
-            self._disabled.add(index)
-        else:
-            self._disabled.discard(index)
 
-    def isItemDisabled(self, index: int) -> bool:  # noqa: N802
-        return index in self._disabled
 
     def itemData(self, index: int):  # noqa: N802
         return self._items[index][1] if 0 <= index < len(self._items) else None
@@ -842,17 +828,6 @@ class ModernSelect(QAbstractButton):
     def currentText(self) -> str:  # noqa: N802
         return self._items[self._index][0] if 0 <= self._index < len(self._items) else ""
 
-    def suggestedWidth(self) -> int:  # noqa: N802
-        """装得下最长项文案所需的控件宽度。
-
-        自绘文本区不带省略号（``paintEvent`` 直接 ``drawText`` 到
-        ``width() - 34``：左内缩 10 + 右侧 24 留给 chevron），宽度不够就**裁字**。
-        调用方加长下拉文案时用本方法取宽度，别再手算固定值。"""
-        widest = max(
-            (self.fontMetrics().horizontalAdvance(text) for text, _ in self._items),
-            default=0,
-        )
-        return widest + 34
 
     def popupStyleSheet(self) -> str:  # noqa: N802
         return settings_popup_stylesheet(self)
@@ -873,7 +848,6 @@ class ModernSelect(QAbstractButton):
             action = popup.addAction(text)
             action.setCheckable(True)
             action.setChecked(index == self._index)
-            action.setEnabled(index not in self._disabled)
             action.triggered.connect(
                 lambda _checked=False, index=index: self.setCurrentIndex(index)
             )
@@ -954,13 +928,13 @@ class SettingRow(QFrame):
         # 它与说明那句是两回事——说明讲"这一项做什么"，标注讲"改了谁受影响"，粘在一句话的
         # 末尾读起来像说明的一部分（见 ``set_scope_note``）。为什么在同一行而不是独占一行：
         # 它只值几个字，独占一行会让每一行的行高多出一整行——常规域带标注的那一行，800 宽下
-        # 页面就从"装得下"变成"要滚"，页头重新长出跳转条（短页不摆的判据被自己顶翻了）。
+        # 页面就从"装得下"变成"要滚"。
         # **不换行（``setWordWrap(False)``）是必须的**，不是省事：同一行里有两个可换行标签时
         # Qt 的 ``QLayout.heightForWidth`` 会退化成按当前几何求和（实测标签行量出 96px，而
         # 标签自己只要 13px）——页内标签容器取各页的最大值，那份虚高会算进"内容超不超视口"，
         # 于是从未显示过的隐藏标签页也能把整域的页高抬起来（实测 +103px）。只留标签一个
         # 可换行项后判据回到标签自己。样式复用 settingHint 的小字，不新增 QSS 面；
-        # 前面那枚间隔点只是为了不让「随桌宠启动 dsh 服务」和整句「此设置影响所有桌宠。」连成一串。
+        # 前面那枚间隔点只是为了不让行标题和整句「此设置影响所有桌宠。」连成一串。
         self.scope_note = QLabel("", self)
         self.scope_note.setObjectName("settingHint")
         self.scope_note.setWordWrap(False)
@@ -1738,7 +1712,7 @@ SIDEBAR_MIN_WIDTH = 200
 SIDEBAR_ICON_SIZE = 16
 SIDEBAR_ROW_HEIGHT = 34
 
-#: 项里的矢量图标请求：``(名字, 尺寸)``。侧栏导航行与快捷启动行都存这一格——列表项不是
+#: 项里的矢量图标请求：``(名字, 尺寸)``。侧栏导航行存这一格——列表项不是
 #: 控件，没法走 ``themedIconRequest`` 动态属性，只能记在数据角色上。取 ``UserRole`` 之后的
 #: 第一格：侧栏项此前不存任何数据，快捷启动项用 ``UserRole`` 存应用字典，都不碰这里。
 THEMED_ICON_ROLE = int(Qt.ItemDataRole.UserRole) + 1
@@ -1803,7 +1777,7 @@ def refresh_settings_icons(root) -> int:
       消费者自己身上，见 ``_remember_themed_icon``）；
     - **``QLineEdit``**：它没有 ``setIcon``，图标挂在左上角那个 action 上（设置窗里只有
       搜索框这一处，图标是它唯一的 action）；
-    - **列表项**（侧栏导航行、快捷启动行）：项不是控件，请求记在 ``THEMED_ICON_ROLE`` 上。
+    - **列表项**（侧栏导航行）：项不是控件，请求记在 ``THEMED_ICON_ROLE`` 上。
 
     成本实测（本机，7 次中位，见 ``.scratch/settings-navfix/VERIFICATION.md`` §6）：一次
     调用约 16 ms = 全窗扫 3174 个控件的属性 5 ms + 重画 17 枚 8.5 ms + 侧栏/列表项约 3 ms；

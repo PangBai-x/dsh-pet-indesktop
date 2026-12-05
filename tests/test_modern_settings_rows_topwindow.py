@@ -9,8 +9,9 @@ QWidget 就是顶层窗口（``isWindow()`` 为真），``setVisible(True)`` 于
 开出一个真窗口（``windowHandle()`` 非空），约 0.25s 后才被 ``SettingsCard`` 的布局
 reparent 掉。触发点（构造期就调用 ``setVisible(True)`` 的两条链）：
 
-- ``pet/settings_network.py::build_island_network_rows`` → ``_install_visibility``
-  的「父对象尚未设置 → 对本体补一次 setVisible」分支（行壳刚建出来、还没进卡片）；
+- ``pet/settings_network.py`` 的网络行装配 → ``_install_visibility`` 的
+  「父对象尚未设置 → 对本体补一次 setVisible」分支（行壳刚建出来、还没进卡片；
+  历史上的首例是灵动岛网络行，岛已随 D52 退役，链路仍在）；
 - ``pet/chat/ai_settings_page.py::appearance_rows`` → ``_update_background_visibility``
   （构造期按当前背景值决定详情行显隐）。
 

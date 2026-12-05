@@ -172,25 +172,6 @@ def test_snap_triggers_on_half_body_hanging_out():
     assert main.contains(body) or second.contains(body)
 
 
-def test_island_supported_settle_also_snaps():
-    """落岛落定（k3 S1）：_settle_supported 把 thrown 宠钉在静态成员上时，
-    身体在空洞里同样吸附——鸭子类型调用，不 import pet_sprite。"""
-    from pet.sprite_collision import SpriteCollisionWorld
-    from tests.test_sprite_collision import FakeSprite
-
-    calls = []
-    sprite = FakeSprite(-960, -90, vx=0.0, vy=0.0, collision_id="p")
-    sprite.interaction_state = INTERACTION_THROWN
-    sprite._snap_into_screen_if_needed = lambda: calls.append(1)
-    world = SpriteCollisionWorld(support_settle_ticks=2)
-    # 岛在副屏上方（x<0, y<0 的空洞上方边缘），宠低速贴上去
-    world.add_static_member("island", -1000, -50, 200, 44)
-    world.tick([sprite], 0.016)
-    world.tick([sprite], 0.016)  # 连续支撑达到 ticks=2 才收尾
-    assert calls, "落岛落定没有调用吸附"
-    assert sprite.interaction_state == INTERACTION_NORMAL
-
-
 def test_slingshot_cancel_snaps_before_forcing_normal():
     """弹弓 Esc 取消（k3 S2）：锚点在空洞里时，强制 NORMAL 前先吸附——
     否则 drop_gravity 的 THROWN 兜底被覆盖，宠钉死在空洞。"""

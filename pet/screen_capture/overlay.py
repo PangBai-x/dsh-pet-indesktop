@@ -26,8 +26,8 @@
   画出来、动作条直接待命（"盯着同一个小区域反复截"是高频用法）。跨屏不共用
   ——尺寸变了旧坐标就没有意义；取消不算记住，没动过作的东西不该被当成默认值。
 
-动作条的可用性：OCR/复制纯本地永远可点；翻译/问答在没有聊天配置的宿主上
-置灰并写明原因（能力闸门由编排层经 ``capabilities`` 注入；引擎缺席这类事
+动作条的可用性：OCR/复制纯本地永远可点；翻译在没添加翻译服务、问答在没连接 DSH
+的宿主上置灰并写明原因（能力闸门由编排层经 ``capabilities`` 注入；引擎缺席这类事
 只有真跑才知道，那时由动作结果如实报错）。
 
 本片覆盖层是**独占**的：它铺满整屏并置顶，期间不处理"鼠标穿透到非选区"的
@@ -141,7 +141,7 @@ class _ActionBar(QFrame):
         super().__init__(parent)
         self.setObjectName("screen-capture-action-bar")
         self.setCursor(Qt.CursorShape.ArrowCursor)
-        # 能力闸门（盲审 m10）：没配 AI 服务的宿主上，翻译/问答留位置、置灰、
+        # 能力闸门（盲审 m10）：没法用的宿主上，翻译/问答留位置、置灰、
         # 写明原因——点了才报错的旧行为是"能点但必炸"，不如不让点。
         caps = capabilities or {}
         disabled_reasons = {
@@ -228,11 +228,6 @@ class SelectionOverlay(QWidget):
 
     # ------------------------------------------------------------ 只读视图
 
-    @property
-    def screen_device_pixel_ratio(self) -> float:
-        """目标屏的 DPR（裁剪时换算逻辑坐标用）。"""
-        dpr = getattr(self._screen, "devicePixelRatio", None)
-        return float(dpr()) if callable(dpr) else 1.0
 
     def current_selection(self) -> SelectionRect | None:
         return self._selection

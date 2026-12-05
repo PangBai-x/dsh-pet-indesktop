@@ -16,7 +16,7 @@
     字典），**不进 ``values``/``flavor``**——桌面本地缓存键不受影响。
 
 服务层（`pet/voice/chime_service`）把本 provider 放在尝试链链首：DSH 连不上 / tts
-组件未启用 / 未配置供应商时按既有链路回退到 edge / sapi / 豆包 / MiMo，并在日志
+组件未启用 / 未配置供应商时按既有链路回退到 edge / sapi，并在日志
 里留下逐环原因——不会静默降级（红线 7）。
 
 本模块顶层不 import Qt、不 import `pet.chat`：连接参数通过 :func:`configure` 注入
@@ -74,13 +74,6 @@ def endpoint() -> tuple[str, str] | None:
 def ready() -> bool:
     return endpoint() is not None
 
-
-def clean_speed(value) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return 1.0
-    return max(0.5, min(2.0, round(number, 2)))
 
 
 class DshTtsProvider(TtsProvider):

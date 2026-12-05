@@ -12,7 +12,8 @@ from types import SimpleNamespace
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 
-from pet.chat.models import ChatSettings, DshSettings, ProviderConfig
+from pet.chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE
+from pet.chat.models import ChatSettings, DshSettings
 from pet.chat.session_store import SessionStore
 from pet.config import Config
 from pet.file_interpret import (
@@ -33,19 +34,15 @@ def _qapp():
     return QApplication.instance() or QApplication([])
 
 
-def _settings(api_key: str = "sk-x", *, dsh_enabled: bool = False) -> ChatSettings:
-    provider = ProviderConfig.from_dict("test", {"model": "test-model", "api_key": api_key})
-    return ChatSettings(
-        active_provider="test",
-        providers={"test": provider},
-        dsh=DshSettings(enabled=dsh_enabled),
-    )
+def _settings(*, dsh_enabled: bool = True) -> ChatSettings:
+    # D124：桌宠没有本地模型——文件解读的能力闸门只剩「连没连 DSH」
+    return ChatSettings(dsh=DshSettings(enabled=dsh_enabled))
 
 
 class _FakeWin(QWidget):
     """只实现控制器消费面的窗替身：cfg + 气泡/提醒记录。"""
 
-    def __init__(self, tmp_path, data: dict | None = None, api_key: str = "sk-x"):
+    def __init__(self, tmp_path, data: dict | None = None, dsh_enabled: bool = True):
         super().__init__()
         self._data = {
             "character": "shenshen",
@@ -56,8 +53,7 @@ class _FakeWin(QWidget):
             dir=tmp_path,
             instance_id="",
             get=lambda k, d=None: self._data.get(k, d),
-            chat_settings=lambda: _settings(api_key),
-            resolve_api_key=lambda p: p.api_key,
+            chat_settings=lambda: _settings(dsh_enabled=dsh_enabled),
         )
         self.alerts: list[tuple[str, dict]] = []
         self.resolved: list[str] = []
@@ -84,8 +80,9 @@ class FakeChatService(QObject):
 
     busy = False
 
-    def __init__(self):
+    def __init__(self, provider=None):
         super().__init__()
+        self.provider = provider  # D124：控制器把挑好的后端交给工厂（真 ChatService 同形）
         self.sent: list[tuple[list[dict], object]] = []
 
     def send(self, messages, config, request_id=None):
@@ -320,7 +317,7 @@ def test_decline_resolves_alert_without_request(tmp_path):
     _qapp()
     win = _FakeWin(tmp_path)
     service = FakeChatService()
-    controller = FileInterpretController(win, service_factory=lambda: service)
+    controller = FileInterpretController(win, service_factory=lambda provider=None: service)
     note = tmp_path / "note.md"
     note.write_text("内容", encoding="utf-8")
 
@@ -333,60 +330,42 @@ def test_decline_resolves_alert_without_request(tmp_path):
     assert store.list("shenshen") == []
 
 
-def test_dsh_mode_skips_local_api_key_gate_and_uses_dsh_provider(tmp_path, monkeypatch):
-    """M3.2：dsh.enabled → 文件解读走 DshProvider（大脑在 DSH，红线 8）——
-    本地 api_key 门不再适用；service_factory 替身路径保持不动（无 kwargs 契约）。"""
+def test_controller_hands_the_dsh_backend_to_the_service_factory(tmp_path, monkeypatch):
+    """M3.2：连上 DSH → 文件解读走 DshProvider（大脑在 DSH，红线 8）。
+
+    D124 起这是唯一的路：控制器用 ``chat_provider_for`` 挑好后端，原样交给
+    服务工厂（真 ``ChatService`` 与测试替身同一个构造形状）。
+    """
     _qapp()
-    win = _FakeWin(tmp_path, api_key="")
-    win.cfg.chat_settings = lambda: _settings(api_key="", dsh_enabled=True)
-
+    win = _FakeWin(tmp_path)
     sentinel_provider = object()
-    monkeypatch.setattr(
-        "pet.chat.dsh_backend.chat_provider_for", lambda settings: sentinel_provider
-    )
-    seen: dict = {}
+    entries: list[str] = []
 
-    class ProviderRecordingService(QObject):
-        started = Signal(str)
-        delta = Signal(str, str)
-        finished = Signal(str, str)
-        error = Signal(str, str)
-        stopped = Signal(str)
-        busy = False
+    def fake_provider_for(settings, entry=None):
+        entries.append(entry)
+        return sentinel_provider
 
-        def __init__(self, provider=None, parent=None):
-            super().__init__()
-            seen["provider"] = provider
-            self.sent: list[tuple[list[dict], object]] = []
-
-        def setParent(self, parent) -> None:  # noqa: N802
-            pass
-
-        def send(self, messages, config, request_id=None):
-            self.sent.append((messages, config))
-            return "rid-1"
-
-        def stop(self):
-            pass
-
-    monkeypatch.setattr("pet.chat.service.ChatService", ProviderRecordingService)
-    controller = FileInterpretController(win)
+    monkeypatch.setattr("pet.chat.dsh_backend.chat_provider_for", fake_provider_for)
+    service = FakeChatService()
+    handed: list[object] = []
+    controller = FileInterpretController(
+        win, service_factory=lambda provider=None: handed.append(provider) or service)
     note = tmp_path / "note.md"
     note.write_text("内容", encoding="utf-8")
 
     controller.offer([str(note)])
     _confirm_button(win)()
 
-    assert seen.get("provider") is sentinel_provider
-    assert controller._service.sent, "DSH 模式应发出解读请求（不被 api_key 门拦截）"
-    assert not any("API Key" in b for b in win.bubbles)
+    assert handed == [sentinel_provider]
+    assert entries == ["pet-files"], "文件解读固定走 pet-files 入口（D126）"
+    assert service.sent, "连上 DSH 就该发出解读请求"
 
 
 def test_offer_twice_while_running_is_busy_hint(tmp_path):
     _qapp()
     win = _FakeWin(tmp_path)
     service = FakeChatService()
-    controller = FileInterpretController(win, service_factory=lambda: service)
+    controller = FileInterpretController(win, service_factory=lambda provider=None: service)
     note = tmp_path / "note.md"
     note.write_text("内容", encoding="utf-8")
 
@@ -407,7 +386,7 @@ def test_confirm_creates_session_sends_and_writes_back(tmp_path):
     _qapp()
     win = _FakeWin(tmp_path)
     service = FakeChatService()
-    controller = FileInterpretController(win, service_factory=lambda: service)
+    controller = FileInterpretController(win, service_factory=lambda provider=None: service)
     note = tmp_path / "note.md"
     note.write_text("文件正文ABC", encoding="utf-8")
 
@@ -415,14 +394,12 @@ def test_confirm_creates_session_sends_and_writes_back(tmp_path):
     _confirm_button(win)()
     _qapp().processEvents()
 
-    # 请求：system prompt 来自角色设置，user 消息含文件内容，key 已解析
+    # 请求：只发最新这一条用户消息（历史与人格都在 DSH 会话里，D124），不含 system
     assert len(service.sent) == 1
     messages, config = service.sent[0]
-    assert messages[0]["role"] == "system"
-    # whale.8：本地默认人格文案已摘除，system 段只剩时间上下文
-    assert messages[0]["content"].startswith("【时间信息】")
+    assert [message["role"] for message in messages] == ["user"]
     assert "文件正文ABC" in messages[-1]["content"]
-    assert config.api_key == "sk-x"
+    assert config is None
 
     # 模型回复到达 → 摘要气泡 + assistant 落库
     service.finished.emit("rid-1", "这是摘要")
@@ -445,11 +422,16 @@ def test_confirm_creates_session_sends_and_writes_back(tmp_path):
     store.flush()
 
 
-def test_confirm_without_api_key_hints_and_skips(tmp_path):
+def test_confirm_without_dsh_says_so_and_starts_nothing(tmp_path):
+    """D124：没连 DSH → 冒「还没连接 DSH」，不建服务、不建会话、不发请求。
+
+    （此前的提示是「先到设置里配 API Key」——那个设置页 whale.8 就删了，照着做也做不了。）
+    """
     _qapp()
-    win = _FakeWin(tmp_path, api_key="")
-    service = FakeChatService()
-    controller = FileInterpretController(win, service_factory=lambda: service)
+    win = _FakeWin(tmp_path, dsh_enabled=False)
+    built: list[object] = []
+    controller = FileInterpretController(
+        win, service_factory=lambda provider=None: built.append(provider))
     note = tmp_path / "note.md"
     note.write_text("内容", encoding="utf-8")
 
@@ -457,8 +439,9 @@ def test_confirm_without_api_key_hints_and_skips(tmp_path):
     _confirm_button(win)()
     _qapp().processEvents()
 
-    assert service.sent == []
-    assert any("API Key" in b or "API key" in b for b in win.bubbles)
+    assert DSH_NOT_ENABLED_MESSAGE in win.bubbles
+    assert built == [], "没连 DSH 不该去建聊天服务"
+    assert controller._state == "idle"
     store = SessionStore(tmp_path, "")
     assert store.list("shenshen") == []
     store.flush()
@@ -468,7 +451,7 @@ def test_error_bubbles_and_resets_state(tmp_path):
     _qapp()
     win = _FakeWin(tmp_path)
     service = FakeChatService()
-    controller = FileInterpretController(win, service_factory=lambda: service)
+    controller = FileInterpretController(win, service_factory=lambda provider=None: service)
     note = tmp_path / "note.md"
     note.write_text("内容", encoding="utf-8")
 
@@ -503,7 +486,7 @@ def test_heartbeat_reports_chars_and_elapsed(tmp_path):
         "file_interpret": {"enabled": True, "progress_interval_seconds": 0.2},
     })
     service = FakeChatService()
-    controller = FileInterpretController(win, service_factory=lambda: service)
+    controller = FileInterpretController(win, service_factory=lambda provider=None: service)
     note = tmp_path / "note.md"
     note.write_text("内容", encoding="utf-8")
     qapp = _qapp()

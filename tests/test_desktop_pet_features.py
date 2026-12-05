@@ -762,7 +762,6 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
     class FakePet:
         on_open_chat = lambda self: None
         on_look_screen = lambda self: None
-        on_show_balance = lambda self, parent=None: None
         on_check_update = lambda self, parent=None: None
         on_open_modern_settings = lambda self: None
         on_spawn_pet = lambda self: None
@@ -2670,8 +2669,8 @@ def test_dsh_converged_state_wiring_drives_thinking(tmp_path, monkeypatch):
 
     回归（原 dsh_state tracker 接线用例的继任者）：DshMonitor 是桥目录唯一
     读方，收敛输出经 ``dsh_state_changed`` / ``dsh_user_message`` 到管理器——
-    thinking/真人消息注入 ``notify_dsh_state``、offline 收交互，AppShell 侧只剩
-    灵动岛活跃指示（无岛时绝不崩）。
+    thinking/真人消息注入 ``notify_dsh_state``、offline 收交互，全部在管理器
+    内部完成（AppShell 侧的灵动岛订阅占位已随 D123 删除）。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -2709,9 +2708,6 @@ def test_dsh_converged_state_wiring_drives_thinking(tmp_path, monkeypatch):
         notified.clear()
         monitor.dsh_state_changed.emit("thinking", "working", "tool/call", gen)
         assert notified == []
-
-        # AppShell 转发口在无岛时必须静默 no-op
-        owner._on_dsh_state_changed("working", "thinking")
     finally:
         owner._shared.stop_all()
 

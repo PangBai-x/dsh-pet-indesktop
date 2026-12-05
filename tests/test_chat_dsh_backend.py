@@ -22,11 +22,11 @@ from pet.chat.dsh_backend import (
     DshProvider,
     DshSettings,
     SseFrameParser,
+    StreamEvent,
     extract_user_text,
     map_sse_event,
     parse_user_message,
 )
-from pet.chat.providers import StreamEvent
 
 PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
@@ -194,6 +194,13 @@ class _FakeDshServer:
         self.voice_status = 200  # M3.3：/voice 的 HTTP 状态桩（502/403/422 → 显式报错）
         self.voice_code = "stt-failed"
         self.voice_message = "STT 全链失败：openai-chat-audio: 401"
+        # D110：映射指向的 DSH 会话已经不存在（插件不校验）→ /voice 500 not found
+        self.voice_missing_once = False
+        self.reset_done = False
+        self.reset_ok = True
+        self.confirm_code = "123456"
+        self.admin_calls: list[dict] = []
+        self.session_id = "session-stub-1"
         # D80：/pet/v1/sessions 回传的会话标题（旧插件无此字段 = None）
         self.session_title: str | None = "鲸鱼娘｜default｜桌宠·对话"
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
@@ -255,7 +262,7 @@ class _FakeDshServer:
                     return
                 if self.path == "/pet/v1/sessions":
                     outer.session_posts += 1
-                    payload = {"ok": True, "sessionId": "session-stub-1", "created": False}
+                    payload = {"ok": True, "sessionId": outer.session_id, "created": False}
                     if outer.session_title is not None:
                         payload["title"] = outer.session_title
                     self._json(payload)
@@ -313,6 +320,14 @@ class _FakeDshServer:
                 if self.path.endswith("/voice"):
                     # M3.3：语音输入路由桩——事件面与 /messages 完全同构（D17 契约）
                     outer.voice_posts.append(json.loads(raw.decode("utf-8") or "{}"))
+                    if outer.voice_missing_once and not outer.reset_done:
+                        self._json(
+                            {"ok": False,
+                             "error": {"code": "prompt-failed",
+                                       "message": "session \"session-dead\" not found"}},
+                            status=500,
+                        )
+                        return
                     if outer.voice_status != 200:
                         self._json(
                             {"ok": False,
@@ -338,6 +353,24 @@ class _FakeDshServer:
                     for name, data in frames:
                         self.wfile.write(f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8"))
                         self.wfile.flush()
+                    return
+                if self.path == "/pet/v1/admin/bindings":
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                    outer.admin_calls.append(body)
+                    if not body.get("confirmCode"):
+                        self._json(
+                            {"ok": False, "code": "confirm-required",
+                             "confirmCode": outer.confirm_code,
+                             "error": "高危操作需要二次确认（60 秒内带码重发）"},
+                            status=409,
+                        )
+                        return
+                    if not outer.reset_ok or body.get("confirmCode") != outer.confirm_code:
+                        self._json({"ok": False, "error": "确认码无效或已超时"}, status=400)
+                        return
+                    outer.reset_done = True
+                    outer.session_id = "session-stub-2"
+                    self._json({"ok": True, "note": "入口会话已重置"})
                     return
                 self._json({"ok": False}, status=404)
 
@@ -551,16 +584,44 @@ def test_chat_settings_dsh_roundtrip():
     assert ChatSettings.from_dict(settings.to_dict()).dsh == settings.dsh
 
 
+def test_chat_provider_for_can_target_another_entry():
+    """D126：文件解读固定走 pet-files 入口——后端按入口覆盖构造，原配置不被改写。"""
+    from pet.chat.dsh_backend import DshNotEnabledProvider, chat_provider_for
+    from pet.chat.models import ChatSettings
+
+    on = ChatSettings.defaults()
+    on.dsh = DshSettings(enabled=True, entry="pet-ai")
+    provider = chat_provider_for(on, entry="pet-files")
+    assert provider.settings.entry == "pet-files"
+    assert on.dsh.entry == "pet-ai", "覆盖的是副本，不动原配置"
+    # 未连接时仍是无条件报错的后端（入口覆盖不该绕过能力闸门）
+    off = ChatSettings.defaults()
+    assert isinstance(chat_provider_for(off, entry="pet-files"), DshNotEnabledProvider)
+
+
 def test_chat_provider_for_switches_backend():
-    from pet.chat.models import ChatSettings, DshSettings
-    from pet.chat.dsh_backend import DshProvider, chat_provider_for
-    from pet.chat.providers import OpenAICompatibleProvider
+    """DSH 已启用 → DshProvider；未启用 → 占位后端（D124：桌宠没有本地 provider 可回退）。"""
+    from pet.chat.models import ChatSettings
+    from pet.chat.dsh_backend import DshNotEnabledProvider, chat_provider_for, dsh_settings_if_enabled
 
     local = ChatSettings.defaults()
-    assert isinstance(chat_provider_for(local), OpenAICompatibleProvider)
+    assert isinstance(chat_provider_for(local), DshNotEnabledProvider)
+    assert dsh_settings_if_enabled(local) is None
     dsh_on = ChatSettings.defaults()
     dsh_on.dsh = DshSettings(enabled=True)
     assert isinstance(chat_provider_for(dsh_on), DshProvider)
+    assert dsh_settings_if_enabled(dsh_on) is dsh_on.dsh
+
+
+def test_not_enabled_provider_fails_explicitly_without_touching_the_network():
+    """未启用 DSH 时占位后端一开口就报「还没连接 DSH」（红线 7），不发任何请求。"""
+    from pet.chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE, DshNotEnabledProvider
+
+    provider = DshNotEnabledProvider()
+    with pytest.raises(DshBackendError) as exc:
+        list(provider.stream([{"role": "user", "content": "hi"}], None, threading.Event()))
+    assert str(exc.value) == DSH_NOT_ENABLED_MESSAGE
+    assert "DSH 连接" in DSH_NOT_ENABLED_MESSAGE
 
 
 def test_dsh_provider_fetch_history_projects_surface(dsh_server):
@@ -636,3 +697,43 @@ def test_dsh_provider_send_voice_broken_stream_raises(dsh_server):
     provider = _provider(dsh_server)
     with pytest.raises(DshBackendError, match="SSE 流中断"):
         list(provider.send_voice(b"RIFFfake", None, threading.Event()))
+
+
+def test_send_voice_resets_dead_session_and_retries(dsh_server):
+    """映射指向的 DSH 会话已不存在：重置入口会话（两段式）后重试一次。
+
+    用户实测：建新档后语音一直失败，必须打开一次聊天窗才恢复——根因是插件
+    映射不校验会话是否还在，桌宠拿着死 id 一直 500（prompt-failed: not found）。
+    """
+    dsh_server.voice_missing_once = True
+    provider = _provider(dsh_server)
+
+    out = list(provider.send_voice(b"RIFFfake", None, threading.Event()))
+
+    assert "".join(x for x in out if isinstance(x, str)) == "你好呀"
+    # 第一次带码申请 + 第二次带码确认
+    assert [call.get("op") for call in dsh_server.admin_calls] == ["forget-session", "forget-session"]
+    assert dsh_server.admin_calls[1].get("confirmCode") == dsh_server.confirm_code
+    assert len(dsh_server.voice_posts) == 2, "重置后必须真的重发一次"
+    assert dsh_server.session_posts == 2, "重置后要重新解析（拿新会话 id）"
+
+
+def test_send_voice_keeps_original_error_when_reset_fails(dsh_server):
+    """重置失败不吞原始错误：用户仍能看到「会话不存在」的真相（红线 7）。"""
+    dsh_server.voice_missing_once = True
+    dsh_server.reset_ok = False
+    provider = _provider(dsh_server)
+
+    with pytest.raises(DshBackendError, match="not found"):
+        list(provider.send_voice(b"RIFFfake", None, threading.Event()))
+    assert len(dsh_server.voice_posts) == 1, "重置失败不该盲目重发"
+
+
+def test_send_voice_does_not_reset_on_ordinary_failure(dsh_server):
+    """普通 5xx（STT 挂了）不是死映射：不许顺手把入口会话重置掉。"""
+    dsh_server.voice_status = 502
+    provider = _provider(dsh_server)
+
+    with pytest.raises(DshBackendError, match="stt-failed"):
+        list(provider.send_voice(b"RIFFfake", None, threading.Event()))
+    assert dsh_server.admin_calls == []

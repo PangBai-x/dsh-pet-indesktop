@@ -6,7 +6,7 @@
   那是 `edge-tts` 7.2.8 自己的版本问题，不是「服务端不可修」——同机同网络 7.3.1 起
   正常出音频，依赖下限已提到 `edge-tts>=7.3.1,<8`（实测见
   `docs/PR-REPORT-TTS-PROVIDERS-2026-10-14.md` §五）；
-- MiMo 走公网，秒级延迟；
+- 云端引擎走公网，秒级延迟（当时的对照项现已退役，理由不变）；
 - 本机实测 SAPI5（Microsoft Huihui Desktop，zh-CN）：**首句 111 ms、同进程第二句 19 ms**，
   写出的就是标准 wav，直接进既有缓存链。
 
@@ -198,7 +198,7 @@ class SapiTtsProvider(TtsProvider):
         }
 
     def flavor(self, values: dict) -> str:
-        # 前缀 sapi 与 edge/mimo 天然不同命名空间
+        # 前缀 sapi 与 edge 天然不同命名空间
         return f"sapi|{str(values.get('voice') or '').strip()}|{_as_int(values.get('rate'), 0)}"
 
     def availability(self, values: dict) -> str:

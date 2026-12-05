@@ -67,7 +67,7 @@ import logging
 from dataclasses import dataclass, replace
 
 from . import overlay_settings_command, pet_profiles
-from .config import Config, chat_secret_carryover, normalize_pet_profile_snapshot
+from .config import Config, normalize_pet_profile_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -697,25 +697,10 @@ def _form_global_config(runtime_main: Config) -> Config:
     ``_reset_generation``，落盘仍走 :meth:`Config.save` 的既有实现（锁内重读 + 递归合并
     + 代次门），**不新建第二套保存实现**。
 
-    初值只取盘（不复制运行期的内存草稿）；盘上没有的明文凭据（keyring 不可用时只存内存）
-    按既有密钥策略从运行期那份**克隆**进来，只进内存——``Config._redacted_data`` 落盘时
-    照旧剔除，密钥"只进不出"的纪律不因为多了一份视图而改变。
+    初值只取盘（不复制运行期的内存草稿）。上游本地 provider 明文 Key 的「只进不出」
+    克隆随本地 LLM 路径一并删除（D124）——桌宠没有本地模型，也就没有要克隆的 Key。
     """
-    fresh = Config(base=runtime_main.dir.parent, instance_id=runtime_main.instance_id)
-    carried = chat_secret_carryover(runtime_main.data.get("chat"))
-    if not carried:
-        return fresh
-    providers = fresh.data.setdefault("chat", {}).setdefault("providers", {})
-    for provider_id, kept in carried.items():
-        provider = providers.get(provider_id)
-        if not isinstance(provider, dict):
-            # 盘上没有这个 provider 的条目（非默认服务商只存在于运行期内存）：
-            # 建一个只装凭据的最小容器，与 reset 的保留口径一致。
-            provider = {"name": kept.get("name") or provider_id}
-            providers[provider_id] = provider
-        for field, value in kept.items():
-            provider.setdefault(field, value)
-    return fresh
+    return Config(base=runtime_main.dir.parent, instance_id=runtime_main.instance_id)
 
 
 def route_settings_config(config):

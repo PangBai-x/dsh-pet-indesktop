@@ -443,10 +443,6 @@ def lines_from_payload(raw: Iterable) -> list[list[TextBlock]]:
     return reading_lines(_parse_blocks(raw))
 
 
-def blocks_from_payload(raw: Iterable) -> list[TextBlock]:
-    """原始块字典 → 阅读顺序的扁平 :class:`TextBlock` 列表（形状不对就报故障）。"""
-    return reading_order(_parse_blocks(raw))
-
 
 #: 退出码 → 异常类型（**成功码不在这里**，见 :func:`interpret`）。
 _FAILURE_TYPES: dict[int, type[OcrError]] = {

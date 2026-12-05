@@ -10,83 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from pet.chat.models import ChatMessage, ChatSettings, ProviderConfig
-from pet.chat.prompt import PromptBuilder, load_character_prompt
-from pet.chat.providers import (
-    ProviderError,
-    SSEParser,
-    _is_cert_verify_error,
-    _make_ssl_context,
-    normalize_chat_endpoint,
-)
+from pet.chat.models import ChatMessage
 from pet.chat.session_store import SessionStore
 from pet.window import _squash_geometry
-
-
-def test_provider_endpoint_normalization():
-    assert normalize_chat_endpoint("https://api.example.com") == "https://api.example.com/v1/chat/completions"
-    assert normalize_chat_endpoint("https://api.example.com/v1/") == "https://api.example.com/v1/chat/completions"
-    assert normalize_chat_endpoint("https://api.example.com/v1/chat/completions/") == "https://api.example.com/v1/chat/completions"
-
-
-def test_sse_parser_handles_fragmented_events_and_done():
-    parser = SSEParser()
-    first = parser.feed(b'data: {"choices":[{"delta":{"content":"he')
-    second = parser.feed(b'llo"}}]}\n\ndata: {"choices":[{"delta":{"content":"!"}}]}\n\n')
-    third = parser.feed(b'data: [DONE]\n\n')
-    assert first == []
-    assert second == ['hello', '!']
-    assert third == []
-    assert parser.done is True
-
-
-def test_sse_parser_ignores_keep_alive_and_empty_choices():
-    parser = SSEParser()
-    assert parser.feed(b': keep-alive\n\n') == []
-    assert parser.feed(b'data: {"choices":[]}\n\n') == []
-
-
-def test_sse_parser_empty_data_keepalive_and_buffer_cap():
-    """审查修复回归：空 data: 心跳行不解析不中止（DS-L20）；缓冲超 1MB 抛错（GLM-M5）。"""
-    parser = SSEParser()
-    # 空 data 行（部分 OpenAI 兼容服务的心跳）+ 正常内容混排：只取内容
-    out = parser.feed(b'data:\n\ndata: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: \n\n')
-    assert out == ['ok']
-    # 缓冲无界增长防护：超过 1MB 未分隔数据 → ProviderError
-    with pytest.raises(ProviderError):
-        parser.feed(b'x' * (1024 * 1024 + 1))
-
-
-def test_prompt_priority_and_limits(tmp_path: Path):
-    character_dir = tmp_path / "assets" / "characters" / "cat"
-    character_dir.mkdir(parents=True)
-    (character_dir / "manifest.json").write_text(
-        json.dumps({"chat": {"system_prompt": "manifest", "theme_color": "#abc"}}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    settings = ChatSettings(
-        history_message_limit=2,
-        history_char_limit=20,
-    )
-    history = [
-        ChatMessage("user", "old"),
-        ChatMessage("assistant", "older"),
-        ChatMessage("user", "new"),
-    ]
-    builder = PromptBuilder(tmp_path / "assets" / "characters")
-    messages = builder.build_messages(settings, "cat", history, "question", role_prompt="override")
-    assert messages[0]["role"] == "system"
-    assert messages[0]["content"].startswith("override\n\n【时间信息】")
-    assert messages[-1] == {"role": "user", "content": "question"}
-    assert len(messages) <= 4
-
-
-def test_character_prompt_load(tmp_path: Path):
-    root = tmp_path / "characters" / "cat"
-    root.mkdir(parents=True)
-    (root / "manifest.json").write_text(json.dumps({"chat": {"system_prompt": "hello"}}), encoding="utf-8")
-    assert load_character_prompt(tmp_path / "characters", "cat") == "hello"
-    assert load_character_prompt(tmp_path / "characters", "missing") == ""
 
 
 def test_session_store_atomic_roundtrip_and_corruption(tmp_path: Path):
@@ -106,38 +32,35 @@ def test_session_store_atomic_roundtrip_and_corruption(tmp_path: Path):
     assert list(loaded_path.parent.glob("*.corrupt-*.json"))
 
 
-def test_provider_error_is_safe():
-    error = ProviderError("bad", status=401)
-    assert "401" in str(error)
-    assert "api_key" not in str(error).lower()
+def test_config_v4_drops_legacy_local_provider_fields(tmp_path: Path, monkeypatch):
+    """D124：上游本地 provider 的旧键（chat_api_url / chat_api_key / chat_model）不再迁入。
 
-def test_config_v4_migrates_legacy_chat_fields(tmp_path: Path, monkeypatch):
+    旧配置里若还躺着明文 API Key，它在下一次保存时就离开磁盘——没有本地模型读它，
+    留着只是凭据泄露面。连接面（``chat.dsh``）与对话开关不受影响。
+    """
     from pet.config import Config
 
-    # 内存假 keyring：加载时明文迁移（_migrate_plaintext_keys_to_keyring）会把
-    # legacy chat_api_key 搬进去，不碰真实系统钥匙串。
-    class _FakeStore:
-        shared = {}
-
+    class _NoKeyringNeeded:
         def __init__(self, *args, **kwargs):
             pass
 
         def get(self, ref):
-            return self.shared.get(ref, "") if ref else ""
+            return ""
 
         def set(self, ref, value):
-            self.shared[ref] = value
             return True
 
-    _FakeStore.shared = {}
-    monkeypatch.setattr("pet.chat.models.SecretStore", _FakeStore)
+        def delete(self, ref):
+            return True
+
+    monkeypatch.setattr("pet.chat.models.SecretStore", _NoKeyringNeeded)
 
     root = tmp_path / "appdata"
     cfg_dir = root / "dsh-pet-standalone"
     cfg_dir.mkdir(parents=True)
     (cfg_dir / "config.json").write_text(json.dumps({
         "version": 2,
-        "chat_enabled": True,
+        "chat_enabled": False,
         "chat_api_url": "https://deepseek.example/v1/",
         "chat_api_key": "secret-value",
         "chat_model": "deepseek-chat",
@@ -145,18 +68,17 @@ def test_config_v4_migrates_legacy_chat_fields(tmp_path: Path, monkeypatch):
     }), encoding="utf-8")
     cfg = Config(root)
     settings = cfg.chat_settings()
-    # whale.8：本地默认提示词已摘除，旧 chat_system_prompt 不再迁入
+    assert settings.enabled is False, "旧版顶层的 chat_enabled 仍迁入对话总开关"
+    assert not hasattr(settings, "active_config") and not hasattr(settings, "providers")
     assert not hasattr(settings, "default_system_prompt")
-    assert settings.active_config.base_url == "https://deepseek.example/v1/"
-    assert settings.active_config.model == "deepseek-chat"
-    # 明文 key 已迁移进 keyring：内存 api_key 置空，经 keyring 优先序仍可解析
-    assert settings.active_config.api_key == ""
-    assert _FakeStore.shared["provider/openai-main"] == "secret-value"
-    assert cfg.resolve_api_key(settings.active_config) == "secret-value"
+    chat = cfg.get("chat")
+    assert set(chat) == {"enabled", "dsh"}, chat
+
     cfg.save()
-    assert json.loads((cfg_dir / "config.json").read_text(encoding="utf-8"))["version"] == 4
-
-
+    on_disk = (cfg_dir / "config.json").read_text(encoding="utf-8")
+    assert json.loads(on_disk)["version"] == 4
+    assert "secret-value" not in on_disk, "旧明文 key 必须随保存离开磁盘"
+    assert "deepseek.example" not in on_disk
 def test_chat_window_offscreen_smoke(tmp_path: Path, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from pet.config import Config
@@ -1010,7 +932,6 @@ def test_modern_sidebar_footer_only_keeps_status_and_follow(tmp_path: Path):
     window = ChatWindow(Config(tmp_path), "shenshen")
     footer = window.findChild(object, "sidebar-footer")
     assert footer is not None
-    assert window.provider_label.isVisibleTo(footer) is False
     visible_tools = [
         button for button in footer.findChildren(QToolButton)
         if not button.isHidden()
@@ -1270,8 +1191,10 @@ def test_modern_chat_trailing_blank_does_not_grow_with_message_count(tmp_path: P
     assert max(growth) <= 24, (blanks, growth)
 
 
-def test_status_and_model_are_in_header_not_sidebar(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication
+def test_status_is_in_header_and_there_is_no_model_label(tmp_path: Path):
+    """状态在头部；D124 起头部不再有「模型名」标签——它的数据源是本地 provider 的骨架
+    配置，不管 DSH 实际用什么模型都显示同一个名字（宁可不给可能错的答案）。"""
+    from PySide6.QtWidgets import QApplication, QLabel
     from pet.chat.widgets import ChatWindow
     from pet.config import Config
 
@@ -1279,8 +1202,7 @@ def test_status_and_model_are_in_header_not_sidebar(tmp_path: Path):
     window = ChatWindow(Config(tmp_path), "shenshen")
     assert window.status.parentWidget().objectName() == "header-status"
     assert window.status_dot.parentWidget().objectName() == "header-status"
-    assert window.provider_label.parentWidget().objectName() == "header-status"
-    assert window.provider_label.text() == window.settings.active_config.model
+    assert window.findChild(QLabel, "provider-label") is None
     assert window.status.isVisibleTo(window.title_bar)
     window.close()
     app.processEvents()
@@ -1290,7 +1212,6 @@ def test_empty_provider_response_becomes_visible_error(tmp_path: Path):
     import time
 
     from PySide6.QtWidgets import QApplication
-    from pet.chat.models import ProviderConfig
     from pet.chat.service import ChatService
 
     class EmptyProvider:
@@ -1304,9 +1225,7 @@ def test_empty_provider_response_becomes_visible_error(tmp_path: Path):
     finished = []
     service.error.connect(lambda _rid, text: errors.append(text))
     service.finished.connect(lambda _rid, text: finished.append(text))
-    service.send([], ProviderConfig(
-        provider_id="test", name="test", base_url="http://invalid", model="test"
-    ))
+    service.send([])
     deadline = time.time() + 2
     while service.busy and time.time() < deadline:
         app.processEvents()
@@ -2264,100 +2183,8 @@ def test_config_shared_dir_when_no_variant_marker(tmp_path):
     assert cfg.dir == tmp_path / "dsh-pet-standalone"
 
 
-def test_provider_config_verify_ssl_roundtrip():
-    p = ProviderConfig("t", verify_ssl=False)
-    assert p.to_dict()["verify_ssl"] is False
-    p2 = ProviderConfig.from_dict("t", p.to_dict())
-    assert p2.verify_ssl is False
-    # 旧配置没有该字段时默认开启校验
-    p3 = ProviderConfig.from_dict("t", {"name": "old"})
-    assert p3.verify_ssl is True
-
-
-def test_ssl_context_selection():
-    assert _make_ssl_context(False).verify_mode == ssl.CERT_NONE
-    assert _make_ssl_context(True).verify_mode == ssl.CERT_REQUIRED
-
-
-def test_cert_error_detection():
-    assert _is_cert_verify_error(
-        ssl.SSLError("certificate verify failed: self-signed certificate in certificate chain")
-    ) is True
-    assert _is_cert_verify_error(TimeoutError("timed out")) is False
-
-
-def test_connection_test_happy_path(tmp_path):
-    import http.server
-
-    from pet.chat.providers import OpenAICompatibleProvider, test_connection
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(length)
-            if '"stream": true' in body.decode("utf-8", "replace"):
-                out = b'data: {"choices":[{"delta":{"content":"pong"}}]}\n\ndata: [DONE]\n\n'
-            else:
-                out = json.dumps({"choices": [{"message": {"content": "pong"}}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(out)))
-            self.end_headers()
-            self.wfile.write(out)
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        port = server.server_address[1]
-        cfg = ProviderConfig("t", base_url=f"http://127.0.0.1:{port}", model="x")
-        ok, msg = test_connection(cfg)
-        assert ok is True
-        assert "200" in msg
-        # 同一配置走 stream 也应成功
-        provider = OpenAICompatibleProvider()
-        chunks = list(provider.stream([{"role": "user", "content": "hi"}], cfg, threading.Event()))
-        assert "".join(chunks) == "pong"
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_stream_surfaces_certificate_hint(monkeypatch):
-    from pet.chat.providers import OpenAICompatibleProvider
-
-    def fake_urlopen(*args, **kwargs):
-        raise urllib.error.URLError(
-            ssl.SSLError("certificate verify failed: self-signed certificate in certificate chain")
-        )
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    provider = OpenAICompatibleProvider()
-    with pytest.raises(ProviderError) as excinfo:
-        list(provider.stream([{"role": "user", "content": "hi"}], ProviderConfig("t"), threading.Event()))
-    assert "网络连接失败" in str(excinfo.value)
-    assert "证书" in str(excinfo.value)
-
-
-def test_connection_test_reports_certificate_hint(monkeypatch):
-    from pet.chat.providers import test_connection
-
-    def fake_urlopen(*args, **kwargs):
-        raise urllib.error.URLError(
-            ssl.SSLError("certificate verify failed: self-signed certificate in certificate chain")
-        )
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    ok, msg = test_connection(ProviderConfig("t"))
-    assert ok is False
-    assert "证书" in msg
-
-
-def test_ai_settings_page_d83_never_writes_vision_config(tmp_path, monkeypatch):
-    """D83：AI 设置页不再提供/写入本地视觉配置（视觉模型唯一来源在 DSH 插件）。"""
+def test_ai_settings_page_writes_no_local_model_keys(tmp_path, monkeypatch):
+    """D83/D124：AI 设置页只写连接面与对话外观——桌宠配置里没有本地模型 / 视觉字段可写。"""
     from PySide6.QtWidgets import QApplication
 
     import pet.chat.ai_settings_page as page_mod
@@ -2368,14 +2195,11 @@ def test_ai_settings_page_d83_never_writes_vision_config(tmp_path, monkeypatch):
     page = page_mod._AiSettingsPage(cfg)
     assert not hasattr(page, "vision_same")
     assert not hasattr(page, "vision_key")
-    before = cfg.chat_settings().active_config
-    snapshot = (before.vision_same_as_chat, before.vision_model, before.vision_base_url, before.vision_api_key)
     page.save()
-    after = cfg.chat_settings().active_config
-    assert (after.vision_same_as_chat, after.vision_model, after.vision_base_url, after.vision_api_key) == snapshot
+    chat = cfg.get("chat")
+    assert set(chat) == {"enabled", "dsh"}, chat
+    assert not hasattr(cfg.chat_settings(), "active_config")
     app.processEvents()
-
-
 def test_chat_window_system_notification_when_not_active(tmp_path):
     """聊天窗口非活动时发送系统通知；点击回调可聚焦窗口。"""
     from PySide6.QtWidgets import QApplication

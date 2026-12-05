@@ -602,14 +602,7 @@ class OverlayWindow(QWidget):
             self.update(last)
         return True
 
-    def projection_offset(self, sprite):
-        """该投影在本窗坐标系的落点（没投影返回 None）。"""
-        entry = self._projections.get(sprite)
-        return None if entry is None else QPointF(entry[0])
 
-    def projection_scale(self, sprite) -> float:
-        entry = self._projections.get(sprite)
-        return 1.0 if entry is None else float(entry[1])
 
     def projection_rect(self, sprite) -> QRect:
         """该投影在本窗坐标系里的绘制外接矩形（脏区映射用它）。"""

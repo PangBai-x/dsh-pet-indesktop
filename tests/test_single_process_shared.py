@@ -541,6 +541,9 @@ def test_shared_watcher_tick_survives_idle_windows(tmp_path, app, monkeypatch):
     w1, w2 = _RecordWin(visible=True), _RecordWin(visible=True)
     config = Config(base=tmp_path)
     config.set("proactive_screen", {"enabled": True, "whitelist": ["*"]})
+    # D124：真实模式的主动识屏只走 DSH，未连接时 G0 连接守卫先于 G1 返回——
+    # 这里验的是 G1，先给一份「已连接」的连接配置（地址不可达也无妨，不会发请求）。
+    config.set("chat", {"enabled": True, "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9"}})
     proxy = MultiWindowProxy(_ProxyShell(config, [w1, w2]))
     watcher = SharedProactiveWatcher(proxy, config)
     try:
@@ -557,6 +560,38 @@ def test_shared_watcher_tick_survives_idle_windows(tmp_path, app, monkeypatch):
         assert probed, (
             "无人交互时 G1 守卫不得拦截——否则共享模式（experimental_"
             "single_process_spawn=true）下主动识屏永不触发")
+    finally:
+        watcher.stop_all()
+
+
+def test_shared_watcher_without_dsh_skips_before_probing(tmp_path, app, monkeypatch, caplog):
+    """D124：未连接 DSH 时共享 watcher 在 G0 连接守卫处就返回——不查前台窗口、
+    不抓图，只留一条 warning（红线 7 不静默）；连上后的下一拍照常越过。"""
+    import logging
+
+    w1 = _RecordWin(visible=True)
+    config = Config(base=tmp_path)
+    config.set("proactive_screen", {"enabled": True, "whitelist": ["*"]})
+    proxy = MultiWindowProxy(_ProxyShell(config, [w1]))
+    watcher = SharedProactiveWatcher(proxy, config)
+    try:
+        from pet import vision
+
+        probed: list[int] = []
+        monkeypatch.setattr(
+            vision, "foreground_window_info",
+            lambda: (probed.append(1), None)[1])
+
+        with caplog.at_level(logging.WARNING, logger="pet.proactive"):
+            watcher._on_tick()
+            watcher._on_tick()
+        assert probed == [], "未连接 DSH 不该走到前台窗口探测"
+        notes = [r for r in caplog.records if "还没连接 DSH" in r.getMessage()]
+        assert len(notes) == 1, "同一轮未连接只留痕一次"
+
+        config.set("chat", {"enabled": True, "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9"}})
+        watcher._on_tick()
+        assert probed == [1], "连上 DSH 后的下一拍即恢复"
     finally:
         watcher.stop_all()
 
@@ -595,8 +630,10 @@ def test_shared_production_watcher_reads_proxy_sentinel(tmp_path, app, monkeypat
         # 并且真实 tick 能越过 G1（前台窗口查询被调用即证明）
         from pet import vision
 
-        # _on_tick 只读 effective config（与平台守卫无关），无需 apply_config 起表
+        # _on_tick 只读 effective config（与平台守卫无关），无需 apply_config 起表；
+        # D124：先给一份已连接的 DSH 配置，否则 G0 连接守卫会先于 G1 返回。
         config.set("proactive_screen", {"enabled": True, "whitelist": ["*"]})
+        config.set("chat", {"enabled": True, "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9"}})
         probed: list[int] = []
         monkeypatch.setattr(
             vision, "foreground_window_info",

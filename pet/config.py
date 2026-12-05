@@ -483,8 +483,8 @@ def _default_translation_data() -> dict:
 
     密钥不入配置文件：``translation_secrets`` 按条目 id 写系统钥匙串
     （``translate.<id>.secret``）；这里只存非敏感的应用编号 / 访问密钥编号。
-    一家都没配齐（或密钥读不到）= 未配置，走聊天模型兜底；已配置但调用失败 =
-    显式报错，不再换路（D15）。
+    一家都没配齐（或密钥读不到）= 未配置，截图翻译显式报「要先添加翻译服务」
+    （D124 起没有「回退聊天模型」这条路）；已配置但调用失败 = 显式报错，不再换路（D15）。
     """
     return {"providers": [_default_translation_entry(kind) for kind in TRANSLATION_PROVIDERS]}
 
@@ -501,27 +501,24 @@ def _merge_translation_data(raw: Any) -> dict:
     return result
 
 
+#: chat 域里已退役、读入即弃的键（``_merge_chat_data`` 与 :meth:`Config.save` 共用一份）。
+#:
+#: whale.8 摘掉本地提示词 / 联网搜索；D124 摘掉本地 provider 全套（``providers`` /
+#: ``active_provider`` / 历史裁剪上限——后两者只服务于本地模型的提示词拼装）。
+#: 保存时要把盘上残留的一并清掉：旧 provider 里可能还躺着明文 API Key，
+#: 没有本地模型读它，留着只是凭据泄露面。
+_CHAT_RETIRED_KEYS = frozenset({
+    "default_system_prompt", "web_search", "providers", "active_provider",
+    "history_message_limit", "history_char_limit",
+})
+
+
 def _default_chat_data():
     # whale.8：本地 LLM 配置面（提示词/联网搜索/记忆/场景扮演）已摘除。
-    # providers 骨架保留：视觉（本地例外）复用其 vision_* 字段与凭据。
+    # D124：providers 骨架也删了——桌宠没有本地模型，聊天域只剩对话开关与
+    # DSH 连接面（人格 / 模型 / 视觉模型都在 DSH 插件侧）。
     return {
         "enabled": True,
-        "active_provider": "openai-main",
-        "history_message_limit": 40,
-        "history_char_limit": 24000,
-        "providers": {
-            "openai-main": {
-                "name": "DeepSeek",
-                "base_url": "https://api.deepseek.com",
-                "chat_path": "/v1/chat/completions",
-                "model": "deepseek-v4-flash",
-                "api_key_ref": "provider/openai-main",
-                "api_key": "",
-                "timeout": 60.0,
-                "temperature": 0.7,
-                "max_tokens": 2048,
-            }
-        },
         # DSH 原生后端连接面（M2.3，与 pet/chat/models.py 的 DshSettings 保持一致；
         # 默认值快照/行默认标记按这里的字面量走）。不写 token：凭据字段，保存路径
         # include_secrets=False 时不落盘，写了反而让「重置→保存→重载」产生差异。
@@ -536,74 +533,9 @@ def _default_chat_data():
 def _merge_chat_data(raw):
     result = _default_chat_data()
     raw = raw if isinstance(raw, dict) else {}
-    # 已摘除的旧键（whale.8：本地提示词 / 联网搜索）读入即丢弃，保存时不再写回。
-    retired = {"default_system_prompt", "web_search", "providers"}
-    result.update({k: v for k, v in raw.items() if k not in retired})
-    incoming = raw.get("providers")
-    if isinstance(incoming, dict) and incoming:
-        providers = {}
-        for provider_id, provider in incoming.items():
-            if isinstance(provider, dict):
-                base = dict(_default_chat_data()["providers"].get("openai-main", {}))
-                base.update(provider)
-                # 非 openai-main provider 未显式写 api_key_ref 时按自身归位，
-                # 避免沿用 openai-main 的钥匙串条目（密钥串用/查错 key）。
-                # 必须看用户原始输入：base 已被 openai-main 默认值预填，判 base 永远非空。
-                if not str(provider.get("api_key_ref") or "").strip():
-                    base["api_key_ref"] = f"provider/{provider_id}"
-                # 历史 bug 迁移：旧版本曾把 openai-main 的钥匙串引用继承给自定义 provider，
-                # UI 从不暴露该字段，非主 provider 挂着主引用一定是继承错的。
-                if provider_id != "openai-main" and base.get("api_key_ref") == "provider/openai-main":
-                    base["api_key_ref"] = f"provider/{provider_id}"
-                providers[str(provider_id)] = base
-    else:
-        providers = dict(result["providers"])
-    result["providers"] = providers or _default_chat_data()["providers"]
-    active = str(result.get("active_provider") or "")
-    result["active_provider"] = active if active in result["providers"] else next(iter(result["providers"]))
+    # 已摘除的旧键读入即丢弃（清单见 _CHAT_RETIRED_KEYS）；盘上残留的由 save() 清掉
+    result.update({k: v for k, v in raw.items() if k not in _CHAT_RETIRED_KEYS})
     return result
-
-
-#: chat 域里的密钥类字段（provider 级）——「恢复默认设置」唯一保留的项。
-#:
-#: 为什么保留：API Key 是用户最难重配的一项（要回服务商后台重新申请/翻记录），
-#: 且 keyring 不可用时 ``_redacted_data`` 不落盘、明文只存在内存里，重置一并清掉
-#: 会让用户当场失去凭据。``api_key_ref``/``vision_api_key_ref`` 是指向系统钥匙串
-#: 的引用，属于同一份凭据的一半，必须与明文一起保留，否则钥匙串里有 key 也取不回来。
-#: 其余 chat 键（服务商地址/模型/提示词/历史长度）与其它域一律回默认。
-CHAT_SECRET_FIELDS = ("api_key", "api_key_ref", "vision_api_key", "vision_api_key_ref")
-
-
-def chat_secret_carryover(chat: Any) -> dict[str, dict]:
-    """提取 chat.providers 下各 provider 的密钥类字段 + 识别用的显示名。
-
-    返回 ``{provider_id: {字段: 值}}``（凭据字段 + 可选的 ``name``），只收集非空值；
-    返回空 dict = 没有凭据要保留。只读，不改传入数据（重置换掉 ``self.data`` 时旧值
-    已不在原处，必须先取出来）。
-
-    ``name`` 不是凭据，但重置后要给非默认 provider 重建一个凭据容器，光有 provider_id
-    用户认不出那是哪个服务商（id 多为 ``api-2`` 这类自动名）；它只在重建时用来当骨架名，
-    已存在的 provider 只回填凭据、不覆盖名字（名字属于"其余配置"，按重置口径回默认）。
-    """
-    providers = chat.get("providers") if isinstance(chat, dict) else None
-    if not isinstance(providers, dict):
-        return {}
-    carried: dict[str, dict] = {}
-    for provider_id, provider in providers.items():
-        if not isinstance(provider, dict):
-            continue
-        kept = {
-            field: provider[field]
-            for field in CHAT_SECRET_FIELDS
-            if str(provider.get(field) or "").strip()
-        }
-        if not kept:
-            continue
-        name = str(provider.get("name") or "").strip()
-        if name:
-            kept["name"] = name[:60]
-        carried[str(provider_id)] = kept
-    return carried
 
 
 def _default_base():
@@ -644,7 +576,7 @@ def _float_or_default(value, default, minimum, maximum):
         return default
     if number != number:  # NaN
         # NaN 与任何数比较都为假，max/min 的结果取决于参数顺序（实测回落到区间
-        # **上限**），是夹取夹不出来的脏值——与 net_monitor.clamp_interval /
+        # **上限**），是夹取夹不出来的脏值——与
         # speech_bubble_text.clamp_bubble_text_scale 同规：回默认。
         return default
     return max(minimum, min(maximum, number))
@@ -1190,27 +1122,13 @@ class Config:
         legacy = {}
         if "chat_enabled" in raw:
             legacy["enabled"] = raw["chat_enabled"]
-        # chat_system_prompt 是已摘除的本地提示词（whale.8）：旧键不再迁入。
-        legacy_provider = {}
-        if raw.get("chat_api_url"):
-            legacy_provider["base_url"] = raw["chat_api_url"]
-        if raw.get("chat_model"):
-            legacy_provider["model"] = raw["chat_model"]
-        if raw.get("chat_api_key"):
-            legacy_provider["api_key"] = raw["chat_api_key"]
-        if legacy_provider:
-            legacy["providers"] = {"openai-main": legacy_provider}
+        # 旧版顶层的 chat_api_url / chat_model / chat_api_key（上游本地 provider）
+        # 不再迁入（D124）：桌宠没有本地模型，迁进来也没有人读。
         merged = dict(legacy)
         merged.update(chat)
-        # secret 只进不出：磁盘重载不得冲掉内存中的 key。
-        # _redacted_data() 写盘时会剔除 chat.providers 下的明文 api_key /
-        # vision_api_key（keyring 不可用时 key 只存内存 self.data），因此磁盘文件
-        # 里没有这两项。这里若某 provider 在磁盘数据里缺 api_key/vision_api_key
-        # 但合入前的内存里有，则保留内存值，避免设置对话框重开（自 config.reload()
-        # 从磁盘重载）把用户未重启就丢掉的 key 覆盖成空。新旧两套设置对话框都走
-        # 这条 reload() 路径，一处修复全覆盖。
+        # DSH 连接口令「只进不出」：磁盘不落明文，钥匙串不可用时只在内存里；
+        # 重载别冲掉它。（上游本地 provider 的明文 key 保留逻辑随 D124 删除。）
         previous_chat = self.data.get("chat")
-        previous_providers = previous_chat.get("providers") if isinstance(previous_chat, dict) else None
         previous_dsh = previous_chat.get("dsh") if isinstance(previous_chat, dict) else None
         merged_chat = _merge_chat_data(merged)
         self.data["chat"] = merged_chat
@@ -1221,23 +1139,6 @@ class Config:
             merged_dsh = merged_chat.get("dsh")
             if isinstance(merged_dsh, dict) and "token" not in raw_dsh:
                 merged_dsh["token"] = previous_dsh["token"]
-        if isinstance(previous_providers, dict):
-            raw_providers = merged.get("providers")
-            raw_providers = raw_providers if isinstance(raw_providers, dict) else {}
-            merged_providers = merged_chat.get("providers")
-            if isinstance(merged_providers, dict):
-                for provider_id, merged_provider in merged_providers.items():
-                    if not isinstance(merged_provider, dict):
-                        continue
-                    previous_provider = previous_providers.get(provider_id)
-                    if not isinstance(previous_provider, dict):
-                        continue
-                    raw_provider = raw_providers.get(provider_id)
-                    raw_provider = raw_provider if isinstance(raw_provider, dict) else {}
-                    if "api_key" not in raw_provider and previous_provider.get("api_key"):
-                        merged_provider["api_key"] = previous_provider["api_key"]
-                    if "vision_api_key" not in raw_provider and previous_provider.get("vision_api_key"):
-                        merged_provider["vision_api_key"] = previous_provider["vision_api_key"]
         for key in (
             "rx",
             "ry",
@@ -1394,24 +1295,10 @@ class Config:
         self._migrate_decode_broker_config(raw)
         self._migrate_menu_template_config(raw)
         self.data["version"] = 4
-        self._migrate_plaintext_keys_to_keyring()
         self._migrate_dsh_token_to_keyring()
         self._save_baseline = copy.deepcopy(self.data)
         if legacy:
             self._save_baseline["chat"] = copy.deepcopy(chat)
-        else:
-            raw_providers = chat.get("providers")
-            if isinstance(raw_providers, dict):
-                for provider_id, provider in raw_providers.items():
-                    base_provider = self._save_baseline["chat"]["providers"].get(provider_id)
-                    if not isinstance(provider, dict) or not isinstance(base_provider, dict):
-                        continue
-                    for ref in ("api_key_ref", "vision_api_key_ref"):
-                        if base_provider.get(ref) != provider.get(ref):
-                            if ref in provider:
-                                base_provider[ref] = provider[ref]
-                            else:
-                                base_provider.pop(ref, None)
         if old_version < 2:
             self._save_baseline.pop("scale", None)
         if raw.get("click_sound_path") and not _has_click_sound_pack(raw):
@@ -1458,7 +1345,7 @@ class Config:
         return False, str(self.path)
 
     def reset_to_defaults(self) -> bool:
-        """把全部设置恢复出厂默认，仅保留 chat 域密钥类字段（见 ``CHAT_SECRET_FIELDS``）。
+        """把全部设置恢复出厂默认。
 
         铁律：
         - 默认值走 ``_initial_data``（与首次启动同一份字面量），不另建第二份默认；
@@ -1467,28 +1354,12 @@ class Config:
           config watcher 看到的要么是重置前、要么是重置后的完整文件，没有中间态；
         - 落盘失败整体回滚内存（返回 False），不留"内存已是默认、磁盘还是旧值"的错位。
 
-        保留集的落点（缺一即"文案承诺保留密钥、行为却丢密钥"）：
-        - 默认集里已有的 provider（``openai-main``）：只回填凭据字段，名字/地址/模型等
-          其余字段按重置口径回默认；
-        - 默认集里没有的 provider（用户自建/中转站）：重建一个**只装凭据**的最小条目
-          （显示名 + 凭据），否则凭据无处安放——keyring 不可用时明文只存在内存里，
-          条目一没了明文就永久丢失。骨架之外一律不留（地址/模型回默认模板），所以它
-          不是"看起来配好了"的服务商，只是钥匙的容器，也不会被自动选中
-          （``active_provider`` 回默认那个）。
-        本方法从不触碰 ``SecretStore``：keyring 条目是外部状态，删它才是数据丢失。
+        D124 起不再有「保留 chat 域密钥类字段」的例外：桌宠没有本地 provider，也就
+        没有要保的 API Key。各功能的凭据（DSH 连接口令 / TTS / 截图翻译）本来就存在
+        系统钥匙串里，本方法从不触碰 ``SecretStore``——重置不动钥匙串。
         """
-        carried = chat_secret_carryover(self.data.get("chat"))
         previous = self.data
         self.data = self._initial_data()
-        providers = self.data["chat"]["providers"]
-        for provider_id, kept in carried.items():
-            kept = dict(kept)
-            name = kept.pop("name", None)
-            provider = providers.get(provider_id)
-            if not isinstance(provider, dict):
-                provider = {"name": name or provider_id}
-                providers[provider_id] = provider
-            provider.update(kept)
         self._full_reset = True
         try:
             if not self.save():
@@ -1498,52 +1369,10 @@ class Config:
         finally:
             self._full_reset = False
 
-    def _migrate_plaintext_keys_to_keyring(self) -> None:
-        """加载时把磁盘遗留的明文 API Key 迁移进 keyring。
-
-        v4.0.4/4.0.5 起 _redacted_data() 写盘时剔除 chat.providers 下的明文
-        api_key/vision_api_key，但 SecretStore.set 只在设置对话框保存时调用——
-        老版本（≤v4.0.0）磁盘上的明文 key 从未进过 keyring，升级后首次写盘即被剔除，
-        重启后 resolve_api_key 拿不到任何值，聊天/视觉 401 静默失效。
-        此处补迁移：keyring 已有值不覆盖（与 resolve_api_key 的 keyring 优先序一致），
-        仅丢弃明文；set 失败（keyring 不可用）保留内存明文，维持原兜底行为。
-        幂等：迁移成功后内存/磁盘均无明文，重复 reload 无副作用；不主动 save()，
-        写盘剔除交给下次正常保存。
-        """
-        chat = self.data.get("chat")
-        providers = chat.get("providers") if isinstance(chat, dict) else None
-        if not isinstance(providers, dict):
-            return
-        try:
-            from .chat.models import SecretStore  # 惰性导入，且只实例化一次
-        except ModuleNotFoundError as exc:
-            # 无聊天功能的独立打包会明确排除 pet.chat；配置仍可被
-            # 通用入口加载，因此不能让一次迁移检查阻止桌宠启动。
-            if exc.name == "pet.chat" or str(exc.name or "").startswith("pet.chat."):
-                return
-            raise
-        store = SecretStore()
-        for provider_id, provider in providers.items():
-            if not isinstance(provider, dict):
-                continue
-            for key_field, ref_field, default_ref in (
-                ("api_key", "api_key_ref", f"provider/{provider_id}"),
-                ("vision_api_key", "vision_api_key_ref", f"provider/{provider_id}/vision"),
-            ):
-                plaintext = str(provider.get(key_field) or "")
-                if not plaintext.strip():
-                    continue
-                ref = str(provider.get(ref_field) or "").strip()
-                if not ref:
-                    ref = default_ref
-                    provider[ref_field] = ref
-                if store.get(ref) or store.set(ref, plaintext):
-                    provider.pop(key_field, None)
-
     def _migrate_dsh_token_to_keyring(self) -> None:
         """加载时把磁盘遗留的明文 DSH 连接口令迁进钥匙串（whale.8）。
 
-        与 provider API Key 同一纪律：keyring 已有值不覆盖，迁移成功才丢弃内存明文；
+        keyring 已有值不覆盖，迁移成功才丢弃内存明文；
         set 失败（钥匙串不可用）保留明文在内存里维持可用，写盘剔除交给下次正常保存。
         """
         chat = self.data.get("chat")
@@ -1973,28 +1802,16 @@ class Config:
             store.delete(DSH_TOKEN_REF)
         self.data["chat"] = settings.to_dict(include_secrets=True)
 
-    def resolve_api_key(self, provider):
-        from .chat.models import SecretStore
-
-        return SecretStore().get(provider.api_key_ref) or provider.api_key
-
     def _redacted_data(self) -> dict:
-        """深拷贝待写盘数据，剔除所有明文凭据（provider API Key / DSH 连接口令）。
+        """深拷贝待写盘数据，剔除所有明文凭据（DSH 连接口令）。
 
-        keyring 不可用时（SecretStore.set 返回 False）设置对话框会把 key 放进
-        provider.api_key / vision_api_key 供本次运行使用；写盘时必须剔除，
-        避免明文落盘——key 只保留在内存（self.data），重启需重输。
-        DSH 连接口令同理：正式存储是系统钥匙串（ref=dsh/token），磁盘不留明文。
+        DSH 连接口令的正式存储是系统钥匙串（ref=dsh/token）；keyring 不可用时
+        （SecretStore.set 返回 False）设置对话框会把口令放进 ``chat.dsh.token``
+        供本次运行使用，写盘时必须剔除——口令只保留在内存（self.data），重启需重输。
         """
         write_data = copy.deepcopy(self.data)
         chat = write_data.get("chat")
         if isinstance(chat, dict):
-            providers = chat.get("providers")
-            if isinstance(providers, dict):
-                for provider in providers.values():
-                    if isinstance(provider, dict):
-                        provider.pop("api_key", None)
-                        provider.pop("vision_api_key", None)
             dsh = chat.get("dsh")
             if isinstance(dsh, dict):
                 dsh.pop("token", None)
@@ -2107,6 +1924,11 @@ class Config:
                                 "chat_api_url", "chat_model", "click_sound_path",
                                 "decode_broker_enabled"):
                     payload.pop(retired, None)
+                # D124：盘上残留的本地 provider 块在这里清掉（合并以盘上那份为底，读入即弃
+                # 的键不清就会被原样写回）——旧 provider 里可能还留着明文 API Key。
+                if isinstance(payload.get("chat"), dict):
+                    for retired in _CHAT_RETIRED_KEYS:
+                        payload["chat"].pop(retired, None)
                 agent_link = payload.get("agent_link")
                 if isinstance(agent_link, dict):
                     for retired in _AGENT_LINK_REMOVED_KEYS:

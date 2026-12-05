@@ -798,7 +798,7 @@ class ShellOverlayWindow(OverlayWindow):
             cb = getattr(self, "click_feedback", None)
             if callable(cb):
                 cb()  # 4.1c 点击音效（有无 click 素材都发声，同旧架构）
-            # 点击气泡族（余额/自言自语）：回调由壳注入（与 click_feedback 同位置）。
+            # 点击气泡族（点击台词/自言自语）：回调由壳注入（与 click_feedback 同位置）。
             # click_name = 本次点击实际绑定的动画名——只有 on_sprite_clicked 真改绑
             # 了 click clip（返回 True）anim_of 才是点击动画名；无 click 素材时它
             # 读到的是按下前/拖拽名的残留，按契约传 ""（调用方回退全局随机台词）。
@@ -1416,7 +1416,7 @@ class OverlayShell(QObject):
         """把壳层的窗口回调挂到该宿主的 overlay 上（新建与换屏共用一份清单）。"""
         overlay.edge_probe = host.probe
         overlay.click_feedback = self._click_feedback
-        # 点击气泡族（余额/点击自言自语）+ 点击音效：与 click_feedback 同位置注入
+        # 点击气泡族（点击台词/自言自语）+ 点击音效：与 click_feedback 同位置注入
         overlay._on_sprite_click = self._on_sprite_click
         # 4.1c 弹弓：controller 壳内一份，这里只接 config
         # （slingshot_enabled 热读，设置页即改即生效）。单窗下会话与绘制天然
@@ -1951,7 +1951,7 @@ class OverlayShell(QObject):
         return self._sprite_visible(sprite)
 
     def _sprite_host(self, sprite):
-        """sprite 的 pet 形宿主（余额/识屏等 host 形消费方用；主 = 壳本身）。"""
+        """sprite 的 pet 形宿主（识屏等 host 形消费方用；主 = 壳本身）。"""
         if sprite is None:
             return self
         host = self._sprite_hosts.get(sprite)
@@ -2240,11 +2240,6 @@ class OverlayShell(QObject):
             self._self_talk_hosts[sprite] = host
         return host
 
-    def _self_talk_host(self, sprite):
-        """该 sprite 的自言自语宿主（主 sprite = 壳自身，兼容 host 形调用）。"""
-        if sprite is None or sprite is getattr(self, "sprite", None):
-            return self
-        return self._self_talk_hosts.get(sprite)
 
     def _close_self_talk_host(self, sprite) -> None:
         host = self._self_talk_hosts.pop(sprite, None)
@@ -2552,8 +2547,7 @@ class OverlayShell(QObject):
     # ---- 气泡呈现（PetWindow.show_bubble / hold_bubble 等价）----
     def show_bubble(self, text: str, duration_ms: int = 3200,
                     subtitle: str | None = None, *, sticky: bool = False,
-                    buttons: list | None = None, title_first: bool = False,
-                    width_locked: bool = False, reserve: bool = True,
+                    buttons: list | None = None, reserve: bool = True,
                     accent: str | None = None, **_ignored) -> bool:
         """向主 sprite 头顶冒泡（window.py:3850-3886 的 sprite 等价语义）。
 
@@ -2581,15 +2575,12 @@ class OverlayShell(QObject):
                                           sticky=True, buttons=self._sticky_buttons,
                                           accent=accent)
         self._apply_bubble_interactive()
-        # Passive lyrics may be preempted by Agent status. Existing chat/alert
-        # reservations are never cleared or shortened by a lyric refresh.
+        # Passive bubbles may be preempted by Agent status. Existing chat/alert
+        # reservations are never cleared or shortened by a passive refresh.
         if reserve:
             self.hold_bubble(duration_ms / 1000.0 + 2.0)
         return self._show_bubble_text(str(text), duration_ms,
-                                      subtitle=str(subtitle or ""),
-                                      title_first=title_first,
-                                      width_locked=width_locked,
-                                      accent=accent)
+                                      subtitle=str(subtitle or ""), accent=accent)
 
     def alert_target_sprite(self):
         if not self._any_host_visible():
@@ -3160,42 +3151,40 @@ class OverlayShell(QObject):
         if now - self._last_look_ts < 4.0:
             self._look_bubble("喘口气嘛，刚看过啦…")
             return
+        # D124：视觉只走 DSH——没连 DSH 就当场说清楚，不冒「让我看看…」也不起线程。
+        from . import vision as vision_mod
+
+        settings = self._config.chat_settings()
+        dsh = vision_mod.dsh_vision_settings(settings)
+        if dsh is None:
+            self._show_bubble_text_for(target, vision_mod.not_connected_message(), 6000)
+            return
         self._last_look_ts = now
         self._look_busy = True
         self._look_bubble("让我看看…", 6000)
         # 主线程解析快照，后台 worker 只做网络/识图（同 window.py 的线程纪律）
-        settings = self._config.chat_settings()
-        # D81：DSH 已连接 → 视觉走 DSH；未连接 → 本地视觉兜底。
-        dsh = settings.dsh if getattr(settings, 'dsh', None) is not None and settings.dsh.enabled else None
-        provider = None
-        system_prompt = ""
-        if dsh is None:
-            provider = copy.copy(settings.active_config)
-            provider.api_key = self._config.resolve_api_key(provider)
         # 角色展示名按**发起者**的身份取（子宠可以有自己的角色）
         pet_name = self._config.character_display_name(str(
             self._sprite_config(self._look_sprite).get(
                 "character", catalog.DEFAULT_CHARACTER)))
         threading.Thread(
             target=self._look_worker,
-            args=(provider, system_prompt, pet_name, dsh),
+            args=(pet_name, dsh),
             daemon=True,
             name="overlay-look-screen",
         ).start()
 
-    def _look_worker(self, provider, system_prompt, pet_name: str = "", dsh=None) -> None:
+    def _look_worker(self, pet_name: str = "", dsh=None) -> None:
         from . import vision as vision_mod
 
         try:
             shot = vision_mod.capture_screen_bytes()
             app_info = vision_mod.foreground_app_info()
-            if dsh is not None:
-                reply = vision_mod.ask_about_screen_via_dsh(
-                    shot, app_info, dsh, pet_name=pet_name, entry='pet-screen',
-                )
-            else:
-                reply = vision_mod.ask_about_screen(
-                    shot, app_info, system_prompt, provider, pet_name=pet_name)
+            if dsh is None:
+                raise vision_mod.not_connected_error()
+            reply = vision_mod.ask_about_screen_via_dsh(
+                shot, app_info, dsh, pet_name=pet_name, entry='pet-screen',
+            )
             if shiboken6.isValid(self) is False:
                 return  # 壳已销毁：不再触碰信号
             user_text = f"[看看屏幕] 前台窗口：{app_info}" if app_info else "[看看屏幕]"
@@ -4461,7 +4450,7 @@ class OverlayShell(QObject):
         return bool(self._sprite_config(sprite).get("collision_enabled", True))
 
     def _apply_effective_mouse_through(self) -> None:
-        """有效穿透 = 用户手动穿透 OR 光标自动穿透（window.py:4204 同式）。
+        """有效穿透 = 用户手动穿透 OR 全屏时鼠标穿透（与 legacy 窗口同式）。
 
         逐宿主下发：穿透/避让都是"整组桌宠"的状态，只给主屏窗口设会让副屏那张
         overlay 一直吞点击（用户看到的是"副屏的宠盖住了我的桌面"）。
@@ -5006,7 +4995,7 @@ class OverlayShell(QObject):
         self._sync_alert_copy()
 
     def spawn_pet(self) -> None:
-        """生小肥鱼（app.py spawn_pet 进程内路径语义 + D6 无锁身份分配）。
+        """生成 / 恢复桌宠（app.py spawn_pet 进程内路径语义 + D6 无锁身份分配）。
 
         分配 slot 身份 → 建 per-pet 库 + 新 sprite（自主宠向右逐级错开，重叠
         规避由 body 钳制兜底）→ 进活跃清单并落盘。无可用身份时冒泡告知（B01，
@@ -6067,8 +6056,7 @@ class OverlayShell(QObject):
         """撞出这一事件的成员在哪块屏的宿主上（找不到 → 主宿主）。
 
         事件只带成员 id（``SpriteCollisionWorld._member_id``），多屏下同一个 id
-        只可能出现在一块屏的成员表里；找不到（纯静态成员对，实际不会发生）时
-        退回主宿主，绝不猜屏。
+        只可能出现在一块屏的成员表里；找不到时退回主宿主，绝不猜屏。
         """
         from .sprite_collision import SpriteCollisionWorld
         ids = (getattr(event, "a", None), getattr(event, "b", None))
@@ -6079,10 +6067,10 @@ class OverlayShell(QObject):
         return self._main_host
 
     def _on_collision_sound(self, event) -> None:
-        """碰撞音效（进程级共享播放器）：按事件所在屏的世界过岛击闸门。
+        """碰撞音效（进程级共享播放器）：按事件所在屏的世界过真撞击闸门。
 
-        播放器只持一个缺省世界（主宿主），故这里把"撞出这一事件的那块屏的世界"
-        显式传进去——副屏的岛击才不会被主屏的静态成员表漏判成普通对阈值。
+        播放器只持一个缺省世界（主宿主），故这里把撞出这一事件的那块屏的世界
+        显式传进去——闸门读的是同一个世界的 ``hit_min_dv``。
         """
         host = self._host_for_collision(event)
         world = host.collision if host is not None else None
@@ -6095,10 +6083,9 @@ class OverlayShell(QObject):
         只在**撞出这一事件的那块屏**的成员里反查：多屏下主/副屏各有成员表，
         拿主宿主的表查副屏事件会认错对象（撞的是同名 id 的另一只）。
 
-        不再用 hit_min_dv 二次过滤：CollisionEvent 只在真撞击时 fire，
-        且阈值已按 pair 类型分级（普通 300 / 撞静态成员 60 / thrown 任意）——
-        壳层再按 300 卡一刀会把 60-300 的岛撞（合法真撞击）整段截掉
-        （旧机低速撞岛也会挤压）。
+        不再按 hit_min_dv 二次过滤：CollisionEvent 只在真撞击时 fire，世界侧
+        已按 ``hit_dv >= hit_min_dv`` 判过；而事件只带冲量 j = dv × 质量，轻量
+        小鱼的真撞击 j 可以小于 hit_min_dv，壳层再卡一刀会把它整段截掉。
         """
         from .sprite_collision import SpriteCollisionWorld
         host = self._host_for_collision(event)
@@ -6118,8 +6105,8 @@ class OverlayShell(QObject):
         探头/彩蛋走**撞出这一事件的那块屏**自己的那份（逐屏一份），成员也只看
         那块屏的。
 
-        同 _on_collision_squash：不按 hit_min_dv 二次过滤（事件的阈值已按
-        pair 分级，岛撞 60-300 也是合法真撞击，旧机同样取消探头会话）。
+        同 _on_collision_squash：不按 hit_min_dv 二次过滤（世界侧只在真撞击时
+        fire，旧机同样在真撞击时取消探头会话）。
         """
         from .sprite_collision import SpriteCollisionWorld
         host = self._host_for_collision(event)

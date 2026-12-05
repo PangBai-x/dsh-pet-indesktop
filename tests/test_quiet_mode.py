@@ -249,7 +249,7 @@ class RecordingBubble:
 
             def show_text(inner, text, anchor, duration_ms, *, pet_scale=None,
                           subtitle="", sticky=False, buttons=None,
-                          title_first=False, width_locked=False, accent=None):
+                          accent=None):
                 inner.shown.append({
                     "text": str(text), "sticky": bool(sticky),
                     "duration_ms": int(duration_ms), "buttons": buttons,

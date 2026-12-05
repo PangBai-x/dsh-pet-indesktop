@@ -33,6 +33,7 @@ import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 import tests.test_sprite_menu_parity as parity
 from pet.app import AppShell
+from pet.chat.models import ChatSettings, DshSettings
 from pet.config import Config
 from pet.overlay_shell import OverlayShell
 from pet.pet_sprite import PetSprite
@@ -302,6 +303,9 @@ def test_look_screen_remembers_clicked_sprite(tmp_path, monkeypatch):
         child = _spawn_child(shell)
         child_bubble = shell._bubble_followers[child].bubble
         assert child_bubble is not None, "子宠必须有自己的气泡控件"
+        # D124：视觉只走 DSH——这条测的是连上之后的忙碌 / 冷却 / 同步，先把连接打开
+        monkeypatch.setattr(shell._config, "chat_settings",
+                            lambda: ChatSettings(dsh=DshSettings(enabled=True)))
         monkeypatch.setattr("pet.overlay_shell.threading.Thread", _Thread)
         menu = build_sprite_full_menu(shell, child)
         _require(menu, "看看屏幕").trigger()

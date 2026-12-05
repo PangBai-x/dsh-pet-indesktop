@@ -813,7 +813,6 @@ def test_about_to_quit_stops_voice_chime_service(tmp_path, monkeypatch):
     owner = AppShell(FakeApp(), cfg, enable_chat=False)
     owner.instance._create_ui = lambda cid: None
     owner.instance._apply_spawn_offset = lambda: None
-    owner._apply_balance_timer = lambda: None
     owner.instance.win = FakeWin()
     owner.start()
 

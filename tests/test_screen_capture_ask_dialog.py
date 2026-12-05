@@ -10,7 +10,7 @@
 4. **开新会话**：换图即清空旧消息与旧上下文（旧历史配新图是语义错乱）；
 5. **Esc 可关**，输入框聚焦时留给输入框自己（与结果面板同一条"不抢主人按键"的口径）。
 
-``VisionConversation`` 的组包契约在同一份文件里（首轮带图、后续轮纯文本、历史自持）。
+``VisionConversation`` 的组包契约在同一份文件里（首轮带图、后续轮纯文本；历史在 DSH 会话里）。
 
 纪律：offscreen，能直调的直调；涉及真线程的用例走事件同步 + 宽预算（不用固定
 sleep 猜时序）。
@@ -30,7 +30,7 @@ from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
-from pet.chat.models import ProviderConfig  # noqa: E402
+from pet.chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE  # noqa: E402
 from pet.screen_capture.ask_dialog import ScreenAskDialog, _Bubble  # noqa: E402
 from pet.screen_capture.session import SelectionRect  # noqa: E402
 from pet.screen_capture.vision_bridge import VisionConversation  # noqa: E402
@@ -82,22 +82,24 @@ def _texts(dialog) -> list[str]:
 
 
 class _VisionConfig:
-    """``resolve_chat_context`` 要的两个口（真 ``VisionConversation`` 用）。
+    """真 ``VisionConversation`` 要的配置面：一个**已启用**的 DSH 连接。
 
-    浮窗自己只把 config 存着、不读；真会话在 ``__init__`` 里把它解析成
-    ``(provider, system_prompt)``，所以这两个方法必须给得出东西。
+    浮窗自己只把 config 存着、不读；真会话在 ``__init__`` 里经
+    ``vision.dsh_vision_settings`` 取连接（D124 起视觉只走 DSH）。网络出口
+    ``post_messages_via_dsh`` 由各条用例替换成记录器，不打真实端点。
     """
 
     def chat_settings(self):
         return SimpleNamespace(
-            active_config=ProviderConfig.from_dict(
-                "t", {"model": "deepseek-v4-flash", "api_key": "sk-x"}),
+            dsh=SimpleNamespace(enabled=True, base_url="http://127.0.0.1:9", entry="pet-shot"),
         )
 
-    def resolve_api_key(self, _provider) -> str:
-        return "sk-x"
 
+class _NoDshConfig:
+    """没连接 DSH 的宿主。"""
 
+    def chat_settings(self):
+        return SimpleNamespace(dsh=SimpleNamespace(enabled=False))
 class _FakeConversation:
     """会话替身：记录 ``start`` 收到的图/上下文与 ``ask`` 收到的每一轮问题。"""
 
@@ -185,7 +187,7 @@ def test_opening_the_dialog_puts_nothing_on_the_wire(qapp, monkeypatch):
     from pet import vision as vision_mod
 
     sent: list = []
-    monkeypatch.setattr(vision_mod, "post_vision_messages",
+    monkeypatch.setattr(vision_mod, "post_messages_via_dsh",
                         lambda *args, **kwargs: sent.append(args) or "不该发生")
     dialog = ScreenAskDialog(_VisionConfig())   # 真会话（不是替身）
 
@@ -549,13 +551,20 @@ def test_the_dialog_card_renders_the_theme_surface(qapp):
 
 
 def _sent_messages(monkeypatch, reply: str = "答") -> list:
-    """把 `post_vision_messages` 换成记录器，返回"每一次发出去的 messages"。"""
+    """把 `post_messages_via_dsh` 换成记录器，返回每一次发出去的 (messages, entry)。"""
     from pet import vision as vision_mod
 
     sent: list = []
-    monkeypatch.setattr(vision_mod, "post_vision_messages",
-                        lambda messages, _p: sent.append(messages) or reply)
+    monkeypatch.setattr(
+        vision_mod, "post_messages_via_dsh",
+        lambda messages, _dsh, entry: sent.append((messages, entry)) or reply,
+    )
     return sent
+
+
+def _payloads(sent) -> list[list[dict]]:
+    """每一次发出去的 messages（去掉 entry 维度）。"""
+    return [messages for messages, _entry in sent]
 
 
 def test_first_turn_carries_the_image_and_later_turns_do_not(monkeypatch):
@@ -567,38 +576,36 @@ def test_first_turn_carries_the_image_and_later_turns_do_not(monkeypatch):
     conversation.ask("再详细点")
     conversation.ask("第三轮")
 
-    first, third = sent[0], sent[-1]
-    # whale.8：本地默认人格文案已摘除，视觉会话的 system 段为空
-    assert first[0]["role"] == "system" and first[0]["content"] == ""
-    user_first = first[1]
-    assert user_first["role"] == "user"
-    assert [part["type"] for part in user_first["content"]] == ["text", "image_url"]
-    assert user_first["content"][0]["text"] == "这是什么？"
-    assert user_first["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert {entry for _messages, entry in sent} == {"pet-shot"}, "截图问答固定走 pet-shot 入口"
+    first = sent[0][0]
+    assert [message["role"] for message in first] == ["user"], "桌宠只发本轮消息，不自带 system"
+    assert [part["type"] for part in first[0]["content"]] == ["text", "image_url"]
+    assert first[0]["content"][0]["text"] == "这是什么？"
+    assert first[0]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    # 图只出现在第一轮；之后每轮只有这一条纯文本（历史在 DSH 会话里）
+    assert sent[-1][0] == [{"role": "user", "content": [{"type": "text", "text": "第三轮"}]}]
+    with_image = [messages for messages in _payloads(sent)
+                  if any(part["type"] == "image_url" for part in messages[0]["content"])]
+    assert len(with_image) == 1 and with_image[0] is first
 
-    # 图只出现在第一轮：整包 messages 里带图（list 形式 content）的只有那一条
-    assert sum(1 for message in third if isinstance(message["content"], list)) == 1
-    assert isinstance(third[-1]["content"], str) and third[-1]["content"] == "第三轮"
 
-
-def test_the_conversation_holds_its_own_history(monkeypatch):
+def test_each_turn_sends_only_the_current_question(monkeypatch):
+    """历史由 DSH 会话自带：桌宠每一轮只发本轮文字，不把前几轮背着重发（红线 6）。"""
     sent = _sent_messages(monkeypatch, reply="答复")
     conversation = VisionConversation(_VisionConfig())
     conversation.start(_image())
 
     conversation.ask("第一问")
     conversation.ask("第二问")
-
-    assert [message["role"] for message in sent[-1]] == [
-        "system", "user", "assistant", "user"]
-    assert sent[-1][2]["content"] == "答复", "模型自己说过的话也进历史"
     conversation.ask("第三问")
-    assert [message["role"] for message in sent[-1]] == [
-        "system", "user", "assistant", "user", "assistant", "user"]
+
+    assert all(len(messages) == 1 for messages in _payloads(sent))
+    assert _payloads(sent)[-1] == [{"role": "user", "content": [{"type": "text", "text": "第三问"}]}]
+    assert all("答复" not in str(messages) for messages in _payloads(sent)), "模型说过的话不该由桌宠回传"
 
 
-def test_start_replaces_the_image_and_clears_the_history(monkeypatch):
-    """换图清史：旧历史配新图是语义错乱（模型会拿旧图回答新图的问题）。"""
+def test_start_replaces_the_image_and_starts_over(monkeypatch):
+    """换图重开：新图必须跟着新问题走（旧对话配新图是语义错乱）。"""
     sent = _sent_messages(monkeypatch)
     conversation = VisionConversation(_VisionConfig())
     conversation.start(_image())
@@ -607,14 +614,14 @@ def test_start_replaces_the_image_and_clears_the_history(monkeypatch):
     conversation.start(_image(80, 60))
     conversation.ask("第二问")
 
-    latest = sent[-1]
-    assert len(latest) == 2, "换图之后历史必须清空（只剩 system + 这一轮）"
-    assert latest[1]["content"][0]["text"] == "第二问"
-    assert [part["type"] for part in latest[1]["content"]] == ["text", "image_url"]
+    latest = sent[-1][0]
+    assert len(latest) == 1
+    assert latest[0]["content"][0]["text"] == "第二问"
+    assert [part["type"] for part in latest[0]["content"]] == ["text", "image_url"]
 
 
 def test_the_context_text_rides_along_with_the_first_turn_only(monkeypatch):
-    """识别文字是参考资料：跟着首轮发一次，之后的轮次靠历史（不重复背一段）。"""
+    """识别文字是参考资料：跟着首轮发一次，之后的轮次靠 DSH 会话历史（不重复背一段）。"""
     sent = _sent_messages(monkeypatch, reply="答复")
     conversation = VisionConversation(_VisionConfig())
     conversation.start(_image(), context_text="识别到的原文")
@@ -622,11 +629,11 @@ def test_the_context_text_rides_along_with_the_first_turn_only(monkeypatch):
     conversation.ask("这是什么？")
     conversation.ask("再详细点")
 
-    first_turn_text = sent[0][1]["content"][0]["text"]
+    first_turn_text = sent[0][0][0]["content"][0]["text"]
     assert "这是什么？" in first_turn_text
     assert "识别到的原文" in first_turn_text
-    assert sent[-1][-1]["content"] == "再详细点"
-    assert "识别到的原文" not in sent[-1][-1]["content"]
+    assert sent[-1][0][-1]["content"] == [{"type": "text", "text": "再详细点"}]
+    assert "识别到的原文" not in str(sent[-1])
 
 
 def test_a_new_session_does_not_carry_the_previous_context(monkeypatch):
@@ -635,12 +642,12 @@ def test_a_new_session_does_not_carry_the_previous_context(monkeypatch):
     conversation = VisionConversation(_VisionConfig())
     conversation.start(_image(), context_text="上一张图的文字")
     conversation.ask("第一问")
-    assert "上一张图的文字" in sent[-1][1]["content"][0]["text"]
+    assert "上一张图的文字" in sent[-1][0][0]["content"][0]["text"]
 
     conversation.start(_image(80, 60))
     conversation.ask("第二问")
 
-    assert "上一张图的文字" not in sent[-1][1]["content"][0]["text"]
+    assert "上一张图的文字" not in sent[-1][0][0]["content"][0]["text"]
 
 
 def test_ask_without_start_is_refused(monkeypatch):
@@ -652,6 +659,22 @@ def test_ask_without_start_is_refused(monkeypatch):
         conversation.ask("问")
 
 
+def test_conversation_without_dsh_refuses_explicitly_and_sends_nothing(monkeypatch):
+    """D124：没连 DSH 的宿主上，真会话一开口就报「还没连接 DSH」——不出网。
+
+    打开浮窗（准备图）本身仍然不出网；只有用户点「发送」那一下才显式失败。
+    """
+    from pet.vision import VisionError
+
+    sent = _sent_messages(monkeypatch)
+    conversation = VisionConversation(_NoDshConfig())
+    conversation.start(_image())
+
+    assert conversation.ready is True
+    with pytest.raises(VisionError) as exc:
+        conversation.ask("这是什么？")
+    assert str(exc.value) == DSH_NOT_ENABLED_MESSAGE
+    assert sent == []
 # ------------------------------------------------------------------ 盲审 M2：会话代号门
 
 

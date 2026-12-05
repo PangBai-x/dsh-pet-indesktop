@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""看看屏幕：截屏 → 内存 JPEG → 发给视觉模型 → 返回人设口吻的回应。
+"""看看屏幕 / 截图问答 / 主动识屏共用的视觉入口：截屏 → 内存 JPEG → DSH 会话 → 回应。
 
-隐私约定：截图只在内存中处理，全程不落盘，
-除用户自己配置的聊天 API 外不发送到任何地方。
+D81 起视觉走 DSH（附件协议 + 会话 prompt，大脑与密钥都只有一套）；D124 起桌宠侧
+的本地视觉路径整体删除——没连 DSH 时各入口显式报「还没连接 DSH」（:func:`not_connected_error`），
+后台的主动识屏则跳过并留痕。
+
+隐私约定：截图只在内存中处理，全程不落盘；图只发给主人自己连上的 DSH。
 """
 
 from __future__ import annotations
@@ -10,13 +13,9 @@ from __future__ import annotations
 import base64
 import ctypes
 import ctypes.wintypes
-import json
 import logging
 import sys
 import threading
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -27,69 +26,16 @@ from typing import Any
 #
 # 同样不在此处顶层 import pet.chat —— 无 Chat 变体打包时排除 pet.chat，
 # 顶层导入会导致 pet_entry_no_chat.py 启动即 ModuleNotFoundError。
-# 需要的地方在 ask_about_screen 内延迟导入。
+# 需要的地方（post_messages_via_dsh / dsh_vision_settings）在函数内延迟导入。
 
 log = logging.getLogger('dsh-pet-standalone')
 
-CURSOR_SHOWING = 0x00000001
-CURSOR_SUPPRESSED = 0x00000002
-
-
-class _CursorInfo(ctypes.Structure):
-    _fields_ = [
-        ('cbSize', ctypes.c_uint),
-        ('flags', ctypes.c_uint),
-        # ctypes.wintypes does not expose HCURSOR on every Python build;
-        # HANDLE has the same pointer-sized layout.
-        ('hCursor', ctypes.wintypes.HANDLE),
-        ('ptScreenPos', ctypes.wintypes.POINT),
-    ]
-
-
-def get_cursor_visibility(user32=None) -> str:
-    """Return SHOWING, HIDDEN, SUPPRESSED, or UNKNOWN without changing input."""
-    if sys.platform != 'win32':
-        return 'UNKNOWN'
-    try:
-        user32 = user32 or ctypes.windll.user32
-        get_cursor_info = user32.GetCursorInfo
-        get_cursor_info.argtypes = [ctypes.POINTER(_CursorInfo)]
-        get_cursor_info.restype = ctypes.wintypes.BOOL
-        info = _CursorInfo()
-        info.cbSize = ctypes.sizeof(_CursorInfo)
-        if not get_cursor_info(ctypes.byref(info)):
-            return 'UNKNOWN'
-        if info.flags & CURSOR_SHOWING:
-            return 'SHOWING'
-        if info.flags & CURSOR_SUPPRESSED:
-            return 'SUPPRESSED'
-        return 'HIDDEN'
-    except (AttributeError, OSError, TypeError, RuntimeError):
-        return 'UNKNOWN'
-
 MAX_EDGE = 768        # 缩到最长边 768px：够看懂屏幕，token 又不贵
 JPEG_QUALITY = 70
-DEFAULT_VISION_MODEL = 'deepseek-v4-flash-vision-exp'
 
 
 class VisionError(RuntimeError):
     pass
-
-
-def resolve_vision_model(p) -> str:
-    """本地兜底的视觉模型推导（D83）：恒按聊天模型推导——本身多模态的直接用，
-    ds 文本模型映射到预览版视觉模型。视觉模型的**唯一配置面**在 DSH 插件
-    （设置 → 鲸鱼娘 → 聊天配置 → 聊天模型 → 视觉模型）；连接 DSH 时识图走
-    DSH 会话，桌宠侧 vision_* 旧字段仅为存量配置往返兼容，不再参与解析。"""
-    m = (p.model or '').strip()
-    low = m.lower()
-    if 'vision' in low:
-        return m
-    if low.endswith('deepseek-v4-flash'):
-        return m + '-vision-exp'
-    if low.startswith('deepseek'):
-        return DEFAULT_VISION_MODEL
-    return m  # kimi 等本身多模态的模型直接用聊天模型
 
 
 def foreground_window_info() -> dict | None:
@@ -291,179 +237,16 @@ def capture_screen_bytes() -> bytes:
     return buf.getvalue()
 
 
-def _safe_detail(raw: str) -> str:
-    try:
-        data = json.loads(raw)
-        if isinstance(data, dict) and isinstance(data.get('error'), dict):
-            return str(data['error'].get('message', 'Provider 请求失败'))
-    except Exception:
-        pass
-    return ' '.join(raw.split())[:300] or 'Provider 请求失败'
-
-
-def _post_vision_request(
-    jpeg_bytes: bytes,
-    app_info: str,
-    system_prompt: str,
-    p,
-    memory_context: str = "",
-    consume_budget: Any = None,
-    pet_name: str = "",
-    user_text: str | None = None,
-    messages_override: list | None = None,
-) -> str:
-    """把 JPEG 二进制数据 + 前台窗口信息发给视觉模型，返回人设口吻的回应（非流式）。
-    核心内部函数：主动识屏与现有看看屏幕统一复用此函数。
-
-    ``user_text`` 给定时**整段取代**默认那套用户文本（含前台窗口元数据与
-    "截图里的桌宠就是你自己"的身份提示）：默认文本是给**整屏**看的陪伴式反应，
-    而「截图问答」发的是主人框选出的一小块，问的是"这里是什么"——两句话术不同题。
-    缺省 None 时逐字保持原行为。
-
-    ``messages_override`` 给定时**整条 messages 由调用方提供**（截图问答的多轮
-    对话浮窗用：首条用户消息带图、后续轮次带历史）。此时 ``jpeg_bytes`` 可为空
-    字节串、``app_info``/``user_text``/``memory_context``/``pet_name`` 不再参与
-    组包；端点解析、Key 纪律、重试、解析全部共用同一条路径。
-
-    consume_budget: 可选，每次真实 HTTP 请求前被调用（主动识屏用于按真实请求
-    次数消耗每日预算，避免一次触发多次重试却只记一次）。返回 False 表示预算
-    已耗尽，函数直接抛出 VisionError 停止后续重试。
-    pet_name: 可选，桌宠角色显示名；用于在 user 文本里追加自我识别提示，
-    让模型认出截图角落里的桌宠就是自己，而不是陌生程序。"""
-    # 延迟导入：无 Chat 变体（pet.chat 被排除）下本函数不会被调用
-    from .chat.providers import _make_ssl_context, normalize_chat_endpoint, build_browser_headers
-    # D83：本地兜底恒跟随聊天端点（视觉独立端点/密钥配置已从桌宠设置删除）；
-    # 连接 DSH 时根本不走这条本地路径，视觉模型在 DSH 插件侧单独配。
-    base_url = p.base_url
-    endpoint = normalize_chat_endpoint(base_url, p.chat_path)
-    if messages_override is None:
-        b64 = base64.b64encode(jpeg_bytes).decode('ascii')
-        if user_text is None:
-            user_text = build_look_user_text(app_info, memory_context, pet_name)
-        messages = [
-            {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': [
-                {'type': 'text', 'text': user_text},
-                {'type': 'image_url', 'image_url': {'url': f'data:image/jpeg;base64,{b64}'}},
-            ]},
-        ]
-    else:
-        messages = messages_override
-    payload = {
-        'model': resolve_vision_model(p),
-        'messages': messages,
-        'stream': False,
-        'temperature': p.temperature,
-        # ds 视觉模型是推理模型：reasoning 会先吃掉一大段 token，
-        # 给太少（如 512）会 finish_reason=length、content 为空 → 必须留足预算
-        'max_tokens': max(4096, min(int(p.max_tokens), 8192)),
-    }
-    model_name = payload['model']
-    if model_name.lower().startswith('deepseek') and 'deepseek' in base_url.lower():
-        # ds 视觉模型默认开推理（思考十几秒才说话），关掉后 1~2 秒直答
-        payload['thinking'] = {'type': 'disabled'}
-    headers = build_browser_headers({'Content-Type': 'application/json'})
-    # D83：本地兜底只用聊天凭据；旧 vision_api_key(_ref) 字段保留仅为存量配置
-    # 往返兼容，绝不参与鉴权（避免两套配置打架/旧 Key 泄漏到已换的端点）。
-    api_key = p.api_key
-    if api_key:
-        headers['Authorization'] = f'Bearer {api_key}'
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-        headers=headers,
-        method='POST',
-    )
-    data = None
-    last_error: Exception | None = None
-    for attempt in range(3):  # 网络错误退避重试；429/过载（免费模型高峰常见）额外重试一次
-        # 每次真实 HTTP 请求前消耗预算：主动识屏按真实请求次数计费，
-        # 一次触发多次重试各自占用额度；预算耗尽则立即停止，不再发起请求。
-        if consume_budget is not None:
-            if not consume_budget():
-                raise VisionError('每日请求上限已到，今天先陪你到这儿了')
-        try:
-            with urllib.request.urlopen(req, timeout=max(float(p.timeout), 60.0),
-                                        context=_make_ssl_context(p.verify_ssl)) as resp:
-                data = json.loads(resp.read().decode('utf-8', 'replace'))
-            break
-        except urllib.error.HTTPError as exc:
-            # CPython 3.11 官方 urllib/response.py 的 addbase 继承
-            # tempfile._TemporaryFileWrapper（3.12 起重构为继承 object）；
-            # HTTPError(fp=None) 时 addinfourl.__init__ 未执行、实例缺 file 键，
-            # exc.read() 会触发 KeyError('file')。防御：读不到响应体就当空处理，
-            # 不影响状态码判断。
-            try:
-                detail = exc.read(2048).decode('utf-8', 'replace')
-            except Exception:
-                detail = ""
-            if exc.code == 429 and attempt < 1:  # 429 最多重试 1 次
-                last_error = exc
-                time.sleep(2.0)  # 免费视觉模型高峰过载：稍等重试
-                continue
-            raise VisionError(_safe_detail(detail)) from exc
-        except (urllib.error.URLError, OSError) as exc:
-            last_error = exc
-        if attempt < 2:
-            time.sleep(1.0)
-    if data is None:
-        if isinstance(last_error, urllib.error.HTTPError):
-            raise VisionError('模型当前访问量大（免费档高峰限流），稍后再点一次试试') from last_error
-        reason = getattr(last_error, 'reason', last_error)
-        raise VisionError(f'网络连接失败：{reason}')
-
-    choices = data.get('choices') if isinstance(data, dict) else None
-    if not choices:
-        raise VisionError('视觉模型没说话（无 choices）')
-    msg = choices[0].get('message') or {}
-    content = msg.get('content')
-    if isinstance(content, list):  # 部分实现把 content 拆成 parts
-        content = ''.join(
-            str(part.get('text', '')) for part in content
-            if isinstance(part, dict) and part.get('type') == 'text'
-        )
-    text = content.strip() if isinstance(content, str) else ''
-    if not text:
-        finish = str(choices[0].get('finish_reason', ''))
-        reasoning = msg.get('reasoning_content')
-        if finish == 'length' and reasoning:
-            raise VisionError('她想太多把话噎住了（思考超 token），再点一次试试')
-        raise VisionError('视觉模型没说话（空回复）')
-    return text
-
-
-def ask_about_screen(image, app_info: str, system_prompt: str, p, pet_name: str = "",
-                     user_text: str | None = None) -> str:
-    """把截图（JPEG bytes）+ 前台窗口信息发给视觉模型，返回人设口吻的回应（非流式，一次拿整段）。
-    现为 _post_vision_request 的薄封装；历史兼容：传入 Path/str 时会读取文件 bytes。
-    ``user_text`` 见 ``_post_vision_request``：给定即整段取代默认用户文本。"""
-    jpeg_bytes = (
-        image if isinstance(image, (bytes, bytearray)) else Path(image).read_bytes()
-    )
-    return _post_vision_request(bytes(jpeg_bytes), app_info, system_prompt, p,
-                                pet_name=pet_name, user_text=user_text)
-
-
-def post_vision_messages(messages: list, p) -> str:
-    """多轮视觉对话的出口：``messages`` 由调用方组好（首条用户消息可带图）。
-
-    端点解析、Key 纪律（独立视觉端点绝不见聊天 Key）、重试与解析全部与
-    :func:`ask_about_screen` 共用 ``_post_vision_request`` 的同一实现——
-    本函数只是"messages 自带来"的那一个入口（截图问答浮窗的多轮对话用）。
-    """
-    return _post_vision_request(b"", "", "", p, messages_override=messages)
-
-
 # ── D81：视觉管线走 DSH（截图提问 / 看看屏幕） ──────────────────────────────
 #
 # 背景（D44 ④ 的显式后置）：视觉一直是「本地例外」，但 whale.8 删掉本地 LLM
 # 配置后，本地视觉只剩一个空 API Key（实测 401 Authentication Fails）——
 # 截图提问显示「发送失败」、看看屏幕显示「看不清啊…」。DSH 侧同一模型支持
 # 图片输入（实测同一张图答对内容），故当 ``chat.dsh.enabled`` 时视觉改走
-# DSH（附件协议 + 会话 prompt），本地路径保留为未连 DSH 时的兜底。
+# DSH（附件协议 + 会话 prompt）。本地路径已于 D124 删除：未连 DSH 一律显式报错。
 
 def build_look_user_text(app_info: str, memory_context: str = "", pet_name: str = "") -> str:
-    """「看看屏幕」的默认用户文本（本地视觉与 DSH 视觉共用同一话术，D81）。
+    """「看看屏幕」的默认用户文本（视觉走 DSH 的话术，D81 起）。
 
     默认文本是给**整屏**看的陪伴式反应；截图问答走自己的 SELECTION_PROMPT。
     自我识别提示：截图里通常也拍到了桌宠本体，不提示的话模型常把自己说成
@@ -489,11 +272,31 @@ def build_look_user_text(app_info: str, memory_context: str = "", pet_name: str 
 
 
 def dsh_vision_settings(settings: Any) -> Any:
-    """从 ChatSettings 取 DSH 连接；未启用/缺连接 → None（调用方回退本地视觉）。"""
-    dsh = getattr(settings, 'dsh', None)
-    if dsh is None or not bool(getattr(dsh, 'enabled', False)):
-        return None
-    return dsh
+    """从 ChatSettings 取 DSH 连接；未启用 → None。
+
+    判据与 ``chat.dsh_backend.dsh_settings_if_enabled`` 同源（只有那一份实现）。
+    D124 起没有本地视觉兜底：调用方拿到 None 必须显式报错——用户亲自触发的入口
+    抛 :func:`not_connected_error`，后台的主动识屏跳过并留痕。
+    """
+    try:
+        from .chat.dsh_backend import dsh_settings_if_enabled
+    except ModuleNotFoundError:
+        return None  # 无 Chat 变体：没有 DSH 后端可用
+    return dsh_settings_if_enabled(settings)
+
+
+def not_connected_message() -> str:
+    """「还没连接 DSH」这句话（红线 7）：视觉各入口共用，措辞只有一份。"""
+    try:
+        from .chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE
+    except ModuleNotFoundError:
+        return "还没连接 DSH：这个版本没有 DSH 后端"
+    return DSH_NOT_ENABLED_MESSAGE
+
+
+def not_connected_error() -> VisionError:
+    """「还没连接 DSH」的显式错误：截图问答等「调用即报错」的入口用它。"""
+    return VisionError(not_connected_message())
 
 
 def _dsh_with_entry(dsh: Any, entry: str) -> Any:
@@ -537,7 +340,7 @@ def ask_about_screen_via_dsh(
     image: bytes, app_info: str, dsh: Any, *, pet_name: str = '',
     memory_context: str = '', entry: str = 'pet-screen',
 ) -> str:
-    """「看看屏幕」的 DSH 版本：与 :func:`ask_about_screen` 同话术、不同后端。"""
+    """「看看屏幕」：截屏 + 默认话术 → DSH 视觉会话（``pet-screen`` 入口）。"""
     return ask_via_dsh(
         bytes(image),
         user_text=build_look_user_text(app_info, memory_context, pet_name),

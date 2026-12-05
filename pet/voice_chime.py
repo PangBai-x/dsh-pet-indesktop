@@ -224,13 +224,6 @@ def clean_backend(value) -> str:
     return text if text in _local_backend_ids() else DEFAULT_BACKEND
 
 
-def synth_ext(backend) -> str:
-    """该后端产物的扩展名（缓存文件名用）：由 provider 的合成计划给出。"""
-    provider = tts.get(clean_backend(backend))
-    if provider is None:
-        return "mp3"
-    return str(provider.plan(provider.values({})).get("ext") or "mp3")
-
 
 def synth_attempts(cfg: dict, secrets: dict | None = None) -> tuple[tts.TtsAttempt, ...]:
     """按配置给出合成尝试序列（主后端优先，再回退带 ``is_fallback`` 的后端）。

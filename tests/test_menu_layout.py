@@ -485,7 +485,6 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         cfg = FakeConfig()
         on_open_chat = lambda self: None
         on_look_screen = lambda self: None
-        on_show_balance = lambda self, parent=None: None
         on_check_update = lambda self, parent=None: None
         on_open_modern_settings = lambda self: None
         on_spawn_pet = lambda self: None

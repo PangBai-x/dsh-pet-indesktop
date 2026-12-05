@@ -406,8 +406,8 @@ FEATURES: dict[str, FeatureSpec] = {
     #         （config.py 不写默认值，只有 chat/models.py:60-62 的 dataclass 默认）
     #         + config.py:1328-1329（hotkey_look_screen / hotkey_screen_capture）
     #   硬依赖 chat：翻译/问答走 chat 文本接口（screen_capture/translate.py:60-80）。
-    #   ⚠️ pet/vision.py 同时提供「前台窗口/光标查询」，被全屏自动隐藏与光标穿透
-    #   复用（platform_win.py:380、window_screen.py:70），门控只能切「截图→模型」
+#   ⚠️ pet/vision.py 同时提供「前台窗口查询」，被全屏自动隐藏复用
+#   （window_screen.py），门控只能切「截图→模型」
     #   那一段，不能整模块挡——本清单只声明模块边界，切点留给执行层。
     "vision": FeatureSpec(
         id="vision",
@@ -418,18 +418,14 @@ FEATURES: dict[str, FeatureSpec] = {
         requires=("chat",),
         optional_deps=(),
         menu_action_ids=("look_screen", "screen_capture"),
+        # D124：chat.providers.<id>.vision_* 五个本地视觉键随本地 LLM 路径删除
         config_keys=(
-            "chat.providers.<id>.vision_same_as_chat",
-            "chat.providers.<id>.vision_model",
-            "chat.providers.<id>.vision_base_url",
-            "chat.providers.<id>.vision_api_key_ref",
-            "chat.providers.<id>.vision_api_key",
             "hotkey_look_screen",
             "hotkey_screen_capture",
         ),
         needs_network=True,
         needs_brain=True,
-        needs_paid=True,  # 复用 chat 的 provider（视觉模型按 provider 配置）
+        needs_paid=True,  # 视觉走 DSH 会话（图片按档的视觉模型计费）
         needs_external_process=True,  # OCR 子进程 python -m pet.screen_capture.ocr_worker
         batch=BATCH_THIRD,
         entry_names=("「看看屏幕」「截图提问」及对应全局快捷键",),
@@ -473,8 +469,8 @@ FEATURES: dict[str, FeatureSpec] = {
     # ============================================================ 第三批：联动
     # Agent 联动 agent_link —— ENTRY-INVENTORY §agent_link
     #   菜单：registry.py:363（agent_link）。
-    #   配置：config.py:253-272（`agent_link` 字典，14 个子键）
-    #         + config.py:1204（pnpm_bin；D95 起与系统工具的 Harness 不再共用）
+    #   配置：config.py（`agent_link` 字典）+ `pnpm_bin`（agent_link 装桥专用；
+    #         D95 起不再与「系统工具」共用）
     #   needs_network：联动本身只读本地，但桥接安装/状态探测会走网络，所以记 True。
     "agent_link": FeatureSpec(
         id="agent_link",

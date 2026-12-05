@@ -179,7 +179,8 @@ def _config(**overrides):
     return {"translation": data}
 
 
-def test_no_configured_provider_returns_none_for_chat_fallback(monkeypatch):
+def test_no_configured_provider_returns_none_so_the_caller_reports(monkeypatch):
+    """一家都没添加 → 返回 None：调用方据此显式报「要先添加翻译服务」（D124 起没有聊天模型兜底）。"""
     monkeypatch.setattr(translation_secrets, "get", lambda ref: "")
     assert translate_api.translate_with_api("hello", {"translation": {}}) is None
 

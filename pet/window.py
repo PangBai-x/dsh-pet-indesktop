@@ -2180,28 +2180,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             # mask 生成（canvas 绘制 + createAlphaMask + QRegion，P0 观测）。
             perfstats.time('rebuild.mask', perfstats.clock() - _mask_t0)
 
-    def collision_content_rect(self) -> QRect:
-        """碰撞用的角色区域（全局坐标）。
-
-        优先取角色声明的稳定身体框（manifest body_box，与摆放/贴边钳制同一个
-        锚，按 alpha≥128 量出，即"看得见的身体"）；未声明的角色包回退"当前动画
-        各帧包围盒的并集"（改造前口径），尚无并集时再回退当前帧区域。
-
-        为什么不一律用并集：并集把动画里走过的位移也并进来，而且按动画缓存、
-        只增不减——实测「左转奔跑」并集 294px vs 可见身体 184px（scale 0.85），
-        两鱼都在这条动画时可见之间还留 105px 空隙就判碰撞（待机体 15px），表现
-        为"没碰到却被挤动、碰撞体积时大时小"。
-        """
-        frame_rect = self.frameGeometry()
-        character = str(self.cfg.get('character', '') or '')
-        if catalog.character_body_box(character) is not None:
-            sbr = self._stable_body_local_rect()
-            if not sbr.isEmpty():
-                return QRect(frame_rect.topLeft() + sbr.topLeft(), sbr.size())
-        local = self._collision_local_bounds
-        if local is not None and not local.isEmpty():
-            return QRect(frame_rect.topLeft() + local.topLeft(), local.size())
-        return self.visible_content_rect()
 
     def character_local_region(self) -> QRect:
         """当前角色可见区域（窗口局部坐标）；供贴边/气泡定位等增量功能复用。"""
@@ -3373,22 +3351,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         volume = float(self.cfg.get("click_sound_volume", 0.70))
         play_sound(path, volume=volume)
 
-    def _play_collision_sound(self) -> None:
-        if not self.collision_sound_enabled:
-            return
-        now = time.monotonic()
-        if now - self._last_collision_sound_at < 0.25:
-            return
-        self._last_collision_sound_at = now
-        volume = self.collision_sound_volume
-        pair = resolve_click_sound_pair(self.cfg.get("click_sound_pack"), data_dir=self.cfg.dir)
-        if pair is not None:
-            play_press_sound(pair, volume)
-        else:
-            candidates = resolve_click_sound_candidates(self.cfg.get("click_sound_pack"), data_dir=self.cfg.dir)
-            path = choose_sound(candidates)
-            if path is not None:
-                play_sound(path, volume=volume)
 
     # ================================================================ 看看屏幕
     def _on_look_screen(self) -> None:
@@ -3406,20 +3368,18 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         if now - self._last_look_ts < 4.0:
             self.show_bubble("喘口气嘛，刚看过啦…")
             return
+        # D124：视觉只走 DSH——没连 DSH 就当场说清楚，不冒「让我看看…」也不起线程。
+        from . import vision as vision_mod
+
+        settings = self.cfg.chat_settings()
+        dsh = vision_mod.dsh_vision_settings(settings)
+        if dsh is None:
+            self.show_bubble(vision_mod.not_connected_message(), duration_ms=6000)
+            return
         self._last_look_ts = now
         self._look_busy = True
         self.show_bubble("让我看看…", 6000)
 
-        # 在主线程解析好快照，避免后台 worker 线程改写共享配置对象
-        import copy
-        settings = self.cfg.chat_settings()
-        # D81：DSH 已连接 → 视觉走 DSH（shared brain）；未连接 → 本地视觉兜底。
-        dsh = settings.dsh if getattr(settings, 'dsh', None) is not None and settings.dsh.enabled else None
-        provider = None
-        system_prompt = ""
-        if dsh is None:
-            provider = copy.copy(settings.active_config)
-            provider.api_key = self.cfg.resolve_api_key(provider)
         # 自我识别提示用的角色显示名（截图里的桌宠就是它自己）；别名优先
         pet_name = self.cfg.character_display_name(
             str(self.cfg.get('character', catalog.DEFAULT_CHARACTER))
@@ -3427,7 +3387,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
 
         threading.Thread(
             target=self._look_worker,
-            args=(provider, system_prompt, pet_name, dsh),
+            args=(pet_name, dsh),
             daemon=True,
             name="pet-look-screen",
         ).start()
@@ -3436,21 +3396,18 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         """公开转发：触发一次"看看屏幕"识别（等价 _on_look_screen）。"""
         self._on_look_screen()
 
-    def _look_worker(self, provider: Any, system_prompt: str, pet_name: str = "", dsh: Any = None) -> None:
+    def _look_worker(self, pet_name: str = "", dsh: Any = None) -> None:
         # 延迟导入：无 Chat / 不使用「看看屏幕」的实例启动时不加载 PIL
         from . import vision as vision_mod
         try:
             shot = vision_mod.capture_screen_bytes()
             app_info = vision_mod.foreground_app_info()
-            if dsh is not None:
-                # D81：DSH 视觉（附件协议）——与聊天同一个大脑、同一套密钥
-                reply = vision_mod.ask_about_screen_via_dsh(
-                    shot, app_info, dsh, pet_name=pet_name, entry='pet-screen',
-                )
-            else:
-                reply = vision_mod.ask_about_screen(
-                    shot, app_info, system_prompt, provider, pet_name=pet_name
-                )
+            if dsh is None:
+                raise vision_mod.not_connected_error()
+            # D81：DSH 视觉（附件协议）——与聊天同一个大脑、同一套密钥
+            reply = vision_mod.ask_about_screen_via_dsh(
+                shot, app_info, dsh, pet_name=pet_name, entry='pet-screen',
+            )
             if shiboken6.isValid(self) is False:
                 return  # 窗口已销毁（退出/切角色），不再触碰信号
             user_text = f"[看看屏幕] 前台窗口：{app_info}" if app_info else "[看看屏幕]"
@@ -3678,9 +3635,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         """Compatibility delegation (window_alerts.schedule_self_talk)."""
         return window_alerts.schedule_self_talk(self, *args, **kwargs)
 
-    def _expression_style_text(self, *args, **kwargs):
-        """Compatibility delegation (window_alerts.expression_style_text)."""
-        return window_alerts.expression_style_text(self, *args, **kwargs)
 
     def _show_self_talk_text(self, *args, **kwargs):
         """Compatibility delegation (window_alerts.show_self_talk_text)."""
@@ -3702,10 +3656,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         """声明重要气泡占用时长（自言自语在此期间让路）。"""
         self._bubble_busy_until = max(self._bubble_busy_until, time.monotonic() + max(0.0, seconds))
 
-    @staticmethod
-    def _alert_survives_suppression(*args, **kwargs):
-        """Compatibility delegation (window_alerts.alert_survives_suppression)."""
-        return window_alerts.alert_survives_suppression(*args, **kwargs)
 
     def set_bubble_suppressed(self, *args, **kwargs):
         """Compatibility delegation (window_alerts.set_bubble_suppressed)."""
@@ -3725,7 +3675,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
 
     def show_bubble(self, text: str, duration_ms: int = 3200, subtitle: str | None = None,
                     *, sticky: bool = False, buttons: list[tuple[str, object]] | None = None,
-                    title_first: bool = False, width_locked: bool = False,
                     reserve: bool = True, accent: str | None = None) -> bool:
         """向桌宠头顶冒泡提示（app 层反馈用，非侵入）。重要气泡会占用气泡位。
 
@@ -3764,13 +3713,12 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             )
             return True
         _set_speech_bubble_interactive(self)
-        # Match the overlay host: lyrics do not reserve the notification slot.
+        # Match the overlay host: passive bubbles do not reserve the notification slot.
         if reserve:
             self.hold_bubble(duration_ms / 1000.0 + 2.0)
         self._speech_bubble.show_text(
             str(text), window_placement.bubble_anchor_rect(self), duration_ms, pet_scale=self.scale,
-            subtitle=str(subtitle or ""), title_first=title_first, width_locked=width_locked,
-            accent=accent)
+            subtitle=str(subtitle or ""), accent=accent)
         return True
 
     def hide_bubble(self, *args, **kwargs):

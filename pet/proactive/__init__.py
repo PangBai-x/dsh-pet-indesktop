@@ -6,7 +6,7 @@
 - pet/proactive_limiter.py — ProactiveLimiter + effective_proactive_config 及其依赖。
 
 本文件保留：纯逻辑算法（白名单匹配、dHash、停留/闲置/观察判定）与
-ProactiveScreenWatcher（Qt 观察器 / 截图 worker / provider 解析 / 请求管线），
+ProactiveScreenWatcher（Qt 观察器 / 截图 worker / DSH 视觉请求管线），
 并对拆分组件做 re-export 以维持既有 `from pet.proactive import ...` 兼容。
 """
 
@@ -284,6 +284,7 @@ class ProactiveScreenWatcher:
         self._worker_busy: bool = False
         self._request_in_flight: bool = False  # 视觉请求进行中：同时只允许一条完整 pipeline
         self._generation: int = 0  # 代次令牌：pause/关闭 时自增，使已派发/排队的任务失效
+        self._dsh_missing_warned: bool = False  # 未连接 DSH 的留痕只记一次，连上后复位
 
         state_path = self.cfg.dir / "proactive_screen_state.json"
         self.limiter = ProactiveLimiter(
@@ -349,6 +350,13 @@ class ProactiveScreenWatcher:
         eff = effective_proactive_config(self.cfg.get("proactive_screen", {}))
         if not eff["enabled"] or not eff["whitelist"]:
             self._timer.stop()
+            return
+
+        # G0 连接守卫（D124）：真实模式的主动识屏只走 DSH 视觉——没连 DSH 就不抓图、
+        # 不占冷却。后台功能没有用户在等，不打扰桌面；留一条 warning（同一轮未连接只记
+        # 一次）。dry-run（只记日志的试运行）本来就不请求模型，不需要连接。
+        if not self.limiter.dry_run and self._dsh_vision_config() is None:
+            self._note_dsh_missing()
             return
 
         # G1 桌宠守卫
@@ -515,6 +523,17 @@ class ProactiveScreenWatcher:
                     )
                     return
 
+            # G0 连接守卫（D124，与 _on_tick 的同一道闸）：真实模式的视觉只走 DSH——拿不到
+            # 连接就不占冷却、不冒先兆、不发请求（配置状态，不计熔断）。截图派发到现在之间
+            # 连接可能刚被关掉，所以这里再判一次。dry-run 不请求模型，不需要连接。
+            dsh = None
+            if not self.limiter.dry_run:
+                dsh = self._dsh_vision_config()
+                if dsh is None:
+                    self._note_dsh_missing()
+                    return
+                self._dsh_missing_warned = False
+
             # G6 严格频控门禁二次确认（原子判定+盖章，多开不互相踩冷却）
             ok, reason = self.limiter.try_acquire()
             if not ok:
@@ -554,14 +573,6 @@ class ProactiveScreenWatcher:
                 img.convert("RGB").save(buf, "JPEG", quality=70)
                 jpeg_bytes = buf.getvalue()
 
-            # 解析 Provider（手册 §6：免费优先策略）；DSH 已连接则走 DSH 视觉
-            # （D82，与「看看屏幕」同一接缝），本地 provider 不再解析
-            dsh = self._dsh_vision_config()
-            system_prompt = ""
-            if dsh is not None:
-                provider = None
-            else:
-                provider, system_prompt = self._resolve_vision_provider(eff)
 
             # 短期陪伴记忆（Phase 5）：分类活动并构造上下文
             proc_name = str(info.get("process", "")).strip()
@@ -575,7 +586,7 @@ class ProactiveScreenWatcher:
             self._request_in_flight = True  # 请求完成前不再派新 pipeline
             threading.Thread(
                 target=self._worker_request_vision,
-                args=(jpeg_bytes, app_str, system_prompt, provider, memory_ctx, proc_name, win_title, current_act, self._generation, dsh),
+                args=(jpeg_bytes, app_str, memory_ctx, proc_name, win_title, current_act, self._generation, dsh),
                 daemon=True,
                 name="proactive-vision-requester",
             ).start()
@@ -614,13 +625,11 @@ class ProactiveScreenWatcher:
         )
 
     def _dsh_vision_config(self) -> Any:
-        """DSH 连接（`chat.dsh` 已启用）→ 视觉走 DSH；否则 None = 本地兜底。
+        """DSH 连接（`chat.dsh` 已启用）→ 视觉走 DSH；否则 None = 跳过本次识屏。
 
-        D82（2026-12-01 用户口径「主动识屏也做」）：whale.8 删本地 LLM 后本地视觉
-        密钥为空（实测 401），与「看看屏幕/截图提问」同一病根；这里复刻 D81 的
-        接缝——DSH 连接开着就让 DSH 生成，本地 provider 只在未连接时兜底。
-        读的是 ``self.cfg.chat_settings()``（进程级共享配置），与「看看屏幕」
-        同一个 DSH 闸门口径。
+        D82（2026-12-01 用户口径「主动识屏也做」）：DSH 连接开着就让 DSH 生成。
+        D124 起桌宠没有本地视觉兜底——未连接时不再发请求。读的是
+        ``self.cfg.chat_settings()``（进程级共享配置），与「看看屏幕」同一个判据。
         """
         try:
             from .. import vision
@@ -629,32 +638,24 @@ class ProactiveScreenWatcher:
         except Exception:
             import logging
 
-            logging.warning("主动识屏读取 DSH 连接失败，回退本地视觉", exc_info=True)
+            logging.warning("主动识屏读取 DSH 连接失败，本次跳过", exc_info=True)
             return None
 
-    def _resolve_vision_provider(self, eff: dict) -> tuple[Any, str]:
-        """解析视觉请求的 provider 与 system_prompt（手册 §6）。
+    def _note_dsh_missing(self) -> None:
+        """未连接 DSH 的留痕（红线 7：不静默）：同一轮未连接只记一条 warning，连上后复位。"""
+        if self._dsh_missing_warned:
+            return
+        self._dsh_missing_warned = True
+        import logging
 
-        provider 做浅拷贝再注入 key，避免与聊天共享的可变对象产生竞态。
-        D83：本地兜底恒跟随聊天模型（独立视觉端点/密钥已从桌宠设置删除；`prefer_free_provider`
-        开关已随设置行退役，残值由 effective_proactive_config 丢弃）；
-        连接 DSH 时识图直接走 DSH 会话，模型取插件「视觉模型」配置。
-        """
-        import copy
-
-        chat_settings = self.cfg.chat_settings()
-        provider = copy.copy(chat_settings.active_config)
-        provider.api_key = self.cfg.resolve_api_key(provider)
-        # whale.8：本地默认人格文案已摘除（人格由 DSH 注入），识屏请求不再带人设段。
-        system_prompt = ""
-        return provider, system_prompt
+        logging.getLogger(__name__).warning(
+            "主动识屏：还没连接 DSH，已跳过（到「设置 → DSH 连接」打开后自动恢复）"
+        )
 
     def _worker_request_vision(
         self,
         jpeg_bytes: bytes,
         app_str: str,
-        system_prompt: str,
-        provider: Any,
         memory_ctx: str = "",
         proc_name: str = "",
         win_title: str = "",
@@ -662,28 +663,26 @@ class ProactiveScreenWatcher:
         gen: int = -1,
         dsh: Any = None,
     ) -> None:
-        """后台线程：发起大模型视觉请求，处理重试/熔断，并通过桥接信号在桌宠冒泡。
+        """后台线程：发起 DSH 视觉请求，处理熔断，并通过桥接信号在桌宠冒泡。
 
-        ``dsh`` 非空 = 走 DSH 视觉（D82，``vision.ask_about_screen_via_dsh``，
-        与「看看屏幕」同话术）；此时仍先走 :meth:`ProactiveLimiter.consume_budget`
-        ——主动识屏的每日额度是本地护栏，DSH 只是换后端，额度语义不变。
+        走 D82 的接缝（``vision.ask_about_screen_via_dsh``，与「看看屏幕」同话术）；
+        先过 :meth:`ProactiveLimiter.consume_budget`——主动识屏的每日额度是本地
+        护栏，额度语义不变。``dsh`` 为空 = 没连 DSH：跳过且不计熔断（配置状态，
+        不是模型故障）。
         """
         from .. import vision
 
         pet_name = self.pet_name()
         try:
-            if dsh is not None:
-                if not self.limiter.consume_budget():
-                    raise vision.VisionError("今日主动识屏额度已用完")
-                reply = vision.ask_about_screen_via_dsh(
-                    jpeg_bytes, app_str, dsh,
-                    pet_name=pet_name, memory_context=memory_ctx, entry='pet-screen',
-                )
-            else:
-                reply = vision._post_vision_request(
-                    jpeg_bytes, app_str, system_prompt, provider, memory_context=memory_ctx,
-                    consume_budget=self.limiter.consume_budget, pet_name=pet_name,
-                )
+            if dsh is None:
+                self._note_dsh_missing()
+                return
+            if not self.limiter.consume_budget():
+                raise vision.VisionError("今日主动识屏额度已用完")
+            reply = vision.ask_about_screen_via_dsh(
+                jpeg_bytes, app_str, dsh,
+                pet_name=pet_name, memory_context=memory_ctx, entry='pet-screen',
+            )
             # 代次隔离：请求在飞期间用户关闭功能/隐藏窗口（pause 翻转代次）时，
             # 迟到答复一律丢弃——不冒泡、不耗额度计数、不写陪伴记忆。
             if gen >= 0 and gen != self._generation:

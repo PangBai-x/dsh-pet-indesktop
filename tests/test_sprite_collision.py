@@ -2,7 +2,7 @@
 """pet/sprite_collision.py 的纯逻辑测试（零 Qt：轻量假 sprite 鸭子类型）。
 
 覆盖：两体弹性碰撞、拖拽方无限质量、扫掠防穿透、位置分离去抖、真撞击
-置 thrown + 限速、静态成员反弹（灵动岛预留 API）、on_collision 回调。
+置 thrown + 限速、on_collision 回调。
 """
 
 import math
@@ -120,7 +120,7 @@ def test_momentum_conserved_with_default_restitution():
 
 
 def test_dragged_sprite_is_infinite_mass():
-    """拖拽中 = 无限质量：撞来的停住（非静态无限质量 e=0 吸能），被握的岿然不动。"""
+    """拖拽中 = 无限质量：撞来的贴停不弹飞（无限质量 e=0 吸能），被握的岿然不动。"""
     world = SpriteCollisionWorld()
     a = FakeSprite(0, 0, vx=500, collision_id="a")
     b = FakeSprite(90, 0, vx=0, collision_id="b")
@@ -225,32 +225,6 @@ def test_already_thrown_absorbs_contact_impulse_above_floor():
     assert a.interaction_state == INTERACTION_NORMAL
 
 
-def test_static_member_bounces_with_trampoline_restitution():
-    """静态成员（灵动岛预留 API）：STATIC_RESTITUTION=1.3 果冻墙加速弹开。"""
-    world = SpriteCollisionWorld()
-    world.add_static_member("island", 300, 0, 40, 200)
-    # A 圆心 (280,100) 正对岛中圆 (320,100)：法线纯 +x，切向速度为零不吃摩擦
-    a = FakeSprite(230, 50, vx=500, collision_id="a")
-    events = []
-    world.add_collision_listener(events.append)
-    world.tick([a], 0.016)
-    # e=1.3：vn=-500 → dv_a=-1150，末速 500-1150=-650（出射/入射 = 1.3，加速弹开）
-    assert a.velocity.x() == -650.0
-    assert a.interaction_state == INTERACTION_THROWN
-    # 撞静态成员命中阈值放宽到 60：dv=1150 >> 60，回调触发
-    assert len(events) == 1
-    assert events[0].pair == "a|island"
-    # 注销后不再参与结算
-    world.remove_static_member("island")
-    a.set_velocity(FakePoint(500, 0))
-    a.set_pos(FakePoint(230, 50))
-    a.interaction_state = INTERACTION_NORMAL
-    world.tick([a], 0.016)
-    assert a.velocity.x() == 500.0
-    assert a.interaction_state == INTERACTION_NORMAL
-    assert len(events) == 1
-
-
 def test_on_collision_listener_receives_hit_details():
     """on_collision 回调负载：撞击对、冲量大小、接触点、法线。"""
     world = SpriteCollisionWorld()
@@ -276,7 +250,7 @@ def test_on_collision_listener_receives_hit_details():
 
 
 def test_member_flags_match_coordinator_semantics():
-    """快照语义：拖拽 → FLAG_DRAGGING + 无限质量；静态 → FLAG_STATIC + 无限质量。"""
+    """快照语义：拖拽 → FLAG_DRAGGING + 无限质量；抛掷态同样随快照透出。"""
     world = SpriteCollisionWorld()
     sprite = FakeSprite(0, 0, collision_id="s")
     member = world._member_from_sprite(sprite)
@@ -287,10 +261,11 @@ def test_member_flags_match_coordinator_semantics():
     dragged = world._member_from_sprite(sprite)
     assert dragged.flags & collision.FLAG_DRAGGING
     assert dragged.is_infinite_mass
-    world.add_static_member("isle", 0, 0, 40, 200)
-    static = world._static_member_state("isle", world._static_members["isle"])
-    assert static.flags & collision.FLAG_STATIC
-    assert static.is_infinite_mass
+    sprite.dragging = False
+    sprite.interaction_state = INTERACTION_THROWN
+    thrown = world._member_from_sprite(sprite)
+    assert thrown.flags & collision.FLAG_THROWN
+    assert not thrown.is_infinite_mass
 
 
 # ---------------------------------------------------------------- V-2：body_box 口径
@@ -334,8 +309,8 @@ def test_static_world_skips_solve(monkeypatch):
     assert len(calls) == 1
 
 
-def test_world_wakes_on_motion_and_static_change(monkeypatch):
-    """签名变化（位移）或静态成员变更 → 立即恢复求解。"""
+def test_world_wakes_on_motion(monkeypatch):
+    """签名变化（位移）→ 立即恢复求解。"""
     calls = []
     real_solve = collision.solve_multi_body_collision
     monkeypatch.setattr(collision, "solve_multi_body_collision",
@@ -353,42 +328,6 @@ def test_world_wakes_on_motion_and_static_change(monkeypatch):
 
     world.tick([a, b], 0.016)               # 再次静止 → 跳过
     assert len(calls) == 2
-    world.add_static_member("island", 100, 100, 200, 80)  # 静态变更 → 唤醒
-    world.tick([a, b], 0.016)
-    assert len(calls) == 3
-
-
-# ---------------------------------------------------------------- D9：岛 stadium（胶囊圆链）
-def test_capsule_circles_geometry():
-    from pet.sprite_collision import capsule_circles
-    # 宽扁岛 600×90：高度截到 44（island_collision._CAPSULE_HEIGHT 口径），
-    # r=22，轴线 y=top+22，x∈[left+22, left+578]，圆间距 ≤ r 连续覆盖
-    circles = capsule_circles(100, 200, 600, 90)
-    r = 22.0
-    assert all(c[2] == r for c in circles)
-    assert circles[0][0] == 100 + r and circles[-1][0] == 100 + 600 - r
-    assert all(c[1] == 200 + r for c in circles)
-    gaps = [circles[i + 1][0] - circles[i][0] for i in range(len(circles) - 1)]
-    assert all(g <= r + 1e-9 for g in gaps)      # 连续覆盖无空档
-    # 窄于高度上限的岛：高度不截断
-    small = capsule_circles(0, 0, 200, 30)
-    assert small[0][2] == 15.0
-
-
-def test_static_member_capsule_covers_axis_midpoint():
-    """胶囊中段的碰撞（内切三圆口径会漏——两端圆心距 278px，中段是空档）。"""
-    from pet.sprite_collision import capsule_circles
-    world = SpriteCollisionWorld()
-    # 岛 400×80 @ (100,100)：rect 三圆圆心在 122/300/478（r=44→截 44,r=22 口径不同，
-    # 但即便同口径三圆也只覆盖两端+中心），胶囊圆链连续
-    world.add_static_member("island", 100, 100, 400, 80,
-                            circles=capsule_circles(100, 100, 400, 80))
-    # sprite 落在胶囊中段边缘（x=210，两端圆都够不着的位置），与岛相触
-    s = FakeSprite(180, 80, w=60, h=60, collision_id="fish")
-    events = []
-    world.add_collision_listener(events.append)
-    world.tick([s], 0.016)
-    assert events or s.pos.y() != 80 or s.velocity.y() != 0.0  # 发生碰撞结算
 
 
 # ---------------------------------------------------------------- G4：宠物间总碰撞开关
@@ -476,22 +415,6 @@ def test_pet_collision_toggle_off_on_leaves_no_ghost_impulse():
     world.tick([a, b], 0.016)
     assert [event.pair for event in events] == ["a|b"]
     assert len(world._listeners) == 1
-
-
-def test_pet_collision_disabled_keeps_static_member_contact():
-    """岛的静态接触不受宠物间总开关影响（岛开关才是岛-宠碰撞的门）。"""
-    world = SpriteCollisionWorld()
-    world.add_static_member("island", 300, 0, 40, 200)
-    a = FakeSprite(230, 50, vx=500, collision_id="a")
-    a.collision_enabled = False
-    events = []
-    world.add_collision_listener(events.append)
-
-    world.tick([a], 0.016)
-
-    # 口径同 test_static_member_bounces_with_trampoline_restitution：1.3 加速弹开
-    assert a.velocity.x() == -650.0
-    assert [event.pair for event in events] == ["a|island"]
 
 
 # ---------------------------------------------------------------- 累计分离写回（D9）
@@ -638,25 +561,12 @@ def test_debounce_entry_dropped_when_member_leaves_collision_world():
     assert a.pos.x() < -1.0                        # 分离立即生效（没被旧条目抑制）
 
 
-def test_probe_sprite_exempt_from_island_static_wall():
-    """探头姿态（探出屏幕边缘）的 sprite 不与岛静态墙结算：开关「岛碰撞」把墙
-    注册到探头宠身上时，不得把它从探头姿态里挤出去（位置/速度/交互态都不动，
-    否则姿态与气泡锚点错位）。真实 sprite 的 ``probe_active`` 是 property，
-    这里用同名实例属性鸭子对齐（读取侧走 getattr）。"""
+def test_static_member_interface_is_gone():
+    """D124：静态成员接口（灵动岛预留；D52 退役后产品侧再无注册者）删除后不许
+    悄悄长回来——果冻墙恢复系数与落岛支撑判定一并不在。"""
     world = SpriteCollisionWorld()
-    probe = FakeSprite(100, 0)
-    probe.probe_active = True
-    world.add_static_member("island", 80, -10, 200, 44)
-    world.tick([probe], 0.016)
-    assert probe.pos.x() == 100 and probe.pos.y() == 0
-    assert probe.speed() == 0.0
-    assert probe.interaction_state == INTERACTION_NORMAL
-
-
-def test_normal_sprite_still_separated_from_island_wall():
-    """对照组：非探头 sprite 与岛墙重叠照常分离（探头豁免不把岛墙变幽灵）。"""
-    world = SpriteCollisionWorld()
-    sprite = FakeSprite(100, 0)
-    world.add_static_member("island", 80, -10, 200, 44)
-    world.tick([sprite], 0.016)
-    assert (sprite.pos.x(), sprite.pos.y()) != (100, 0)
+    for name in ("add_static_member", "remove_static_member", "_static_members",
+                 "_settle_supported", "static_hit_min_dv", "support_settle_ticks"):
+        assert not hasattr(world, name), name
+    for name in ("FLAG_STATIC", "STATIC_RESTITUTION", "circle_chain_min_gap"):
+        assert not hasattr(collision, name), name

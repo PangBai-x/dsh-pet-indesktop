@@ -464,30 +464,6 @@ def test_click_and_collision_sources_do_not_cross_gates(monkeypatch, tmp_path):
     assert [str(path) for path, _ in played] == [str(click_src), str(press), str(click_src)]
 
 
-def test_island_light_hit_uses_static_floor(monkeypatch, tmp_path):
-    """岛（静态成员）轻撞要出声：音效门跟世界侧同一条放宽带。
-
-    世界侧对 pair 含静态成员用 ``static_hit_min_dv``（60，sprite_collision.py 的
-    ``_apply_results``），音效门若一律用 ``hit_min_dv``（300）→ 60~300 的岛击
-    "有 bump 无声"；旧 island_collision 的岛击门槛同样在放宽档（60px/s）。
-    """
-    world = SimpleNamespace(
-        hit_min_dv=300.0, static_hit_min_dv=60.0,
-        _static_members={"island": (0.0, 0.0, 400.0, 44.0)})
-    monkeypatch.setattr(click_sound, "resolve_click_sound_pair",
-                        lambda pack, data_dir=None: None)
-    monkeypatch.setattr(click_sound, "resolve_click_sound_candidates",
-                        lambda pack, data_dir=None: [tmp_path / "click.wav"])
-    player, played = _recording_player(monkeypatch, world=world)
-
-    _fire(player, SimpleNamespace(j=100.0, a="island", b="sprite-1"))
-    assert len(played) == 1                     # 岛轻撞（60~300）出声
-    _fire(player, SimpleNamespace(j=100.0, a="sprite-1", b="sprite-2"))
-    assert len(played) == 1                     # 宠-宠仍按 300 闸门：不出声
-    _fire(player, SimpleNamespace(j=400.0, a="sprite-1", b="sprite-2"))
-    assert len(played) == 2
-
-
 # ---------------------------------------------------------------- shell 接线
 def test_shell_click_feedback_and_collision_listener(tmp_path, monkeypatch):
     import tests.test_overlay_window_capabilities as cap
@@ -525,19 +501,21 @@ def test_shell_click_feedback_and_collision_listener(tmp_path, monkeypatch):
         shell._delete_runtime_marker()
 
 
-def test_light_pet_island_hit_below_raw_dv_floor_still_sounds():
-    """轻量小鱼（mass 0.5）岛击：dv=65 过世界门，j=32.5 < 60，音效不该被吞。"""
-    from types import SimpleNamespace
+def test_hit_floor_follows_the_event_world():
+    """音效门 = 事件所在世界的真撞击阈值（``hit_min_dv``），与世界侧结算同源。
 
+    D124 前这里还有「pair 含静态成员走放宽档」的分支，随碰撞世界的静态成员
+    接口一起删除；现在无论哪一对都读同一个世界阈值，世界缺失时闸门为 0。
+    """
     from pet import sprite_sound
 
-    world = SimpleNamespace(hit_min_dv=300.0, static_hit_min_dv=60.0,
-                            _static_members={"island": object()})
     player = sprite_sound.SpriteSoundPlayer.__new__(sprite_sound.SpriteSoundPlayer)
-    player._world = world
-    event = SimpleNamespace(a="pet-1", b="island", j=32.5)
-    assert player._hit_floor(event) <= 32.5
-    assert player._hit_floor(SimpleNamespace(a="pet-1", b="pet-2", j=32.5)) == 300.0
+    player._world = SimpleNamespace(hit_min_dv=300.0)
+    pet_pair = SimpleNamespace(a="pet-1", b="pet-2")
+    assert player._hit_floor(pet_pair) == 300.0
+    assert player._hit_floor(pet_pair, world=SimpleNamespace(hit_min_dv=120.0)) == 120.0
+    player._world = None
+    assert player._hit_floor(pet_pair) == 0.0
 
 
 def test_click_gate_picks_from_the_whole_candidate_list(monkeypatch, tmp_path):

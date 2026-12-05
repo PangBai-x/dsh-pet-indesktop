@@ -149,8 +149,6 @@ class FestivalFoldPanel:
         self.open = bool(opened)
         self.apply()
 
-    def is_open(self) -> bool:
-        return bool(self.open)
 
     def expand(self) -> None:
         """展开少用项（搜索命中折叠内的行时由 ``reveal_settings_row`` 调用）。"""

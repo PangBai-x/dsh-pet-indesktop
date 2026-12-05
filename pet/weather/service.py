@@ -100,7 +100,7 @@ class WeatherService:
         """「查看天气」入口：后台取当前城市天气 → 桌宠气泡。
 
         ``parent`` = 气泡宿主（旧版单窗拓扑是 PetWindow，overlay 拓扑是壳），
-        与 ``AppShell.show_balance`` 同口径：宿主缺 ``show_bubble`` 就回退主窗。
+        与其它宿主形气泡入口同口径：宿主缺 ``show_bubble`` 就回退主窗。
         """
         config = self._config()
         if config is not None and not bool(config.get("weather_enabled", True)):

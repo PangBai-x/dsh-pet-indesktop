@@ -65,7 +65,7 @@ class _AiSettingsPage(QWidget):
         self._token_reveal_action.setText("显示明文")
         self._token_reveal_action.setToolTip("显示明文")
         self._token_reveal_action.triggered.connect(self._toggle_token_visibility)
-        # 助手回复朗读（全局，默认关）：复用语音报时那条音频通道，只念对话不念歌词。
+        # 助手回复朗读（全局，默认关）：复用语音报时那条音频通道，只念对话回复。
         self.chat_reply_voice = ToggleSwitch()
         self.chat_reply_voice.setChecked(bool(config.get("chat_reply_voice_enabled", False)))
         self.system_notify_check = ToggleSwitch()
@@ -75,8 +75,7 @@ class _AiSettingsPage(QWidget):
         self._system_notify_dirty = False
         self.system_notify_check.setChecked(bool(config.get("system_notifications_enabled", True)))
         # D83：视觉模型配置归 DSH（设置 → 鲸鱼娘 → 聊天配置 → 聊天模型），
-        # 桌宠只保留识图触发；未连 DSH 时本地兜底恒跟随聊天模型，不再有独立
-        # 视觉开关/端点/密钥覆盖。
+        # 桌宠只保留识图触发；D124 起未连 DSH 不再有本地兜底（各入口显式报错）。
         self.chat_ui_style = ModernSelect(self, width=190)
         # 展示名与顺序（modern 在前 classic 在后）都取自 themes 的单一来源
         for style_id, style_label in CHAT_UI_STYLE_LABELS.items():
@@ -343,14 +342,9 @@ class _AiSettingsPage(QWidget):
 
     def save(self) -> None:
         # 保存前基于磁盘最新配置重取快照：另一个设置窗口可能在本窗口打开期间改过
-        # provider 结构；本页不再写任何视觉字段（D83：配置唯一来源在 DSH 插件）。
-        old_settings = self.settings
+        # DSH 连接；本页只写连接面与对话外观（D83：视觉模型配置的唯一来源在 DSH
+        # 插件；D124：provider 结构合并随本地 LLM 路径删除）。
         self.settings = self.config.chat_settings()
-        for pid, provider in old_settings.providers.items():
-            if pid not in self.settings.providers:
-                self.settings.providers[pid] = provider
-        if self.settings.active_provider not in self.settings.providers and self.settings.providers:
-            self.settings.active_provider = next(iter(self.settings.providers))
         self.config.set("chat_ui_style", self.chat_ui_style.currentData())
         self._capture_background_value()
         # 按风格脏标记合并：只回写本窗口编辑过的风格，未触风格保持磁盘最新值

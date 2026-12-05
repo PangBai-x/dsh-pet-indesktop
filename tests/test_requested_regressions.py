@@ -1094,8 +1094,8 @@ def _answer_save_failure(monkeypatch, seen: list, *, discard: bool = False) -> N
     （conftest 里默认桩成"继续编辑"，这里换成取真框并读回文案的替身）。
 
     ``seen`` 里也收了一份标题，但**断言不许只看标题**：macOS 的 QMessageBox 走系统原生
-    对话框，``windowTitle()`` 在那边恒为空（仓库既有结论与同族修法见
-    ``tests/test_harness_lifecycle.py::test_confirm_dialog_text_names_pid_and_port``）。
+    对话框，``windowTitle()`` 在那边恒为空（仓库既有结论；原先钉它的
+    harness 确认框用例已随启动链在 D123 删除，结论在这里继续生效）。
     承载"用户看得见什么"的是 ``text`` / ``info``——标题只在 Windows/Linux 上读得到。
     """
     from pet import settings_close_flow
@@ -1322,8 +1322,6 @@ def test_modern_settings_finished_refreshes_only_on_accepted(tmp_path, monkeypat
     owner.config = Config(tmp_path)
     # 真实壳恒有 config（应用链末尾无条件走一次台词预缓存，入口自己按开关收敛）
     owner.shell.config = owner.config
-    owner.shell._apply_balance_timer = lambda: None
-    owner.shell._sync_dynamic_island = lambda: None
     # Phase 1 门控后 todo 服务走 _sync_todo_service（懒启停）；测试只测桌宠刷新
     owner.shell._sync_todo_service = lambda: None
     owner.shell._sync_chime_service = lambda: None  # 语音报时同样懒启停，本用例只测桌宠刷新

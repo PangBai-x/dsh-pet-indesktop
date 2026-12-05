@@ -65,10 +65,9 @@ def notice_row(key: str, title: str, hint: str) -> SettingRow:
 
 
 class _FieldRow(NamedTuple):
-    """一个 provider 字段行：行本身 + 它的内部短名（判依赖显隐用）+ 是否凭据。"""
+    """一个 provider 字段行：行本身 + 是否凭据。"""
 
     row: SettingRow
-    name: str
     secret: bool
 
 
@@ -87,7 +86,6 @@ class TtsBackendPanel:
         self._expanded: dict[str, bool] = {}
         self._credential_header: SettingRow | None = None
         self._current = ""
-        self._field_visible: dict[str, dict[str, bool]] = {}
 
     # ------------------------------------------------------------ 构建
     def add_provider(self, provider) -> SettingRow:
@@ -110,9 +108,9 @@ class TtsBackendPanel:
         self._expanded[provider_id] = False
         return header
 
-    def add_field_row(self, provider_id: str, row: SettingRow, *, name: str, secret: bool) -> None:
+    def add_field_row(self, provider_id: str, row: SettingRow, *, secret: bool) -> None:
         """登记一个参数字行；``secret=True`` 的行进凭据组（只跟着当前后端）。"""
-        self._fields.setdefault(provider_id, []).append(_FieldRow(row, name, secret))
+        self._fields.setdefault(provider_id, []).append(_FieldRow(row, secret))
         # 搜索命中折叠里的行时要把这一行露出来（见 settings_widgets.reveal_settings_row）
         row._reveal_fold = partial(self.expand, provider_id)
 
@@ -121,10 +119,8 @@ class TtsBackendPanel:
         self._credential_header = row
 
     # ------------------------------------------------------------ 编排
-    def apply(self, current: str, field_visible: dict | None = None) -> None:
-        """按当前后端重排行序与显隐；``field_visible`` 是 {后端: {字段短名: 是否可见}}。"""
-        if field_visible is not None:
-            self._field_visible = field_visible
+    def apply(self, current: str) -> None:
+        """按当前后端重排行序与显隐（当前后端平铺，其余折叠）。"""
         if current != self._current:
             # 换后端 = 其余后端回到默认收起（非当前后端一律折起来）
             for provider_id in self._order:
@@ -207,10 +203,8 @@ class TtsBackendPanel:
             button = self._buttons.get(provider_id)
             if button is not None:
                 button.setText(COLLAPSE_TEXT if expanded else EXPAND_TEXT)
-            visible = self._field_visible.get(provider_id, {})
             for entry in self._fields.get(provider_id, ()):
-                # hidden_when 这类字段间依赖只在「看得见这个后端」时才有意义
-                entry.row.setVisible(expanded and bool(visible.get(entry.name, True)))
+                entry.row.setVisible(expanded)
         if self._credential_header is not None:
             self._credential_header.setVisible(
                 any(entry.secret for entry in self._fields.get(current, ()))

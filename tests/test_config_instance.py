@@ -31,23 +31,40 @@ def test_default_config_still_uses_plain_file(tmp_path):
     assert instance.path.name == "config-pet3.json"
 
 
-def test_save_redacts_api_keys_from_disk(tmp_path):
-    """keyring 不可用时 key 只保留内存；写盘副本必须剔除明文 api_key/vision_api_key。"""
+class _NoKeyring:
+    """钥匙串不可用：set 恒失败、get 恒空、delete 恒失败。"""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def get(self, ref):
+        return ""
+
+    def set(self, ref, value):
+        return False
+
+    def delete(self, ref):
+        return False
+
+
+def test_save_redacts_dsh_token_and_writes_no_local_provider(tmp_path, monkeypatch):
+    """DSH 连接口令的正式存储是钥匙串；钥匙串不可用时口令只留内存，写盘副本必须剔除明文。
+
+    D124 起聊天域只剩对话开关与 DSH 连接面：上游本地 provider 骨架不再出厂、不再落盘。
+    """
+    monkeypatch.setattr("pet.chat.models.SecretStore", _NoKeyring)
     config = Config(base=tmp_path)
     settings = config.chat_settings()
-    provider = settings.active_config
-    provider.api_key = "sk-plaintext"
-    provider.vision_api_key = "vk-plaintext"
+    settings.dsh.token = "whale-secret-token"
     config.set_chat_settings(settings)
     assert config.save() is True
 
     raw = json.loads(config.path.read_text(encoding="utf-8"))
-    disk_provider = raw["chat"]["providers"]["openai-main"]
-    assert "api_key" not in disk_provider
-    assert "vision_api_key" not in disk_provider
+    assert "token" not in raw["chat"]["dsh"]
+    assert "providers" not in raw["chat"] and "active_provider" not in raw["chat"]
     # 内存中保留，本次运行仍可用
-    assert config.chat_settings().active_config.api_key == "sk-plaintext"
-    assert config.chat_settings().active_config.vision_api_key == "vk-plaintext"
+    assert config.chat_settings().dsh.token == "whale-secret-token"
+    assert config.chat_settings().dsh.enabled is False
 
 
 def test_save_returns_false_on_write_failure(tmp_path):
@@ -57,56 +74,30 @@ def test_save_returns_false_on_write_failure(tmp_path):
     assert config.save() is False
 
 
-def test_reload_preserves_provider_api_key_when_keyring_unavailable(tmp_path, monkeypatch):
-    """keyring 不可用时 key 只存内存：磁盘重载（config.reload()）不得冲掉内存 key。
+def test_reload_preserves_dsh_token_when_keyring_unavailable(tmp_path, monkeypatch):
+    """钥匙串不可用时口令只存内存：磁盘重载（config.reload()）不得冲掉内存里的口令。
 
     回归背景：设置页保存前会调用 config.reload() 从磁盘重读以吸收外部改动，
-    而 _redacted_data() 写盘时剔除了明文 api_key/vision_api_key —— 磁盘文件里没有
-    key，reload() 于是把内存中的 key 覆盖成空，用户没重启就丢了 key。
+    而 _redacted_data() 写盘时剔除了明文口令——磁盘文件里没有它，reload() 若
+    直接覆盖内存，用户没重启就丢了口令。
     """
-    # 模拟 keyring 不可用：set 恒失败、get 恒空；否则加载时明文迁移会把内存 key
-    # 搬进真实 keyring（见 Config._migrate_plaintext_keys_to_keyring），本测试
-    # 要固定的正是「不可用兜底」这条路径。
-    class _UnavailableStore:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def get(self, ref):
-            return ""
-
-        def set(self, ref, value):
-            return False
-
-        def delete(self, ref):
-            return False
-
-    monkeypatch.setattr("pet.chat.models.SecretStore", _UnavailableStore)
-
+    monkeypatch.setattr("pet.chat.models.SecretStore", _NoKeyring)
     config = Config(base=tmp_path)
     settings = config.chat_settings()
-    provider = settings.active_config
-    provider.api_key = "sk-plaintext"
-    provider.vision_api_key = "vk-plaintext"
+    settings.dsh.token = "whale-secret-token"
+    settings.dsh.base_url = "http://127.0.0.1:3001/"
     config.set_chat_settings(settings)
     assert config.save() is True
+    assert "token" not in json.loads(config.path.read_text(encoding="utf-8"))["chat"]["dsh"]
 
-    # 磁盘文件确实不含明文 key（防回归）
-    raw = json.loads(config.path.read_text(encoding="utf-8"))
-    disk_provider = raw["chat"]["providers"]["openai-main"]
-    assert "api_key" not in disk_provider
-    assert "vision_api_key" not in disk_provider
-
-    # 模拟设置对话框保存前从磁盘重读：内存 key 必须仍在
+    # 模拟设置对话框保存前从磁盘重读：内存口令必须仍在
     config.reload()
-    reloaded = config.chat_settings().active_config
-    assert reloaded.api_key == "sk-plaintext"
-    assert reloaded.vision_api_key == "vk-plaintext"
+    reloaded = config.chat_settings().dsh
+    assert reloaded.token == "whale-secret-token"
+    assert reloaded.base_url == "http://127.0.0.1:3001"
 
-    # 磁盘依然没有明文（防回归：reload 不得把内存 key 写回磁盘）
-    raw_after = json.loads(config.path.read_text(encoding="utf-8"))
-    disk_after = raw_after["chat"]["providers"]["openai-main"]
-    assert "api_key" not in disk_after
-    assert "vision_api_key" not in disk_after
+    # 磁盘依然没有明文（防回归：reload 不得把内存口令写回磁盘）
+    assert "token" not in json.loads(config.path.read_text(encoding="utf-8"))["chat"]["dsh"]
 
 
 # ------------------------------------------ 写盘瞬时共享冲突（Windows 实机 S1）

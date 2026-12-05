@@ -1,33 +1,31 @@
 # -*- coding: utf-8 -*-
-"""截图问答的云端通道：选区图 → 内存 JPEG → 既有 vision/chat 管线。
+"""截图问答的通道：选区图 → 内存 JPEG → DSH 会话（``pet/vision.py`` 的视觉入口）。
 
 为什么要有这一层（而不是在编排里直接发请求）：**网络边界要能一眼看全**。
-整条链路只有这里碰网络，而且只做三件事——把图缩到 ``pet/vision.py`` 的
-``MAX_EDGE``、按既有口径解析聊天配置、调既有的 ``ask_about_screen``。
-不新开 HTTP 路径、不自己拼 payload、不碰密钥存储。
+整条链路只有 ``pet/vision.py`` 碰网络，这里只做三件事——把图缩到 ``MAX_EDGE``、
+取 DSH 连接、组好 messages 交给 ``ask_via_dsh`` / ``post_messages_via_dsh``。
+不新开 HTTP 路径、不自己拼 payload、不碰密钥存储。D124 起没有本地视觉兜底：
+没连 DSH 就显式报「还没连接 DSH」（``vision.not_connected_error``）。
 
 隐私（与 ``pet/vision.py`` 同一约定）：图像全程只在内存里，不落盘；发出去的
-唯一出口是用户自己配置的聊天/视觉 API，且**发送动作只发生在问答浮窗里用户
-亲手点「发送」那一刻**（浮窗本身即确认面：发不发、发什么，用户都看得见）。
+唯一出口是主人自己连上的 DSH，且**发送动作只发生在问答浮窗里用户亲手点
+「发送」那一刻**（浮窗本身即确认面：发不发、发什么，用户都看得见）。
 """
 
 from __future__ import annotations
 
-import copy
 import logging
-from typing import Any
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt
 from PySide6.QtGui import QImage
 
 log = logging.getLogger("dsh-pet-standalone")
 
-__all__ = ["SELECTION_PROMPT", "ChatVisionChannel", "VisionConversation",
-           "image_to_jpeg_bytes", "resolve_chat_context"]
+__all__ = ["SELECTION_PROMPT", "ChatVisionChannel", "VisionConversation", "image_to_jpeg_bytes"]
 
 #: 框选区域的问题文本：默认那条「这是主人当前的屏幕截图，回应一两句」是给
 #: **整屏**看的（重在陪伴式反应），对一块被框选的图文不对题，所以问答通道自带
-#: 一条点名的问法，其余口径（人设 system prompt、模型/端点解析、重试）全部复用。
+#: 一条点名的问法，其余口径（人设、模型、附件协议）全部由 DSH 会话负责。
 SELECTION_PROMPT = (
     "主人从自己的屏幕上框选了一块区域发给你。请看看这块区域里是什么，"
     "用你的人设口吻回答主人：说清你看到的内容，能给出判断或建议时就直接给。"
@@ -65,83 +63,57 @@ def image_to_jpeg_bytes(image: QImage, *, max_edge: int, quality: int) -> bytes:
         buffer.close()
 
 
-def resolve_chat_context(config) -> tuple[Any, str]:
-    """解析聊天/视觉通道上下文：``(provider, system_prompt)``。
-
-    与 ``pet/window.py::_on_look_screen`` 逐点同口径：取当刻聊天设置的活动
-    provider 副本、把 API Key 解析进去（拷副本，避免把解析后的密钥写回配置
-    里的共享对象）。whale.8 起不再有本地默认人格文案（人格由 DSH 注入），
-    system prompt 固定为空串。配置面不可用时抛异常——由调用方转成给用户看的
-    理由，不在这里静默降级。
-    """
-    settings = config.chat_settings()
-    provider = copy.copy(settings.active_config)
-    provider.api_key = config.resolve_api_key(provider)
-    return provider, ""
-
-
 class ChatVisionChannel:
-    """默认的问答通道：把选区喂给既有视觉模型，返回人设口吻的答复。
+    """默认的问答通道：把选区交给 DSH 视觉会话，返回人设口吻的答复。
 
-    ``__call__`` 是**同步阻塞**的（真实实现在内部重试、超时 60s 起）；调用方
+    ``__call__`` 是**同步阻塞**的（真实实现在内部走 DSH 的 SSE 流）；调用方
     （``ScreenCaptureActions``）负责把它放到后台线程，GUI 线程不许直接调。
     """
 
     def __init__(self, config, *, prompt: str | None = None) -> None:
         self._config = config
         self._prompt = SELECTION_PROMPT if prompt is None else str(prompt)
-        # D81：DSH 已连接 → 视觉走 DSH（同一大脑/同一密钥）；未连接 → 本地兜底。
         from .. import vision as vision_mod
 
+        # 构造期取一次连接快照：没连 DSH 的宿主上调用即显式报错
         self._dsh = vision_mod.dsh_vision_settings(config.chat_settings())
 
     def __call__(self, image: QImage) -> str:
         from .. import vision as vision_mod
 
+        if self._dsh is None:
+            raise vision_mod.not_connected_error()
         payload = image_to_jpeg_bytes(
             image, max_edge=vision_mod.MAX_EDGE, quality=vision_mod.JPEG_QUALITY,
         )
-        if self._dsh is not None:
-            return vision_mod.ask_via_dsh(
-                payload, user_text=self._prompt, dsh=self._dsh, entry='pet-shot',
-            )
-        provider, system_prompt = resolve_chat_context(self._config)
-        app_info = vision_mod.foreground_app_info()
-        return vision_mod.ask_about_screen(
-            payload, app_info, system_prompt, provider, user_text=self._prompt,
+        return vision_mod.ask_via_dsh(
+            payload, user_text=self._prompt, dsh=self._dsh, entry='pet-shot',
         )
 
 
 class VisionConversation:
-    """截图问答浮窗的多轮会话：首条用户消息带图，后续轮次纯文本，历史自持。
+    """截图问答浮窗的多轮会话：首条用户消息带图，后续轮次纯文本。
 
-    与一次性通道（``ChatVisionChannel``）的区别只在组包：图只在第一轮出现
-    （之后的轮次引用的是同一段历史，模型看得到上下文），system 用人设那份
-    （``resolve_chat_context`` 同一口径）。
+    历史由 DSH 会话自带——桌宠这边只记「图还没发过」和首轮的参考资料，
+    不保存对话副本（红线 6：真相在 DSH）。
 
-    ``ask`` 是**同步阻塞**的（超时/重试口径与 ``vision.ask_about_screen`` 相同）；
-    调用方（问答浮窗）负责放后台线程。
+    ``ask`` 是**同步阻塞**的；调用方（问答浮窗）负责放后台线程。
 
     隐私不变量：图只在 :meth:`start` 时编码进内存（JPEG bytes），不落盘；
-    每次 ``ask`` 发出的内容 = system + 历史 + 本轮文字——调用方（浮窗）把每一次
-    发送都呈现在消息列表里，用户看得见自己发出去过什么。
+    每次 ``ask`` 发出的内容 = 本轮文字（首轮另带图与参考文字）——调用方（浮窗）
+    把每一次发送都呈现在消息列表里，用户看得见自己发出去过什么。
     """
 
     def __init__(self, config) -> None:
         from .. import vision as vision_mod
 
         self._dsh = vision_mod.dsh_vision_settings(config.chat_settings())
-        self._provider = None
-        self._system_prompt = ""
-        if self._dsh is None:
-            self._provider, self._system_prompt = resolve_chat_context(config)
         self._jpeg: bytes | None = None
         self._context_text = ""
-        self._history: list[dict] = []
         self._first_turn = True
 
     def start(self, image: QImage, context_text: str = "") -> None:
-        """开新会话：换图即清空历史（旧历史配新图是语义错乱）。
+        """开新会话：换图即从头开始（旧对话配新图是语义错乱）。
 
         ``context_text``：随首轮一起发出的参考资料（现在是 OCR 已识别出的文字——
         图小字糊时它能救场），只进首轮用户消息，不占后续轮次。
@@ -152,7 +124,6 @@ class VisionConversation:
             image, max_edge=vision_mod.MAX_EDGE, quality=vision_mod.JPEG_QUALITY,
         )
         self._context_text = str(context_text or "").strip()[:4000]
-        self._history = []
         self._first_turn = True
 
     @property
@@ -167,39 +138,18 @@ class VisionConversation:
 
         if self._jpeg is None:
             raise RuntimeError("会话还没有图（先 start）")
+        if self._dsh is None:
+            raise vision_mod.not_connected_error()
         question = str(text or "").strip() or SELECTION_PROMPT
-        if self._dsh is not None:
-            # D81：DSH 会话自带历史——首轮带图+参考文字，之后只发本轮文字。
-            if self._first_turn and self._context_text:
-                question += f"\n\n（附图的文字识别参考：{self._context_text}）"
-            content: list[dict] = [{"type": "text", "text": question}]
-            if self._first_turn:
-                b64 = base64.b64encode(self._jpeg).decode("ascii")
-                content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-            reply = str(vision_mod.post_messages_via_dsh(
-                [{"role": "user", "content": content}], self._dsh, 'pet-shot',
-            ) or "").strip()
-            self._first_turn = False
-            return reply
-        if not self._history:
-            if self._context_text:
-                question += f"\n\n（附图的文字识别参考：{self._context_text}）"
+        # DSH 会话自带历史——首轮带图+参考文字，之后只发本轮文字。
+        if self._first_turn and self._context_text:
+            question += f"\n\n（附图的文字识别参考：{self._context_text}）"
+        content: list[dict] = [{"type": "text", "text": question}]
+        if self._first_turn:
             b64 = base64.b64encode(self._jpeg).decode("ascii")
-            self._history.append({"role": "user", "content": [
-                {"type": "text", "text": question},
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-            ]})
-        else:
-            self._history.append({"role": "user", "content": question})
-        messages = [{"role": "system", "content": self._system_prompt}, *self._history]
-        try:
-            reply = str(vision_mod.post_vision_messages(messages, self._provider) or "").strip()
-        except Exception:
-            # 失败要回滚历史：留着这条 user 消息，下一轮就会出现两条连续 user 消息
-            # （严格的服务端会直接拒绝这种历史形状）
-            self._history.pop()
-            raise
-        # 空回复不进历史（部分接口不接受空 content 的 assistant 消息）
-        if reply:
-            self._history.append({"role": "assistant", "content": reply})
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+        reply = str(vision_mod.post_messages_via_dsh(
+            [{"role": "user", "content": content}], self._dsh, 'pet-shot',
+        ) or "").strip()
+        self._first_turn = False
         return reply

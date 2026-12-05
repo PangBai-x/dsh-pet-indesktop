@@ -18,8 +18,9 @@ __all__ = ["ASK_UNAVAILABLE_REASON", "OCR_PENDING_REASON", "TRANSLATION_UNAVAILA
 #: 本地 OCR 引擎缺席时那条如实说明（不是"暂时没有数据"，也不摆假结果）。
 OCR_PENDING_REASON = "本地文字识别引擎尚未接入"
 
-#: 翻译走用户配置的聊天模型（纯文本调用）：没配置/已关闭时的如实说明。
-TRANSLATION_UNAVAILABLE_REASON = "截图翻译要用你在设置里配置的 AI 服务（未配置或已关闭）"
+#: 翻译走官方翻译 API（百度 / 阿里云）：一家都没添加时的如实说明。D124 起没有
+#: 「回退聊天模型」这条路（桌宠本地 LLM 路径已删除）。
+TRANSLATION_UNAVAILABLE_REASON = "截图翻译要先添加翻译服务：到「设置 → 功能 → 截图翻译」添加百度或阿里云"
 
-#: 问答同理（多轮对话浮窗要视觉/聊天通道）。
-ASK_UNAVAILABLE_REASON = "问问肥鱼要你在设置里配置的 AI 服务（未配置或已关闭）"
+#: 问答走 DSH 会话（大脑与密钥都只有一套）：没连接 DSH 时的如实说明。
+ASK_UNAVAILABLE_REASON = "问问肥鱼需要连接 DSH：到「设置 → DSH 连接」打开「启用 DSH 原生后端」"

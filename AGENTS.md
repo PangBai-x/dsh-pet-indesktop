@@ -34,7 +34,6 @@ classDiagram
     }
     class SpriteCollisionWorld {
       +tick(sprites, dt)
-      +add_static_member(id, l, t, w, h)
     }
     class ChatService
 
@@ -107,6 +106,12 @@ deleted in Phase 4.4b; `tests/test_architecture.py` guards that the retired modu
 stay gone and are never imported again. Collision math is pure (`pet/collision.py`
 + `pet/sprite_collision.py`); the island's stadium clamp lives in
 `sprite_collision.capsule_circles` via `pet/island/bridge.py`.
+  > **D52（fork）**：`pet/island/` 已整体删除——上面这句对 `pet/island/bridge.py`
+  > 的引用在 fork 中不适用。
+  > **D124（fork）**：`capsule_circles` 与碰撞世界的「静态成员」接口
+  > （`add_static_member` / `FLAG_STATIC` / `STATIC_RESTITUTION`、岛速时效、
+  > 落岛落定、探头×岛豁免）一并删除——灵动岛退役后产品侧再无注册者；
+  > `solve_collision_impulse` 对无限质量体恒按 e=0 吸能，碰撞世界只剩宠-宠 pair。
 
 `pet/multi_window_shared.py` is always on, but its members are now conditional:
 the agent_link manager and proactive watcher exist only while their feature
@@ -138,6 +143,10 @@ claimed-but-unmounted to stay out of the 待分类 leftovers), and execution
 seams (services are not constructed — gate before construction, not stop
 after — timers/threads/hotkeys/precaches stay off). Gating tests:
 `tests/test_feature_modules_gating.py`.
+  > **fork 模块清单（2026-12-05 校准）**：上面括号里的 `dynamic_island`（D52）与
+  > `quick_launch`（D51）已删除，现行清单以 `pet/features.py` 的 `FeatureSpec` 为准
+  > （天气 / 抽签 / 待办提醒 / 节日提醒 / 语音 / 语音输入 / AI 对话 / 文件解读 /
+  > 看看屏幕 / 主动识屏 / Agent 联动 / 直播弹幕 / 系统工具，共 13 个）。
 
 ## Change discipline
 
@@ -286,10 +295,13 @@ exact breakpoint there; see `docs/agents/handoff.md`.
   a report sounds like "X worked yesterday and now it doesn't": the Windows
   system proxy / VPN is a first-class suspect — it made lyric fetching 20-41s
   (all three sources timed out) on 2026-09-22, while jsdelivr update checks only
-  work *through* the proxy. (fork note 2026-11-23: the music/lyric feature this
-  paragraph originally described was removed wholesale in D27 — `pet/music/`
-  no longer exists; the direct-first-fallback-once rule now lives in
-  `pet/http_util.py` and still governs the remaining networked features.)
+  work *through* the proxy. (fork note 2026-11-23, revised 2026-12-05: the
+  music/lyric feature this paragraph originally described was removed wholesale
+  in D27 — `pet/music/` no longer exists. The direct-first-fallback-once helper
+  it left behind, `pet/http_util.py`, ended up with zero importers once local
+  LLM chat (D45) and the local vision overrides (D83) were retired, and was
+  deleted in D123; the leftover local vision request path itself went in D124.
+  No fork code path implements that fallback today.)
   routes, and neither does any response carrying `Retry-After`). The fallback
   only counts when the URL's own scheme (http/https) has a proxy that the system
   `proxy_bypass` list does not exempt — a `NO_PROXY`-only or other-scheme config

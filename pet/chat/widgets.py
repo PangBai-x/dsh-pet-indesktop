@@ -44,12 +44,12 @@ from .lifecycle import release_window_when_idle
 from .markdown_view import markdown_to_html
 from .models import ChatMessage
 from .pet_link import PetChatLink
-from .prompt import PromptBuilder, load_character_manifest
 from . import themes as chat_themes
 from .service import ChatService
 from .dsh_backend import chat_provider_for
 from .session_store import SessionStore
 from .utils import _short_title
+from ..catalog import load_character_manifest
 from ..context_menus.icons import vector_widget_icon
 
 
@@ -417,6 +417,37 @@ class ChatTitleBar(QFrame):
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
+
+
+def _session_stamp(session) -> float:
+    """缓存行的最近使用时间（解析失败按 0，老文件没有该字段也不炸）。"""
+    try:
+        return datetime.fromisoformat(str(getattr(session, "updated_at", ""))).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _dedupe_local_copies(sessions):
+    """降级模式：同一 (档, 入口) 只留最新一条 DSH 缓存副本。
+
+    投影拉不到时（DSH 重启 / 短暂不可达）只能退回本地列表；插件换过会话后本地
+    会同时留着旧行和新行，按「档 + 功能名」渲染就是同一个档两条同名对话。降级
+    时无法判断哪条还活着，按最近使用留一条——恢复投影后仍以映射为准。纯本地
+    会话（没有 ``dsh_session_id``）不参与去重，按会话 id 各留各的。
+    """
+    picked: dict[tuple, object] = {}
+    for session in sessions:
+        if not getattr(session, "dsh_session_id", ""):
+            picked[("local", session.session_id)] = session
+            continue
+        key = (
+            getattr(session, "dsh_slot", "") or "",
+            getattr(session, "dsh_entry", "") or "",
+        )
+        previous = picked.get(key)
+        if previous is None or _session_stamp(session) >= _session_stamp(previous):
+            picked[key] = session
+    return list(picked.values())
 
 
 class MessageBubble(QFrame):
@@ -1289,13 +1320,16 @@ class ChatWindow(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
         self.settings = config.chat_settings()
-        self.prompt_builder = PromptBuilder(Path(__file__).resolve().parents[2] / "assets" / "characters")
         self.store = SessionStore(config.dir, getattr(config, "instance_id", ""))
         self.session = self._get_session()
         self.service = ChatService(provider=chat_provider_for(self.settings), parent=self)
         #: D103：侧栏是否已切到「DSH 四入口会话投影」。False = DSH 未连/投影失败，
         #: 完全退回旧的本地会话行为（离线兜底，红线 7 不静默）。
         self._dsh_projection = False
+        #: 投影模式下「此刻 DSH 映射里真实存在」的会话 id 集合。侧栏只认这个集合：
+        #: 本地 session 文件是缓存，档被删/会话被删后缓存行还在磁盘上，照着它列
+        #: 就会列出 DSH 里已经没有的档（用户口径：必须和 DSH 保持一致）。
+        self._dsh_live_ids: set[str] = set()
         #: 投影模式下复用的 DSH 后端（会话 id 缓存在实例上，不能每次新建）
         self._dsh_provider_cache = None
         self.pet_link = PetChatLink(pet_window)
@@ -1450,14 +1484,14 @@ class ChatWindow(QDialog):
     def _dsh_provider(self):
         """本窗共用的 DSH 后端（会话 id 缓存在实例上，不能每次新建）。
 
-        DSH 未启用 / 装的是本地 provider（含测试替身）时返回 None —— 调用方
-        一律「没有就不做」，退回旧的本地会话行为。
+        DSH 未启用 / 装的是测试替身时返回 None —— 调用方一律「没有就不做」，
+        退回本地缓存展示；真正发送时由 ChatService 的占位后端显式报
+        「还没连接 DSH」（D124：桌宠没有本地 provider 可回退）。
         """
-        dsh = getattr(self.settings, "dsh", None)
-        if dsh is None or not bool(getattr(dsh, "enabled", False)):
-            return None
-        from .dsh_backend import DshProvider, chat_provider_for
+        from .dsh_backend import DshProvider, dsh_settings_if_enabled
 
+        if dsh_settings_if_enabled(self.settings) is None:
+            return None
         provider = getattr(self.service, "provider", None)
         if isinstance(provider, DshProvider):
             return provider
@@ -1479,10 +1513,34 @@ class ChatWindow(QDialog):
             self._refresh_history_from_dsh()
             return
         self._bind_chat_session()
+        if not self._current_session_live():
+            # 当前缓存的会话在 DSH 里已经没有了（档被删 / 会话被删 / 入口解绑）：
+            # 强制再解析一次，能拿到存活会话就切过去；拿不到就清屏显式说明，
+            # 绝不能继续展示一条 DSH 里不存在的会话（用户口径：和 DSH 一致）。
+            if not self._bind_chat_session(force=True):
+                self._show_no_live_session()
+            return
         if not getattr(self.session, "dsh_slot", ""):
             # 首次绑档：解析时插件刚建了映射，补一次投影把档名/分组补上
             self._sync_sessions_from_dsh()
             self._refresh_current_session()
+
+    def _current_session_live(self) -> bool:
+        """当前会话在 DSH 映射里还存在吗（投影模式下侧栏/聊天都只认这个）。"""
+        session_id = getattr(self.session, "dsh_session_id", "")
+        return bool(session_id) and session_id in self._dsh_live_ids
+
+    def _show_no_live_session(self) -> None:
+        """当前入口在 DSH 里一条会话都没有：清屏 + 显式说明（不静默留旧内容）。"""
+        # 只清内存里的展示副本，**不落盘**：磁盘上的旧缓存仍保留（红线 6，
+        # 本地文件只是缓存，绝不因为 DSH 里删了档就顺手删用户数据）。
+        self.session.messages = []
+        self._clear_message_rows()
+        self._set_empty_state(True)
+        self.empty_state.setText(
+            "DSH 里没有这个入口的会话\n档可能已被删除，或入口还没绑定档"
+        )
+        self.title_label.setText("暂无会话")
 
     def _sync_sessions_from_dsh(self) -> bool:
         """把插件会话映射投影成侧栏行；True = 侧栏从此以 DSH 为准。
@@ -1506,6 +1564,7 @@ class ChatWindow(QDialog):
             for session in self.store.list(self.character_id)
             if getattr(session, "dsh_session_id", "")
         }
+        live_ids: set[str] = set()
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -1513,14 +1572,12 @@ class ChatWindow(QDialog):
             dsh_session_id = str(row.get("sessionId") or "")
             if entry not in _DSH_ENTRY_LABEL_MAP or not dsh_session_id:
                 continue
+            live_ids.add(dsh_session_id)
             session = known.get(dsh_session_id)
             dirty = session is None
             if session is None:
-                session = self.store.create(
-                    self.character_id,
-                    self.settings.active_provider,
-                    self.prompt_builder.effective_system_prompt(self.settings, self.character_id),
-                )
+                # 缓存行的 provider_id / system_prompt 自 D124 起恒为空（人格在 DSH）
+                session = self.store.create(self.character_id)
                 session.dsh_session_id = dsh_session_id
                 known[dsh_session_id] = session
                 created = str(row.get("createdAt") or "")
@@ -1542,6 +1599,9 @@ class ChatWindow(QDialog):
                 dirty = True
             if dirty:
                 self.store.save(session)
+        # 只有**拉取成功**才更新存活集合：拉取失败（网络/DSH 掉线）时保留上一次
+        # 的快照，不能把侧栏误清空（红线 7 的降级面）。
+        self._dsh_live_ids = live_ids
         return True
 
     def _refresh_current_session(self) -> None:
@@ -1558,11 +1618,7 @@ class ChatWindow(QDialog):
                     session.dsh_entry = entry
                     self.store.save(session)
                 return session
-        session = self.store.create(
-            self.character_id,
-            self.settings.active_provider,
-            self.prompt_builder.effective_system_prompt(self.settings, self.character_id),
-        )
+        session = self.store.create(self.character_id)
         session.dsh_session_id = dsh_session_id
         session.dsh_entry = entry
         self.store.save(session)
@@ -1641,7 +1697,13 @@ class ChatWindow(QDialog):
     def _check_slot_change(self) -> bool:
         """发送前对一次当前绑定档：插件里换了档，这条消息就该进新档。"""
         if not self._dsh_projection:
-            return False
+            # 降级期间（DSH 重启 / 网络抖动）开窗那次投影可能失败：窗口重新激活
+            # 或再次发送时补一次。不补的话会一直列着本地缓存里的旧会话，直到
+            # 用户手动刷新设置——DSH 重启后「同一个档两条同名对话」就是这么来的。
+            self._sync_from_dsh()
+            if not self._dsh_projection:
+                return False
+            self._refresh_sessions()
         if self.service.busy:
             # 在飞那一轮还挂在旧会话上，等它收尾（别把流式输出撕成两半）
             return False
@@ -1694,15 +1756,12 @@ class ChatWindow(QDialog):
         缓存，头部/侧栏随 ``_refresh_sessions`` 显示同一串（如「鲸鱼娘｜default
         ｜桌宠·对话」）；读不到标题时保留原缓存，不伪造名字。
         """
-        dsh = getattr(self.settings, "dsh", None)
-        if dsh is None or not bool(getattr(dsh, "enabled", False)):
+        provider = self._dsh_provider()
+        if provider is None:
             return
-        from .dsh_backend import DshBackendError, DshProvider, chat_provider_for
+        from .dsh_backend import DshBackendError
         from .models import ChatMessage
 
-        provider = chat_provider_for(self.settings)
-        if not isinstance(provider, DshProvider):
-            return
         rows = None
         try:
             rows = provider.fetch_history(limit=_PAGE_SIZE)
@@ -1724,11 +1783,7 @@ class ChatWindow(QDialog):
             self.store.save(self.session)
 
     def _new_session(self):
-        session = self.store.create(
-            self.character_id,
-            self.settings.active_provider,
-            self.prompt_builder.effective_system_prompt(self.settings, self.character_id),
-        )
+        session = self.store.create(self.character_id)
         self.store.save(session)
         return session
 
@@ -1886,11 +1941,9 @@ class ChatWindow(QDialog):
         self.status = QLabel("就绪", self.header_status)
         self.status.setObjectName("status-label")
         header_status_layout.addWidget(self.status)
-        self.provider_label = QLabel(self.settings.active_config.model, self.header_status)
-        self.provider_label.setObjectName("provider-label")
-        self.provider_label.setMaximumWidth(150)
-        self.provider_label.setToolTip(self.settings.active_config.model)
-        header_status_layout.addWidget(self.provider_label)
+        # D124：这里原有一个「模型名」标签，数据源是本地 provider 的骨架配置——
+        # 不管 DSH 实际用什么模型它都显示同一个名字。桌宠不掌握 DSH 的模型选择
+        # （/pet/v1/health 不回传），宁可不给一个可能是错的答案。
         header_status_layout.addStretch(1)
         title_text.addWidget(self.header_status)
         title_layout.addLayout(title_text)
@@ -2377,7 +2430,8 @@ class ChatWindow(QDialog):
 
     def _apply_character_theme(self) -> None:
         root = Path(__file__).resolve().parents[2] / "assets" / "characters"
-        self._character_manifest = load_character_manifest(root, self.character_id)
+        # D124：角色清单读 catalog 的那一份（chat/prompt.py 里重复的实现已随本地 LLM 路径删除）
+        self._character_manifest = load_character_manifest(self.character_id, root / self.character_id) or {}
         chat = self._character_manifest.get("chat", {})
         chat = chat if isinstance(chat, dict) else {}
         alias = self.config.character_alias(self.character_id)
@@ -2643,19 +2697,34 @@ class ChatWindow(QDialog):
         sessions = self.store.list(self.character_id)
         projection = self._dsh_projection
         if projection:
-            # 只列 DSH 四入口的真会话：DSH 接入前的老本地会话不再出现在列表里
-            # （文件留在磁盘不删，只是不再是「会话列表」的一部分）。
+            # 只列 DSH 四入口的**真会话**：本地文件是缓存，映射里已经没有的
+            # （档被删 / 会话被删）不再出现在列表里——文件留在磁盘不删，只是
+            # 不再是「会话列表」的一部分（D103；用户口径：必须和 DSH 一致）。
             sessions = [
                 session
                 for session in sessions
-                if getattr(session, "dsh_session_id", "")
+                if getattr(session, "dsh_session_id", "") in self._dsh_live_ids
                 and getattr(session, "dsh_entry", "") in _DSH_ENTRY_LABEL_MAP
             ]
-            if not sessions:
-                # 投影成功但一条映射都没有（档还没建）：退回本地列表，不摆空侧栏
-                projection = False
-                sessions = self.store.list(self.character_id)
+        else:
+            sessions = _dedupe_local_copies(sessions)
         self._dsh_projection = projection
+        if not sessions and projection:
+            # 投影成功但一条存活会话都没有（档被删光 / 入口全解绑）：侧栏就空着，
+            # 不拿本地旧缓存充数（D103 修的就是「DSH 删了桌宠还留着」）。
+            self.session_list.blockSignals(True)
+            for old_row in range(self.session_list.count()):
+                old_item = self.session_list.item(old_row)
+                old_widget = self.session_list.itemWidget(old_item)
+                if old_widget is not None:
+                    self.session_list.removeItemWidget(old_item)
+                    old_widget.deleteLater()
+            self.session_list.clear()
+            self.session_list.setCurrentRow(-1)
+            self.session_list.blockSignals(False)
+            self.title_label.setText("暂无会话")
+            self._show_no_live_session()
+            return
         if not sessions:
             self.session = self._new_session()
             sessions = [self.session]
@@ -2970,8 +3039,6 @@ class ChatWindow(QDialog):
         # 立刻走新配置。在飞 worker 自己持有旧 provider 引用，不受影响。
         self.service.provider = chat_provider_for(self.settings)
         self._dsh_provider_cache = None
-        self.provider_label.setText(self.settings.active_config.model)
-        self.provider_label.setToolTip(self.settings.active_config.model)
         self._apply_character_theme()
         self._style()
         # D103：连接/档绑定可能刚变过 —— 重新对齐会话投影（断开则退回本地会话）
@@ -3070,17 +3137,12 @@ class ChatWindow(QDialog):
         # （append_message 返回 None 时消息只在内存）。与并发 append 的
         # 覆盖窗口是同调用栈内的微秒级，可接受（R3 复审结论：保留）。
         self.store.save(self.session)
-        config = self.settings.active_config
-        config.api_key = self.config.resolve_api_key(config)
-        messages = self.prompt_builder.build_messages(
-            self.settings,
-            self.character_id,
-            self.session.messages[:-1],
-            text,
-        )
+        # D124：历史与人格都在 DSH 会话里，桌宠只发最新这一条用户消息——纯文本是
+        # str，带图时是 OpenAI 多模态块数组（DshProvider 把其中的图片转成 DSH 附件）。
+        content = text.strip()
         if image_payloads:
-            messages[-1]["content"] = [{"type": "text", "text": text}, *image_payloads]
-        self._last_user_payload = messages[-1].get("content") if image_payloads else None
+            content = [{"type": "text", "text": text}, *image_payloads]
+        self._last_user_payload = content if image_payloads else None
         # request id 必须先落到本窗在途状态再 send：`started` 是在 send() 内
         # **同步**发出的，若沿用 `_active_request_id = send(...)` 的写法，
         # `_started` 拿到的 id 与此刻的 _active_request_id 必然不等，首行过滤
@@ -3089,7 +3151,7 @@ class ChatWindow(QDialog):
         self._active_request_id = request_id
         # D103：发送前钉住会话 —— 侧栏点开哪条，消息就进哪条（不只是 pet-ai）
         self._pin_current_session()
-        self.service.send(messages, config, request_id=request_id)
+        self.service.send([{"role": "user", "content": content}], None, request_id=request_id)
         self._bottom()
 
     def _focus_chat(self) -> None:
@@ -3126,9 +3188,6 @@ class ChatWindow(QDialog):
                           "认证失败", "未授权", "授权")
         )
 
-    def notify_authorization_required(self, message: str = "有一条需要授权或确认的请求，点击查看。") -> None:
-        """供“需要授权/审批”类事件调用：切走窗口时弹系统通知并跳回聊天页。"""
-        self._show_system_notice("需要授权", message)
 
     def _started(self, request_id: str) -> None:
         if request_id != self._active_request_id:

@@ -204,18 +204,6 @@ class _FanoutFeedSession:
         """代理 ring 的高水位线（最近一次 push 的 src_idx）。"""
         return self._ring.last_pushed_src
 
-    @property
-    def caught_up(self) -> bool:
-        """消费端是否已追平生产端（无更多待消费帧的可靠判定）。
-
-        当 ``poll()`` 返回 ``none`` 时，消费端可用此属性区分：
-        - ``True``：ring 真空且消费端已 pop 到生产端最后 push 的 src → 生产完成；
-        - ``False``：ring 暂空但生产端可能还在推 → 不可提前退出。
-
-        这消除了 ``produced["done"]`` 标志与 ``ring.push`` 之间无
-        happens-before 保证的跨线程竞态。
-        """
-        return self._ring.last_pushed_src <= self.last_consumed_src
 
     def abort(self, reason: str) -> None:
         """主动 abort（F1）：让本会话下一次 poll 立即返回 ``('abort', ..., reason)``。

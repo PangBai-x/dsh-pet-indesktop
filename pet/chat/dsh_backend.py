@@ -1,12 +1,15 @@
 """DshBackend：桌宠 ↔ DSH 插件 /pet/v1 的 HTTP+SSE 客户端（M2.3，设计稿 §14.2）。
 
 单一真相在 DSH（会话/记忆/模型/工具都在插件侧）：本后端不携带任何本地 LLM 逻辑，
-**不保留本地 provider 回退**——DSH 掉线/未配置显式报错（红线 7），绝不静默。
+**不保留本地 provider 回退**——DSH 掉线/未启用一律显式报错（红线 7），绝不静默
+（D124 起桌宠侧的本地 provider 路径整体删除，未启用的落点是
+:class:`DshNotEnabledProvider`）。
 对话历史留在 DSH 会话里：每次发送只带最新一条用户文本（extract_user_text），
 client_msg_id（pet-<uuid>）幂等去重由插件负责（设计稿 §5）。
 
-接口形状与 OpenAICompatibleProvider 对齐（stream 生成器 yield str/StreamEvent），
-``ChatService._Worker`` 零改动切换后端。事件映射（§5 契约）：
+``ChatService`` 的 provider 契约：``stream(messages, config, cancel_event,
+response_holder=None)`` 生成器，产出 str（正文增量）或 :class:`StreamEvent`。
+事件映射（§5 契约）：
 
     token → 正文增量（str）
     tool  → StreamEvent('status', '🔧 …')（非正文活动行）
@@ -21,18 +24,30 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
+import re
 import threading
 import uuid
+from dataclasses import dataclass, replace
 from typing import Any, Iterator
 from urllib import error as urlerror
 from urllib import request as urlrequest
 
 from .models import DshSettings
-from .providers import StreamEvent
 
 from .. import __version__
 
+log = logging.getLogger(__name__)
+
+#: 会话在 DSH 侧已不存在（被删 / 随档迁移 / 工作区换过）：插件映射没校验，
+#: 会一直把这条死 id 回给桌宠。识别它才能自愈（见 ``send_voice``）。
+_MISSING_SESSION_RE = re.compile(
+    r"session[^\n]{0,120}?not\s*found|session-not-found", re.IGNORECASE
+)
+
 REQUEST_TIMEOUT = 30.0
+#: D124：DSH 未启用时所有 AI 入口的统一提示（红线 7：显式失败，不打没人能配置的端点）
+DSH_NOT_ENABLED_MESSAGE = "还没连接 DSH：请先到「设置 → DSH 连接」打开「启用 DSH 原生后端」"
 _TOOL_ARGS_PREVIEW_CHARS = 120
 _IMAGE_NAME_BY_MIME = {
     "image/png": "image.png",
@@ -189,26 +204,71 @@ def extract_user_text(messages: list[dict[str, Any]]) -> str | None:
     return None
 
 
-# ── 后端选择工厂（连接配置本体在 models.DshSettings / ChatSettings.dsh） ──────
+# ── 流事件（ChatService 的 provider 契约共用） ─────────────────────────────
 
 
-def chat_provider_for(settings: Any):
-    """按 ChatSettings 挑聊天后端：dsh.enabled → DshProvider（无本地回退，红线 8
-    "所有 AI 配置在 DSH 插件设置"）；未启用 → 上游 OpenAICompatibleProvider（过渡态）。"""
+@dataclass(frozen=True)
+class StreamEvent:
+    """流中的非正文事件：kind='reasoning' 思考过程增量；kind='status' 工具/进度提示。
+    正文增量仍以 str 产出，只拼接 str 的调用方不受影响。"""
+    kind: str
+    text: str
+
+
+# ── 连接判据与后端选择（连接配置本体在 models.DshSettings / ChatSettings.dsh） ──
+
+
+def dsh_settings_if_enabled(settings: Any) -> Any:
+    """``ChatSettings`` 已启用 DSH → 返回它的 :class:`DshSettings`；否则 ``None``。
+
+    「有连接才做」的调用方（视觉 / 主动识屏 / 聊天窗会话投影 / 各后端选择）
+    共用这一个判据，不要各写一遍 ``settings.dsh.enabled``。
+    """
     dsh = getattr(settings, "dsh", None)
-    if dsh is not None and getattr(dsh, "enabled", False):
-        return DshProvider(dsh)
-    from .providers import OpenAICompatibleProvider
+    if dsh is None or not bool(getattr(dsh, "enabled", False)):
+        return None
+    return dsh
 
-    return OpenAICompatibleProvider()
+
+class DshNotEnabledProvider:
+    """DSH 未启用时的占位后端：任何请求都显式抛 :class:`DshBackendError`。
+
+    D124 起桌宠没有本地 LLM 路径——「未连接 DSH」只能是一句明确的话，
+    不能是打到一个没人能配置的端点上换回来的 401。
+    """
+
+    def stream(
+        self,
+        messages: list[dict[str, Any]],
+        config: Any,
+        cancel_event: threading.Event,
+        response_holder: list | None = None,
+    ) -> Iterator[str | StreamEvent]:
+        raise DshBackendError(DSH_NOT_ENABLED_MESSAGE)
+
+
+def chat_provider_for(settings: Any, entry: str | None = None):
+    """按 ChatSettings 挑聊天后端：已启用 DSH → :class:`DshProvider`；未启用 →
+    :class:`DshNotEnabledProvider`（红线 8：所有 AI 配置在 DSH 插件设置，无本地回退）。
+
+    ``entry`` 覆盖连接配置里的默认入口（改的是副本，不动原配置）：文件解读走
+    ``pet-files``（插件为它单列了「桌宠·文件识别」会话），其余入口沿用
+    ``dsh.entry`` 本身。
+    """
+    dsh = dsh_settings_if_enabled(settings)
+    if dsh is None:
+        return DshNotEnabledProvider()
+    if entry and entry != dsh.entry:
+        dsh = replace(dsh, entry=entry)
+    return DshProvider(dsh)
 
 
 # ── DshProvider：provider 兼容的 DSH 后端 ────────────────────────────────────
 
 
 class DshProvider:
-    """HTTP+SSE 后端。线程模型与 OpenAICompatibleProvider 相同：stream() 在
-    ChatService 的 worker QThread 里跑，cancel_event 置位即停。"""
+    """HTTP+SSE 后端。stream() 在 ChatService 的 worker QThread 里跑，
+    cancel_event 置位即停。"""
 
     def __init__(self, settings: DshSettings, opener: Any = None) -> None:
         self.settings = settings
@@ -248,6 +308,49 @@ class DshProvider:
             raise DshBackendError(f"DSH 连接失败（{self.settings.base_url}）：{exc}") from exc
 
     # ── 会话解析（缓存；409 = D22 档未配置 → 显式报错） ─────────────────────
+
+    def _open_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST 一个 JSON 接口并把**错误响应体**也拿回来。
+
+        高危 op 的第一次调用按设计返回 409 + ``confirmCode``（两段式确认），
+        ``_open`` 会把响应体塞进异常消息；这里把它取回来解析，而不是当成失败。
+        """
+        try:
+            response = self._open(path, payload)
+        except DshBackendError as exc:
+            match = re.search(r"\{.*\}", str(exc))
+            if not match:
+                raise
+            try:
+                return json.loads(match.group(0))
+            except json.JSONDecodeError:
+                raise exc from None
+        with response:
+            return json.loads(response.read().decode("utf-8") or "{}")
+
+    def reset_entry_session(self, entry: str | None = None) -> bool:
+        """重置某入口的会话映射（插件 D122 ``forget-session``，两段式确认自动走完）。
+
+        只在一个前提下调用：``/voice`` 明确报「这条会话在 DSH 里不存在」。此时
+        映射指向的是死 id，清掉它没有任何可丢的东西；下一条消息会按当前绑定档
+        新建会话（绑定 / 档 / 记忆不变）。插件侧的确认码是防误触，不是防客户端
+        自愈——所以这里把 60 秒内的两段式一次走完。
+        """
+        channel = str(entry or self.settings.entry or "").strip()
+        if not channel:
+            return False
+        payload = {"op": "forget-session", "entry": channel}
+        first = self._open_json("/pet/v1/admin/bindings", payload)
+        if first.get("ok"):
+            return True
+        code = str(first.get("confirmCode") or "").strip()
+        if not code:
+            log.warning("重置入口会话失败（%s）：%s", channel, first.get("error") or first)
+            return False
+        second = self._open_json("/pet/v1/admin/bindings", {**payload, "confirmCode": code})
+        if not second.get("ok"):
+            log.warning("重置入口会话失败（%s）：%s", channel, second.get("error") or second)
+        return bool(second.get("ok"))
 
     def resolve_session(self, force: bool = False, entry: str | None = None) -> str:
         """解析（或缓存）某入口当前绑定档的会话 id。
@@ -448,7 +551,23 @@ class DshProvider:
         }
         if screenshot:
             payload["screenshot"] = base64.b64encode(screenshot).decode("ascii")
-        response = self._open(f"/pet/v1/sessions/{session_id}/voice", payload, timeout=600.0)
+        path = f"/pet/v1/sessions/{session_id}/voice"
+        try:
+            response = self._open(path, payload, timeout=600.0)
+        except DshBackendError as exc:
+            # 插件映射可能指向一条 DSH 里已经不存在的会话（用户在 DSH 界面删了 /
+            # 换过工作区 / 档目录迁移过）。插件不校验映射，重发只会一直 500；
+            # 这里把死映射重置一次再重试——不这么做，桌宠语音会一直失败，直到
+            # 用户偶然打开一次聊天窗（D103 用户实测的「必须开窗才好」）。
+            if not _MISSING_SESSION_RE.search(str(exc)):
+                raise
+            log.warning("入口会话在 DSH 里已不存在，重置映射后重试：%s", exc)
+            if not self.reset_entry_session():
+                raise
+            session_id = self.resolve_session(force=True)
+            response = self._open(
+                f"/pet/v1/sessions/{session_id}/voice", payload, timeout=600.0
+            )
         yield from self._consume_sse(response, cancel_event)
 
     # ── SSE 消费（stream / send_voice 共用环） ────────────────────────────

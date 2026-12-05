@@ -1336,11 +1336,11 @@ def test_proactive_settings_rows_mounted_by_default(tmp_path, monkeypatch):
         app.processEvents()
 
 
-def test_vision_config_survives_inactive_save(tmp_path, monkeypatch):
-    """视觉组的配置寄生在 ``chat`` provider 里（AI 页整体写回）。
+def test_dsh_connection_survives_inactive_save(tmp_path, monkeypatch):
+    """视觉只走 DSH（D81/D124）：它依赖的配置就是 ``chat.dsh``（DSH 连接页整体写回）。
 
-    未挂出的四行控件仍按构造时的配置值持有，保存的往返写回是**同值覆盖**——
-    这条用例把「没有单独跳过写回」的口径钉成可验证事实，而不是靠注释承诺。
+    视觉被冻结在激活集合之外时保存设置，已经写下的 DSH 连接不得被设置窗构造期的
+    快照冲掉——保存的往返写回是**同值覆盖**，这条用例把它钉成可验证事实。
     """
     from pet.config import Config
 
@@ -1349,24 +1349,20 @@ def test_vision_config_survives_inactive_save(tmp_path, monkeypatch):
 
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     cfg = Config(tmp_path)
-    chat = dict(cfg.get("chat") or {})
-    providers = dict(chat.get("providers") or {})
-    active = chat.get("active_provider")
-    provider = dict(providers[active])
-    provider["vision_model"] = "vision-x"
-    provider["vision_same_as_chat"] = False
-    providers[active] = provider
-    chat["providers"] = providers
-    cfg.set("chat", chat)
+    cfg.set("chat", {
+        "enabled": True,
+        "dsh": {"enabled": True, "base_url": "http://127.0.0.1:4001", "entry": "pet-ai"},
+    })
     assert cfg.save()
 
     _freeze_all_but("vision")
     dlg = settings_mod.ModernSettingsDialog(cfg, include_ai=True)
     try:
         assert dlg._write_config()
-        active_config = dlg.config.chat_settings().active_config
-        assert active_config.vision_model == "vision-x"
-        assert active_config.vision_same_as_chat is False
+        chat = dlg.config.get("chat")
+        assert chat["enabled"] is True
+        assert chat["dsh"]["enabled"] is True
+        assert chat["dsh"]["base_url"] == "http://127.0.0.1:4001"
     finally:
         dlg.close()
         app.processEvents()

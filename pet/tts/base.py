@@ -61,9 +61,6 @@ class TtsField:
     min_height: int = 80
     secret_ref: str = ""
     advanced: bool = False
-    #: 当另一个字段取到指定值时本行隐藏：``(字段 name, 值)``。
-    #: 例：MiMo 选「音色设计」模型时内置音色行没有意义。
-    hidden_when: tuple[str, object] | None = None
     #: 下拉里没有当前配置值时，是否补一个「自定义：<值>」项（兼容手改配置文件）。
     allow_custom: bool = True
 

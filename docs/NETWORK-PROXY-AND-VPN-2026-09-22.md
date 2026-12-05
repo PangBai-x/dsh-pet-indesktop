@@ -6,6 +6,12 @@
 > **缘由**：用户反馈「合并后识别不到网易云的歌词、快进进度也不行了」，真因是**系统代理把歌词取词拖到超时**
 > （完整证据链见 [`PR-REPORT-MUSIC-LYRIC-SYSTEM-PROXY-2026-09-22.md`](PR-REPORT-MUSIC-LYRIC-SYSTEM-PROXY-2026-09-22.md)），
 > 与相关机制见 [`PR-REPORT-music-lyric-align-2026-09-22.md`](PR-REPORT-music-lyric-align-2026-09-22.md)。
+>
+> **fork 注（2026-12-05，D123）**：本文是上游 2026-09-22 的实测快照。fork 现状——
+> 音乐 / 歌词链路已随 D27 整体摘除，`pet/dsh_responder.py` 不存在；
+> `pet/harness_launcher.py` 只剩只读探活（非阻塞 connect + 有界短窗），启动链已删；
+> 「先按系统代理、失败再直连」的兜底 helper `http_util.py` 在 fork 中已无调用方并已删除。
+> 下文「哪些功能走网络 / 代理怎么影响它们」的结论仍可参考，涉及已删功能的行不适用。
 
 ## 一句话结论
 

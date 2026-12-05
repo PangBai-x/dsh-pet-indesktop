@@ -76,23 +76,6 @@ class _BackgroundResult(QObject):
     done = Signal(bool, object)
 
 
-def _presentation_available(host) -> bool:
-    """这个宿主现在还能不能承载一次**呈现**（迟到的服务结果用）。
-
-    ``_SpriteServicePresenter``（overlay 菜单的手动天气落点）自带"发起的那一只
-    还在吗"的判据；普通宿主（PetWindow / 壳 / 测试替身）没有这一面，一律按可用——
-    它们本来就是"这一份就是唯一落点"的形态。判据是对象身份（同一槽重建出来的是另一只
-    宠），比槽号 + 代次更强：旧结果绝不投给新住客（规范 §一「关闭后的迟到结果」）。
-    """
-    check = getattr(host, "presentation_available", None)
-    if not callable(check):
-        return True
-    try:
-        return bool(check())
-    except RuntimeError:
-        # 已销毁的原生窗口/壳：按不可用处理（不冒险触碰）
-        return False
-
 
 def _persona_picker(win):
     """Return an application-owned picker without extending PetWindow state."""
@@ -1076,12 +1059,7 @@ class PetInstance:
             if sessions:
                 session = sessions[0]
             else:
-                settings = self.config.chat_settings()
-                session = store.create(
-                    character_id,
-                    settings.active_provider,
-                    "",
-                )
+                session = store.create(character_id)
             msgs = [ChatMessage("user", str(user_text)), ChatMessage("assistant", str(reply))]
             synced, _absorbed = store.append_messages(session, msgs)
             if synced is None:
@@ -1313,14 +1291,10 @@ class AppShell:
         from .multi_window_shared import SharedSubsystems
 
         self._shared = SharedSubsystems(self)  # 4.4b：常开化（T6）
-        # 订阅 DSH 统一状态（单读方合并后由共享 Agent 联动管理器转发；收敛逻辑
-        # 是 pet/dsh_state.py 的纯函数，读方是 DshMonitor 自己）：
-        # thinking/attention 注入与 offline 交互收口在管理器内部完成。
-        # agent_link 模块未激活时共享容器不构造管理器（``_shared.agent_link``
-        # 为 None）：没有 DshMonitor 就没有状态可订，订阅整条跳过。
-        shared_link = self._shared.agent_link
-        if shared_link is not None:
-            shared_link.dsh_state_changed.connect(self._on_dsh_state_changed)
+        # DSH 统一状态（收敛逻辑是 pet/dsh_state.py 的纯函数，读方是 DshMonitor
+        # 自己）：thinking/attention 注入与 offline 交互收口都在共享 Agent 联动
+        # 管理器内部完成，AppShell 无需再订阅（灵动岛活跃指示已随 D52 退役，
+        # 原先留下的空订阅占位于 D123 删除）。
         _LIVE_SHELLS.add(self)
 
     def _mark_slot0_profile_unusable(self, migration) -> None:
@@ -3141,28 +3115,6 @@ class AppShell:
             self.config.set('character', character_id)
             self.instance._create_ui(character_id)
 
-    def _stop_self_launched_harness(self) -> list[int]:
-        """收掉本进程自拉起的 dsh web，返回被终止的 pid（见 harness_launcher 归属收口）。
-
-        只认自拉起登记表 + 终止前命令行复核：用户自己在终端跑着的实例不在表中，
-        永远不受影响。这是**无确认**的收口路径（退出 / 联动关闭），宁可漏杀。
-        """
-        try:
-            from . import harness_launcher as harness_mod
-            return harness_mod.stop_self_launched_harness()
-        except Exception:
-            logging.exception("停止自拉起的 dsh 服务失败")
-            return []
-
-    def _on_dsh_state_changed(self, from_state: str, to_state: str) -> None:
-        """订阅 DSH 统一状态变化（共享 Agent 联动管理器转发；收敛器是纯逻辑，
-        读方是 DshMonitor 自身；D52 起灵动岛整体退役，这里只剩订阅占位。
-
-        转发的是**收敛态原文**（八态），不再压成活跃布尔：状态点五态体系（空闲/
-        工作/待确认/完成/错误）与优先级判定在岛内解析（``set_dsh_state``），
-        这里不做第二套映射。
-        """
-
     # ------------------------------------------------------------ 退出收口
     def _on_about_to_quit(self) -> None:
         """退出前保存各窗位置并释放资源（全进程「全部退出」语义，R5 切分）。
@@ -3252,15 +3204,9 @@ class AppShell:
         # 节日提醒同为进程级懒服务，退出必须一并停（理由同 voice_chime_service）。
         if self.festival_service is not None:
             self.festival_service.stop()
-        # 退出收口：停掉本进程自拉起的 dsh web（父进程退出不带走 CREATE_NO_WINDOW
-        # 的子进程，实机确认桌宠退出后 node 仍活着——只能由宿主自己收）。
-        # 只杀自拉起登记表里且命令行复核通过的那个：用户手动起的实例不受影响。
-        #
-        # 会话结束（关机/注销）路径整段跳过：那条路径的纪律是「静默、快速、不再
-        # 派生任何进程」（issue #111 的 0xc0000142 就是关机窗口里派生进程引起的），
-        # taskkill 与 Get-CimInstance 同样属于派生，且机器马上断电、收口无收益。
-        if not getattr(self, "_session_end_done", False):
-            self._stop_self_launched_harness()
+        # （D123：这里曾收掉「本进程自拉起的 dsh web」。桌宠自 D95 起不再拉起
+        # dsh 服务——启动链已删，没有自拉起实例可收；服务由 start-whale.* /
+        # 任务计划管理，桌宠退出不碰它。）
         try:
             from .chat import session_store as _session_store
 

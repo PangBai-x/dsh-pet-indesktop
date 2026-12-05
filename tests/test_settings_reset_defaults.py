@@ -2,11 +2,10 @@
 """「恢复默认设置」聚焦测试（issue #220）。
 
 语义契约（整体重置，不做按分页重置）：
-1. 除保留集外的全部键回到出厂默认（口径 = 全新安装的 ``Config.data``）；
-2. 保留集 = chat 域密钥类字段（``api_key``/``vision_api_key`` 及其 keyring 引用），
-   因为 API Key 是用户最难重配的一项，且 keyring 不可用时明文只存在内存里。
-   **自定义 provider 也一样**：条目按重置口径只剩「名字 + 凭据」骨架，凭据必须
-   在任何情况下仍可读出（否则确认文案的「保留 AI 对话密钥」就是空话）；
+1. 全部键回到出厂默认（口径 = 全新安装的 ``Config.data``）；
+   D124 起没有「保留集」——桌宠没有本地模型，也就没有要保的 API Key（上游的
+   chat 域密钥保留随本地 provider 一并删除）；各功能真正的凭据都在系统钥匙串里，
+   重置只写配置文件、从不触碰钥匙串；
 3. 落盘走既有 ``save()`` 原子写路径（``atomic_replace_with_retry``，#194 教训）；
 4. 用户取消 / 落盘失败 = 零副作用（内存与磁盘都不变）；
 5. 重置后关窗不得把旧控件值整表写回（设置窗关闭时会保存全部控件，控件持有的是
@@ -70,30 +69,17 @@ def _fresh_config(base: Path) -> Config:
 
 
 def _settings_only(data: dict, fresh: dict) -> dict:
-    """只留"设置面"的深拷贝（摘掉保留集，供"其余全等于默认"的比较）。
+    """设置面的深拷贝，供"其余全等于默认"的比较。
 
-    - 默认集里的 provider：只摘掉凭据字段；
-    - 非默认 provider 的条目整个摘掉——重置后它是"只装凭据的容器"（内存里刚重置
-      完只有名字+凭据，重新加载后由 ``_merge_chat_data`` 按默认模板补齐骨架），
-      容器自身的形状与内容另有专项测试（rebuilds_credential_only_entry）。
+    D124 起没有保留集（桌宠没有本地模型，也就没有要保的 API Key）——保留集
+    随本地 provider 一并删除；各功能的凭据本来就在系统钥匙串里，重置不动钥匙串。
     """
-    data = copy.deepcopy(data)
-    providers = data.get("chat", {}).get("providers")
-    default_ids = set((fresh.get("chat") or {}).get("providers") or {})
-    if isinstance(providers, dict):
-        for provider_id in list(providers):
-            if provider_id not in default_ids:
-                providers.pop(provider_id)
-                continue
-            provider = providers[provider_id]
-            if isinstance(provider, dict):
-                for field in config_mod.CHAT_SECRET_FIELDS:
-                    provider.pop(field, None)
-    return data
+    del fresh
+    return copy.deepcopy(data)
 
 
 def _dirty_config(base: Path) -> Config:
-    """把一份配置改成"被用户改坏"的样子（含自定义密钥与非默认值）。"""
+    """把一份配置改成"被用户改坏"的样子（非默认值）。"""
     cfg = Config(base)
     cfg.data.update(
         {
@@ -111,32 +97,37 @@ def _dirty_config(base: Path) -> Config:
             "context_menu_appearance": {"theme": "dark", "density": "compact"},
             "chat": {
                 "enabled": False,
-                "active_provider": "relay",
-                "history_message_limit": 5,
-                "providers": {
-                    "openai-main": {
-                        "name": "DeepSeek",
-                        "base_url": "https://api.deepseek.com",
-                        "model": "deepseek-v4-flash",
-                        # 明文 key（keyring 不可用时的兜底）与自定义钥匙串引用：
-                        # 两者都是保留集，重置后必须原样还在。
-                        "api_key": "sk-live-secret",
-                        "api_key_ref": "provider/legacy-main",
-                        "vision_api_key": "sk-live-vision",
-                        "vision_api_key_ref": "provider/legacy-main/vision",
-                    },
-                    "relay": {
-                        "name": "中转",
-                        "base_url": "https://relay.example.com",
-                        "model": "gpt-4o",
-                        "api_key": "sk-relay",
-                    },
-                },
+                "dsh": {"enabled": True, "base_url": "http://127.0.0.1:4001", "entry": "pet-files"},
             },
         }
     )
     assert cfg.save() is True, "前置条件：脏配置必须能落盘"
     return cfg
+
+
+def _write_legacy_config_with_local_provider(base: Path) -> Path:
+    """写一份 D124 之前的旧版配置：chat 里还带着本地 provider 块与（旧版遗留的）明文 Key。"""
+    cfg_dir = base / "dsh-pet-standalone"
+    cfg_dir.mkdir(parents=True)
+    path = cfg_dir / "config.json"
+    path.write_text(json.dumps({
+        "version": 4,
+        "pet_opacity": 40,
+        "chat": {
+            "enabled": False,
+            "active_provider": "relay",
+            "history_message_limit": 5,
+            "providers": {
+                "openai-main": {"name": "DeepSeek", "base_url": "https://api.deepseek.com",
+                                "model": "deepseek-v4-flash", "api_key_ref": "provider/legacy-main",
+                                "api_key": "sk-live-secret", "vision_api_key": "sk-live-vision"},
+                "relay": {"name": "中转", "base_url": "https://relay.example.com",
+                          "model": "gpt-4o", "api_key": "sk-relay"},
+            },
+            "dsh": {"enabled": True, "base_url": "http://127.0.0.1:4001", "entry": "pet-files"},
+        },
+    }, ensure_ascii=False), encoding="utf-8")
+    return path
 
 
 def _spy_atomic_replace(monkeypatch) -> list[tuple[Path, Path]]:
@@ -154,8 +145,8 @@ def _spy_atomic_replace(monkeypatch) -> list[tuple[Path, Path]]:
 
 # ---------------------------------------------------------------- 1. 重置语义
 
-def test_reset_restores_every_non_secret_key_to_defaults(tmp_path: Path):
-    """重置后：所有非保留键 == 全新安装默认值，保留键原样。"""
+def test_reset_restores_every_key_to_defaults(tmp_path: Path):
+    """重置后：全部键 == 全新安装默认值（D124 起没有「保留密钥」的例外）。"""
     cfg = _dirty_config(tmp_path / "appdata")
     fresh = _fresh_config(tmp_path / "fresh")
     assert _settings_only(cfg.data, fresh.data) != _settings_only(fresh.data, fresh.data), "前置条件：脏配置必须偏离默认值"
@@ -163,75 +154,39 @@ def test_reset_restores_every_non_secret_key_to_defaults(tmp_path: Path):
     assert cfg.reset_to_defaults() is True
 
     assert _settings_only(cfg.data, fresh.data) == _settings_only(fresh.data, fresh.data)
-    provider = cfg.data["chat"]["providers"]["openai-main"]
-    assert provider["api_key"] == "sk-live-secret", "明文 Key 必须原样保留"
-    assert provider["vision_api_key"] == "sk-live-vision"
-    assert provider["api_key_ref"] == "provider/legacy-main", "keyring 引用必须原样保留"
-    assert provider["vision_api_key_ref"] == "provider/legacy-main/vision"
+    chat = cfg.data["chat"]
+    assert set(chat) == {"enabled", "dsh"}, chat
+    assert chat["enabled"] is True
+    assert chat["dsh"]["enabled"] is False and chat["dsh"]["entry"] == "pet-ai"
 
 
-def test_reset_keeps_custom_provider_credentials_when_keyring_unavailable(
+def test_reset_drops_legacy_local_provider_block_and_never_touches_keyring(
         tmp_path: Path, monkeypatch):
-    """B1：keyring 不可用时，自定义 provider 的明文密钥必须活过重置。
+    """D124：旧版配置里的本地 provider 块随重置消失；重置**从不**写 / 删系统钥匙串。
 
-    旧行为只回填"默认集里仍存在的 provider"（openai-main），自定义 provider 的
-    条目被重置掉 → 内存明文密钥永久丢失，而确认文案承诺「保留 AI 对话密钥」。
-    断言落在**生产读密钥口径**上（``Config.resolve_api_key`` = keyring 优先、
-    取不到回落明文），而不是只看配置里的字段。
-    """
-    from pet.chat.models import SecretStore
-
-    monkeypatch.setattr(SecretStore, "get", lambda self, ref: "")  # keyring 不可用
-
-    cfg = _dirty_config(tmp_path / "appdata")
-    assert cfg.reset_to_defaults() is True
-
-    settings = cfg.chat_settings()
-    relay = settings.providers["relay"]
-    assert cfg.resolve_api_key(relay) == "sk-relay", "自定义服务商的密钥必须仍可读出"
-
-
-def test_reset_rebuilds_credential_only_entry_for_custom_providers(tmp_path: Path):
-    """自定义 provider 只留「名字 + 凭据」骨架；其余字段按重置口径回默认模板。"""
-    cfg = _dirty_config(tmp_path / "appdata")
-    assert cfg.reset_to_defaults() is True
-
-    entry = cfg.data["chat"]["providers"]["relay"]
-    assert set(entry) <= {"name", *config_mod.CHAT_SECRET_FIELDS}
-    assert "base_url" not in entry and "model" not in entry, "中转站地址/模型不得被当凭据保留"
-    assert entry["api_key"] == "sk-relay"
-
-    reloaded = Config(base=tmp_path / "appdata")  # 加载路径按默认模板补齐骨架
-    relay = reloaded.data["chat"]["providers"]["relay"]
-    assert relay["base_url"] == "https://api.deepseek.com"
-    assert relay["model"] == "deepseek-v4-flash"
-    assert relay["api_key_ref"] == "provider/relay", "凭据引用必须留下（钥匙串里的 key 靠它取回）"
-    # 重置后活跃 provider 仍是默认那一个：被保留的凭据容器不会被自动选中。
-    assert reloaded.data["chat"]["active_provider"] == "openai-main"
-
-
-def test_reset_does_not_touch_keyring_and_drops_non_credential_fields(tmp_path: Path, monkeypatch):
-    """保留集之外什么都不保：自定义服务商的地址/模型/提示词回默认（钥匙串条目不删除）。
-
-    重置只写配置文件，**从不**调用 SecretStore：自定义服务商的 keyring 条目原样
-    留在系统钥匙串里（删掉才是数据丢失）。
+    - 旧 provider 里遗留的明文 API Key 不再被当作「要保住的凭据」——没有本地模型读它，
+      留着只是泄露面（重置 = 全量写，块整个不落盘）；
+    - 各功能真正的凭据（DSH 口令 / TTS / 截图翻译）都在系统钥匙串里，重置只写配置
+      文件，不碰钥匙串（删它才是数据丢失）。
     """
     from pet.chat.models import SecretStore
 
     def boom(*_args, **_kwargs):  # pragma: no cover - 只在被调用时触发
-        raise AssertionError("重置设置不得触碰系统钥匙串")
+        raise AssertionError("重置设置不得写 / 删系统钥匙串")
 
     monkeypatch.setattr(SecretStore, "set", boom)
+    monkeypatch.setattr(SecretStore, "delete", boom)
+    base = tmp_path / "appdata"
+    path = _write_legacy_config_with_local_provider(base)
 
-    cfg = _dirty_config(tmp_path / "appdata")
+    cfg = Config(base)
+    assert cfg.get("pet_opacity") == 40, "前置条件：读的是那份旧配置"
     assert cfg.reset_to_defaults() is True
 
-    providers = cfg.data["chat"]["providers"]
-    assert providers["relay"]["api_key"] == "sk-relay"          # 只有凭据活着
-    assert providers["relay"]["name"] == "中转"                  # 骨架名（便于认出是哪个服务商）
-    assert cfg.data["chat"]["active_provider"] == "openai-main"
-    # whale.8：本地提示词键已摘除，重置后不得再出现
-    assert "default_system_prompt" not in cfg.data["chat"]
+    on_disk = path.read_text(encoding="utf-8")
+    assert "sk-live" not in on_disk and "sk-relay" not in on_disk, "旧明文 key 不得留在磁盘上"
+    assert "providers" not in json.loads(on_disk)["chat"]
+    assert cfg.data["chat"]["dsh"] == Config(base=tmp_path / "fresh").data["chat"]["dsh"]
 
 
 def test_reset_result_survives_reload(tmp_path: Path):
@@ -243,10 +198,8 @@ def test_reset_result_survives_reload(tmp_path: Path):
     reloaded = Config(base=tmp_path / "appdata")
 
     assert _settings_only(reloaded.data, fresh.data) == _settings_only(fresh.data, fresh.data)
-    # 明文 Key 不落盘（_redacted_data 脱敏），但 keyring 引用必须落盘。
-    assert reloaded.data["chat"]["providers"]["openai-main"]["api_key_ref"] == "provider/legacy-main"
-    assert reloaded.data["chat"]["providers"]["openai-main"]["api_key"] == ""
     assert reloaded.data["pet_opacity"] == fresh.data["pet_opacity"]
+    assert reloaded.data["chat"] == fresh.data["chat"]
 
 
 # ---------------------------------------------------------------- 2. 落盘路径
@@ -311,7 +264,7 @@ def test_reset_button_confirm_applies_defaults_and_skips_stale_writeback(
     assert _settings_only(reloaded.data, fresh.data) == _settings_only(fresh.data, fresh.data), (
         "关窗路径把旧控件值写回去了：重置被静默回滚"
     )
-    assert reloaded.data["chat"]["providers"]["openai-main"]["api_key_ref"] == "provider/legacy-main"
+    assert reloaded.data["chat"] == fresh.data["chat"], "对话开关与 DSH 连接面一并回默认"
 
 
 def test_reset_button_cancel_has_zero_side_effect(qapp, tmp_path: Path, monkeypatch):
@@ -431,8 +384,8 @@ def test_merged_reset_on_slot_page_resets_both_faces(qapp, tmp_path: Path, monke
     assert reloaded.get("pet_opacity") == 100, "全局面必须回出厂默认"
     assert reloaded.get("autostart_wanted") is False
     assert reloaded.get("self_talk_texts") != ["全局台词"]
-    assert reloaded.data["chat"]["providers"]["relay"]["api_key"] == "", (
-        "保留集：内存里的明文凭据不落盘，但凭据容器（名字 + ref）必须还在")
+    assert reloaded.data["chat"]["enabled"] is True, "全局面：对话总开关回出厂默认"
+    assert reloaded.data["chat"]["dsh"]["enabled"] is False, "全局面：DSH 连接面也要回出厂默认"
     profile = pet_profiles.read_slot_profile(main.dir, 0)
     assert profile.value("scale") != 0.8, "slot 面的每宠偏好也要回默认（合一重置）"
     assert profile.value("playback_speed") != 1.5
@@ -1013,8 +966,8 @@ def _slot_page_dialog(tmp_path: Path):
     main.set("autostart_wanted", True)
     main.set("self_talk_texts", ["全局台词"])
     main.set("chat", {
-        "active_provider": "relay",
-        "providers": {"relay": {"name": "中转", "api_key": "sk-live", "base_url": "x"}},
+        "enabled": False,
+        "dsh": {"enabled": True, "base_url": "http://127.0.0.1:4001", "entry": "pet-files"},
     })
     assert main.save() is True
     assert pet_profiles.write_profile_settings(
@@ -1083,9 +1036,9 @@ def test_export_writes_full_config_json(qapp, tmp_path: Path, monkeypatch):
 
     data = json.loads(target.read_text(encoding="utf-8"))
     assert data["pet_opacity"] == 40, "导出的就是当前配置值（全局键）"
-    # 明文密钥在设置窗内存里会被摘走（凭据进钥匙串，配置只留引用）——导出如实导引用。
-    assert data["chat"]["providers"]["openai-main"]["api_key_ref"] == "provider/legacy-main"
-    assert "openai-main" in data["chat"]["providers"]
+    assert data["chat"]["enabled"] is False, "导出的就是当前配置值（聊天域）"
+    assert data["chat"]["dsh"]["entry"] == "pet-files"
+    assert "token" not in data["chat"]["dsh"], "连接口令不进导出文件（凭据只在钥匙串 / 内存）"
     assert data["mouse_through"] is True
 
 

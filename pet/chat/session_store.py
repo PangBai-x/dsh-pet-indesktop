@@ -479,7 +479,9 @@ class SessionStore:
     def _path(self, character_id, session_id):
         return self.root / character_id / f'{session_id}.json'
 
-    def create(self, character_id, provider_id, system_prompt):
+    def create(self, character_id, provider_id='', system_prompt=''):
+        """新建一条缓存行。后两个参数是上游本地模型时代的字段（D124 起恒为空，
+        人格在 DSH）；留着默认值只为新旧调用形状都能用。"""
         return ChatSession.create(character_id, provider_id, system_prompt)
 
     def save(self, session) -> bool:

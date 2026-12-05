@@ -129,7 +129,7 @@ QFrame#chat-title-bar { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop
 QPlainTextEdit#chat-input { background: rgba(22, 27, 46, 225); color: #e8ecf8; border: 1px solid rgba(90, 110, 160, 110); }
 QLabel#bubble-body { color: #e8ecf8; }
 QLabel#bubble-meta { color: #8a94b8; }
-QLabel#provider-label, QLabel#context-caption, QLabel#composer-hint { color: #8a94b8; }
+QLabel#context-caption, QLabel#composer-hint { color: #8a94b8; }
 QLabel#empty-state { color: #9aa5c4; }
 QLabel#status-label { color: #7fe0b8; }
 QComboBox#session-combo { color: #e8ecf8; border-bottom: 1px solid rgba(90, 110, 160, 110); }

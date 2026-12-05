@@ -3904,7 +3904,7 @@ class TestDshTurnEndSuccessCompletion:
     2. ``_on_agent_state`` 的完成边沿只认 ``busy→attention/error`` 与
        ``busy→idle/sleeping``，缺 ``busy→success``：``_schedule_done_check``
        从不被调度，800ms 确认/冷却/done 音效全部落空；
-    3. 灵动岛侧不受影响——``dsh_state_changed`` 在分支之前无条件 emit，
+    3. 对外转发不受影响——``dsh_state_changed`` 在分支之前无条件 emit，
        该顺序是既有契约（本类用例一并钉住）。
 
     ``success`` 只走 ``_last_raw`` 这条**原始状态流**（所有消费方按

@@ -9,6 +9,10 @@ import pytest
 
 from pet import character_packs_page as page
 
+# 本文件直接测注册表出口 ``_fetch_registry_text``，需要真函数——conftest 对其余用例
+# 一律把它换成「立即失败」。这里不出网：各用例自己把更底层的 ``trusted_urlopen`` 打桩。
+pytestmark = pytest.mark.real_pack_registry
+
 
 def _write_pack(root: Path, cid: str, folder: str, *, clips=3, broken=False) -> Path:
     d = root / cid / folder

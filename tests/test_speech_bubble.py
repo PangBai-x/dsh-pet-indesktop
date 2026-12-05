@@ -667,53 +667,6 @@ def test_interactive_long_option_stays_inside_bubble():
     assert button.geometry().right() <= row.width()
 
 
-
-def test_lyric_width_lock_reuses_first_line_column():
-    """歌词锁宽：同首歌后续长句必须沿用第一句的列宽，不逐句改宽。
-
-    回归：锁宽分支过去只拿 max(当句列宽, TITLE_FIRST_COLUMN) 做下限，
-    长句仍会撑宽气泡（15 字→248px、80 字→264px），每换一句歌词气泡
-    就横向伸缩一次，实机看起来一直在跳。
-    """
-    _get_app()
-    bubble = PetSpeechBubble(style_id="classic_top")
-    anchor = QRect(0, 0, 120, 120)
-    # 第一句（新歌，未锁宽）：记下这句的列宽
-    bubble.show_text("短句歌词", anchor, 5000, subtitle="歌名", title_first=True, width_locked=False)
-    first_width = bubble.label.width()
-    # 同首歌后续长句（锁宽）：必须沿用第一句的宽度
-    bubble.show_text("这是一句明显更长的歌词" * 6, anchor, 5000, subtitle="歌名", title_first=True, width_locked=True)
-    assert bubble.label.width() == first_width, (
-        f"锁宽后长句不应改宽：首句 {first_width}px vs 长句 {bubble.label.width()}px"
-    )
-    bubble.dismiss()
-
-
-def test_lyric_height_lock_ratchet_keeps_top_edge_stable():
-    """歌词锁高：换句后行数回落时气泡高度不许缩回去（顶边不跳）。
-
-    回归：锁宽只锁了列宽，高度仍按当句行数算——长句（2 行）→短句（1 行）
-    时气泡底边锚着鱼头顶不动、顶边往下掉一行，每换一句歌词气泡就上下
-    跳一次。现在行数锁只单向往大涨，回落时保持已涨到的行数。
-    """
-    _get_app()
-    bubble = PetSpeechBubble(style_id="classic_top")
-    anchor = QRect(0, 0, 120, 120)
-    # 新歌首句（未锁宽）：一行短歌词
-    bubble.show_text("短句歌词", anchor, 5000, subtitle="歌名", title_first=True, width_locked=False)
-    one_line_height = bubble.label.height()
-    # 换成长句（锁宽）：折成多行，高度涨上去
-    bubble.show_text("这是一句明显更长的歌词" * 6, anchor, 5000, subtitle="歌名", title_first=True, width_locked=True)
-    multi_line_height = bubble.label.height()
-    assert multi_line_height > one_line_height
-    # 再换回短句（锁宽）：高度必须保持涨到的值，不许缩回一行高
-    bubble.show_text("短句歌词", anchor, 5000, subtitle="歌名", title_first=True, width_locked=True)
-    assert bubble.label.height() == multi_line_height, (
-        f"锁高后短句不应缩高：多行 {multi_line_height}px vs 短句 {bubble.label.height()}px"
-    )
-    bubble.dismiss()
-
-
 def test_bubble_move_glides_after_first_show():
     """气泡二次定位走滑动动画而非瞬移（首次显示仍直接落位）。
 
@@ -977,9 +930,6 @@ def test_pet_window_on_top_propagates_to_bubble(tmp_path):
     win2.close()
 
 
-_WORD_JOINER = "\u2060"
-
-
 def _body_metrics():
     _get_app()
     font = QFont()
@@ -987,120 +937,49 @@ def _body_metrics():
     return QFontMetrics(font)
 
 
-def _visible(text: str) -> str:
-    return str(text or "").replace(_WORD_JOINER, "")
+def test_char_wrap_keeps_order_explicit_breaks_and_fills_narrow_widths():
+    """D124：WORD JOINER「金额短语防拆」机制删除后，换行只剩逐字一条路。
 
-
-def _newline_at(wrapped: str, chunk: str) -> int | None:
-    """换行落在 ``chunk`` 内部时返回偏移；整段都在一行则返回 -1；找不到返回 None。"""
-    visible = _visible(wrapped)
-    flat = visible.replace("\n", "")
-    start = flat.find(chunk)
-    if start < 0:
-        return None
-    count = 0
-    for char in visible:
-        if char == "\n":
-            if start < count < start + len(chunk):
-                return count - start
-            continue
-        count += 1
-    return -1
-
-
-def _metric_widths(metrics: QFontMetrics, text: str) -> list[int]:
-    """候选宽度全部来自真实字形 advance，不写死像素。"""
-    widths = {metrics.horizontalAdvance(text[:index]) for index in range(1, len(text) + 1)}
-    for count in range(1, 36):
-        widths.add(metrics.horizontalAdvance("测" * count))
-    return sorted(width for width in widths if width > 0)
-
-
-def test_joined_runs_keep_pagination_elision_and_explicit_breaks():
-    """连接段参与分页、省略、标点和强制换行；放得下的段不拆，字符顺序保留。"""
-    from pet.speech_bubble_text import LINE_START_FORBIDDEN
-
+    这里是纯文本版的等价守卫：分页不丢字、不重排；显式换行照旧；宽度窄到
+    只装得下几个字时每行不超宽，没有空行；比一个字还窄时内容照旧不丢。
+    """
     metrics = _body_metrics()
-    gift = "赠送 ¥2.34"
-    balance = "余额 ¥5.99"
-    run = _WORD_JOINER.join(gift)
-    balance_run = _WORD_JOINER.join(balance)
-    width = metrics.horizontalAdvance(gift + "测")
-    assert metrics.horizontalAdvance(gift) <= width
+    text = "余额 ¥1234567890123" + "测" * 60
+    pages = paginate_bubble_text(metrics, text, metrics.horizontalAdvance("余额 ¥1"), max_lines=3)
+    assert "".join("".join(pages).split("\n")) == text
+    assert all(line for page in pages for line in page.split("\n"))
 
-    text = "测" * 40 + run + "！" + balance_run
-    pages = paginate_bubble_text(metrics, text, width, max_lines=3)
-    wrapped = "\n".join(pages)
-    visible = _visible(wrapped)
-    assert visible.replace("\n", "") == "测" * 40 + gift + "！" + balance
-    assert _newline_at(wrapped, gift) == -1
-    assert _newline_at(wrapped, balance) == -1
-    for page in pages:
-        lines = [line for line in _visible(page).split("\n") if line]
-        assert lines, page
-        assert not (len(lines) == 1 and lines[0] in LINE_START_FORBIDDEN), page
-
-    # 省略只留前几行。两个金额段都放在会被留下的位置，后面堆长尾巴迫使出现省略号。
-    crowded = "测" * 4 + run + "！" + balance_run + "测" * 48
-    kept = elide_bubble_text(metrics, crowded, width, max_lines=3)
-    assert len(kept.split("\n")) <= 3
-    assert _newline_at(kept, gift) == -1
-    assert _newline_at(kept, balance) == -1
-    assert ("…" in kept) or ("..." in kept)
-    # 省略号贴着连接段：整段留下，或整段被省略，不能只剩「赠」。
-    boundary = "测" * 10 + run + "！" + "测" * 24
-    cut = elide_bubble_text(metrics, boundary, width, max_lines=2)
-    assert len(cut.split("\n")) <= 2
-    flat_cut = _visible(cut).replace("\n", "")
-    assert ("赠" in flat_cut) == (gift in flat_cut)
-    assert ("送" in flat_cut) == (gift in flat_cut)
-    if gift in flat_cut:
-        assert _newline_at(cut, gift) == -1
-
-    broken = _WORD_JOINER.join("余额 ¥1.00") + "\n" + _WORD_JOINER.join("赠送 ¥2.00")
+    broken = "余额 ¥1.00\n赠送 ¥2.00"
     wide = metrics.horizontalAdvance("余额 ¥1.00赠送 ¥2.00")
-    paged = paginate_bubble_text(metrics, broken, wide, max_lines=3, keep_breaks=True)
-    assert [line for line in _visible(paged[0]).split("\n")] == ["余额 ¥1.00", "赠送 ¥2.00"]
+    assert paginate_bubble_text(metrics, broken, wide, keep_breaks=True) == [
+        "余额 ¥1.00\n赠送 ¥2.00"
+    ]
 
-    overlong = "前" + _WORD_JOINER.join("余额 ¥1234567890123.99") + "后"
-    narrow = max(metrics.horizontalAdvance(char) for char in _visible(overlong))
-    fitted = paginate_bubble_text(metrics, overlong, narrow, max_lines=4)
-    assert _visible("\n".join(fitted)).replace("\n", "") == _visible(overlong)
-    for line in _visible("\n".join(fitted)).split("\n"):
-        assert line
-        assert metrics.horizontalAdvance(line) <= narrow
-    tighter = max(1, metrics.horizontalAdvance("余") - 1)
-    squeezed = paginate_bubble_text(metrics, overlong, tighter, max_lines=6)
-    assert _visible("\n".join(squeezed)).replace("\n", "") == _visible(overlong)
-    assert all(_visible(page).strip() for page in squeezed)
+    narrow = max(metrics.horizontalAdvance(char) for char in text)
+    fitted = paginate_bubble_text(metrics, text, narrow, max_lines=4)
+    lines = [line for page in fitted for line in page.split("\n")]
+    assert "".join(lines) == text
+    assert all(line for line in lines)
+    assert all(metrics.horizontalAdvance(line) <= narrow for line in lines)
 
-
-def test_overlong_joined_token_wraps_at_start_and_after_explicit_break():
-    metrics = _body_metrics()
-    amount = "余额 ¥123456789012345678901234567890.99（充值 ¥10.00）"
-    width = metrics.horizontalAdvance("余额 ¥1234")
-    for prefix in ("", "前文\n"):
-        text = prefix + _WORD_JOINER.join(amount)
-        pages = paginate_bubble_text(metrics, text, width, keep_breaks=True)
-        lines = _visible("\n".join(pages)).split("\n")
-        assert "".join(lines) == (prefix + amount).replace("\n", "")
-        assert all(lines)
-        assert all(metrics.horizontalAdvance(line) <= width for line in lines)
+    squeezed = paginate_bubble_text(metrics, text, max(1, narrow - 1), max_lines=6)
+    assert "".join("".join(squeezed).split("\n")) == text
+    assert all(page.strip() for page in squeezed)
+    assert page_dwell_ms("字\n字") == page_dwell_ms("字字"), "换行符不计入阅读时长"
 
 
-def test_word_joiner_does_not_change_budget_or_normalization():
-    plain = "字" * 40
-    marked = _WORD_JOINER.join(plain)
-    assert _WORD_JOINER in normalize_bubble_text(marked)
-    assert normalize_bubble_text(marked).replace(_WORD_JOINER, "") == plain
-    assert normalize_bubble_text("余\u2060额\u2060 \u2060¥1.00") == "余\u2060额\u2060 \u2060¥1.00"
-    assert bubble_max_lines(marked) == bubble_max_lines(plain) == 3
-    column_text = "字" * 60
-    assert bubble_column_for_text(_WORD_JOINER.join(column_text)) == bubble_column_for_text(column_text)
-    dwell = "字" * 50
-    assert page_dwell_ms(_WORD_JOINER.join(dwell)) == page_dwell_ms(dwell)
-    assert page_dwell_ms("字\n字") == page_dwell_ms("字字")
+def test_bubble_text_has_no_word_joiner_mechanism_left():
+    """结构守卫：连接符机制删除后不许悄悄长回来（生产代码早已无人插入连接符）。"""
+    import inspect
 
+    from pet import speech_bubble_text
+
+    source = inspect.getsource(speech_bubble_text)
+    for needle in JOINER_NEEDLES:
+        assert needle not in source, needle
+
+
+JOINER_NEEDLES = ("_WORD_JOINER", "u2060", "_wrap_joined_bubble_lines", "_elide_joined_tail")
 
 # ----------------------------------------------------- D67 分源强调色（accent）
 def test_show_text_accent_styles_badge_and_resets():

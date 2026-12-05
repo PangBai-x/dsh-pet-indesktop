@@ -172,8 +172,8 @@ def test_proactive_trigger_speaks_on_sprite_bubble(tmp_path, monkeypatch):
 
     monkeypatch.setattr(threading, "Thread", _NoThread)
     monkeypatch.setattr(watcher.limiter, "try_acquire", lambda: (True, "ok"))
-    monkeypatch.setattr(watcher, "_resolve_vision_provider",
-                        lambda eff: (object(), "prompt"))
+    # D124：视觉只走 DSH——本用例只验呈现，把连接判据替成「已连接」
+    monkeypatch.setattr(watcher, "_dsh_vision_config", lambda: object())
     try:
         shell.overlay.show()
         watcher._on_frame_ready(b"\xff\xd8jpeg", "code.exe | main.py", 42, 7,
@@ -193,6 +193,8 @@ def test_hidden_overlay_blocks_proactive_probe(tmp_path, monkeypatch):
     watcher = SharedProactiveWatcher(
         MultiWindowProxy(_Host(config, overlay_shell=shell)), config)
     shell.proactive_watcher = watcher
+    # D124：真实模式的识屏先过「连没连 DSH」这道闸——本用例验的是显隐守卫
+    monkeypatch.setattr(watcher, "_dsh_vision_config", lambda: object())
     probes: list = []
     monkeypatch.setattr(vision_mod, "foreground_window_info",
                         lambda: (probes.append(1), None)[1])

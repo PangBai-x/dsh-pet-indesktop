@@ -160,8 +160,8 @@ def _which(name: str) -> str | None:
 DSH_PLUGIN_NAME = "@dsh-pet/bridge"
 DSH_PROFILE_HOME = Path(os.environ.get("DSH_HOME", str(Path.home() / ".dsh")))
 
-# Windows 探测/安装子进程隐藏窗口（与 harness_launcher 同款）：桌宠是无控制台
-# 的 GUI 进程，node/cmd 子进程不隐藏会弹出可见终端窗口。
+# Windows 探测/安装子进程隐藏窗口：桌宠是无控制台的 GUI 进程，node/cmd 子进程
+# 不隐藏会弹出可见终端窗口。
 _HIDDEN_KWARGS: dict = (
     {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 )
@@ -3209,7 +3209,7 @@ class AgentLinkManager(QObject):
     """
 
     install_finished = Signal(str, bool, str, int)  # (agent_key, ok, message, install_token)
-    # DSH 收敛器输出（转发自 DshMonitor，供 AppShell 驱动灵动岛/收尾）：
+    # DSH 收敛器输出（转发自 DshMonitor，收敛态变化的对外通知）：
     # (from_state, to_state)；from_state 为 "" 表示首个状态。监视器侧的队列投递
     # 代次已在 ``_on_dsh_converged_state`` / ``_on_dsh_converged_user_message``
     # 边界校验完毕，这里出去的都是当前代次的事件，不再带 gen。
@@ -3399,7 +3399,7 @@ class AgentLinkManager(QObject):
         self.monitors["dsh"].llm_error.connect(self._on_llm_error)
         self.monitors["dsh"].user_action.connect(self._on_user_action)
         self.monitors["dsh"].unknown_bridge_event.connect(self._on_unknown_bridge_event)
-        # DSH 收敛器（单读方第二消费者）输出：转发给 AppShell（灵动岛/收尾），
+        # DSH 收敛器（单读方第二消费者）输出：对外转发收敛态变化，
         # 并把 thinking/attention 注入既有呈现管线、offline 时收尾阻塞交互。
         self.monitors["dsh"].dsh_state_changed.connect(self._on_dsh_converged_state)
         self.monitors["dsh"].dsh_user_message.connect(self._on_dsh_converged_user_message)
@@ -3786,7 +3786,7 @@ class AgentLinkManager(QObject):
         （``gen`` 口径见 :meth:`_dsh_convergence_current`）。DSH 真离线（offline）
         发生时监视器仍在跑且代次当前，不受此闸影响。
 
-        - 转发给 AppShell（灵动岛 set_agent_active / offline 收尾）；
+        - 对外转发收敛态变化（``dsh_state_changed``）；
         - thinking：legacy AgentStatus 基线只有 working/idle，thinking 由收敛器
           补进联动管线（思考气泡/动画——对话开始的稳定触发点之一，与真人消息
           双保险，呈现管线自带同态去重）；
@@ -3801,19 +3801,19 @@ class AgentLinkManager(QObject):
           例外：cordis/request-run 与 approval/request 各有专属常驻提示气泡
           （`_on_cordis_request` / `_on_approval_request`），同一条事件的
           通用 attention 气泡跳过，防止双弹；
-        - waiting_question 只更新状态（岛指示/动画），不弹通用气泡——
+        - waiting_question 只更新状态（动画），不弹通用气泡——
           常驻问题气泡已由 ``_on_question_request`` 呈现（同事件双弹回归）。
 
-        **转发给岛的状态要过真实性翻译**（见 :meth:`_island_state_for`）：失败回合
-        的 turn/end 在收敛器里已直接落 ERROR（F4），``_island_state_for`` 只兜
-        「写了 execution/failed 但 reasonKind 缺失」的残留形状，不让岛亮绿点 +
-        卡片「刚完成」与同屏的失败提醒自相矛盾。
+        **对外转发的状态要过真实性翻译**（见 :meth:`_presentation_state_for`）：
+        失败回合的 turn/end 在收敛器里已直接落 ERROR（F4），
+        ``_presentation_state_for`` 只兜「写了 execution/failed 但 reasonKind
+        缺失」的残留形状，不让对外报出 success 与同屏的失败提醒自相矛盾。
         """
         # link-disabled 是同步直调的人工复位（apply_config 停监视器后立刻发），
         # 不走队列、也没有代次概念，照旧不受闸门约束。
         if source_event != "link-disabled" and not self._dsh_convergence_current(gen):
             return  # 迟到/孤儿/上一代次的排队信号，见 docstring 的隔离说明
-        self.dsh_state_changed.emit(from_state, self._island_state_for(to_state))
+        self.dsh_state_changed.emit(from_state, self._presentation_state_for(to_state))
         if to_state == "offline":
             # 写者随 DSH 一起消失：写者分片与原始状态镜像整片作废。不清的话旧实例
             # 留下的 "working" 会一直压着折叠值——DSH 重启后新写者的 idle 也盖不住
@@ -3862,20 +3862,20 @@ class AgentLinkManager(QObject):
                 important=True,
             )
 
-    def _island_state_for(self, to_state: str) -> str:
-        """收敛态 → 灵动岛状态：把「硬失败回合的假 success」翻译成 error。
+    def _presentation_state_for(self, to_state: str) -> str:
+        """收敛态 → 对外转发态：把「硬失败回合的假 success」翻译成 error。
 
         主路径已在收敛器侧分流（F4）：``reasonKind=error`` 的 turn/end 直接收敛为
         ERROR，不再经过 success。本翻译是兜底：桥端写了 ``execution/failed``、但
         turn/end 的 ``reasonKind`` 缺失或非 error 的残留形状下，收敛器仍会产出
-        success——呈现在岛上的那一格必须说真话：原样转发会让
-        岛走 ``set_dsh_state("success")`` → ``_arm_dot_done`` 点亮绿点 4s 并把状态
-        文案写成「刚完成」，与同一拍弹出的失败提醒自相矛盾。
+        success——对外报出的那一态必须说真话：原样转发会出现「刚完成」与同一拍
+        弹出的失败提醒自相矛盾（历史上它点亮过灵动岛的绿点；岛已随 D52 退役，
+        翻译本身对任何订阅方仍然成立）。
 
         判据复用既有的 ``_saw_error`` 标记：``_on_execution_failed`` 在同一批
         记录里先于 turn/end 落盘（GUI 侧按 agent 打标），真失败必然已置位。
         **只翻译 success 一个值**——其它态（含真 error）原样转发，正常回合没有该
-        标记、绿点照旧；下一个回合一进 busy 就清标（见 ``_on_agent_state`` 的
+        标记；下一个回合一进 busy 就清标（见 ``_on_agent_state`` 的
         busy 入口），不需要额外复位。
         """
         if to_state == "success" and "dsh" in self._saw_error:
@@ -4218,9 +4218,8 @@ class AgentLinkManager(QObject):
             self._clear_owned_interactions(agent_key, owner)
 
         # 桌宠隐藏：动画/声音不呈现，但状态簿记（_last_raw / 成本 / 完成确认
-        # 调度）照常推进——岛反馈面可用时气泡经 _show_link_bubble 改道灵动岛
-        # （无注入时维持丢弃）。此前整段 return 会连簿记一起丢，隐藏期间
-        # start/done 反馈气泡全部消失（岛反馈面引入后用户实测）。
+        # 调度）照常推进——气泡仍经 _show_link_bubble 交给宿主，隐藏期由宿主
+        # 静默丢弃。此前整段 return 会连簿记一起丢（灵动岛改道面已随 D52 退役）。
         hidden = not hasattr(self.win, "isVisible") or not self.win.isVisible()
 
         mark = getattr(self.win, "mark_activity", None)
@@ -5318,12 +5317,6 @@ class AgentLinkManager(QObject):
             for q in questions
         )
 
-    def _show_approval_bubble(self, agent_key: str) -> None:
-        """兼容别名：把该 agent 的全部 pending 审批/问题气泡挂上（等价
-        _show_interaction_bubble，按 agent 遍历其所有交互）。"""
-        for iid in list(self._pending_interactions):
-            if self._pending_interactions[iid].get("agent_key") == agent_key:
-                self._show_interaction_bubble(iid)
 
     def _monitor_generation(self, agent_key: str) -> int | None:
         """该 Agent 当前监测代次；监视器不存在或已停时返回 None（不做代次闸）。"""
@@ -5449,9 +5442,8 @@ class AgentLinkManager(QObject):
             timer.deleteLater()
         if gen is not None and not self._gen_current(agent_key, gen):
             return  # 旧代次的确认：监视器已停或已换代，作废（关掉联动后不得再提醒）
-        # 隐藏中：不切动画不出声，气泡改道灵动岛反馈面（岛反馈面可用时；
-        # pause_agent_link_for_hide 让监视器隐藏期保持运行，本兜底必须感知，
-        # 否则 done 气泡在隐藏期被静默吞掉）。
+        # 隐藏中：不切动画不出声，气泡交宿主处理（隐藏期静默丢弃；
+        # pause_agent_link_for_hide 让监视器隐藏期保持运行，本兜底必须感知）。
         hidden = not hasattr(self.win, "isVisible") or not self.win.isVisible()
         # **完成上下文按 owner**：有归属时只看这一写者自己的原始状态（它才是"这一条
         # 完成"的当事人），全局折叠值只作兜底。A 完成、B 还在忙时全局值是 working，
@@ -5850,8 +5842,8 @@ class AgentLinkManager(QObject):
         state 字段（不进 legacy 状态流），收敛器产出的 ERROR 也不注入呈现管线
         （``_on_dsh_converged_state`` 只注入 thinking/success），所以成功收尾之后
         到来的 llm_error 只有这里能取消 pending 的完成确认。放在可见性/冷却早退
-        之前：错误是本回合的客观事实，与提醒是否呈现无关（隐藏期改道灵动岛、
-        冷却期都不能因此误报成功）。归属同样按记录上的摄入标注（``_record_writer_owner``）：
+        之前：错误是本回合的客观事实，与提醒是否呈现无关（隐藏期气泡被宿主
+        丢弃、冷却期都不能因此误报成功）。归属同样按记录上的摄入标注（``_record_writer_owner``）：
         撤确认与打标都只对**这条错误自己的写者**生效。
         """
         self._abort_done_check_on_error(
@@ -6083,12 +6075,11 @@ class AgentLinkManager(QObject):
         归属取记录上的摄入标注）：失败是某一写者本轮的回合事实，A 实例的失败不得
         掐掉 B 实例成功收尾的音效与文案（见 ``_writer_marked``）。
         打标放在最前，先于可见性/模型访问抑制的早退：失败是本回合的客观事实，
-        与提醒是否呈现无关（隐藏期改道灵动岛、抑制期都不能因此误报成功）。
+        与提醒是否呈现无关（隐藏期气泡被宿主丢弃、抑制期都不能因此误报成功）。
 
         提醒分类走 ``_FAIL_ALERT_TYPE`` / ``_FAIL_ALERT_PRIORITY``（不得吃
         ``show_alert`` 的默认 ``watchdog``）：报错属免打扰的穿透类，压成普通提醒
-        就违背「审批、报错照常提醒」的规格。隐藏态走灵动岛改道，那条改道要求
-        ``not buttons and not bubble_blocked``，本提醒本就无按钮、非 sticky，不受影响。
+        就违背「审批、报错照常提醒」的规格。
         """
         owner = self._record_writer_owner(payload if isinstance(payload, dict) else {})
         self._saw_error.add(agent_key)

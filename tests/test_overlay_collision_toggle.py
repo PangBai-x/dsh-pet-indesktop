@@ -6,8 +6,6 @@
 真 ``PetSprite``（含真实 ``spawn_pet`` 生出的两只子宠），断言「现成 settings 值经
 ``refresh_settings`` 落到每只 sprite 的资格位，并改变世界的实际结算行为」。
 
-岛（静态成员）与宠物开关彼此独立：岛-宠碰撞由 ``dynamic_island.collision_enabled``
-（壳侧挂/摘岛桥）单独负责，本开关只过滤宠-宠 pair。
 
 纪律：同步直调 tick / refresh_settings，不 sleep、不起真实 QTimer 赌时序、不写
 真实配置目录（config.dir 全部落在 tmp_path）。
@@ -124,39 +122,6 @@ def test_refresh_settings_applies_main_collision_switch(tmp_path):
         world.tick(list(shell.overlay.sprites), 0.016)
         assert events
         assert sprites[0].velocity.x() < 0 < sprites[1].velocity.x()
-    finally:
-        _teardown(shell)
-
-
-def test_pet_collision_switch_is_independent_from_island_wall(tmp_path):
-    """岛（静态成员）接触不受宠物开关影响：关了宠-宠，撞岛照样弹开。"""
-    shell, sprites = _spawn_three_pets(tmp_path)
-    try:
-        world = shell.collision
-        events = []
-        world.add_collision_listener(events.append)
-        world.add_static_member(collision_mod.ISLAND_MEMBER_ID, 300, 0, 40, 200)
-
-        _save_main(tmp_path, shell, collision_enabled=False)
-        assert sprites[0].collision_enabled is False
-
-        fish = sprites[0]
-        _park(fish, 0.0)
-        # 把鱼身体框的中心对到岛的左中圆（岛 300..340 × 0..200，中圆 (320,100) r=20）
-        # 前方 40px：相对法向速度正对岛、接触重叠 30px（口径同静态成员 1.3 分支用例）
-        body = fish.body_rect()
-        fish.set_pos(QPointF(280.0 - float(body.width()) / 2.0,
-                             100.0 - float(body.height()) / 2.0))
-        fish.set_velocity(QPointF(500.0, 0.0))
-        for other, x in zip(sprites[1:], (3000.0, 6000.0)):
-            _park(other, x)
-        world._prev_circles = {}
-        world.tick(list(shell.overlay.sprites), 0.016)
-
-        fish_id = SpriteCollisionWorld._member_id(fish)
-        assert [set(event.pair.split("|")) for event in events] == [
-            {fish_id, collision_mod.ISLAND_MEMBER_ID}]
-        assert fish.velocity.x() < 0  # 岛墙弹回（口径同静态成员 1.3 分支）
     finally:
         _teardown(shell)
 

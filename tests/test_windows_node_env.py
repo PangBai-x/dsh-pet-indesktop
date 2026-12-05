@@ -730,59 +730,31 @@ class TestPnpmCliDiscovery:
         assert _same_path(agent_link._npm_cli(), cli)
 
 
-# ============================================================================
-# 5. harness_launcher：复用共享全局根目录（一键启动 DSH）
-# ============================================================================
-class TestHarnessGlobalRoots:
-    def test_posix_launch_finds_dsh_under_npm_global_root(self, tmp_path, monkeypatch):
-        """macOS/Linux：dsh 装在全局根（PATH 上没有 dsh）也要能一键拉起。"""
-        from pet import harness_launcher as hl
 
-        home = _dir(tmp_path / "home")
-        root = _dir(home / ".npm-global" / "lib" / "node_modules")
-        bin_js = _file(root / "@deepseek-ai" / "dsh" / "lib" / "bin.js", "#!/usr/bin/env node\n")
-        monkeypatch.setattr(node_runtime, "_is_windows", lambda: False)
-        monkeypatch.setattr(node_runtime, "_home", lambda: home)
-        monkeypatch.setattr(node_runtime, "_POSIX_ABS_NODE_MODULES", ())
-        monkeypatch.setattr(
-            hl, "_which", lambda name: "/usr/local/bin/node" if name == "node" else None
-        )
-        monkeypatch.setattr(hl, "_supports_no_open", lambda command: True)
 
-        assert root in hl._npm_global_roots()
-        assert hl._find_launch_command(1234) == [
-            "/usr/local/bin/node",
-            str(bin_js),
-            "web",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "1234",
-            "--no-open",
-        ]
+def test_node_runtime_augments_finder_path_with_homebrew(monkeypatch):
+    """Issue #67：macOS Finder 的极简 PATH 仍能覆盖 Homebrew bin。"""
+    if os.name == "nt":
+        return
+    from pet import node_runtime
 
-    def test_manual_launch_finds_dsh_under_nvm_windows_root(self, tmp_path, monkeypatch):
-        from pet import harness_launcher as hl
-        from pet import node_runtime
+    monkeypatch.setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+    monkeypatch.setattr(
+        node_runtime.Path,
+        "is_dir",
+        lambda path: str(path) == "/opt/homebrew/bin",
+    )
+    captured = {}
 
-        root = _dir(tmp_path / "nvm" / "v18.20.5" / "node_modules")
-        bin_js = _file(root / "@deepseek-ai" / "dsh" / "lib" / "bin.js", "//")
-        monkeypatch.setattr(hl, "global_node_modules_roots", lambda: [root])
-        # 显式选择 Windows 根目录规则，避免宿主平台的全局 DSH 抢先命中。
-        monkeypatch.setattr(node_runtime, "_is_windows", lambda: True)
-        monkeypatch.setattr(node_runtime, "_WINDOWS_NODE_MODULES", ())
-        monkeypatch.setattr(
-            hl, "_which", lambda name: "C:/nodejs/node.exe" if name == "node" else None
-        )
-        monkeypatch.setattr(hl, "_supports_no_open", lambda command: False)
+    def fake_which(name, path=None):
+        captured["name"] = name
+        captured["path"] = path
+        return "/opt/homebrew/bin/node"
 
-        assert root in hl._npm_global_roots()
-        assert hl._find_launch_command(1234) == [
-            "C:/nodejs/node.exe",
-            str(bin_js),
-            "web",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "1234",
-        ]
+    monkeypatch.setattr(node_runtime.shutil, "which", fake_which)
+
+    assert node_runtime.which("node") == "/opt/homebrew/bin/node"
+    assert captured == {
+        "name": "node",
+        "path": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    }

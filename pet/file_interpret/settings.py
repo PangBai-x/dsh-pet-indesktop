@@ -59,7 +59,7 @@ def build_file_interpret_rows(dialog) -> list[SettingRow]:
     """本域的设置行（objectName 前缀 settingRow_file_interpret_，可被设置搜索索引）。
 
     每次域导航重建时重新构造（控件对象复用，行壳随旧页 deleteLater），
-    与 island/proactive 行的重建口径一致。
+    与主动识屏行的重建口径一致。
     """
     return [
         SettingRow(

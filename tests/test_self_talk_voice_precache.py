@@ -757,13 +757,10 @@ def test_external_settings_save_starts_the_precache(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     cfg.set("self_talk_voice_precache_enabled", False)
     shell = _appshell(cfg)
-    shell._sync_dynamic_island = lambda: None
-    shell._apply_balance_timer = lambda: None
     shell._sync_todo_service = lambda: None
     shell._sync_chime_service = lambda: None
     shell._sync_festival_service = lambda: None
     shell._sync_divination_service = lambda: None
-    shell._stop_harness_if_still_unwanted = lambda: None
     monkeypatch.setattr(app_mod, "_mac_set_dock_icon_visible", lambda *a, **k: None)
     seen: list = []
     monkeypatch.setattr(stv, "start_precache",

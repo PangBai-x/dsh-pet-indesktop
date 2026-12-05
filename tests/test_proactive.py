@@ -693,7 +693,11 @@ class TestVisionAndWatcherPhase2:
         app = QApplication.instance() or QApplication([])
 
         # 确保零真实网络调用
-        monkeypatch.setattr(vision, "_post_vision_request", lambda *a, **kw: "mock")
+        # 确保零网络调用：dry-run 只记尝试，DSH 视觉出口（D124 起唯一出口）也不该被碰
+        def _no_vision(*_a, **_kw):
+            raise AssertionError("dry-run 模式不得发起视觉请求")
+
+        monkeypatch.setattr(vision, "ask_about_screen_via_dsh", _no_vision)
 
         class DummyWindow:
             on_open_chat = True  # 模拟有聊天/视觉能力（否则主动识屏 watcher 不启动）
@@ -772,43 +776,6 @@ class TestVisionAndWatcherPhase2:
 # 7. Phase 3 视觉链路重构、dry_run 模式与 Provider 选择测试
 # ============================================================================
 class TestPhase3VisionLinkAndDryRun:
-    def test_ask_about_screen_and_post_vision_request_equivalence(self, tmp_path, monkeypatch):
-        from pet import vision
-        import json
-
-        fake_resp = {
-            "choices": [{
-                "message": {"content": "主人正在认真写代码呢～"},
-                "finish_reason": "stop"
-            }]
-        }
-
-        class FakeResponse:
-            def __enter__(self):
-                return self
-            def __exit__(self, *args):
-                pass
-            def read(self, *args):
-                return json.dumps(fake_resp).encode("utf-8")
-
-        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: FakeResponse())
-
-        from pet.chat.models import ProviderConfig
-        p = ProviderConfig.from_dict("test", {"model": "deepseek-v4-flash", "api_key": "sk-123"})
-
-        # 生成一张真实临时图
-        img_path = tmp_path / "test.jpg"
-        img = Image.new("RGB", (100, 100), (20, 40, 60))
-        img.save(img_path, "JPEG")
-
-        # 1. 传统文件路径调用
-        res1 = vision.ask_about_screen(img_path, "code.exe | main.py", "sys_prompt", p)
-        assert res1 == "主人正在认真写代码呢～"
-
-        # 2. 新 bytes 内部函数调用
-        res2 = vision._post_vision_request(img_path.read_bytes(), "code.exe | main.py", "sys_prompt", p)
-        assert res2 == "主人正在认真写代码呢～"
-
     def test_limiter_dry_run_mode(self, tmp_path):
         state_file = tmp_path / "state.json"
         cur_time = [10000.0]
@@ -841,34 +808,52 @@ class TestPhase3VisionLinkAndDryRun:
         assert ok is False
         assert reason == "min_request_interval_cooldown"
 
-    def test_provider_resolution_strategy(self, tmp_path):
+    def test_retired_prefer_free_provider_is_dropped(self):
+        """D83：`prefer_free_provider` 已退役（视觉模型归 DSH 插件）——存量残值读出即丢弃。"""
+        assert "prefer_free_provider" not in effective_proactive_config({"prefer_free_provider": True})
+
+    def test_frame_without_dsh_is_skipped_and_never_charges_the_cooldown(self, tmp_path, caplog):
+        """D124 G0：没连 DSH 的主动识屏不抓图、不发请求、不占冷却、不计熔断。
+
+        后台功能没有用户在等，所以不打扰桌面——但必须留痕（红线 7 不静默）。
+        """
+        from PySide6.QtWidgets import QApplication
         from pet.proactive import ProactiveScreenWatcher
-        from pet.chat.models import ChatSettings, ProviderConfig
+        from PIL import Image
 
+        app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
-        win = None
-        watcher = ProactiveScreenWatcher(win, cfg)
+        cfg.set("proactive_screen", {"enabled": True, "whitelist": ["code.exe"], "pre_cue": True})
+        bubbles: list[str] = []
 
-        from pet.vision import resolve_vision_model
+        class _Window:
+            def __init__(self):
+                self.mouse_through = False
+                self._dragging = False
+                self._physics_mode = None
+                self._click_effect_phase = 0
+                self.on_open_chat = True
 
-        # 1. 默认情况：本地兜底跟随聊天 provider
-        # D83：`prefer_free_provider` 已退役（视觉配置归 DSH 插件）——传残值也不生效，
-        # effective_proactive_config 读出后直接丢弃。
-        eff = effective_proactive_config({"prefer_free_provider": True})
-        assert "prefer_free_provider" not in eff
-        p, _ = watcher._resolve_vision_provider(eff)
-        assert p.model == "deepseek-v4-flash"
+            def isVisible(self):
+                return True
 
-        # 2. D83：即使存量配置里残留独立视觉字段，本地兜底仍按聊天模型推导；
-        #    真正的视觉模型在 DSH 插件「视觉模型」里配，连接 DSH 时走 DSH 会话。
-        chat_data = cfg.data["chat"]
-        chat_data["providers"]["openai-main"]["vision_same_as_chat"] = False
-        chat_data["providers"]["openai-main"]["vision_model"] = "glm-4.6v-flash"
-        chat_data["providers"]["openai-main"]["vision_base_url"] = "https://open.bigmodel.cn/api/paas/v4"
-        cfg.data["chat"] = chat_data
+            def show_bubble(self, text, duration_ms=3000):
+                bubbles.append(text)
 
-        p2, _ = watcher._resolve_vision_provider(eff)
-        assert resolve_vision_model(p2) == "deepseek-v4-flash-vision-exp"
+        watcher = ProactiveScreenWatcher(_Window(), cfg)
+        watcher.limiter.dry_run = False
+        assert watcher._dsh_vision_config() is None, "前置条件：没连 DSH"
+
+        with caplog.at_level(logging.WARNING, logger="pet.proactive"):
+            watcher._on_frame_ready(Image.new("RGB", (100, 100), (10, 20, 30)), "code.exe | t", 1, 7)
+            watcher._on_frame_ready(Image.new("RGB", (100, 100), (10, 20, 30)), "code.exe | t", 1, 7)
+        app.processEvents()
+
+        assert bubbles == [], "没连 DSH 不冒「让我看看……」（冒了就没有下文）"
+        notes = [r for r in caplog.records if "还没连接 DSH" in r.getMessage()]
+        assert len(notes) == 1, "同一轮未连接只留痕一次"
+        assert watcher.limiter._load_state()["last_trigger"] == 0.0, "冷却没被占用：连上后立刻可用"
+        assert watcher._request_in_flight is False
 
     def test_watcher_real_mode_vision_pipeline(self, tmp_path, monkeypatch):
         from PySide6.QtWidgets import QApplication
@@ -892,17 +877,19 @@ class TestPhase3VisionLinkAndDryRun:
             def show_bubble(self, text, duration_ms=3000):
                 bubbles.append(text)
 
-        # mock vision._post_vision_request（模拟真实请求消耗一次预算）
+        # 视觉出口换成假 DSH（真实请求由 worker 先扣预算再调用它；D124 起这是唯一出口）
         from pet import vision
 
-        def _fake_post(jpeg_bytes, app_str, prompt, p, memory_context="", consume_budget=None, pet_name=""):
-            if consume_budget is not None:
-                consume_budget()
+        asked: list[str] = []
+
+        def _fake_ask(image, app_info, dsh_cfg, *, pet_name="", memory_context="", entry=""):
+            asked.append(entry)
             return "看到你在写 Python 呢！"
 
-        monkeypatch.setattr(vision, "_post_vision_request", _fake_post)
+        monkeypatch.setattr(vision, "ask_about_screen_via_dsh", _fake_ask)
 
         cfg = Config(base=tmp_path)
+        cfg.data["chat"] = {"enabled": True, "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9"}}
         cfg.set("proactive_screen", {
             "enabled": True,
             "whitelist": ["code.exe"],
@@ -937,6 +924,7 @@ class TestPhase3VisionLinkAndDryRun:
         # 验证先兆提示与大模型气泡
         assert "让我看看……" in bubbles
         assert "看到你在写 Python 呢！" in bubbles
+        assert asked == ["pet-screen"], "主动识屏与「看看屏幕」共用 pet-screen 会话入口"
 
         # 验证 limiter 成功记录了一次真实额度
         state = watcher.limiter._load_state()
@@ -1312,22 +1300,19 @@ class TestPhase5ShortTermMemory:
         assert ctx == "上次看到你在写代码，这次看到你在看视频。"
 
     def test_watcher_real_mode_memory_injection(self, tmp_path, monkeypatch):
-        from PySide6.QtWidgets import QApplication
         from pet.proactive import ProactiveScreenWatcher
-        from PIL import Image
-
-        app = QApplication.instance() or QApplication([])
-
-        recorded_contexts = []
         from pet import vision
 
-        def _fake_post(jpeg_bytes, app_str, prompt, p, memory_context="", consume_budget=None, pet_name=""):
+        recorded_contexts = []
+
+        def _fake_ask(image, app_info, dsh_cfg, *, pet_name="", memory_context="", entry=""):
             recorded_contexts.append(memory_context)
             return "好呀"
 
-        monkeypatch.setattr(vision, "_post_vision_request", _fake_post)
+        monkeypatch.setattr(vision, "ask_about_screen_via_dsh", _fake_ask)
 
         cfg = Config(base=tmp_path)
+        cfg.data["chat"] = {"enabled": True, "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9"}}
         cfg.set("proactive_screen", {
             "enabled": True,
             "whitelist": ["*"],
@@ -1341,17 +1326,14 @@ class TestPhase5ShortTermMemory:
         watcher.memory.record("Code.exe", "main.py", "写代码")
 
         # 触发当前是看视频
-        fake_img = Image.new("RGB", (100, 100), (10, 20, 30))
-        fake_info = {"process": "chrome.exe", "title": "bilibili 视频", "hwnd": 999}
         watcher._worker_request_vision(
             b"fake_jpeg",
             "chrome.exe | bilibili",
-            "prompt",
-            watcher.cfg.chat_settings().active_config,
             memory_ctx="上次看到你在写代码，这次看到你在看视频。",
             proc_name="chrome.exe",
             win_title="bilibili 视频",
             current_act="看视频",
+            dsh=watcher._dsh_vision_config(),
         )
 
         # 验证 memory_context 成功传递
@@ -1373,30 +1355,21 @@ class TestPhase5ShortTermMemory:
 
         recorded_names = []
 
-        def _fake_post(jpeg_bytes, app_str, prompt, p, memory_context="", consume_budget=None, pet_name=""):
+        def _fake_ask(image, app_info, dsh_cfg, *, pet_name="", memory_context="", entry=""):
             recorded_names.append(pet_name)
             return "好呀"
 
-        monkeypatch.setattr(vision, "_post_vision_request", _fake_post)
+        monkeypatch.setattr(vision, "ask_about_screen_via_dsh", _fake_ask)
 
         cfg = Config(base=tmp_path)
+        cfg.data["chat"] = {"enabled": True, "dsh": {"enabled": True, "base_url": "http://127.0.0.1:9"}}
         cfg.set_character_alias("shenshen", "小鲸鱼")
         watcher = ProactiveScreenWatcher(None, cfg)
         watcher.limiter.dry_run = False
 
-        watcher._worker_request_vision(
-            b"fake_jpeg",
-            "chrome.exe | 页面",
-            "prompt",
-            cfg.chat_settings().active_config,
-        )
+        watcher._worker_request_vision(b"fake_jpeg", "chrome.exe | 页面", dsh=watcher._dsh_vision_config())
 
         assert recorded_names == ["小鲸鱼"]
-
-
-
-
-
 
 
 class TestUXFixesRound3:
@@ -1578,53 +1551,6 @@ class TestProactiveBudgetPerRequest:
         state = limiter._load_state()
         assert state["count"] == 3
 
-    def test_vision_consumes_budget_each_attempt_and_model_access_retries_once(self, monkeypatch):
-        """497 回归：模型访问失败最多重试 1 次；每一次真实 HTTP 请求前都消耗预算。"""
-        import urllib.error
-        from pet import vision
-        from pet.chat.models import ProviderConfig
-
-        attempts = []
-        consumed = []
-
-        def fake_urlopen(req, timeout=None, context=None):
-            attempts.append(1)
-            raise urllib.error.HTTPError(req.full_url, 429, "Too Many", {}, None)
-
-        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-        # 去重试 sleep，避免测试被 2 秒拖慢
-        monkeypatch.setattr(vision.time, "sleep", lambda s: None)
-
-        p = ProviderConfig.from_dict("test", {"model": "deepseek-v4-flash", "api_key": "sk-123"})
-        with pytest.raises(vision.VisionError):
-            vision._post_vision_request(
-                b"fake-jpeg", "code.exe | t", "sys", p,
-                consume_budget=lambda: (consumed.append(1) or True),
-            )
-        # 模型访问失败只重试 1 次：总共发起 2 次请求
-        assert len(attempts) == 2
-        # 每次真实请求前都消耗一次预算
-        assert len(consumed) == 2
-
-    def test_vision_budget_exhausted_stops_before_request(self, monkeypatch):
-        """预算耗尽时必须停止，绝不再发起任何 HTTP 请求。"""
-        from pet import vision
-        from pet.chat.models import ProviderConfig
-
-        calls = []
-
-        def fake_urlopen(req, timeout=None, context=None):
-            calls.append(1)
-            raise AssertionError("预算耗尽后不应发起请求")
-
-        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-        p = ProviderConfig.from_dict("test", {"model": "deepseek-v4-flash", "api_key": "sk-123"})
-        with pytest.raises(vision.VisionError) as exc_info:
-            vision._post_vision_request(b"fake-jpeg", "code.exe | t", "sys", p, consume_budget=lambda: False)
-        assert "上限" in str(exc_info.value)
-        assert calls == []
-
-
 def _qt_app():
     from PySide6.QtWidgets import QApplication
 
@@ -1632,10 +1558,11 @@ def _qt_app():
 
 
 class TestProactiveDshVision:
-    """D82：主动识屏与「看看屏幕」同一接缝——DSH 连接开着就走 DSH 视觉。
+    """D82：主动识屏与「看看屏幕」同一接缝——视觉只走 DSH。
 
     whale.8 删本地 LLM 后本地视觉密钥为空（实测 401 Authentication Fails），
-    主动识屏与截图/看屏同一病根；DSH 在线时由 DSH 生成，本地只兜底。
+    主动识屏与截图/看屏同一病根；DSH 在线时由 DSH 生成。D124 起本地兜底删除：
+    没连 DSH 就跳过（不扣预算、不计熔断），见下面的 skip 用例。
     """
 
     def _watcher(self, tmp_path, **chat_overrides):
@@ -1652,7 +1579,7 @@ class TestProactiveDshVision:
         watcher.limiter.dry_run = False
         return watcher
 
-    def test_dsh_disabled_resolves_local_provider(self, tmp_path):
+    def test_dsh_disabled_means_no_connection(self, tmp_path):
         watcher = self._watcher(tmp_path, enabled=False)
         assert watcher._dsh_vision_config() is None
 
@@ -1676,11 +1603,7 @@ class TestProactiveDshVision:
             calls.append((bytes(image), app_info, entry, pet_name, memory_context))
             return "看到主人用 DSH 写代码呢～"
 
-        def _no_local(*_a, **_kw):
-            raise AssertionError("DSH 已启用时不得再走本地视觉请求")
-
         monkeypatch.setattr(vision, "ask_about_screen_via_dsh", _fake_dsh)
-        monkeypatch.setattr(vision, "_post_vision_request", _no_local)
 
         consumed = []
         real_consume = watcher.limiter.consume_budget
@@ -1711,7 +1634,7 @@ class TestProactiveDshVision:
         watcher._bridge = _Bridge()
 
         watcher._worker_request_vision(
-            b"fake_jpeg", "chrome.exe | 页面", "", None,
+            b"fake_jpeg", "chrome.exe | 页面",
             memory_ctx="上次看到你在看视频。", proc_name="chrome.exe",
             win_title="页面", current_act="写代码", gen=-1, dsh=dsh,
         )
@@ -1745,7 +1668,7 @@ class TestProactiveDshVision:
 
         watcher._bridge = None
         watcher._worker_request_vision(
-            b"fake_jpeg", "chrome.exe | 页面", "", None,
+            b"fake_jpeg", "chrome.exe | 页面",
             proc_name="chrome.exe", win_title="页面", current_act="写代码", gen=-1, dsh=dsh,
         )
         assert failures == [1], "DSH 失败按既有熔断口径记一次失败，不冒泡"
@@ -1768,7 +1691,31 @@ class TestProactiveDshVision:
         watcher._bridge = None
 
         watcher._worker_request_vision(
-            b"fake_jpeg", "chrome.exe | 页面", "", None,
+            b"fake_jpeg", "chrome.exe | 页面",
             proc_name="chrome.exe", win_title="页面", current_act="写代码", gen=-1, dsh=dsh,
         )
         assert failures == [1]
+
+
+    def test_worker_without_dsh_skips_and_does_not_count_failure(self, tmp_path, monkeypatch):
+        """D124：没连 DSH 的请求直接跳过——不发请求、不扣预算、不计熔断（配置状态不是模型故障）。"""
+        from pet import vision
+
+        _qt_app()
+        watcher = self._watcher(tmp_path, enabled=False)
+
+        def _must_not_call(*_a, **_kw):
+            raise AssertionError("没连 DSH 不得发起视觉请求")
+
+        monkeypatch.setattr(vision, "ask_about_screen_via_dsh", _must_not_call)
+        monkeypatch.setattr(watcher.limiter, "consume_budget",
+                            lambda: pytest.fail("没连 DSH 不得扣预算"))
+        failures = []
+        monkeypatch.setattr(watcher.limiter, "record_failure",
+                            lambda: failures.append(1) or False)
+        watcher._bridge = None
+
+        watcher._worker_request_vision(b"fake_jpeg", "chrome.exe | 页面", dsh=None)
+
+        assert failures == []
+        assert watcher._request_in_flight is False

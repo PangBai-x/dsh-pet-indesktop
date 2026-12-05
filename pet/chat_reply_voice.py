@@ -2,8 +2,8 @@
 
 设计（与 ``docs/PR-REPORT-CHAT-REPLY-VOICE-2026-10-20.md`` 同源）：
 
-* **一个订阅点**：接 ``ChatService.register_global_finished``（快速对话 / 灵动岛对话 /
-  完整聊天窗三个入口都经过它），不在三个 UI 里各埋一份——三个入口各埋一份的写法，
+* **一个订阅点**：接 ``ChatService.register_global_finished``（快速对话 / 完整聊天窗
+  等入口都经过它），不在各个 UI 里各埋一份——每个入口各埋一份的写法，
   漏一处就是"某个窗口的回复不念"。
 * **按句滴灌**：音频通道的待播槽是**深度 1 且新覆盖旧**（为报时设计，见
   ``VoiceChimeService.speak``），因此必须问「现在空闲吗」再发下一句；一次性把三句

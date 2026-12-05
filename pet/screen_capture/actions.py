@@ -186,9 +186,8 @@ def ocr_engine_available() -> bool:
 def translation_engine_available() -> bool:
     """翻译链路是否接线（translate 模块在 + 有 translate_text 入口）。
 
-    注意语义：这回答的是"引擎在不在"，不是"用户配没配置 AI 服务"——后者只有
-    真跑才知道（`_build_translator` 需要宿主的配置面），UI 闸门要配配置面判断
-    一起用，别拿这条单独当置灰依据。
+    注意语义：这回答的是"引擎在不在"，不是"用户有没有添加翻译服务"——后者由
+    ``_translation_capable`` 读配置面判断，两条一起用，别拿这条单独当置灰依据。
     """
     try:
         import importlib
@@ -511,10 +510,10 @@ class ScreenCaptureActions(QObject):
         if controller is not None:
             self._controller = controller
         else:
-            # 能力闸门从这里注入覆盖层：翻译/问答要聊天配置（没配置就置灰写原因，
-            # 别让用户点完才炸——盲审 m10）。OCR/复制是纯本地，永不置灰。
-            chat_ok = self._chat_capable()
-            caps = {"translate": chat_ok, "ask": chat_ok}
+            # 能力闸门从这里注入覆盖层：翻译要官方翻译服务、问答要 DSH 连接
+            # （没有就置灰写原因，别让用户点完才炸——盲审 m10）。OCR/复制是
+            # 纯本地，永不置灰。D124 起两道闸各判各的（原先都挂在本地聊天配置上）。
+            caps = {"translate": self._translation_capable(), "ask": self._ask_capable()}
             self._controller = ScreenCaptureController(
                 self,
                 overlay_factory=lambda frame, screen: SelectionOverlay(
@@ -1037,24 +1036,39 @@ class ScreenCaptureActions(QObject):
             language_change=self._retranslate,
         )
 
-    def _chat_capable(self) -> bool:
-        """宿主有没有可用的聊天配置（翻译/问答的能力闸门；读配置面，不探网络）。"""
+    def _translation_capable(self) -> bool:
+        """宿主有没有添加翻译服务（翻译的能力闸门；读配置面，不探网络）。
+
+        D124 起没有「没配翻译服务就回退聊天模型」这条路：一家都没添加即不可用。
+        """
         config = self._config
         if config is None:
             return False
         try:
-            settings = config.chat_settings()
-            if not getattr(settings, "enabled", True):
-                return False
-            return getattr(settings, "active_config", None) is not None
+            from .translate_api import configured_providers
+
+            return bool(configured_providers(config))
         except Exception:
-            log.debug("快速识屏：聊天能力判定失败，按不可用处理", exc_info=True)
+            log.debug("快速识屏：翻译能力判定失败，按不可用处理", exc_info=True)
+            return False
+
+    def _ask_capable(self) -> bool:
+        """问问肥鱼走 DSH 会话：已启用 DSH 连接才可用（读配置面，不探网络）。"""
+        config = self._config
+        if config is None:
+            return False
+        try:
+            from .. import vision as vision_mod
+
+            return vision_mod.dsh_vision_settings(config.chat_settings()) is not None
+        except Exception:
+            log.debug("快速识屏：问答能力判定失败，按不可用处理", exc_info=True)
             return False
 
     def _build_translator(self):
-        """文本翻译器：OCR 原文 → 用户配置的聊天模型（纯文本调用，不碰视觉端点）。
+        """文本翻译器：OCR 原文 → 官方翻译 API（纯文本调用，原图不出本机）。
 
-        配置面不可用返回 None（结果浮层如实报"需要配置 AI 服务"）。
+        配置面不可用返回 None（结果浮层如实报「要先添加翻译服务」）。
         """
         if self._config is None:
             return None

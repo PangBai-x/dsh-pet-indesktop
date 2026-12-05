@@ -32,11 +32,12 @@ def test_regular_preset_uses_own_radius():
 
 
 # ---------------------------------------------------------------- 角色同步（B07）
-def test_switch_character_moves_session_and_prompt_to_new_character(tmp_path):
-    """B07：切角色后气泡必须按新角色取会话、按新角色构造 prompt。
+def test_switch_character_moves_session_to_new_character(tmp_path):
+    """B07：切角色后气泡必须按新角色取会话。
 
-    气泡的角色是构造期一次性快照（``character_id`` + 会话 + 系统提示全按它取），
-    主宠切角色不同步就等于聊天面永远停在旧角色。
+    气泡的角色是构造期一次性快照（``character_id`` + 会话缓存全按它取），主宠切角色
+    不同步就等于聊天面永远停在旧角色。人格不由桌宠拼（D124：人格在 DSH，每轮注入），
+    所以新会话缓存行不带 system prompt。
     """
     app = QApplication.instance() or QApplication([])
     from pet.quick_chat import QuickChatBubble
@@ -48,12 +49,8 @@ def test_switch_character_moves_session_and_prompt_to_new_character(tmp_path):
         assert bubble.character_id == "nova"
         # 会话按新角色取（旧角色的会话不再沿用）
         assert bubble.session.character_id == "nova"
-        assert bubble.session.system_prompt == bubble.prompt_builder.effective_system_prompt(
-            bubble.settings, "nova")
-        # prompt 链路跟着新角色走（#250 起 system 末尾会附加时间信息，比对前缀）
-        messages = bubble.prompt_builder.build_messages(
-            bubble.settings, bubble.character_id, [], "在吗")
-        assert messages[0]["content"].startswith(bubble.session.system_prompt)
+        assert bubble.session.system_prompt == ""
+        assert not hasattr(bubble, "prompt_builder")
     finally:
         bubble.close()
         app.processEvents()

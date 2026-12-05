@@ -32,11 +32,11 @@ from .lifecycle import release_window_when_idle
 from .markdown_view import markdown_to_html
 from .models import ChatMessage
 from .pet_link import PetChatLink
-from .prompt import PromptBuilder, load_character_manifest
 from .service import ChatService
 from .dsh_backend import chat_provider_for
 from .session_store import SessionStore
 from .utils import _short_title
+from ..catalog import load_character_manifest
 from ..context_menus.icons import vector_widget_icon
 from . import themes as chat_themes
 
@@ -295,7 +295,6 @@ class ChatWindow(QDialog):
         self.setAutoFillBackground(False)
 
         self.settings = config.chat_settings()
-        self.prompt_builder = PromptBuilder(Path(__file__).resolve().parents[2] / "assets" / "characters")
         self.store = SessionStore(config.dir, getattr(config, "instance_id", ""))
         self.session = self._get_session()
         self.service = ChatService(provider=chat_provider_for(self.settings), parent=self)
@@ -415,11 +414,8 @@ class ChatWindow(QDialog):
         return sessions[0] if sessions else self._new_session()
 
     def _new_session(self):
-        session = self.store.create(
-            self.character_id,
-            self.settings.active_provider,
-            self.prompt_builder.effective_system_prompt(self.settings, self.character_id),
-        )
+        # 缓存行的 provider_id / system_prompt 自 D124 起恒为空（人格在 DSH）
+        session = self.store.create(self.character_id)
         self.store.save(session)
         return session
 
@@ -492,9 +488,8 @@ class ChatWindow(QDialog):
         self.status = QLabel("就绪")
         self.status.setObjectName("status-label")
         context_top.addWidget(self.status)
-        self.provider_label = QLabel(self.settings.active_config.name)
-        self.provider_label.setObjectName("provider-label")
-        context_top.addWidget(self.provider_label)
+        # D124：这里原有一个「服务商名」标签，数据源是本地 provider 的骨架配置，
+        # 与 DSH 实际用什么模型无关；桌宠不掌握 DSH 的模型选择，不给可能错的答案。
         context_top.addStretch(1)
         self.follow_button = QToolButton()
         self.follow_button.setObjectName("follow-pet-button")
@@ -710,7 +705,8 @@ class ChatWindow(QDialog):
 
     def _apply_character_theme(self) -> None:
         root = Path(__file__).resolve().parents[2] / "assets" / "characters"
-        self._character_manifest = load_character_manifest(root, self.character_id)
+        # D124：角色清单读 catalog 的那一份（chat/prompt.py 里重复的实现已随本地 LLM 路径删除）
+        self._character_manifest = load_character_manifest(self.character_id, root / self.character_id) or {}
         chat = self._character_manifest.get("chat", {})
         chat = chat if isinstance(chat, dict) else {}
         self.character_name = str(self._character_manifest.get("name") or chat.get("name") or self.character_id)
@@ -989,7 +985,6 @@ class ChatWindow(QDialog):
         self.settings = self.config.chat_settings()
         # DSH 连接可能刚改过：换掉服务里的 provider 让下一次发送立刻走新配置。
         self.service.provider = chat_provider_for(self.settings)
-        self.provider_label.setText(self.settings.active_config.name)
         self._apply_character_theme()
         self._style()
         self._refresh_sessions()
@@ -1053,16 +1048,13 @@ class ChatWindow(QDialog):
         # 整会话冗余 save：与 widgets.py 同款——append_message 已原子落盘，
         # 此处仅作「会话被并发删除后本地兜底」的复活机制（R3 复审：保留）。
         self.store.save(self.session)
-        config = self.settings.active_config
-        config.api_key = self.config.resolve_api_key(config)
-        messages = self.prompt_builder.build_messages(
-            self.settings, self.character_id, self.session.messages[:-1], text,
-        )
+        # D124：历史与人格都在 DSH 会话里，桌宠只发最新这一条用户消息。
+        messages = [{"role": "user", "content": text.strip()}]
         # 与 widgets.py 同款：id 必须先落本窗在途状态再 send（`started` 在
         # send() 内同步发出，晚赋值会让 `_started` 的 id 过滤恒命中）。
         request_id = uuid.uuid4().hex
         self._active_request_id = request_id
-        self.service.send(messages, config, request_id=request_id)
+        self.service.send(messages, None, request_id=request_id)
         self._bottom()
 
     def _focus_chat(self) -> None:
@@ -1099,9 +1091,6 @@ class ChatWindow(QDialog):
                           "认证失败", "未授权", "授权")
         )
 
-    def notify_authorization_required(self, message: str = "有一条需要授权或确认的请求，点击查看。") -> None:
-        """供“需要授权/审批”类事件调用：切走窗口时弹系统通知并跳回聊天页。"""
-        self._show_system_notice("需要授权", message)
 
     def _started(self, request_id: str) -> None:
         if request_id != self._active_request_id:

@@ -6,8 +6,8 @@
 
 * 聊天窗 / 快速对话 / 文件识别各自持有**独立 ChatService 实例**（同实例内
   新 send 取消旧请求 = 窗内串行；跨窗并行 = 实例隔离）；
-* 截图提问 / 看看屏幕不走 ChatService——daemon 线程 + ``vision.py`` 直连
-  urllib（与 worker 池无关）。
+* 截图提问 / 看看屏幕不走 ChatService——daemon 线程 + ``vision.py`` 经
+  ``DshProvider`` 连 DSH（与 worker 池无关）。
 
 现有测试只钉了各窗**窗内**串行（file_interpret/screen_capture/look 的 busy
 互斥），没有任何跨管线并行钉——本文件补上，全部确定性事件同步（不赌时序）：
@@ -19,7 +19,8 @@
 
 生成面全部用真实组件：ChatService（真 QThread worker 池，D68 生命周期纪律）
 + FileInterpretController（service_factory 注入真 ChatService）+
-``post_vision_messages``（monkeypatch urlopen，test_vision.py 同口径）。
+``post_messages_via_dsh``（真 ``DshProvider``；只在网络边界 monkeypatch urlopen，
+与 test_vision_dsh 同口径——D124 起视觉只走 DSH）。
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication, QWidget
 
-from pet.chat.models import ChatSettings, DshSettings, ProviderConfig
+from pet.chat.models import ChatSettings, DshSettings
 from pet.chat.service import ChatService
 from pet.chat_reply_voice import notify_reply_finished
 from pet.file_interpret import CONFIRM_ALERT_ID, FileInterpretController
@@ -79,23 +80,21 @@ class FastProvider:
         yield self.label
 
 
-def _cfg() -> ProviderConfig:
-    return ProviderConfig.from_dict("test", {"model": "test-model", "api_key": "sk-x"})
+def _dsh() -> DshSettings:
+    # 地址不会被真连：DshProvider 的网络出口 urlopen 由各用例替换
+    return DshSettings(enabled=True, base_url="http://127.0.0.1:9")
 
 
 # ── 文件识别替身（test_file_interpret.py 同款最小面）────────────────────────
 
 
 def _chat_settings() -> ChatSettings:
-    return ChatSettings(
-        active_provider="test",
-        providers={"test": _cfg()},
-        dsh=DshSettings(enabled=False),
-    )
+    # D124：文件识别的能力闸门只剩「连没连 DSH」（开），后端由 service_factory 注入
+    return ChatSettings(dsh=DshSettings(enabled=True))
 
 
 class _FakeWin(QWidget):
-    """FileInterpretController 消费面的最小窗替身（DSH 关 → service_factory 生效）。"""
+    """FileInterpretController 消费面的最小窗替身（DSH 开；服务经 service_factory 注入）。"""
 
     def __init__(self, tmp_path):
         super().__init__()
@@ -108,7 +107,6 @@ class _FakeWin(QWidget):
             instance_id="",
             get=lambda k, d=None: self._data.get(k, d),
             chat_settings=lambda: _chat_settings(),
-            resolve_api_key=lambda p: p.api_key,
         )
         self.alerts: list[tuple[str, dict]] = []
         self.resolved: list[str] = []
@@ -129,12 +127,21 @@ def _confirm_button(win: _FakeWin):
     return dict(kwargs["buttons"])["解读"]
 
 
-# ── 视觉替身（test_vision.py 同口径：monkeypatch urllib.request.urlopen）────
+# ── 视觉替身（真 DshProvider；只换网络出口 urlopen，与 test_vision_dsh 同口径）────
+#
+# DshProvider 一次视觉请求打两下：先 POST /pet/v1/sessions 解析会话（JSON），
+# 再 POST …/messages 收 SSE 流。这里按 URL 分流应答；``block`` 给了就让 SSE 那一下
+# 挂起（用例 2 的「视觉阻塞」方向靠事件控制，不赌时序）。
 
-_VISION_PAYLOAD = {"choices": [{"message": {"content": "vision-reply"}}]}
+_SSE_FRAMES = (
+    b'event: token\ndata: {"text": "vision-reply"}\n\n'
+    b'event: done\ndata: {"reason": "completed"}\n\n'
+)
 
 
-class _FakeResponse:
+class _JsonResponse:
+    """会话解析的应答：上下文管理器 + 一次性读出 JSON。"""
+
     def __init__(self, payload):
         self._payload = payload
 
@@ -147,14 +154,44 @@ class _FakeResponse:
     def read(self, *args):
         return json.dumps(self._payload).encode("utf-8")
 
+    def close(self):
+        pass
 
-def _vision_provider() -> ProviderConfig:
-    # vision_same_as_chat=True：走聊天端点配置（urlopen 已被 mock，无真实网络）
-    return ProviderConfig.from_dict("test", {
-        "model": "test-model",
-        "api_key": "sk-x",
-        "vision_same_as_chat": True,
-    })
+
+class _SseResponse:
+    """消息流：第一下 read 给出全部帧，之后给空（= 流结束）。"""
+
+    def __init__(self):
+        self._sent = False
+
+    def read(self, *args):
+        if self._sent:
+            return b""
+        self._sent = True
+        return _SSE_FRAMES
+
+    def close(self):
+        pass
+
+
+def _dsh_opener(*, block: threading.Event | None = None,
+                started: threading.Event | None = None):
+    def opener(request, timeout=None):
+        if request.full_url.endswith("/pet/v1/sessions"):
+            return _JsonResponse({"sessionId": "s-vision", "title": "视觉"})
+        if block is not None:
+            started.set()
+            while not block.is_set():
+                time.sleep(0.01)
+        return _SseResponse()
+
+    return opener
+
+
+def _ask_vision():
+    """视觉管线真实出口：daemon 线程里经 DshProvider 发一轮截图问答。"""
+    return vision.post_messages_via_dsh(
+        [{"role": "user", "content": "看看屏幕"}], _dsh(), "pet-shot")
 
 
 def _run_vision_thread(target, *, started: threading.Event | None = None,
@@ -189,8 +226,7 @@ def _run_vision_thread(target, *, started: threading.Event | None = None,
 def test_slow_chat_window_does_not_block_other_three_pipelines(tmp_path, monkeypatch):
     _get_qapp()
     # 视觉线程不打真网（urlopen 即时 mock；阻塞方向由用例 2 用事件控制）
-    monkeypatch.setattr(
-        "urllib.request.urlopen", lambda *a, **kw: _FakeResponse(_VISION_PAYLOAD))
+    monkeypatch.setattr("urllib.request.urlopen", _dsh_opener())
     started_a, block_a = threading.Event(), threading.Event()
     started_b, block_b = threading.Event(), threading.Event()
     service_a = ChatService(provider=BlockingProvider(started_a, block_a, "chat-reply"))
@@ -200,10 +236,9 @@ def test_slow_chat_window_does_not_block_other_three_pipelines(tmp_path, monkeyp
     service_a.finished.connect(lambda _rid, text: fin_a.append(text))
     service_b.finished.connect(lambda _rid, text: fin_b.append(text))
 
-    cfg = _cfg()
-    rid_a = service_a.send([{"role": "user", "content": "问"}], cfg)
+    service_a.send([{"role": "user", "content": "问"}])
     assert started_a.wait(timeout=2.0), "聊天窗 worker 未起跑"
-    rid_b = service_b.send([{"role": "user", "content": "问"}], cfg)
+    service_b.send([{"role": "user", "content": "问"}])
     assert started_b.wait(timeout=2.0), "快速对话 worker 未起跑"
 
     # 文件识别（管线 C）：独立 ChatService（service_factory 注入真面）
@@ -211,14 +246,13 @@ def test_slow_chat_window_does_not_block_other_three_pipelines(tmp_path, monkeyp
     note = tmp_path / "note.md"
     note.write_text("文件正文", encoding="utf-8")
     controller = FileInterpretController(
-        win, service_factory=lambda: ChatService(provider=FastProvider("file-reply"))
+        win, service_factory=lambda provider=None: ChatService(provider=FastProvider("file-reply"))
     )
     controller.offer([str(note)])
     _confirm_button(win)()
 
     # 视觉管线（管线 D 语义）：daemon 线程 + urllib（mock）
-    vision_thread = _run_vision_thread(lambda: vision.post_vision_messages(
-        [{"role": "user", "content": "看看屏幕"}], _vision_provider()))
+    vision_thread = _run_vision_thread(_ask_vision)
 
     # 三条「非阻塞」管线在聊天窗阻塞期间全部完成
     assert _pump_until(lambda: any("file-reply" in b for b in win.bubbles)), (
@@ -256,23 +290,15 @@ def test_slow_vision_pipeline_does_not_block_chat_window(monkeypatch):
     _get_qapp()
     started_v, block_v = threading.Event(), threading.Event()
 
-    def blocked_urlopen(*args, **kwargs):
-        started_v.set()
-        while not block_v.is_set():
-            time.sleep(0.01)
-        return _FakeResponse(_VISION_PAYLOAD)
-
-    monkeypatch.setattr("urllib.request.urlopen", blocked_urlopen)
+    monkeypatch.setattr(
+        "urllib.request.urlopen", _dsh_opener(block=block_v, started=started_v))
 
     fin: list[str] = []
     service = ChatService(provider=FastProvider("chat-reply"))
     service.finished.connect(lambda _rid, text: fin.append(text))
-    rid = service.send([{"role": "user", "content": "问"}], _cfg())
+    service.send([{"role": "user", "content": "问"}])
 
-    vision_thread = _run_vision_thread(lambda: vision.post_vision_messages(
-        [{"role": "user", "content": "看看屏幕"}], _vision_provider()),
-        started=started_v,
-    )
+    vision_thread = _run_vision_thread(_ask_vision, started=started_v)
     assert started_v.wait(timeout=2.0), "视觉线程未起跑"
 
     # 视觉挂起期间聊天窗独立完成
@@ -301,24 +327,22 @@ def test_all_pipeline_replies_reach_global_finished_subscription(tmp_path, monke
         # 聊天窗 + 快速对话（两条真实 ChatService：完成自动进订阅）
         service_a = ChatService(provider=FastProvider("chat-reply"))
         service_b = ChatService(provider=FastProvider("quick-reply"))
-        service_a.send([{"role": "user", "content": "问"}], _cfg())
-        service_b.send([{"role": "user", "content": "问"}], _cfg())
+        service_a.send([{"role": "user", "content": "问"}])
+        service_b.send([{"role": "user", "content": "问"}])
 
         # 文件识别（真实 ChatService，经 controller）
         win = _FakeWin(tmp_path)
         note = tmp_path / "note.md"
         note.write_text("文件正文", encoding="utf-8")
         controller = FileInterpretController(
-            win, service_factory=lambda: ChatService(provider=FastProvider("file-reply"))
+            win, service_factory=lambda provider=None: ChatService(provider=FastProvider("file-reply"))
         )
         controller.offer([str(note)])
         _confirm_button(win)()
 
         # 视觉（urlopen 即时 mock + 真实层的 notify_reply_finished 汇入点）
-        monkeypatch.setattr(
-            "urllib.request.urlopen", lambda *a, **kw: _FakeResponse(_VISION_PAYLOAD))
-        vision_thread = _run_vision_thread(lambda: vision.post_vision_messages(
-            [{"role": "user", "content": "看看屏幕"}], _vision_provider()))
+        monkeypatch.setattr("urllib.request.urlopen", _dsh_opener())
+        vision_thread = _run_vision_thread(_ask_vision)
 
         assert _pump_until(lambda: "chat-reply" in seen and "quick-reply" in seen), (
             "聊天窗/快速对话回复未进全局订阅")

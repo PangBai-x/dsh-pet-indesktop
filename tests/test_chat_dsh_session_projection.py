@@ -379,6 +379,124 @@ def test_new_and_delete_are_disabled_under_projection(tmp_path, monkeypatch):
         _app().processEvents()
 
 
+def test_deleted_slot_disappears_from_sidebar(tmp_path, monkeypatch):
+    """DSH 里删掉的档，侧栏必须跟着消失（本地缓存文件保留，只是不再列出）。"""
+    _app()
+    provider = _FakeProvider(_rows(), {"pet-ai": "s-ai"}, {"s-ai": []})
+    win = _window(tmp_path, monkeypatch, provider)
+    try:
+        assert ("default", "看看屏幕") in _sidebar(win)
+        provider.rows = [row for row in provider.rows if row["sessionId"] != "s-screen"]
+        win._sync_from_dsh()
+        win._refresh_sessions()
+
+        assert ("default", "看看屏幕") not in _sidebar(win)
+        assert ("default", "AI 对话") in _sidebar(win)
+        # 本地文件不删：缓存还在磁盘上，只是不再是「会话列表」的一部分
+        assert _cache(win, "s-screen") is not None
+    finally:
+        win.close()
+        win.deleteLater()
+        _app().processEvents()
+
+
+def test_empty_mapping_does_not_fall_back_to_stale_local_rows(tmp_path, monkeypatch):
+    """映射一条都不剩（档删光/入口全解绑）：侧栏空着并说明，不拿旧缓存充数。"""
+    _app()
+    provider = _FakeProvider(_rows(), {"pet-ai": "s-ai"}, {"s-ai": [{"role": "user", "text": "旧话"}]})
+    win = _window(tmp_path, monkeypatch, provider)
+    try:
+        provider.rows = []
+        provider.current = {}
+        win._sync_from_dsh()
+        win._refresh_sessions()
+
+        assert win.session_list.count() == 0, "映射为空时不该再列本地旧会话"
+        assert "DSH 里没有这个入口的会话" in win.empty_state.text()
+        assert win.session.messages == [], "旧会话内容也不能继续挂着"
+    finally:
+        win.close()
+        win.deleteLater()
+        _app().processEvents()
+
+
+def test_deleted_current_session_rebinds_to_the_live_one(tmp_path, monkeypatch):
+    """当前会话在 DSH 里没了：自动切到该入口现在的存活会话。"""
+    _app()
+    provider = _FakeProvider(_rows(), {"pet-ai": "s-ai"}, {"s-ai": [{"role": "user", "text": "旧档"}]})
+    win = _window(tmp_path, monkeypatch, provider)
+    try:
+        provider.rows = [
+            _row("pet-ai", "s-ai-2"),
+            _row("pet-screen", "s-screen"),
+            _row("pet-shot", "s-shot"),
+            _row("pet-files", "s-files"),
+        ]
+        provider.current["pet-ai"] = "s-ai-2"
+        provider.histories["s-ai-2"] = [{"role": "user", "text": "新会话"}]
+
+        win._sync_from_dsh()
+        win._refresh_sessions()
+
+        assert win.session.dsh_session_id == "s-ai-2"
+        assert [m.content for m in win.session.messages] == ["新会话"]
+        assert ("default", "AI 对话") in _sidebar(win)
+    finally:
+        win.close()
+        win.deleteLater()
+        _app().processEvents()
+
+
+def test_degraded_mode_keeps_only_the_newest_copy_per_slot_entry():
+    """DSH 不可达时退回本地列表，也不能把同档同功能的两条缓存都列出来。"""
+    from types import SimpleNamespace
+
+    from pet.chat.widgets import _dedupe_local_copies
+
+    def row(session_id, dsh_id, slot, entry, updated):
+        return SimpleNamespace(
+            session_id=session_id, dsh_session_id=dsh_id, dsh_slot=slot,
+            dsh_entry=entry, updated_at=updated,
+        )
+
+    old = row("local-old", "s-dead", "pet测试", "pet-ai", "2026-12-05T12:00:00+00:00")
+    new = row("local-new", "s-live", "pet测试", "pet-ai", "2026-12-05T13:00:00+00:00")
+    other = row("local-screen", "s-screen", "pet测试", "pet-screen", "2026-12-05T12:30:00+00:00")
+    plain = row("plain-1", "", "", "", "2026-12-05T12:00:00+00:00")
+    plain2 = row("plain-2", "", "", "", "2026-12-05T12:00:00+00:00")
+
+    kept = _dedupe_local_copies([old, new, other, plain, plain2])
+    ids = [item.session_id for item in kept]
+    assert "local-old" not in ids, "同档同功能只留最近使用的那条"
+    assert {"local-new", "local-screen", "plain-1", "plain-2"} <= set(ids)
+
+
+def test_projection_retries_after_dsh_restart(tmp_path, monkeypatch):
+    """开窗时 DSH 还在重启 → 降级；下一次窗口激活/发送要自己恢复投影。"""
+    _app()
+    provider = _FakeProvider(_rows(), {"pet-ai": "s-ai"}, {"s-ai": []})
+    win = _window(tmp_path, monkeypatch, provider)
+    try:
+        assert win._dsh_projection is True
+        real_rows = list(provider.rows)
+
+        def _down():
+            raise RuntimeError("DSH 正在重启")
+
+        provider.list_sessions = _down
+        win._sync_from_dsh()
+        assert win._dsh_projection is False
+
+        provider.list_sessions = lambda: list(real_rows)
+        win._check_slot_change()
+        assert win._dsh_projection is True
+        assert ("default", "AI 对话") in _sidebar(win)
+    finally:
+        win.close()
+        win.deleteLater()
+        _app().processEvents()
+
+
 def test_slot_label_uses_mapping_slot_name_not_title():
     """D109：会话标题只剩功能名，档分组改看映射行的 slotName/slotId。"""
     from pet.chat.widgets import _slot_label

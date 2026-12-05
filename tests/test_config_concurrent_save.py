@@ -88,17 +88,18 @@ def test_subprocess_disjoint_and_same_key_commit_order(writers):
 def test_subprocess_nested_chat_and_deletion(writers):
     cfg, start = writers
     first, second = start(), start()
-    provider = ['chat', 'providers', 'openai-main']
-    assert _commit(first, set=[(provider + ['model'], 'first-model'),
-                               (provider + ['new_object', 'first'], 1)],
+    # 嵌套字典的例子用 DSH 连接面（D124 起 chat 域只剩它与对话开关；本地 provider 骨架已删）
+    dsh = ['chat', 'dsh']
+    assert _commit(first, set=[(dsh + ['base_url'], 'http://127.0.0.1:4001/'),
+                               (dsh + ['new_object', 'first'], 1)],
                    delete=[['character_aliases', 'removed']])
-    assert _commit(second, set=[(provider + ['timeout'], 33),
-                               (provider + ['new_object', 'second'], 2),
+    assert _commit(second, set=[(dsh + ['entry'], 'pet-files'),
+                               (dsh + ['new_object', 'second'], 2),
                                (['character_aliases', 'new'], 'new name')])
     raw = _disk(cfg)
-    assert raw['chat']['providers']['openai-main']['model'] == 'first-model'
-    assert raw['chat']['providers']['openai-main']['timeout'] == 33
-    assert raw['chat']['providers']['openai-main']['new_object'] == {'first': 1, 'second': 2}
+    assert raw['chat']['dsh']['base_url'] == 'http://127.0.0.1:4001/'
+    assert raw['chat']['dsh']['entry'] == 'pet-files'
+    assert raw['chat']['dsh']['new_object'] == {'first': 1, 'second': 2}
     assert raw['character_aliases'] == {'kept': 'keep', 'new': 'new name'}
 
 
@@ -159,9 +160,8 @@ def test_broken_disk_refused_and_preserved(tmp_path, broken):
 def test_lock_failure_and_secret_redaction(tmp_path, monkeypatch):
     cfg = Config(base=tmp_path)
     assert cfg.save()
-    provider = cfg.data['chat']['providers']['openai-main']
-    provider['api_key'] = 'memory-only-api'
-    provider['vision_api_key'] = 'memory-only-vision'
+    # 钥匙串不可用时 DSH 连接口令只在内存里（whale.8：口令不明文落盘）
+    cfg.data['chat']['dsh']['token'] = 'memory-only-token'
     cfg.set('on_top', False)
     with monkeypatch.context() as patch:
         def timeout(*args, **kwargs):
@@ -169,7 +169,7 @@ def test_lock_failure_and_secret_redaction(tmp_path, monkeypatch):
         patch.setattr(cwl, 'config_write_lock', timeout)
         assert cfg.save() is False
     assert cfg.save()
-    assert cfg.data['chat']['providers']['openai-main']['api_key'] == 'memory-only-api'
+    assert cfg.data['chat']['dsh']['token'] == 'memory-only-token'
     assert 'memory-only' not in cfg.path.read_text(encoding='utf-8')
 
 
@@ -229,7 +229,9 @@ def test_legacy_schema_migration_still_persists(tmp_path):
     assert 'scale' not in raw
     assert pet_profiles.read_slot_profile(cfg.dir, 0).value('scale') == cfg.get('scale')
     assert raw['chat']['enabled'] is False
-    assert raw['chat']['providers']['openai-main']['model'] == 'legacy-model'
+    # D124：上游本地 provider 的旧键（chat_model 等）不再迁入，桌宠没有本地模型
+    assert 'providers' not in raw['chat']
+    assert 'legacy-model' not in json.dumps(raw)
     assert 'chat_model' not in raw
 
 
@@ -371,7 +373,9 @@ def test_click_sound_legacy_path_save_reload_preserves_custom_pack(tmp_path):
     assert 'click_sound_path' not in _disk(cfg)
 
 
-def test_provider_ref_migration_persists_without_plaintext(tmp_path, monkeypatch):
+def test_legacy_provider_block_with_plaintext_key_leaves_disk_on_save(tmp_path, monkeypatch):
+    """D124：存量配置里的本地 provider 块（含旧版遗留的明文 key）读入即丢弃，
+    下一次保存就从磁盘消失——没有本地模型读它，留着只是凭据泄露面。"""
     class Store:
         def get(self, ref):
             return ''
@@ -381,14 +385,15 @@ def test_provider_ref_migration_persists_without_plaintext(tmp_path, monkeypatch
     monkeypatch.setattr('pet.chat.models.SecretStore', Store)
     cfg = Config(base=tmp_path)
     cfg.dir.mkdir(parents=True)
-    cfg.path.write_text(json.dumps({'version': 4, 'chat': {'providers': {
+    cfg.path.write_text(json.dumps({'version': 4, 'chat': {'enabled': True, 'dsh': {'enabled': True}, 'providers': {
         'custom': {'api_key_ref': 'provider/openai-main',
                    'vision_api_key': 'fake-test-secret'}}}}), encoding='utf-8')
     cfg = Config(base=tmp_path)
+    assert not hasattr(cfg.chat_settings(), 'active_config')
     assert cfg.save()
-    provider = _disk(cfg)['chat']['providers']['custom']
-    assert provider['api_key_ref'] == 'provider/custom'
-    assert provider['vision_api_key_ref'] == 'provider/custom/vision'
+    chat = _disk(cfg)['chat']
+    assert 'providers' not in chat
+    assert chat['enabled'] is True and chat['dsh']['enabled'] is True, "对话开关与连接面不受影响"
     assert 'fake-test-secret' not in cfg.path.read_text(encoding='utf-8')
 
 

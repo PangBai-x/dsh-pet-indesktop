@@ -3,7 +3,8 @@ from __future__ import annotations
 import time
 import threading
 from PySide6.QtWidgets import QApplication
-from pet.chat.models import ProviderConfig
+from pet.chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE, DshNotEnabledProvider, DshProvider
+from pet.chat.models import DshSettings
 from pet.chat.service import ChatService
 
 
@@ -41,9 +42,8 @@ def test_concurrent_send_keeps_both_workers_in_set_and_cancels_old():
     provider2 = BlockingFakeProvider(started_event=p2_started, block_event=p2_block)
 
     service = ChatService(provider=provider1)
-    cfg = ProviderConfig(provider_id="test", name="test", base_url="http://invalid", model="test")
 
-    rid1 = service.send([], cfg)
+    rid1 = service.send([])
     assert p1_started.wait(timeout=2.0), "Worker 1 did not start"
     w1 = service._worker
     c1 = service._cancel
@@ -52,7 +52,7 @@ def test_concurrent_send_keeps_both_workers_in_set_and_cancels_old():
 
     # 替换 provider 并发第二个请求
     service.provider = provider2
-    rid2 = service.send([], cfg)
+    rid2 = service.send([])
     assert p2_started.wait(timeout=2.0), "Worker 2 did not start"
     w2 = service._worker
     c2 = service._cancel
@@ -80,12 +80,11 @@ def test_concurrent_send_keeps_both_workers_in_set_and_cancels_old():
 def test_worker_finished_removes_from_workers_set():
     app = _get_qapp()
     service = ChatService(provider=FastFakeProvider())
-    cfg = ProviderConfig(provider_id="test", name="test", base_url="http://invalid", model="test")
 
     finished_events = []
     service.finished.connect(lambda rid, text: finished_events.append(text))
 
-    rid = service.send([], cfg)
+    rid = service.send([])
     worker = service._worker
     assert worker in service._workers
 
@@ -108,9 +107,8 @@ def test_shutdown_cancels_and_clears_workers_set():
     provider = BlockingFakeProvider(started_event=p1_started)
 
     service = ChatService(provider=provider)
-    cfg = ProviderConfig(provider_id="test", name="test", base_url="http://invalid", model="test")
 
-    service.send([], cfg)
+    service.send([])
     assert p1_started.wait(timeout=2.0)
     assert len(service._workers) == 1
 
@@ -140,9 +138,8 @@ def test_shutdown_uninterruptible_worker_returns_false_and_retains_reference():
     started = threading.Event()
     provider = UninterruptibleWorker(started)
     service = ChatService(provider=provider)
-    cfg = ProviderConfig(provider_id="test", name="test", base_url="http://invalid", model="test")
 
-    service.send([], cfg)
+    service.send([])
     assert started.wait(timeout=2.0)
     worker = service._worker
     assert worker in service._workers
@@ -192,10 +189,9 @@ def test_worker_cancel_closes_only_its_own_response_and_does_not_close_others():
     app = _get_qapp()
     provider = ConcurrentFakeProvider()
     service = ChatService(provider=provider)
-    cfg = ProviderConfig(provider_id="test", name="test", base_url="http://invalid", model="test")
 
     # 发起请求 A
-    rid_a = service.send([{"role": "user", "content": "req_A"}], cfg)
+    rid_a = service.send([{"role": "user", "content": "req_A"}])
     w_a = service._worker
     # 等待 worker A 启动并持有 response A
     deadline = time.time() + 2.0
@@ -207,7 +203,7 @@ def test_worker_cancel_closes_only_its_own_response_and_does_not_close_others():
     assert not resp_a.closed
 
     # 发起请求 B（会调用 service.stop() 取消 A，并创建 worker B）
-    rid_b = service.send([{"role": "user", "content": "req_B"}], cfg)
+    rid_b = service.send([{"role": "user", "content": "req_B"}])
     w_b = service._worker
     assert w_b is not w_a
 
@@ -233,50 +229,63 @@ def test_worker_cancel_closes_only_its_own_response_and_does_not_close_others():
     assert resp_b.closed is True
 
 
-def test_provider_cancel_closes_blocking_response(monkeypatch):
-    """真实 OpenAICompatibleProvider 的取消路径：经 cancel 事件驱动其真实 stream
-    循环——阻塞 read 被 cancel_response 的 response.close() 解除，stream 循环退出。
+class _BlockingSseResponse:
+    """卡在 read 上的 SSE 响应：只有 close()（真实网络取消路径）才解除。"""
 
-    旧版全程未触被测对象（provider 构造即丢弃、断言的是测试自己调的 close）；
-    新版只在网络边界打桩（urllib.urlopen），生产 provider 的 stream 循环全真。
+    def __init__(self):
+        self.closed = False
+        self.read_called = threading.Event()
+
+    def read(self, size=-1):
+        self.read_called.set()
+        while not self.closed:
+            time.sleep(0.01)
+        return b""
+
+    def close(self):
+        self.closed = True
+
+
+class _SessionJsonResponse:
+    """``/pet/v1/sessions`` 的应答：上下文管理器 + 一次性读出 JSON。"""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, size=-1):
+        return b'{"sessionId": "s-1", "title": "t"}'
+
+    def close(self):
+        pass
+
+
+def test_provider_cancel_closes_blocking_response():
+    """真实 DshProvider 的取消路径：经 cancel 事件驱动其真实 SSE 消费环——阻塞 read
+    被 cancel_response 的 response.close() 解除，stream 循环以「用户主动停止」收尾。
+
+    只在网络边界打桩（DshProvider 的 opener 注入缝），provider 的 stream 环全真。
+    （D124 前这条打的是已删除的本地 OpenAI 兼容 provider，口径不变。）
     """
-    from pet.chat import providers
-    from pet.chat.providers import OpenAICompatibleProvider
+    blocking = _BlockingSseResponse()
+    calls: list[str] = []
 
-    class BlockingFakeResponse:
-        def __init__(self):
-            self.closed = False
-            self.read_called = threading.Event()
-            self.unblock = threading.Event()
-
-        def read(self, size=4096):
-            self.read_called.set()
-            # 模拟阻塞读：只有 close()（真实网络取消路径）或 unblock 才返回
-            while not self.closed and not self.unblock.is_set():
-                time.sleep(0.01)
-            return b""
-
-        def close(self):
-            self.closed = True
-            self.unblock.set()
-
-    fake_resp = BlockingFakeResponse()
-    monkeypatch.setattr(
-        providers.urllib.request, "urlopen", lambda req, *a, **k: fake_resp
-    )
+    def opener(request, timeout=None):
+        calls.append(request.full_url)
+        # 第 1 次 = 会话解析（JSON）；第 2 次 = 消息 SSE 流（卡住）
+        return _SessionJsonResponse() if len(calls) == 1 else blocking
 
     app = _get_qapp()
-    service = ChatService(provider=OpenAICompatibleProvider())
-    cfg = ProviderConfig(
-        provider_id="test", name="test", base_url="http://invalid",
-        model="test", verify_ssl=False,
-    )
+    provider = DshProvider(DshSettings(enabled=True, base_url="http://127.0.0.1:9"), opener=opener)
+    service = ChatService(provider=provider)
     stopped: list[str] = []
     service.stopped.connect(lambda rid: stopped.append(rid))
 
-    service.send([{"role": "user", "content": "hi"}], cfg)
-    assert fake_resp.read_called.wait(timeout=2.0), "provider 未进入阻塞 read"
-    assert not fake_resp.closed, "cancel 前 response 不应被关闭"
+    service.send([{"role": "user", "content": "hi"}])
+    assert blocking.read_called.wait(timeout=2.0), "provider 未进入阻塞 read"
+    assert not blocking.closed, "cancel 前 response 不应被关闭"
 
     # 真实取消路径：service.stop() → worker.cancel_response() → response.close()
     service.stop()
@@ -288,10 +297,34 @@ def test_provider_cancel_closes_blocking_response(monkeypatch):
         time.sleep(0.01)
     app.processEvents()
 
-    assert fake_resp.closed is True, "取消路径必须经 response.close() 解除阻塞读"
+    assert blocking.closed is True, "取消路径必须经 response.close() 解除阻塞读"
     assert stopped, "真实 provider 的阻塞 read 未被取消路径解除（stream 循环未退出）"
 
     # 清理：确保 worker 线程退出，避免 QThread 运行中被 GC 崩溃
+    if service._worker is not None:
+        service._worker.wait(2000)
+    service.shutdown()
+
+
+def test_service_without_provider_fails_explicitly_with_not_connected_message():
+    """D124：没给 provider 的 ChatService 没有本地模型可退——发送即显式报「还没连接 DSH」，
+    不打任何网络（红线 7）。"""
+    app = _get_qapp()
+    service = ChatService()
+    assert isinstance(service.provider, DshNotEnabledProvider)
+    errors: list[str] = []
+    service.error.connect(lambda rid, text: errors.append(text))
+    service.finished.connect(lambda rid, text: errors.append("UNEXPECTEDFinished"))
+
+    service.send([{"role": "user", "content": "hi"}])
+
+    deadline = time.monotonic() + 2.0
+    while not errors and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+
+    assert errors == [DSH_NOT_ENABLED_MESSAGE]
     if service._worker is not None:
         service._worker.wait(2000)
     service.shutdown()

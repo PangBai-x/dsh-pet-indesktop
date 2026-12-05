@@ -41,6 +41,7 @@ import tests.test_context_menu_lifecycle as lc
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 from pet.catalog import CANVAS_W, SCALE_STEPS
+from pet.chat.models import ChatSettings, DshSettings
 from pet.config import Config
 from pet.context_menus import build_modern_menu
 from pet.overlay_shell import OverlayShell
@@ -740,6 +741,9 @@ def test_look_screen_throttles_and_syncs_reply(tmp_path, monkeypatch):
             pass
 
     try:
+        # D124：视觉只走 DSH——这条测的是连上之后的忙碌 / 冷却 / 同步，先把连接打开
+        monkeypatch.setattr(shell._config, "chat_settings",
+                            lambda: ChatSettings(dsh=DshSettings(enabled=True)))
         monkeypatch.setattr("pet.overlay_shell.threading.Thread", _Thread)
         assert shell.on_look_synced is not None
         shell.show_bubble  # 确保气泡面存在（首次冒泡惰性建气泡）

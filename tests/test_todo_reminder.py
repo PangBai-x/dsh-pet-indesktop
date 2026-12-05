@@ -627,8 +627,6 @@ def test_petapp_settings_finish_applies_todo_prefs(tmp_path, monkeypatch):
     owner.win = None
     owner.config = Config(tmp_path)
     owner.shell.config = owner.config
-    owner.shell._apply_balance_timer = lambda: None
-    owner.shell._sync_dynamic_island = lambda: None
     owner._refresh_chat_windows = lambda: None
     # 本分支 todo_service 是进程级单例，挂在 AppShell 上
     owner.shell.todo_service = TodoReminderService(owner.shell)

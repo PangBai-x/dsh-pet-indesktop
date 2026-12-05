@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
@@ -27,7 +26,6 @@ from .speech_bubble_text import truncate_bubble_text
 
 from .chat.models import ChatMessage
 from .chat.markdown_view import markdown_to_html
-from .chat.prompt import PromptBuilder
 from .chat.service import ChatService
 from .chat.dsh_backend import chat_provider_for
 from .chat.session_store import SessionStore
@@ -77,7 +75,6 @@ class QuickChatBubble(QFrame):
 
         self.character_id = str(config.get("character", "shenshen"))
         self.settings = config.chat_settings()
-        self.prompt_builder = PromptBuilder(Path(__file__).resolve().parent.parent / "assets" / "characters")
         self.store = SessionStore(config.dir, "" if str(getattr(config, "instance_id", "")) == "slot-0" else str(getattr(config, "instance_id", "")))
         self.session = self._get_session()
         self.service = ChatService(provider=chat_provider_for(self.settings), parent=self)
@@ -245,10 +242,9 @@ class QuickChatBubble(QFrame):
     def switch_character(self, character_id: str) -> None:
         """切角色同步 seam（B07）：先作废在途请求，再换身份 + 按新角色重取会话。
 
-        气泡的角色是构造期一次性快照（``character_id`` 决定会话目录与系统提示，
-        见 ``_get_session`` / ``_send`` 的 ``build_messages``）；主宠切角色后不同步
-        这里，气泡会一直用旧角色的会话与人格提示。空身份/同角色不动作（避免无谓
-        重建会话，丢掉正在续聊的那一条）。
+        气泡的角色是构造期一次性快照（``character_id`` 决定会话缓存目录，见
+        ``_get_session``）；主宠切角色后不同步这里，气泡会一直用旧角色的会话。
+        空身份/同角色不动作（避免无谓重建会话，丢掉正在续聊的那一条）。
 
         作废在途请求是先决条件：``_finished`` / ``_delta`` / ``_error`` / ``_stopped``
         一律按 ``_active_request_id`` 认领信号，换会话时不清它，旧角色那次请求的完成
@@ -281,11 +277,8 @@ class QuickChatBubble(QFrame):
         self.hint_label.setText("")
 
     def _new_session(self):
-        session = self.store.create(
-            self.character_id,
-            self.settings.active_provider,
-            self.prompt_builder.effective_system_prompt(self.settings, self.character_id),
-        )
+        # 缓存行的 provider_id / system_prompt 自 D124 起恒为空（人格在 DSH）
+        session = self.store.create(self.character_id)
         self.store.save(session)
         return session
 
@@ -403,13 +396,10 @@ class QuickChatBubble(QFrame):
         self._pages = []
         self.page_widget.setVisible(False)
         self.hint_label.setText("思考中…")
-        config = self.settings.active_config
-        config.api_key = self.config.resolve_api_key(config)
-        messages = self.prompt_builder.build_messages(
-            self.settings, self.character_id, self.session.messages[:-1], text,
-        )
+        # D124：历史与人格都在 DSH 会话里，桌宠只发最新这一条用户消息。
+        messages = [{"role": "user", "content": text}]
         self._request_pet_window = self.pet_window
-        self._active_request_id = self.service.send(messages, config)
+        self._active_request_id = self.service.send(messages, None)
 
     def _started(self, request_id: str) -> None:
         if request_id != self._active_request_id:
@@ -464,14 +454,6 @@ class QuickChatBubble(QFrame):
         self._active_request_id = None
         self.hint_label.setText("已停止")
 
-    def request_in_flight(self) -> bool:
-        """是否有自己发出的、尚未到终态的请求在途。
-
-        预览式改写（``show_reply``/``show_feedback``）会把 ``_active_request_id``
-        清成 None，此后真实完成回调按 request_id 匹配全部**静默返回**（回答既不
-        上屏也不落库）。所以任何"接管气泡显示"的外部入口都必须先问这一句。
-        """
-        return self._active_request_id is not None or self.service.busy
 
     # ------------------------------------------------------------ 显示
     def _set_reply_text(self, full_text: str) -> None:

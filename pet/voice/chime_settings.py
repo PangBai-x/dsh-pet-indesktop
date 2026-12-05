@@ -140,9 +140,7 @@ class VoiceChimeSettingsPage(QWidget):
             for spec in provider.fields:
                 row = self._build_field_row(provider, spec)
                 self._field_rows[(provider.id, spec.name)] = row
-                self._tts_panel.add_field_row(
-                    provider.id, row, name=spec.name, secret=spec.kind == "secret"
-                )
+                self._tts_panel.add_field_row(provider.id, row, secret=spec.kind == "secret")
                 provider_rows.append(row)
         # 凭据组只在真有钥匙串字段时出现（D54 后本地引擎 edge/sapi 都免凭据）。
         self.credential_group_row = (
@@ -382,20 +380,9 @@ class VoiceChimeSettingsPage(QWidget):
         self.custom_edit.setEnabled(is_custom)
 
     def _refresh_backend_controls(self) -> None:
-        """按当前后端编排参数行：当前后端平铺，其余后端折叠，字段间依赖照旧。"""
+        """按当前后端编排参数行：当前后端平铺，其余后端折叠。"""
         backend = clean_backend(self.backend_select.currentData() or DEFAULT_BACKEND)
-        visible: dict[str, dict[str, bool]] = {}
-        for provider in tts.settings_providers():
-            values = self._current_field_values(provider)
-            row_visible: dict[str, bool] = {}
-            for spec in provider.fields:
-                show = True
-                if spec.hidden_when is not None:
-                    dep_name, dep_value = spec.hidden_when
-                    show = values.get(dep_name) != dep_value
-                row_visible[spec.name] = show
-            visible[provider.id] = row_visible
-        self._tts_panel.apply(backend, visible)
+        self._tts_panel.apply(backend)
         self._refresh_secret_hints()
 
     def refresh_backend_rows(self) -> None:
@@ -405,16 +392,6 @@ class VoiceChimeSettingsPage(QWidget):
     def split_rows(self) -> tuple[list[SettingRow], list[SettingRow]]:
         """D92：(TTS 域行, 功能·语音报时行)——两套归属互不重叠。"""
         return list(self.tts_rows), list(self.chime_rows)
-
-    def _current_field_values(self, provider) -> dict:
-        """读当前控件值（已按 provider 规则清洗），供依赖显隐判断。"""
-        values: dict = {}
-        for spec in provider.fields:
-            widget = self._field_widgets.get(spec.key)
-            if widget is None:
-                continue
-            values[spec.name] = provider.clean(spec, self._read_widget(spec, widget))
-        return values
 
     def _read_widget(self, spec: tts.TtsField, widget: QWidget):
         if spec.kind == "flag":

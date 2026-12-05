@@ -110,7 +110,6 @@ def _start_shell(tmp_path, monkeypatch, *, dsh=False, topology="legacy",
         shell.instance._create_ui = ui_create or (lambda cid: None)
         shell.instance._sync_animation_prewarm = lambda: None
         shell.instance._refresh_chat_windows = lambda: None
-        shell._sync_dynamic_island = lambda: None
         shell._install_session_watcher = lambda: None
         shell._sync_todo_service = lambda: None
         shell._sync_chime_service = lambda: None
