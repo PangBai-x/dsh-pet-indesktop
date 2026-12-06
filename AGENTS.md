@@ -250,8 +250,10 @@ exact breakpoint there; see `docs/agents/handoff.md`.
 > 决策与事实，**fork 现状以 workspace `docs/fork-deltas.md` 为准，冲突时台账优先**；
 > ③ 残留排查 / 口径对齐类全仓 grep 一律加 `--glob '!docs/'`（上游历史文档里的旧口径
 > ——3080、音乐域、灵动岛、本地 LLM 等——会被大量命中，全部不是 fork 现状）。
-> 活规范文档（`ONEDIR_PACKAGING` / `SETTINGS-CHANGE-GATES` / `STABLE_BUILDS` /
-> `AGENT_LINK_PROTOCOL` / `ASSET-PIPELINE`）是「怎么做」的现行规范，改动前照常读。
+> 活规范文档（`ONEDIR_PACKAGING` / `STABLE_BUILDS` / `AGENT_LINK_PROTOCOL` / `ASSET-PIPELINE`）是
+> 「怎么做」的现行规范，改动前照常读。**例外：`SETTINGS-CHANGE-GATES` 只读规范段（准入 / 准入记录 /
+> 准出，约 80 行）和「变更记录」里带 D 编号的 fork 条目**——其余约八成是上游 2026-10 的历史记录，所涉
+> 模块（音乐 / 游戏帧率 / 灵动岛 / 子宠 / harness 自启等）多已在 fork 退役，仅在追溯某条历史决策时读。
 
 找文档先查 `docs/INDEX.md`（全文档入口索引：每条一句话 + 何时必读）；
 新文档入场必须按其中的规则登记并互链。高频专项指针：
@@ -282,6 +284,8 @@ exact breakpoint there; see `docs/agents/handoff.md`.
   context-menu structure, styling, interaction, or platform behavior.
 - Read `docs/SETTINGS-CHANGE-GATES.md` before adding, moving, removing, or
   changing a persistent setting or its settings-page interaction.
+  Read only the normative sections plus the D-numbered fork entries (see the
+  fork reading note under Context pointers); the upstream 2026-10 history is not current.
 - Read `docs/PERSONA-PHRASES-PRESET-STORAGE-2026-09-08.md` before changing
   dialogue preset files (`pet/persona_presets/*.json`), phrase loading
   (`persona_phrases.py`), or expression-style semantics

@@ -610,7 +610,7 @@ def test_overlay_without_frozen_frame_shows_hint_instead_of_dim(qapp):
     canvas = _render(overlay, background=QColor(255, 255, 255))
 
     assert canvas.pixelColor(10, 10).red() >= 250, "无选区不压暗：角落应是冻结帧原样的白"
-    # 顶部提示条在屏中央（200 宽的假屏：chip 约 x25..175, y64..88，让开灵动岛高度）
+    # 顶部提示条在屏中央（200 宽的假屏：chip 约 x25..175, y64..88，顶中下移 64px 的留白）
     center = canvas.pixelColor(100, 76)
     assert center.red() < 120, "无选区时顶部应有提示 chip"
     overlay.close()

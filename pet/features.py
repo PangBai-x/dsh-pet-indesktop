@@ -47,7 +47,7 @@ CATEGORY_ORDER: tuple[str, ...] = (
 )
 
 #: 批次（SPEC §3 的分批就是实施与评审顺序）：1=天气/抽签/待办/节日，
-#: 2=语音/音乐，3=AI/文件解读/手动视觉/主动识屏/Agent，4=系统工具。
+#: 2=语音，3=AI/文件解读/手动视觉/主动识屏/Agent，4=系统工具（音乐已随 D27 摘除）。
 BATCH_FIRST = 1
 BATCH_SECOND = 2
 BATCH_THIRD = 3
@@ -583,7 +583,7 @@ def _sort_key(spec: FeatureSpec) -> tuple[int, int]:
     """`(批次, 分组序)`——`sorted` 是稳定排序，组内保持清单声明顺序。
 
     组内不按 id 重排：声明顺序就是 SPEC §3 的分批顺序（天气/抽签/待办/节日、
-    报时/音乐……），功能页照着它排，用户看到的第一栏与实施顺序一致。
+    报时/语音输入……），功能页照着它排，用户看到的第一栏与实施顺序一致。
     """
     try:
         group = CATEGORY_ORDER.index(spec.category)

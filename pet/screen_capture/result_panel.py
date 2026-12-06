@@ -1,20 +1,19 @@
 # -*- coding: utf-8 -*-
-"""「快速识屏」结果浮层：岛旁的临时结果面板（可复制 / Esc 可关 / 不抢焦点）。
+"""「快速识屏」结果浮层：选区旁的临时结果面板（可复制 / Esc 可关 / 不抢焦点）。
 
-为什么要有这个面板，而不是全部塞进灵动岛或气泡：
+为什么要有这个面板，而不是全部塞进气泡：
 
-- 岛是"一眼"面（定宽胶囊 + 卡片里两行消息），OCR 出来的一整段文字放不下；
-- 气泡（``show_bubble``）是短反馈面，不能选中、不能复制，长文本会在屏上摊开一大片；
-- 所以长结果落在一个**跟在岛旁**的临时浮层里：查完就关，不常驻、不进任何列表。
+- 气泡（``show_bubble``）是"一眼"短反馈面，不能选中、不能复制，长文本会在屏上摊开一大片；
+- 所以长结果落在一个**跟在选区旁**的临时浮层里：查完就关，不常驻、不进任何列表。
 
 三个硬约束（都在 ``tests/test_screen_capture_result_panel.py`` 里钉死）：
 
 1. **显示时不抢焦点**：窗口带 ``WA_ShowWithoutActivating``——主人正在别的窗口打字
-   时弹出结果，输入焦点不许被抢走（与灵动岛、桌面通知同口径）。
+   时弹出结果，输入焦点不许被抢走（与桌面通知同口径）。
    **不再带** ``WindowDoesNotAcceptFocus``（``WS_EX_NOACTIVATE``）：那个标志连
    "用户点击后激活"也一并禁掉，于是键盘事件永远进不来——选中一段后 Ctrl+C 复制不了，
    只能右键菜单（2026-10-19 实机反馈）。现在保留"打开不激活"、放开"点击可激活"。
-2. **鼠标交互照常**：鼠标事件本来就有（岛上的卡片按钮是先例）；文本视图是
+2. **鼠标交互照常**：鼠标事件本来就有；文本视图是
    ``ClickFocus``，选中后 Ctrl+C 能复制，右键菜单与工具栏的「复制」按钮照旧。
 3. **Esc 可关**：同上，面板收不到键盘事件，Esc 只能走应用级事件过滤器；过滤器
    **永不吞事件**（恒返回 ``False``）——主人的 Esc 语义（弹弓取消、关设置页）
@@ -51,10 +50,10 @@ from .brand_icons import pick_loading_icon
 __all__ = ["SHORT_RESULT_LIMIT", "SYSTEM_STYLE", "ScreenResult", "ScreenResultPanel",
            "resolve_style"]
 
-#: 岛上"短结果"的字数上限：超过就只在岛上留个摘要，全文去面板。
+#: 气泡里"短结果"的字数上限：超过就只在气泡里留个摘要，全文去面板。
 SHORT_RESULT_LIMIT = 40
 
-_GAP = 8          # 面板与锚（岛）之间的间距
+_GAP = 8          # 面板与锚窗口（或选区）之间的间距
 _MARGIN = 12      # 无锚时贴屏幕边的留白
 _MIN_WIDTH = 300
 _MAX_WIDTH = 520
@@ -323,7 +322,7 @@ class ScreenResult:
 
     @property
     def summary(self) -> str:
-        """岛的短文案：压平成一行、限长（岛是定宽胶囊，多行会撑坏几何）。"""
+        """气泡短文案：压平成一行、限长（气泡是单行消息面，多行会撑坏几何）。"""
         text = " ".join(self.primary.split())
         if not text:
             return " ".join(self.status.split())
@@ -333,7 +332,7 @@ class ScreenResult:
 
 
 class ScreenResultPanel(QFrame):
-    """岛旁的结果浮层（复用一件：每次展示只换内容与位置）。
+    """临时结果浮层（复用一件：每次展示只换内容与位置）。
 
     ``style`` 三档同 :func:`resolve_style`：``"dark"`` / ``"light"`` 明写，
     ``None``（缺省）/ ``"system"`` 跟着宿主调色板走。**缺省不再是写死的暗色**：
@@ -645,7 +644,7 @@ class ScreenResultPanel(QFrame):
 
         **展示归属不在这里**（跨截图返修 P1 + 二轮返修）：这份面板是共用件，但"谁有权
         改它"的判据只有一份，在落点 ``ScreenCapturePresenter``（``actions._claims_display``）
-        ——只有它能先判再通知、并且连不上面板的短结果也一起判（短结果照样覆写岛/气泡）。
+        ——只有它能先判再通知、并且连不上面板的短结果也一起判（短结果照样覆写气泡）。
         被顶下去的旧卡片因此**根本到不了这一行**：正文、状态行、译文槽、语言行一个字
         都不改，连还在跑的加载动画都不碰（它属于新一轮），面板的可见性/位置也不动。
 
@@ -727,7 +726,7 @@ class ScreenResultPanel(QFrame):
         return self._loading.stop(round_key)
 
     def show_near(self, anchor: QWidget | None = None, below=None) -> None:
-        """贴边定位：有选区矩形优先跟选区；否则优先锚（岛）左边，再贴屏幕边。
+        """贴边定位：有选区矩形优先跟选区；否则优先锚窗口左边，再贴屏幕边。
 
         用户用 grip 拉过尺寸后（``_user_size`` 非 None）沿用用户的大小——面板是
         复用件，"每张结果都重置回默认大小"会把用户刚调好的布局没收掉。
@@ -762,7 +761,7 @@ class ScreenResultPanel(QFrame):
             geo = anchor.frameGeometry()
             if not geo.isValid() or geo.isNull():
                 geo = anchor.geometry()
-            x = geo.left() - width - _GAP          # 左侧（岛常贴右/上边）
+            x = geo.left() - width - _GAP          # 左侧（宿主窗口/气泡常贴右/上边）
             if x < available.left():
                 x = geo.right() + _GAP             # 右边
             y = geo.center().y() - height // 2

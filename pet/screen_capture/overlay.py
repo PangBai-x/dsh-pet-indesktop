@@ -429,7 +429,7 @@ class SelectionOverlay(QWidget):
         chip_w = metrics.horizontalAdvance(text) + 2 * pad_x
         chip_h = metrics.height() + 2 * pad_y
         x = area.x() + (area.width() - chip_w) // 2
-        y = area.y() + 64   # 顶中要让开灵动岛胶囊（它也在顶中，高约 44px）
+        y = area.y() + 64   # 顶中下移 64px（原让开灵动岛胶囊的留白；D52 后保留，避免 chip 贴顶边）
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         path = QPainterPath()
         path.addRoundedRect(float(x), float(y), float(chip_w), float(chip_h),

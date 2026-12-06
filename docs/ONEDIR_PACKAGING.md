@@ -286,6 +286,9 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-gif /DMyAppExeN
    `import keyring` 直接 `ModuleNotFoundError`，而**构建阶段不报任何错**）。现在这一条由
    产物侧清单兜住：`verify_bundle_tts.py --app-dir` 的 `MINIMUM_MODULES` 含 `keyring`，
    真产物实测"修复前参数判缺、修复后不缺"（同 `evidence.txt`）；构建期以退出码 4 中止。
+   > **D54（fork）注**：MiMo 与豆包两个收费后端已删除，内置引擎（`dsh` / `edge` / `sapi`）全部免本地
+   > API Key。`keyring` 仍随四个变体无条件收集，理由改为凭据机制本身（`pet/tts_secrets`，第三方 provider
+   > 即插即用）与 `chat.dsh.token` 钥匙串——与三端构建脚本的注释同口径。
 
 ## 四、无 Chat 变体兼容性
 
@@ -308,6 +311,9 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-gif /DMyAppExeN
   真正合成的 `VoiceChimeService` 在主宠进程。于是包外无 keyring 时：用户填了 Key、
   界面报「已保存（仅本次运行）」，主进程读到的却是空串，收费后端永远自报「没配 Key」，
   而界面上没有任何一处说得出原因。
+  > **D54（fork）注**：上面「MiMo 与豆包这两个收费后端的 API Key 字段对所有变体都可见」已不成立——两个
+  > 后端连同其 Key 字段都已删除；`pet/voice_chime_settings.py` 现为 `pet/voice/chime_settings.py`。
+  > 保留 keyring 的现行理由见本节上文的 D54 注。
 
 所以现在：`--collect-all keyring` 在**四个变体 × 三端**都无条件生效，`keyring` 不再出现
 在任何排除清单里；no-chat 只排除 `pet.chat`。守卫是

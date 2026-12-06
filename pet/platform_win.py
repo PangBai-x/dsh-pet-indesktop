@@ -126,7 +126,7 @@ def _set_windows_topmost(hwnd: int, on: bool, user32=None) -> bool:
     与 Qt ``WindowStaysOnTopHint`` 的差别正是这里存在的理由：Qt 只在 flags
     **变化**时写一次 ``WS_EX_TOPMOST``，此后窗口只是"身在 topmost 带里"，而带内
     先后仍由"谁最近被激活/显示"决定；带 ``WindowDoesNotAcceptFocus`` 的窗口
-    （灵动岛、桌宠）从不激活，一旦被别的 topmost 窗（本进程聊天窗/设置窗/气泡、
+    （桌宠浮层、气泡）从不激活，一旦被别的 topmost 窗（本进程聊天窗/设置窗/气泡、
     第三方置顶工具）盖住就再也不会自己回来。本函数**每次调用都重排 z 序**，
     把窗口重新插到 topmost 带最上。
 

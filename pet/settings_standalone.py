@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """独立设置进程（``python -m pet --settings``）的本地宿主。
 
-设置进程刻意不导入 ``pet.app``（不载素材库/ffmpeg/托盘/灵动岛），因此进程内设置页
+设置进程刻意不导入 ``pet.app``（不载素材库/ffmpeg/托盘），因此进程内设置页
 依赖的三项外部能力在这里用最小宿主补齐：
 
 1. **试听本地播放**：复用 ``VoiceChimeService`` 的合成+播放通路（edge-tts 懒加载、

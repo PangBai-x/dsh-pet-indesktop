@@ -167,7 +167,17 @@ def test_sha_mismatch_discards_partial(server, tmp_path):
     assert not (tmp_path / "core.zip").exists()
 
 
-def test_size_mismatch_rejected(server, tmp_path):
+@pytest.fixture()
+def few_retries(monkeypatch):
+    """失败类用例只验「报 DownloadError」，不验产品级 10 次断流重试。
+
+    生产重试数（_TRANSIENT_RETRIES=10）是为 GitHub 链路抖动设计的，逐次
+    timeout=2s + 退避 1.5/3/4… 会让一条不可达用例白等 ~50s（全量排行榜头名）。
+    """
+    monkeypatch.setattr(pd, "_TRANSIENT_RETRIES", 2)
+
+
+def test_size_mismatch_rejected(server, tmp_path, few_retries):
     data = _Handler.payload
     bad = pd.Part(name="core.zip", urls=(server,), bytes=len(data) + 10, sha256=_sha(data))
     with pytest.raises(pd.DownloadError):
@@ -189,7 +199,7 @@ def test_existing_valid_file_short_circuits(server, tmp_path):
     assert got.read_bytes() == data
 
 
-def test_unreachable_host_raises_clear_error(tmp_path):
+def test_unreachable_host_raises_clear_error(tmp_path, few_retries):
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]

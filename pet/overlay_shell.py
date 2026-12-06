@@ -697,7 +697,7 @@ def _crop_icon_pixmap(pm: QPixmap, size: int) -> QPixmap:
     """裁掉帧的透明留白后等比缩放到 ``size``（旧 ``PetWindow._crop_icon_pixmap`` 同口径）。
 
     动画帧是整张视频画布，直接缩放会把角色缩成几个像素（``context_menus/icons``
-    记录了同一个坑）；托盘与灵动岛头像共用这一份裁剪语义，不另造第二套。
+    记录了同一个坑）；托盘图标与旧窗口同名逻辑共用这一份裁剪语义，不另造第二套。
     """
     image = pm.toImage()
     bounds = QRegion(QBitmap.fromImage(image.createAlphaMask())).boundingRect()
@@ -3097,9 +3097,9 @@ class OverlayShell(QObject):
         """单击 sprite 后的点击分支（``window.py:3370-3377`` 的 sprite 等价物）。
 
         由 ``ShellOverlayWindow.mouseReleaseEvent`` 注入调用（``click_name`` =
-        本次点击实际绑定的动画名，取不到为 ""）。旧架构一窗一宠：点击音效、余额
-        气泡、点击台词全部落在**被点的那一只**身上（B7b：逐 sprite 取源/落点）。
-        余额优先于自言自语，二者都不开就只发声；自言自语显示成功后按
+        本次点击实际绑定的动画名，取不到为 ""）。旧架构一窗一宠：点击音效、点击
+        台词全部落在**被点的那一只**身上（B7b：逐 sprite 取源/落点）。台词开关
+        （``click_show_self_talk``）不开就只发声；自言自语显示成功后按
         ``after_display`` 重排**它的**周期定时器（避免与刚弹出的点击气泡叠一起）。
         """
         target = self.sprite if sprite is None else sprite
@@ -5931,9 +5931,6 @@ class OverlayShell(QObject):
 
         自言自语定时器与显隐对称（``window.py:1183`` / ``:1240``）：隐藏期间
         停表（不可见壳不冒泡），恢复显示时重排下一次。
-
-        音乐自动唱歌轮询同样对称（window.py:1145-1147 / :1241-1242）：隐藏
-        停表、恢复显示按开关重启。
 
         O3：整窗隐藏/显示同时逐 sprite 停/续播放节拍，并把主库与**全部**子宠库
         的动画预热 ``pause_warm`` / ``resume_warm`` 成对切换（旧机 ``hide()`` →
