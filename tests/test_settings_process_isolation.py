@@ -610,6 +610,72 @@ def test_standalone_preview_uses_local_channel(tmp_path, monkeypatch):
         inproc.deleteLater()
 
 
+def test_standalone_preview_asks_the_plugin_for_the_pets_main_entry(tmp_path, monkeypatch):
+    """fork R24 追加：独立设置进程的「立即试听」也按所属档的 TTS 链念——先问插件。
+
+    DSH 合成这一环平时由 ``AppShell`` 启动时配置，设置进程没有 AppShell。不补这一笔，
+    试听用的是本地音色，和桌宠真正念出来的（档在插件里配的 TTS）不是一个声音。
+    试听没有会话，归属 = 桌宠主对话的入口。
+    """
+    import pet.modern_settings_dialog as settings_mod
+    import pet.settings_standalone as standalone_mod
+    import pet.voice.chime_service as svc_mod
+    from pet.chat.models import ChatSettings, DshSettings
+    from pet.tts import dsh as dsh_tts
+
+    _qapp()
+    started: list = []
+
+    class _WorkerSpy:
+        """替换 _TTSWorker：不建线程、不打网络，只记下这次合成用的环。"""
+
+        def __init__(self, text, attempts, paths, on_done) -> None:
+            started.append((text, tuple(a.provider for a in attempts)))
+
+        def start(self) -> None:
+            pass
+
+    monkeypatch.setattr(svc_mod, "_TTSWorker", _WorkerSpy)
+    monkeypatch.setattr(Config, "chat_settings",
+                        lambda self: ChatSettings(dsh=DshSettings(enabled=True, token="tok")))
+    try:
+        dialog = settings_mod.ModernSettingsDialog(Config(base=tmp_path), include_ai=False,
+                                                  standalone=True)
+        try:
+            assert dsh_tts.main_entry() == "pet-ai", "设置进程也认得桌宠主对话当前绑定的入口"
+            standalone_mod.preview_voice_chime(dialog, "现在是上午九点整。")
+            assert len(started) == 1 and started[0][0] == "现在是上午九点整。"
+            assert started[0][1][0] == "dsh", "试听的合成链首必须是插件，不是本地引擎"
+        finally:
+            dialog.deleteLater()
+    finally:
+        dsh_tts.configure(None)
+
+
+def test_standalone_preview_button_stays_enabled_when_the_plugin_speaks(tmp_path, monkeypatch):
+    """fork R24 追加：连得上 DSH 时，本机没装 edge-tts 也不禁用「立即试听」——按档念的是插件。"""
+    import pet.modern_settings_dialog as settings_mod
+    import pet.settings_standalone as standalone_mod
+    from pet.chat.models import ChatSettings, DshSettings
+    from pet.tts import dsh as dsh_tts
+
+    _qapp()
+    monkeypatch.setattr(standalone_mod, "_edge_tts_available", lambda: False)
+    monkeypatch.setattr(Config, "chat_settings",
+                        lambda self: ChatSettings(dsh=DshSettings(enabled=True, token="tok")))
+    try:
+        dialog = settings_mod.ModernSettingsDialog(Config(base=tmp_path), include_ai=False,
+                                                  standalone=True)
+        try:
+            button = dialog.voice_chime_page.preview_btn
+            assert button.isEnabled(), "合成链首是插件，本地缺 edge-tts 不影响试听"
+            assert "更新" not in button.toolTip()
+        finally:
+            dialog.deleteLater()
+    finally:
+        dsh_tts.configure(None)
+
+
 def test_frozen_standalone_missing_tts_points_to_app_update(tmp_path, monkeypatch):
     import pet.settings_standalone as standalone_mod
     from pet.modern_settings_dialog import ModernSettingsDialog

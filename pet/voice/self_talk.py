@@ -39,6 +39,13 @@
 **开关**：``self_talk_voice_precache_enabled`` 默认关闭。开一次要在本机写几十个音频文件，
 只有明确开启的用户才付这笔合成开销与磁盘占用。
 
+**连着 DSH 时不预缓存**（fork R24 追加）：用户口径是「只要发声，一律按所属档的 TTS
+链」——链、音色、语音开关都在 DSH 插件里，换档、换音色随时会变。预缓存是一份快照，
+落盘那一刻就脱离了插件里的设置（换了音色仍旧播老声音），所以连着 DSH
+（``tts.dsh.ready()``）时本模块整个让路：不生成，点击时也不查缓存（:func:`find_audio`
+返回 ``None``），交给 ``AppShell.speak_self_talk`` 走在线合成——插件按桌宠主对话
+当前绑定的档现合成，同文命中插件自己的内容缓存。DSH 没连上时行为不变。
+
 **落盘是原子的**：先写同目录临时文件、再用 ``os.replace`` 换名，最终路径上只可能完整
 文件或什么都不出现；查找侧还会核对 wav 头部声明的长度，半截产物既不上账也不被当成命中。
 
@@ -176,8 +183,20 @@ def cached_audio(config_dir, text: str, attempts=()) -> Path | None:
             or _classic_audio(config_dir, stripped))
 
 
+def _plugin_answers() -> bool:
+    """连着 DSH：出声该由插件按档的 TTS 链管，本模块的快照让路（见模块文档）。"""
+    from ..tts import dsh
+
+    return dsh.ready()
+
+
 def find_audio(config_dir, text: str, config) -> Path | None:
-    """点击路径的查找：按**当前配置**解析出的 flavor 键 → 经典文本缓存。"""
+    """点击路径的查找：按**当前配置**解析出的 flavor 键 → 经典文本缓存。
+
+    连着 DSH 时直接返回 ``None``：本地预缓存（哪一种来源都一样）不抢在插件前面出声。
+    """
+    if _plugin_answers():
+        return None
     return cached_audio(config_dir, text, _flavor_attempts(config))
 
 
@@ -445,6 +464,12 @@ def run_precache(config, *, configs=None, server: str | None = None) -> dict:
     （已发出的那一次不取消——那是 provider 自己的超时）。
     """
     stats = {"checked": 0, "made": 0, "failed": 0, "skipped": 0, "reason": ""}
+    if _plugin_answers():
+        # 连着 DSH：预缓存是一份脱离插件设置的快照，点击时也不查它（见 find_audio），
+        # 生成它只是白烧合成额度。让路，并说清楚为什么。
+        logger.info("台词语音预缓存：已连接 DSH，不预生成——点击时由插件按档的 TTS 配置现合成")
+        stats["reason"] = "plugin-connected"
+        return stats
     config_dir = config.dir
     lines = collect_all_lines([config] if configs is None else configs)
     stats["checked"] = len(lines)
@@ -524,6 +549,8 @@ def start_precache(config, *, configs=None, server: str | None = None) -> bool:
     """
     global _active, _pending_run
     if not enabled(config):
+        return False
+    if _plugin_answers():
         return False
     with _lock:
         if _active is not None and _active.is_alive():

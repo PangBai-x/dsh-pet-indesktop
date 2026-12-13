@@ -823,3 +823,26 @@ def test_the_title_logo_is_rescaled_on_screen_change_without_changing_material(q
     assert dialog._title_scaled is not first_scaled, "换屏要按新 DPR 重出"
     assert dialog._title_src is first_src, "换屏换了素材"
     dialog.close()
+
+
+def test_reply_is_read_in_its_own_slot(qapp):
+    """fork R24 追加：截图问答的回复送进「念出回复」时带上入口名 ``pet-shot``。
+
+    念的时候按这个入口在插件里绑定的档——此前不带归属，插件只能按「未绑档」念。
+    """
+    from pet.chat.service import ChatService
+
+    dialog = _dialog()
+    dialog.start_with_image(_image())
+    seen: list[tuple[str, str, str]] = []
+
+    def listener(text, *, session_id="", entry=""):
+        seen.append((text, session_id, entry))
+
+    ChatService.register_global_finished(listener)
+    try:
+        dialog._on_reply(dialog._gen, "回答")
+    finally:
+        ChatService.unregister_global_finished(listener)
+        dialog.close()
+    assert seen == [("回答", "", "pet-shot")]

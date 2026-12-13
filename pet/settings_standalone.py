@@ -9,7 +9,9 @@
    只在用户点「立即试听」时惰性 import——standalone 启动路径不碰它。
    为什么不用 ``pet/sound_winmm.py`` 直放：edge-tts 产出 mp3，winmm 池只吃 PCM16
    wav，要走通得先引入解码/转码；QMediaPlayer 是原服务里现成的播放通路，
-   复用比自建最小实现更少新代码、更少行为分叉。
+   复用比自建最小实现更少新代码、更少行为分叉。合成链与桌宠同源：连着 DSH 时
+   先问插件、按桌宠主对话当前绑定的档念（fork R24 追加，见 ``_configure_dsh_tts``），
+   连不上才轮到本地引擎。
 
 2. **节日试听**：复用 ``FestivalReminderService.remind_now``（文案组装与让位逻辑
    同源），文本走宿主 ``system_notify``、语音走上面那条本地音频通道。
@@ -123,9 +125,25 @@ class _StandaloneHost:
                 logger.debug("独立设置进程停止服务失败", exc_info=True)
 
 
-def _guard_voice_preview(dialog) -> None:
-    """edge-tts 缺失时直接禁用试听按钮并说明——比"点了没声"更清楚。"""
-    if _edge_tts_available():
+def _configure_dsh_tts(config) -> bool:
+    """给本进程的合成链配上 DSH 这一环；返回它现在是否连得上。
+
+    DSH 合成这一环平时由 ``AppShell`` 启动时配置，设置进程没有 AppShell、没人替它
+    配——链上就缺了这一环，「立即试听」用的是本地音色，和桌宠真正念出来的（档在
+    插件里配的 TTS）不是一个声音（fork R24 追加：所有出声按所属档的 TTS 链）。
+    """
+    from .tts import dsh as dsh_tts
+
+    dsh_tts.configure(config)
+    return dsh_tts.ready()
+
+
+def _guard_voice_preview(dialog, *, plugin_speaks: bool = False) -> None:
+    """本地 edge-tts 与 DSH 合成都用不上时才禁用试听按钮并说明——比"点了没声"更清楚。
+
+    ``plugin_speaks``：连着 DSH 时按档念的是插件，本机缺 edge-tts 不影响试听。
+    """
+    if plugin_speaks or _edge_tts_available():
         return
     page = getattr(dialog, "voice_chime_page", None)
     button = getattr(page, "preview_btn", None)
@@ -187,5 +205,5 @@ def install_standalone_hooks(dialog) -> None:
     # PetWindow 提供）。独立进程只在对话框这一层挂同名属性；进程内实例不设该属性，
     # 因此查找仍会穿过对话框落到 PetWindow，行为逐位不变。
     dialog.on_festival_now = lambda: preview_festival(dialog)
-    _guard_voice_preview(dialog)
+    _guard_voice_preview(dialog, plugin_speaks=_configure_dsh_tts(dialog.config))
     dialog.finished.connect(lambda _result: host.shutdown())

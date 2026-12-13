@@ -529,3 +529,65 @@ def test_dsh_provider_transcribe_reports_empty_result(monkeypatch):
     with pytest.raises(DshBackendError) as err:
         provider.transcribe(b"AUDIO")
     assert "没有结果" in str(err.value)
+
+
+def test_app_shell_speak_hands_the_scope_to_the_audio_channel():
+    """fork R24 追加：``app._speak_chat_reply`` 把归属（会话 + 入口）原样交给音频通道。
+
+    自动朗读与手动「朗读」共用这一个入口：句子属于哪条对话，通道就需要知道，
+    插件才能按那个档的 TTS 链念。
+    """
+    from pet.app import AppShell
+
+    shell = object.__new__(AppShell)
+    spoken: list[tuple[str, dict]] = []
+
+    class _Channel:
+        def speak(self, sentence, **kwargs):
+            spoken.append((sentence, kwargs))
+            return True
+
+    shell.ensure_audio_channel = lambda: _Channel()
+
+    assert AppShell._speak_chat_reply(shell, "一句。", "sess-1", "pet-shot") is True
+    assert spoken == [("一句。", {"log_tag": "回复朗读", "respect_quiet": False,
+                                 "session_id": "sess-1", "entry": "pet-shot"})]
+    assert AppShell._speak_chat_reply(shell, "旧调用。") is True
+    assert spoken[-1][1]["session_id"] == "" and spoken[-1][1]["entry"] == ""
+
+
+def test_auto_reader_hands_each_sentence_its_scope_through_the_real_wiring():
+    """fork R24 追加：进程级「念出回复」朗读器真的接上了带归属的那个入口。
+
+    接线守卫。朗读器缺了 ``speak_scoped`` 不会报错，只会悄悄退回不带归属的
+    ``speak(text)``——那正是这次要修的缺陷（档里配的 TTS 被整个跳过）。所以不测替身：
+    直接用 ``AppShell`` 自己的装配函数建朗读器，喂一条带归属的回复，看通道收到什么。
+    """
+    from pet.app import AppShell
+
+    # 应用对象要先在：第二句起靠 ``QTimer.singleShot`` 排程，喂句子时还没有
+    # QApplication 的话主线程没有事件派发器，定时器起不来（产品路径上应用必然先在）。
+    app = _app()
+    spoken: list[tuple[str, str, str]] = []
+
+    class _Channel:
+        def speak(self, sentence, *, session_id="", entry="", **_kwargs):
+            spoken.append((sentence, session_id, entry))
+            return True
+
+    shell = object.__new__(AppShell)
+    shell.ensure_audio_channel = lambda: _Channel()
+    shell._chat_reply_voice_wanted = lambda: True
+    reader = AppShell._ensure_chat_reply_reader(shell)
+    try:
+        reader.feed("第一句。第二句。", session_id="sess-home")
+        reader.feed("入口的一句。", source="proactive:pet-shot", entry="pet-shot")
+        assert _wait_until(app, lambda: len(spoken) == 3), f"三句都要念出来，实际 {spoken}"
+    finally:
+        reader.stop()
+
+    assert spoken == [
+        ("第一句。", "sess-home", ""),
+        ("第二句。", "sess-home", ""),
+        ("入口的一句。", "", "pet-shot"),
+    ], "每一句都带着自己的归属到达通道（会话或入口）"

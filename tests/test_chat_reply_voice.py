@@ -290,3 +290,99 @@ def test_speaking_sentence_is_never_interrupted():
     channel.idle = True
     clock.tick()
     assert channel.heard[-1] == "弹幕一。"
+
+
+# ------------------------------------------- fork R24 追加：每一句都带自己的归属
+#
+# 用户口径（2026-12-13）：只要发声，一律按所属档的 TTS 链念。此前自动朗读一律不带
+# 归属，插件只能按「未绑档」处理——档里配的 TTS 被整个跳过。
+
+
+class ScopedChannel(FakeChannel):
+    """带归属的通道替身：``scoped`` 记下每一句连同它属于哪条对话。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scoped: list[tuple[str, str, str]] = []
+
+    def speak_scoped(self, sentence: str, session_id: str, entry: str) -> bool:
+        assert self.idle, "通道忙的时候不该被塞新句子（宿主必须先问 channel_idle）"
+        self.scoped.append((sentence, session_id, entry))
+        self.idle = False
+        return True
+
+
+def _scoped_reader(channel: ScopedChannel, clock: FakeClock) -> ChatReplyReader:
+    return ChatReplyReader(
+        speak=channel.speak,
+        speak_scoped=channel.speak_scoped,
+        channel_idle=channel.channel_idle,
+        enabled=lambda: True,
+        schedule=clock.schedule,
+    )
+
+
+def test_scoped_sentences_carry_their_conversation_all_the_way_to_speech():
+    """每一句都记着自己的归属，念的时候原样交给通道——排队、被插队也不丢。"""
+    channel = ScopedChannel()
+    clock = FakeClock()
+    reader = _scoped_reader(channel, clock)
+
+    reader.feed("第一句。第二句。", source="live:1:p2", priority=2, session_id="sess-live")
+    reader.feed("主动的一句。", source="proactive:pet-ai", entry="pet-ai")
+    reader.feed("主人的回复。")  # 不带归属的调用方：照旧只念文本
+
+    assert channel.scoped == [("第一句。", "sess-live", "")]
+    channel.idle = True
+    clock.tick()  # 主人那句优先级最高，先念
+    assert channel.heard == ["主人的回复。"]
+    assert len(channel.scoped) == 1, "没带归属的句子不走带归属的那个入口"
+    channel.idle = True
+    clock.tick()
+    assert channel.scoped[-1] == ("第二句。", "sess-live", ""), "同一条回复的每一句都带会话"
+    channel.idle = True
+    clock.tick()
+    assert channel.scoped[-1] == ("主动的一句。", "", "pet-ai"), "只知道入口的带入口名"
+
+
+def test_scoped_sentences_fall_back_to_plain_speak_without_the_scoped_injection():
+    """没注入 ``speak_scoped``（旧注入 / 只关心滴灌顺序的测试）：照常念，只是不带归属。"""
+    channel = FakeChannel()
+    clock = FakeClock()
+    reader = _reader(channel, clock)
+
+    reader.feed("一句。", session_id="sess-1", entry="pet-shot")
+
+    assert channel.heard == ["一句。"]
+
+
+def test_vision_reply_carries_its_entry_to_the_subscription():
+    """识屏回复只知道入口：入口名随通知下去，插件按它当前绑定的档念。"""
+    from pet.chat.service import ChatService
+    from pet.chat_reply_voice import notify_reply_finished
+
+    seen: list[tuple[str, str, str]] = []
+
+    def listener(text, *, session_id="", entry=""):
+        seen.append((text, session_id, entry))
+
+    ChatService.register_global_finished(listener)
+    try:
+        notify_reply_finished("屏幕上是代码。", entry="pet-screen")
+    finally:
+        ChatService.unregister_global_finished(listener)
+    assert seen == [("屏幕上是代码。", "", "pet-screen")]
+
+
+def test_single_argument_listeners_still_get_the_text_when_a_scope_is_present():
+    """只收一个参数的旧订阅者不受影响：照旧拿到文本。"""
+    from pet.chat.service import ChatService
+    from pet.chat_reply_voice import notify_reply_finished
+
+    plain: list[str] = []
+    ChatService.register_global_finished(plain.append)
+    try:
+        notify_reply_finished("带归属也不影响旧订阅者。", entry="pet-shot")
+    finally:
+        ChatService.unregister_global_finished(plain.append)
+    assert plain == ["带归属也不影响旧订阅者。"]

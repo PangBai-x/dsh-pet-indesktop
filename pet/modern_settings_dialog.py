@@ -774,8 +774,8 @@ class ModernSettingsDialog(QDialog):
         # 行全部就位后标注窗口级键的生效范围（overlay 一窗多宠：只有子宠页需要）
         settings_pet_controls._apply_window_scope_rows(self)
         if self.standalone:
-            # 独立进程本地宿主：试听改本地播放、节日试听本地演示、无 parent 时
-            # 读 runtime 状态文件避让桌宠。逻辑全在 pet/settings_standalone.py，
+            # 独立进程本地宿主：试听在本进程播（合成链同桌宠）、节日本地演示、
+            # 无 parent 时读 runtime 状态文件避让桌宠。逻辑全在 pet/settings_standalone.py，
             # 这里只做接线（本文件有行数预算）。
             from .settings_standalone import install_standalone_hooks
 

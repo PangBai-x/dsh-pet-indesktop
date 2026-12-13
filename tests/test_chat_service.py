@@ -328,3 +328,60 @@ def test_service_without_provider_fails_explicitly_with_not_connected_message():
     if service._worker is not None:
         service._worker.wait(2000)
     service.shutdown()
+
+
+# ------------------------------------------- fork R24 追加：回复完成带上它所属的会话
+class SessionCachingFakeProvider:
+    """带会话缓存的 provider 替身（``DshProvider.cached_session`` 的形状）。"""
+
+    def stream(self, messages, config, cancel):
+        yield "带归属的回复"
+
+
+def _pump_until(app, predicate, timeout=5.0):
+    deadline = time.time() + timeout
+    while not predicate() and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+    return predicate()
+
+
+def test_finished_notifies_listeners_with_the_reply_session():
+    """回复完成时带上它所属的会话：「念出回复」据此让插件按档选 TTS（fork R24 追加）。"""
+    app = _get_qapp()
+    provider = SessionCachingFakeProvider()
+    provider.cached_session = lambda: "sess-reply"
+    service = ChatService(provider=provider)
+    seen: list[tuple[str, str, str]] = []
+
+    def listener(text, *, session_id="", entry=""):
+        seen.append((text, session_id, entry))
+
+    ChatService.register_global_finished(listener)
+    try:
+        service.send([])
+        assert _pump_until(app, lambda: bool(seen)), "回复完成通知没有送达"
+    finally:
+        ChatService.unregister_global_finished(listener)
+        service.shutdown()
+    assert seen == [("带归属的回复", "sess-reply", "")]
+
+
+def test_finished_without_a_session_cache_notifies_without_a_scope():
+    """provider 没有会话缓存（替身 / 旧 provider）：通知照发，只是不带归属。"""
+    app = _get_qapp()
+    service = ChatService(provider=FastFakeProvider())
+    seen: list[tuple[str, str, str]] = []
+
+    def listener(text, *, session_id="", entry=""):
+        seen.append((text, session_id, entry))
+
+    ChatService.register_global_finished(listener)
+    try:
+        service.send([])
+        assert _pump_until(app, lambda: bool(seen)), "回复完成通知没有送达"
+    finally:
+        ChatService.unregister_global_finished(listener)
+        service.shutdown()
+    assert seen == [("hello world", "", "")]

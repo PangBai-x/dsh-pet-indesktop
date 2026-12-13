@@ -799,3 +799,51 @@ def test_producer_output_is_what_the_click_path_plays(tmp_path, fake_tts):
     assert played == [str(produced)]
     assert produced != stv.cache_path(cfg.dir, "好女孩……"), "注册表产物按 flavor 命名"
     assert shell.self_talk_voice_file("好女孩……") == produced
+
+
+# ------------------------------------------------- fork R24 追加：连着 DSH 时不预缓存
+
+
+def _connect_dsh(monkeypatch):
+    """把 DSH provider 置为「已连接」（只改连接判定，不打网络）。"""
+    from pet.tts import dsh as dsh_mod
+
+    class _Dsh:
+        enabled = True
+        base_url = "http://127.0.0.1:3080"
+        token = "tok"
+        entry = "pet-ai"
+
+    class _Settings:
+        dsh = _Dsh()
+
+    class _Config:
+        def chat_settings(self):
+            return _Settings()
+
+    monkeypatch.setattr(dsh_mod, "_config", _Config())
+
+
+def test_plugin_connected_disables_the_local_pre_cache(tmp_path, monkeypatch, fake_tts):
+    """fork R24 追加：连着 DSH 时本地预缓存整个让路——不生成、点击也不查。
+
+    预缓存是一份快照，落盘那一刻就脱离了插件里的设置（换档、换音色后仍旧播老
+    声音）。用户口径是「只要发声一律按所属档的 TTS 链」，所以这时点击自言自语
+    交给在线合成：插件按桌宠主对话当前绑定的档现合成，同文命中它自己的内容缓存。
+    DSH 没连上时行为不变（上面那批用例）。
+    """
+    provider = fake_tts()
+    cfg = _cfg(tmp_path, backend=provider.id)
+    classic = stv.cache_path(cfg.dir, "好女孩……")
+    classic.parent.mkdir(parents=True, exist_ok=True)
+    classic.write_bytes(_wav())
+    assert stv.find_audio(cfg.dir, "好女孩……", cfg) == classic, "对照：没连 DSH 时经典缓存照旧命中"
+
+    _connect_dsh(monkeypatch)
+
+    assert stv.find_audio(cfg.dir, "好女孩……", cfg) is None, "连着 DSH：点击不查本地预缓存"
+    provider.calls.clear()
+    stats = stv.run_precache(cfg)
+    assert stats["reason"] == "plugin-connected"
+    assert stats["made"] == 0 and provider.calls == [], "连着 DSH：不拿本地后端预生成台词"
+    assert stv.start_precache(cfg) is False

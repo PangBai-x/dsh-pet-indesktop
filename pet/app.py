@@ -962,6 +962,7 @@ class PetInstance:
             shell._sync_todo_service()
             shell._sync_chime_service()
             shell._sync_live_relay()
+            shell._sync_proactive_inbox()
             shell._sync_festival_service()
             shell._sync_divination_service()
             self._sync_animation_prewarm()
@@ -1219,6 +1220,10 @@ class AppShell:
         self.live_relay = None
         if self._live_relay_wanted():
             self._ensure_live_relay()
+        # R26 主动唤醒取件器：与 live 同样按双闸（chat 模块 ∧ DSH）决定建不建。
+        self.proactive_inbox = None
+        if self._proactive_inbox_wanted():
+            self._ensure_proactive_inbox()
         # 节日提醒：进程级单例（多窗共用调度器）。**默认关闭** → 不创建服务；
         # 由用户在设置里开启后 _sync_festival_service 才创建并跑 30s tick。
         self.festival_service = None
@@ -1648,6 +1653,9 @@ class AppShell:
 
             reader = ChatReplyReader(
                 speak=self._speak_chat_reply,
+                # 带归属的句子走它（fork R24 追加）：自动朗读与手动「朗读」同一个档、
+                # 同一个音色——句子属于哪条对话，就按那个档在插件里配的 TTS 念。
+                speak_scoped=self._speak_chat_reply,
                 channel_idle=self._chat_reply_channel_idle,
                 enabled=self._chat_reply_voice_wanted,
             )
@@ -1760,9 +1768,82 @@ class AppShell:
         if reader is None:
             return
         try:
-            reader.feed(event.text, source=event.entry, priority=event.priority)
+            reader.feed(event.text, source=event.entry, priority=event.priority,
+                        session_id=event.session_id)
         except Exception:
             logging.exception("live 回复投喂朗读失败")
+
+    # ------------------------------------------------- 主动唤醒桌宠半（R26）
+    def _proactive_inbox_wanted(self) -> bool:
+        """主动唤醒取件器的功能门：``chat`` 模块激活 ∧ DSH 启用（双闸）。
+
+        模块关 / DSH 关 = 不取件（没有可问的人，静默等待）。哪些桌宠对话开着
+        主动唤醒、间隔、免打扰全在 DSH 插件设置里（红线 8），桌宠不另设开关——
+        取件器常驻，插件回 ``enabled:false`` 时它自己走 60s 慢轮询。
+        """
+        if not feature_activation_mod.is_active("chat"):
+            return False
+        try:
+            dsh = self.config.chat_settings().dsh
+        except Exception:
+            logging.exception("主动唤醒：读取 DSH 连接配置失败")
+            return False
+        return bool(getattr(dsh, "enabled", False))
+
+    def _ensure_proactive_inbox(self):
+        """懒创建主动唤醒取件器（进程级单例）。"""
+        if getattr(self, "proactive_inbox", None) is None:
+            from .proactive_inbox import ProactiveInbox
+
+            inbox = ProactiveInbox(
+                on_items=self._present_proactive,
+                settings_source=self._dsh_settings_for_relay,
+            )
+            inbox.start()
+            self.proactive_inbox = inbox
+        return self.proactive_inbox
+
+    def _release_proactive_inbox(self) -> None:
+        """停取件线程并置空：功能门关 / 退出收口都走这里（生命周期纪律同 live relay）。"""
+        inbox = getattr(self, "proactive_inbox", None)
+        if inbox is None:
+            return
+        self.proactive_inbox = None
+        try:
+            inbox.stop()
+            inbox.deleteLater()
+        except Exception:
+            logging.exception("停止主动唤醒取件器失败")
+
+    def _sync_proactive_inbox(self) -> None:
+        """按配置启停主动唤醒取件器（设置保存路径 + 启动各调一次）。"""
+        if self._proactive_inbox_wanted():
+            self._ensure_proactive_inbox()
+        else:
+            self._release_proactive_inbox()
+
+    def _present_proactive(self, item) -> None:
+        """一条主动消息的呈现（GUI 线程）：头顶气泡 + 按需朗读投喂。
+
+        聊天窗不动（红线 6）：不写本地历史、不往开着的聊天窗里插话——重开窗时从
+        DSH 拉的历史里能看到她这句（插件已把唤醒指令行滤掉）。朗读走现有
+        ``ChatReplyReader``：受桌宠「念出回复」开关控制，按来源排队，不打断正在播的。
+        """
+        from .proactive_inbox import BUBBLE_MS, READER_SOURCE_PREFIX, SOURCE_LABEL
+
+        host = self._bubble_host()
+        show = getattr(host, "show_bubble", None)
+        if callable(show):
+            show(item.text, duration_ms=BUBBLE_MS, subtitle=SOURCE_LABEL)
+        reader = getattr(self, "chat_reply_reader", None)
+        if reader is None:
+            return
+        try:
+            # 取件只带入口与档 id（没有会话 id）：带入口名，插件按它当前绑定的档念。
+            reader.feed(item.text, source=f"{READER_SOURCE_PREFIX}{item.entry}",
+                        entry=item.entry)
+        except Exception:
+            logging.exception("主动消息投喂朗读失败")
 
     def _chat_reply_channel_idle(self) -> bool:
         """注入给朗读器的通道占用判据。
@@ -1780,21 +1861,23 @@ class AppShell:
             logging.exception("读取音频通道空闲状态失败")
             return True
 
-    def _speak_chat_reply(self, sentence: str, session_id: str = "") -> bool:
+    def _speak_chat_reply(self, sentence: str, session_id: str = "", entry: str = "") -> bool:
         """把一句回复送进音频通道。
 
         口径与「点击自言自语朗读」一致：``respect_quiet=False``——这是对用户刚发出
         那条消息的回应，属于交互应答，不该在免打扰期间被静默丢弃。
 
-        ``session_id``（D98）由聊天窗从自己的 DshBackend 解析后随朗读传来：插件据此
-        走 D64 档级 TTS 绑定，与 DSH Web 同一档算出同一个内容哈希缓存键，跨端同文
-        不再重复合成。没有 DSH 连接/拿不到会话的调用方不带即可（未绑定档口径）。
+        ``session_id`` / ``entry`` 是这一句的**归属**：聊天窗手动「朗读」带会话
+        （D98）；「念出回复」的自动朗读带会话（普通回复、直播回复）或入口名（识屏
+        回复、主动消息的取件只有入口）。插件据此找到这条话所属的档，按那个档的
+        TTS 链、音色与语音开关办（fork R24 追加：所有出声按所属档）。都拿不到的
+        调用方不带，DSH 那一环会按桌宠主对话的入口算。
         """
         service = self.ensure_audio_channel()
         if service is None:
             return False
         return bool(service.speak(sentence, log_tag="回复朗读", respect_quiet=False,
-                                  session_id=session_id))
+                                  session_id=session_id, entry=entry))
 
     def _stop_chat_speaking(self) -> None:
         """聊天窗「停止朗读」：停掉正在出声的那一句（通道不存在 = 无操作）。
@@ -2096,6 +2179,7 @@ class AppShell:
         self._sync_todo_service()
         self._sync_chime_service()
         self._sync_live_relay()
+        self._sync_proactive_inbox()
         self._sync_festival_service()
         # 抽签的预合成也随配置收敛：音色/语速一变，缓存键就变了，必须重合。
         self._sync_divination_service()
@@ -2649,6 +2733,9 @@ class AppShell:
         # live 轮询器（D67）：启动就按双闸同步（模块 ∧ DSH），开着则 3s 轮询开始——
         # 轮询即在线心跳，插件在线门由此常开。
         self._sync_live_relay()
+        # 主动唤醒取件器（R26）同样启动即同步：取件请求也是桌宠在线心跳，插件据此
+        # 判断「桌宠在线才为她生成」。
+        self._sync_proactive_inbox()
         # 每日一签：**启动就同步**，让「抽签中...」与今天那段签文在后台先合好。
         # 挂在点击那一刻已经晚了一拍——实测她点下去之后 1.2 秒合成才完成，
         # 那 1.2 秒就是她说的"合成还是太慢"。必须排在 _sync_chime_service 之后：
@@ -3199,6 +3286,8 @@ class AppShell:
         # live 轮询器（D67）同为常驻线程：退出必须一并停（sleep 是 0.2s 小片，
         # stop() 秒级返回），不摘就是退出期还在出网轮询。
         self._release_live_relay()
+        # 主动唤醒取件器（R26）同为常驻线程：退出必须一并停，理由同上。
+        self._release_proactive_inbox()
         if self.voice_chime_service is not None:
             self.voice_chime_service.stop()
         # 节日提醒同为进程级懒服务，退出必须一并停（理由同 voice_chime_service）。
@@ -3315,6 +3404,12 @@ class AppShell:
                         teardown_watcher()
                     except Exception:
                         logging.debug("测试收口 config watcher 失败", exc_info=True)
+                # R26：主动唤醒取件线程同样逐壳停掉（不停就是退出期还在出网轮询）。
+                if getattr(shell, "proactive_inbox", None) is not None:
+                    try:
+                        shell._release_proactive_inbox()
+                    except Exception:
+                        logging.debug("测试收口主动唤醒取件器失败", exc_info=True)
                 shell._settings_child_active = False
                 shell._instances = []
             except Exception:

@@ -12,6 +12,10 @@
   待办播报之后），结构上不可能叠音。
 * **只念对话**：朗读只消费 ``ChatService`` 的对话产物，不订阅其它内容源
   （音乐歌词链已随 fork D27 整体摘除）。
+* **带归属**（fork R24 追加）：队列里的每一句都记着自己属于哪条对话（会话 id，或
+  只知道入口时的入口名），送进通道时一并带上——插件据此按那个档的 TTS 链与音色念。
+  在此之前自动朗读一律不带归属，插件只能按「未绑档」处理，档里配的 TTS 被整个跳过；
+  只有聊天窗里手动点「朗读」那一条路带了会话（D98）。
 * **默认关**：关着时不建通道、不订阅、不建定时器（``pet/app.py::_chime_wanted``）。
 
 模块顶层**不** import ``pet.chat``：无聊天打包变体里 ``pet.chat`` 不存在，本模块仍须
@@ -126,13 +130,16 @@ def split_sentences(text: str, *, max_chars: int = MAX_SENTENCE_CHARS) -> list[s
     return sentences
 
 
-def notify_reply_finished(text: str) -> None:
+def notify_reply_finished(text: str, *, entry: str = "") -> None:
     """把**视觉管线**产出的 AI 回复（识屏问答 / 看看屏幕）送进同一个完成订阅。
 
     这两条路不走 ``ChatService.send()``（它们直接调 ``pet/vision.py``），但用户眼里
     同样是「AI 回复」——「念出回复」必须对它们一视同仁。本模块顶层不 import
     ``pet.chat``（无聊天变体仍须可 import），所以这里惰性取；取不到（无聊天构建）
     就静默跳过：没有聊天能力时本来也没有朗读订阅者。
+
+    ``entry`` 是这条回复所属的入口（``pet-shot`` / ``pet-screen``）：视觉管线自己
+    建 provider、会话 id 不外露，所以调用方给入口名，插件按它当前绑定的档念。
     """
     body = str(text or "").strip()
     if not body:
@@ -141,15 +148,22 @@ def notify_reply_finished(text: str) -> None:
         from .chat.service import ChatService
     except Exception:
         return
-    ChatService.notify_global_finished(body)
+    ChatService.notify_global_finished(body, entry=str(entry or ""))
 
 
 class _QueuedSentence(NamedTuple):
-    """队列元素：句子带来源与优先级（D67 live 多源共队的数据面）。"""
+    """队列元素：句子带来源与优先级（D67 live 多源共队的数据面）。
+
+    ``session_id`` / ``entry`` 是这一句的**归属**（R24 追加）：它属于哪条对话，念的
+    时候就按那条对话所属档的 TTS 配置。来源（``source``）只管排队与替换，不等于
+    归属——同一个来源（如 ``proactive:*``）在不同档的对话里音色可以不同。
+    """
 
     source: str
     priority: int
     text: str
+    session_id: str = ""
+    entry: str = ""
 
 
 class ChatReplyReader:
@@ -160,6 +174,9 @@ class ChatReplyReader:
 
     * ``speak(sentence) -> bool``：送一句进通道（实现里就是
       ``VoiceChimeService.speak(..., respect_quiet=False)``）；
+    * ``speak_scoped(sentence, session_id, entry) -> bool``（可选）：句子带归属时改走
+      它——把「属于哪条对话」一起交给通道，插件才知道按哪个档的 TTS 链念。没注入
+      就退回 ``speak(sentence)``（旧注入 / 只关心滴灌顺序的测试）；
     * ``channel_idle() -> bool``：通道此刻是否真空闲（``VoiceChimeService.channel_idle``）；
     * ``enabled() -> bool``：每次动作都现读配置（热开关，不必重建对象）；
     * ``schedule(ms, fn)``：延迟回调，默认走 ``QTimer.singleShot``，测试可注入假时钟。
@@ -174,8 +191,10 @@ class ChatReplyReader:
         schedule: Callable[[int, Callable[[], None]], None] | None = None,
         interval_ms: int = PUMP_INTERVAL_MS,
         max_chars: int = MAX_SENTENCE_CHARS,
+        speak_scoped: Callable[[str, str, str], bool] | None = None,
     ) -> None:
         self._speak = speak
+        self._speak_scoped = speak_scoped
         self._channel_idle = channel_idle
         self._enabled_source = enabled
         self._schedule_impl = schedule or self._qt_schedule
@@ -233,8 +252,19 @@ class ChatReplyReader:
         self._queue.clear()
 
     # ---------------------------------------------------------------- 数据流
-    def feed(self, text: str, *, source: str = SOURCE_MAIN, priority: int | None = None) -> None:
+    def feed(
+        self,
+        text: str,
+        *,
+        source: str = SOURCE_MAIN,
+        priority: int | None = None,
+        session_id: str = "",
+        entry: str = "",
+    ) -> None:
         """收到一条完整回复：拆句、替换**同源**未播句、按优先级入队、开始念。
+
+        ``session_id`` / ``entry`` 是这条回复的归属（见 ``_QueuedSentence``）：有会话
+        带会话，只知道入口的带入口。随每一句入队，念的时候交给 ``speak_scoped``。
 
         主人桌宠聊天路径（不带参）：队列里只有主人句子时整队替换 = 与 D67 前行为
         逐位一致（回归锁）；live 来源（D67，§14.3 item5 裁定 3）：
@@ -257,7 +287,8 @@ class ChatReplyReader:
         # 只替换同源的未播句：主人新回复作废主人旧排队；live 同窗连发作废同窗旧排队。
         kept = [item for item in self._queue if item.source != source]
         replacement = [
-            _QueuedSentence(source=source, priority=effective_priority, text=sentence)
+            _QueuedSentence(source=source, priority=effective_priority, text=sentence,
+                            session_id=str(session_id or ""), entry=str(entry or ""))
             for sentence in sentences
         ]
         # 稳定排序：同级保持原相对顺序（先到先念），跨源按优先级穿插。
@@ -279,13 +310,21 @@ class ChatReplyReader:
             return
         sentence = self._queue.popleft()
         try:
-            self._speak(sentence.text)
+            self._speak_sentence(sentence)
         except Exception:
             logger.exception("送朗读句失败：%s", sentence.text[:20])
         if self._queue:
             self._schedule_pump()
 
     # ---------------------------------------------------------------- 内部
+    def _speak_sentence(self, sentence: _QueuedSentence) -> None:
+        """送一句：带归属的走 ``speak_scoped``，其余（以及没注入时的兜底）走 ``speak``。"""
+        scoped = self._speak_scoped
+        if scoped is not None and (sentence.session_id or sentence.entry):
+            scoped(sentence.text, sentence.session_id, sentence.entry)
+            return
+        self._speak(sentence.text)
+
     def _schedule_pump(self) -> None:
         if self._pump_scheduled:
             return

@@ -764,3 +764,51 @@ def test_look_screen_throttles_and_syncs_reply(tmp_path, monkeypatch):
     finally:
         shell._delete_runtime_marker()
 
+
+
+def test_look_reply_is_read_in_its_own_slot(tmp_path, monkeypatch):
+    """fork R24 追加：「看看屏幕」的回复送进「念出回复」时带上入口名 ``pet-screen``。"""
+    shell, _instance, _config = _make_overlay(tmp_path)
+    from pet.chat.service import ChatService
+
+    seen: list[tuple[str, str, str]] = []
+
+    def listener(text, *, session_id="", entry=""):
+        seen.append((text, session_id, entry))
+
+    ChatService.register_global_finished(listener)
+    try:
+        shell._on_look_done("我看到了浏览器", "[看看屏幕] 前台窗口：chrome", False)
+    finally:
+        ChatService.unregister_global_finished(listener)
+        shell._delete_runtime_marker()
+    assert seen == [("我看到了浏览器", "", "pet-screen")]
+
+
+def test_legacy_window_look_reply_carries_its_entry():
+    """fork R24 追加：旧单窗拓扑（``PetWindow``）的「看看屏幕」回复同样带入口 ``pet-screen``。
+
+    上一条测的是 overlay 壳；``pet/app.py`` 仍会按配置建 ``PetWindow``。这一处漏了的话，
+    同一句话在两种拓扑下会按不同的档念。
+    """
+    from pet.chat.service import ChatService
+    from pet.window import PetWindow
+
+    class _Window:
+        _look_busy = True
+        on_look_synced = None
+
+        def show_bubble(self, *_args, **_kwargs):
+            return True
+
+    seen: list[tuple[str, str, str]] = []
+
+    def listener(text, *, session_id="", entry=""):
+        seen.append((text, session_id, entry))
+
+    ChatService.register_global_finished(listener)
+    try:
+        PetWindow._on_look_done(_Window(), "我看到了浏览器", "[看看屏幕] 前台窗口：chrome", False)
+    finally:
+        ChatService.unregister_global_finished(listener)
+    assert seen == [("我看到了浏览器", "", "pet-screen")]

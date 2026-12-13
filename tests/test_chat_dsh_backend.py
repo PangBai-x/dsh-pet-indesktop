@@ -203,6 +203,10 @@ class _FakeDshServer:
         self.session_id = "session-stub-1"
         # D80：/pet/v1/sessions 回传的会话标题（旧插件无此字段 = None）
         self.session_title: str | None = "鲸鱼娘｜default｜桌宠·对话"
+        # R26：主动唤醒取件桩（/pet/v1/proactive/claim）；claim_missing = 旧版插件没有该端点
+        self.claim_posts = 0
+        self.claim_payload: dict = {"ok": True, "enabled": False, "items": []}
+        self.claim_missing = False
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -371,6 +375,13 @@ class _FakeDshServer:
                     outer.reset_done = True
                     outer.session_id = "session-stub-2"
                     self._json({"ok": True, "note": "入口会话已重置"})
+                    return
+                if self.path == "/pet/v1/proactive/claim":
+                    if outer.claim_missing:
+                        self._json({"ok": False}, status=404)
+                        return
+                    outer.claim_posts += 1
+                    self._json(outer.claim_payload)
                     return
                 self._json({"ok": False}, status=404)
 
@@ -737,3 +748,38 @@ def test_send_voice_does_not_reset_on_ordinary_failure(dsh_server):
     with pytest.raises(DshBackendError, match="stt-failed"):
         list(provider.send_voice(b"RIFFfake", None, threading.Event()))
     assert dsh_server.admin_calls == []
+
+
+# ── R26：主动唤醒取件（POST /pet/v1/proactive/claim）────────────────────────
+
+
+def test_claim_proactive_returns_items_and_enabled_flag(dsh_server):
+    """取件：items 原样带回（非字典项丢弃），enabled 决定桌宠快/慢轮询。"""
+    dsh_server.claim_payload = {
+        "ok": True,
+        "enabled": True,
+        "time": 0,
+        "items": [
+            {"id": "a", "entry": "pet-ai", "slotId": "default", "text": "早呀"},
+            "不是字典的脏项",
+        ],
+    }
+    provider = _provider(dsh_server)
+    assert provider.claim_proactive() == {
+        "enabled": True,
+        "items": [{"id": "a", "entry": "pet-ai", "slotId": "default", "text": "早呀"}],
+    }
+    assert dsh_server.claim_posts == 1
+
+
+def test_claim_proactive_404_means_plugin_endpoint_absent(dsh_server):
+    """旧版插件没有这个端点 = HTTP 404 → 当作没开，不抛错（桌宠升级先于插件时不报故障）。"""
+    dsh_server.claim_missing = True
+    provider = _provider(dsh_server)
+    assert provider.claim_proactive() == {"enabled": False, "items": []}
+
+
+def test_claim_proactive_empty_payload_shape(dsh_server):
+    dsh_server.claim_payload = {"ok": True}
+    provider = _provider(dsh_server)
+    assert provider.claim_proactive() == {"enabled": False, "items": []}, "缺 enabled/items 键 = 没开、没货"

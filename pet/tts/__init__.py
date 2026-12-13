@@ -9,9 +9,12 @@ from __future__ import annotations
 
 from .base import (
     FIELD_KINDS,
+    REFUSED_DISABLED,
+    REFUSED_MARK,
     TtsAttempt,
     TtsField,
     TtsProvider,
+    TtsRefused,
     TtsUnavailable,
     fallback_ids,
     get,
@@ -27,9 +30,12 @@ from . import dsh, edge, sapi  # noqa: F401 —— import 即注册（dsh = DSH 
 
 __all__ = [
     "FIELD_KINDS",
+    "REFUSED_DISABLED",
+    "REFUSED_MARK",
     "TtsAttempt",
     "TtsField",
     "TtsProvider",
+    "TtsRefused",
     "TtsUnavailable",
     "dsh",
     "edge",

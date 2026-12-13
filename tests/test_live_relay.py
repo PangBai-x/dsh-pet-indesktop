@@ -5,19 +5,24 @@
 p0/p1/p2 → P0/P1/P2 与来源徽标映射、仲裁器 P0>P1>P2 同级 FIFO、失败退避留痕、
 speak/呈现面（D69 合并窗 + 分源色配置）消费、provider 随连接配置重建，以及
 AppShell 呈现接线（气泡徽标 + 朗读投喂双闸）。全部用注入的假 provider / 假
-overlay，不建真线程、不出网（D69 计时器用例用 50ms 短窗实转 QTimer）。
+overlay，不出网（D69 计时器用例用 50ms 短窗实转 QTimer）。只有「停机时线程卡在
+轮询请求里」那两条起真线程（R26 终审在主动唤醒取件器上实测复现的致命断言，
+两个轮询器写法相同，一并修、一并守）。
 
 设计稿 §14.3 item5 D67 小节：轮询即在线心跳、朗读优先级队列、聊天窗不动（红线 6）。
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import threading
 import time
 import types
 
 import pytest
 
+import pet.live_relay as live_relay_mod
 from pet.app import AppShell
 from pet.live_relay import (
     ACCENT_BY_WINDOW,
@@ -337,8 +342,9 @@ class _StubReader:
     def __init__(self) -> None:
         self.feeds: list[dict] = []
 
-    def feed(self, text, *, source="", priority=None):
-        self.feeds.append({"text": text, "source": source, "priority": priority})
+    def feed(self, text, *, source="", priority=None, session_id="", entry=""):
+        self.feeds.append({"text": text, "source": source, "priority": priority,
+                           "session_id": session_id, "entry": entry})
 
 
 def _stub_shell(overlay=None, reader=None, dsh_enabled=True, active=True):
@@ -388,8 +394,10 @@ def test_shell_present_live_reply_bubble_and_reader():
     assert call["subtitle"] == "礼物·谢礼", "来源徽标走 subtitle"
     assert call.get("accent") == ACCENT_BY_WINDOW["p0"], "分源配色三件套按窗上色"
     assert reader.feeds == [
-        {"text": "谢谢老板的礼物", "source": "live:1:p0", "priority": 0}
-    ], "朗读投喂带 source/priority（ChatReplyReader 优先级队列消费）"
+        {"text": "谢谢老板的礼物", "source": "live:1:p0", "priority": 0,
+         "session_id": "s0", "entry": ""}
+    ], ("朗读投喂带 source/priority（ChatReplyReader 优先级队列消费），"
+        "并带上这条回复的会话——念的时候按它所属的档（fork R24 追加）")
 
 
 def test_shell_present_live_reply_no_reader_when_speak_off():
@@ -592,3 +600,93 @@ def test_stop_flushes_pending_merge_buffer():
     assert relay._seen == []
     relay.stop()
     assert [e.text for e in relay._seen] == ["回复一"], "停机冲掉合并缓冲（不静默丢，红线 7）"
+
+
+# --------------------------------------------------------- 停机时线程卡在轮询请求里
+class _BlackHoled:
+    """连接被黑洞：每轮的第一个请求一直不返回，直到放行。"""
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def list_sessions(self) -> list[dict]:
+        self.entered.set()
+        self.release.wait(20.0)
+        raise RuntimeError("DSH 不可达")
+
+
+def _stuck_relay(monkeypatch, stuck: _BlackHoled) -> LiveRelay:
+    """起一个真线程并让它卡进轮询请求；停机等待缩到 50ms（不为等超时白耗 3 秒）。"""
+    monkeypatch.setattr(live_relay_mod, "STOP_WAIT_MS", 50)
+    relay = LiveRelay(on_reply=lambda event: None, provider_factory=lambda: stuck)
+    relay.start()
+    assert stuck.entered.wait(10.0), "线程没进到轮询请求里"
+    return relay
+
+
+def _release(stuck: _BlackHoled, worker) -> None:
+    """用例收尾：放行请求、等线程退出、把它从残留名单里摘掉（用例中途红了也不留活线程）。"""
+    stuck.release.set()
+    with contextlib.suppress(RuntimeError):
+        worker.wait(10_000)
+    with contextlib.suppress(ValueError):
+        live_relay_mod._STUCK_WORKERS.remove(worker)
+
+
+def test_stop_keeps_a_thread_stuck_in_a_request_alive(monkeypatch, caplog):
+    """停机时线程还卡在轮询请求里：不 deleteLater、不丢引用——挂到名单上等它自己退出，下次收走。"""
+    stuck = _BlackHoled()
+    relay = _stuck_relay(monkeypatch, stuck)
+    worker = relay._worker
+    try:
+        with caplog.at_level("WARNING", logger="pet.live_relay"):
+            relay.stop()
+        assert relay._worker is None
+        assert worker in live_relay_mod._STUCK_WORKERS, "卡住的线程挂在名单上，引用没丢"
+        assert worker.isRunning()
+        assert any("没停下" in record.getMessage() for record in caplog.records), "留痕（红线 7）"
+        stuck.release.set()
+        assert worker.wait(10_000), "请求返回后线程自己退出"
+        live_relay_mod._reap_stuck_workers()
+        assert worker not in live_relay_mod._STUCK_WORKERS, "自己退出的残留线程已收走"
+    finally:
+        _release(stuck, worker)
+
+
+def test_gate_close_inside_a_running_loop_survives_a_stuck_thread(monkeypatch):
+    """最贴近真机的一条：在**正在运行的事件循环里**停机（= 关 DSH 开关的槽函数），线程卡在轮询
+    请求里，之后循环继续转。修复前 stop() 里的 deleteLater 会在下一拍析构在跑的线程——Qt 致命
+    断言，整个测试进程中止（所以这条若回归，看到的不是 failed 而是 pytest 直接崩）。"""
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    # 跑嵌套事件循环前必须有 QApplication：没有它主线程就没有事件派发器，exec() 会空转、
+    # 定时器永不触发（本文件其余用例不需要应用对象，所以不放在模块级）。
+    QApplication.instance() or QApplication([])
+    stuck = _BlackHoled()
+    relay = _stuck_relay(monkeypatch, stuck)
+    worker = relay._worker
+    loop = QEventLoop()
+    beats: list[int] = []
+
+    def gate_closed():
+        relay.stop()  # 等不到线程后返回
+
+        def next_beat():
+            beats.append(1)
+            if len(beats) >= 5:
+                loop.quit()
+            else:
+                QTimer.singleShot(20, next_beat)
+
+        QTimer.singleShot(20, next_beat)
+
+    QTimer.singleShot(0, gate_closed)
+    QTimer.singleShot(10_000, loop.quit)  # 兜底：不让用例挂死
+    try:
+        loop.exec()
+        assert len(beats) >= 5, "停机之后事件循环还得转得下去"
+        assert worker in live_relay_mod._STUCK_WORKERS
+    finally:
+        _release(stuck, worker)

@@ -3,8 +3,10 @@
 
 D54 用户口径后的形状：provider **没有任何本地配置字段**（in_settings=False）——
 供应商/凭据/音色全在 DSH 插件 tts row（红线 8）；桌宠唯一的控制面是语音总开关
-（``voice_enabled``，D86）：开 = DSH 已连接时排链首、失败退本地；关 = 所有 TTS
-静音（服务层断路，不走链序）。
+（``voice_enabled``，D86）：开 = DSH 已连接时排链首；关 = 所有 TTS 静音（服务层
+断路，不走链序）。R24 追加（「只要发声都按档的 TTS 链」）之后：每条请求都带归属
+（会话 / 入口 / 桌宠主对话入口），本地文件名跟插件的内容哈希键，插件给出结论
+（``TtsRefused``）后本地引擎不再接手——只有连不上才退本地。
 
 全部用替身，不打网络、不建 Qt：provider 的价值在「什么时候发什么请求、失败怎么
 说清楚」，这两件事应当能脱离 HTTP 栈被验证。
@@ -25,10 +27,12 @@ from pet.voice_chime import synth_attempts  # noqa: E402
 
 
 class _Dsh:
-    def __init__(self, enabled=True, base_url="http://127.0.0.1:3080", token="tok"):
+    def __init__(self, enabled=True, base_url="http://127.0.0.1:3080", token="tok", entry="pet-ai"):
         self.enabled = enabled
         self.base_url = base_url
         self.token = token
+        #: 连接配置里的默认入口（桌宠主对话）；没有会话的合成按它当前绑定的档算。
+        self.entry = entry
 
 
 class _Settings:
@@ -105,22 +109,145 @@ def test_synth_posts_text_then_downloads_audio(monkeypatch, tmp_path):
         calls.append(request)
         if request.full_url.endswith("/pet/v1/tts"):
             payload = json.loads(request.data.decode("utf-8"))
-            assert payload == {"text": "你好。"}
+            # 没有会话的请求带入桌宠主对话的入口（R24 追加）
+            assert payload == {"text": "你好。", "entry": "pet-ai"}
             assert request.get_header("Authorization") == "Bearer tok"
             return _Response(json.dumps({"ok": True, "url": "/pet/v1/tts/abc.mp3"}).encode())
         return _Response(b"ID3-audio")
 
     monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
     out = tmp_path / "a.mp3"
-    dsh_mod.PROVIDER.synth("你好。", {}, out)
+    # 没有 key 可用（plan 没带 cache_dir）→ 音频只写进 out_path，命名权留给调用方。
+    assert dsh_mod.PROVIDER.synth("你好。", {}, out) is None
     assert out.read_bytes() == b"ID3-audio"
     assert calls[1].full_url == "http://127.0.0.1:3080/pet/v1/tts/abc.mp3"
+
+
+def test_synth_scopes_every_request_session_then_entry_then_main_entry(monkeypatch, tmp_path):
+    """每条请求都带归属，插件才知道按哪个档的 TTS 链念（R24 追加：所有出声一律按档）。
+
+    有会话带会话（这条对话所属的档）；没有会话就带入口（报时 / 提醒 / 自言自语 =
+    桌宠主对话当前绑定的档）；连入口都没配的旧配置才什么都不带。
+    """
+    dsh_mod.configure(_Config(_Dsh()))
+    posted = []
+
+    def fake_urlopen(request, timeout=0):
+        if request.full_url.endswith("/pet/v1/tts"):
+            posted.append(json.loads(request.data.decode("utf-8")))
+        return _Response(json.dumps({"ok": True, "url": "/pet/v1/tts/abc.mp3"}).encode())
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+    synth = dsh_mod.PROVIDER.synth
+    synth("一", {"session_id": "sess-1", "entry": "pet-shot"}, tmp_path / "1.mp3")
+    synth("二", {"entry": "pet-screen"}, tmp_path / "2.mp3")
+    synth("三", {}, tmp_path / "3.mp3")
+    synth("四", {"session_id": "   "}, tmp_path / "4.mp3")
+    assert posted == [
+        {"text": "一", "session_id": "sess-1"},
+        {"text": "二", "entry": "pet-screen"},
+        {"text": "三", "entry": "pet-ai"},
+        {"text": "四", "entry": "pet-ai"},
+    ]
+
+    dsh_mod.configure(_Config(_Dsh(entry="")))
+    synth("五", {}, tmp_path / "5.mp3")
+    assert posted[-1] == {"text": "五"}, "连接配置里没有入口名时不瞎猜，交给插件按未绑档处理"
+
+
+def test_provider_names_its_output_after_the_plugin():
+    """本地文件名由插件的内容哈希键决定——调用方必须「问过才知道」。"""
+    assert dsh_mod.PROVIDER.names_output is True
+
+
+def test_synth_names_the_local_file_by_plugin_key_and_skips_the_download_on_reuse(
+    monkeypatch, tmp_path
+):
+    """同一个键 = 同一段音频：本地已有就不再下载，直接把路径交给调用方。
+
+    键里含着档的 TTS 绑定与音色（插件算的），所以换档、换音色都会换键、换文件——
+    本地缓存不可能把旧声音播给新配置听。
+    """
+    dsh_mod.configure(_Config(_Dsh()))
+    cache_dir = tmp_path / "voice_chime_cache"
+    cache_dir.mkdir()
+    gets: list[str] = []
+    key = "0123456789abcdef0123456789abcdef"
+
+    def fake_urlopen(request, timeout=0):
+        if request.full_url.endswith("/pet/v1/tts"):
+            return _Response(
+                json.dumps({"ok": True, "url": f"/pet/v1/tts/{key}.mp3", "key": key}).encode()
+            )
+        gets.append(request.full_url)
+        return _Response(b"ID3-audio")
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+    plan = {"cache_dir": str(cache_dir), "entry": "pet-ai"}
+    final = cache_dir / f"dsh-{key}.mp3"
+
+    out = tmp_path / "a.mp3"
+    assert dsh_mod.PROVIDER.synth("你好。", plan, out) == str(final)
+    assert out.read_bytes() == b"ID3-audio", "音频写进调用方给的临时路径，由它原子换名"
+    out.replace(final)  # 调用方（worker）的换名
+
+    gets.clear()
+    second = tmp_path / "b.mp3"
+    assert dsh_mod.PROVIDER.synth("你好。", plan, second) == str(final)
+    assert gets == [], "本地已有同一个键的完整文件：不再下载"
+    assert not second.exists()
+
+
+@pytest.mark.parametrize(
+    "code,message",
+    [
+        ("tts-disabled", "当前档未开放此能力（tts）"),
+        ("tts-failed", "全部合成供应商失败 → openai-speech：HTTP 500"),
+        ("tts-unavailable", "语音合成不可用"),
+    ],
+)
+def test_plugin_verdict_is_a_refusal_not_a_fallback_signal(monkeypatch, tmp_path, code, message):
+    """连上了、插件说不行 = 明确结论：抛 ``TtsRefused``，服务层据此停链、不退本地引擎。
+
+    旧行为是普通 ``RuntimeError``，与「连不上」同一种待遇——于是在档关了语音生成、
+    整条链失败、Edge 兜底未开这些「按设置只该出文字」的场合，桌宠照样用本地引擎
+    念出来，绕过了用户在插件里的全部设置。
+    """
+    import urllib.error
+
+    dsh_mod.configure(_Config(_Dsh()))
+
+    class _Err(urllib.error.HTTPError):
+        def read(self):
+            return json.dumps({"error": {"code": code, "message": message}}).encode()
+
+    def fake_urlopen(request, timeout=0):
+        raise _Err(request.full_url, 403 if code == "tts-disabled" else 502, "x", {}, None)
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(dsh_mod.TtsRefused) as info:
+        dsh_mod.PROVIDER.synth("喂", {}, tmp_path / "x.mp3")
+    assert info.value.code == code
+    assert message in str(info.value) and code in str(info.value)
+
+
+def test_unreachable_plugin_is_not_a_verdict(monkeypatch, tmp_path):
+    """连不上（超时 / 拒绝连接）不是结论：仍是普通异常，本地引擎照常兜底。"""
+    dsh_mod.configure(_Config(_Dsh()))
+
+    def fake_urlopen(request, timeout=0):
+        raise OSError("Connection refused")
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(RuntimeError) as info:
+        dsh_mod.PROVIDER.synth("喂", {}, tmp_path / "x.mp3")
+    assert not isinstance(info.value, dsh_mod.TtsRefused)
 
 
 def test_synth_sends_session_id_from_plan_for_slot_binding(monkeypatch, tmp_path):
     """D98：plan 里的 session_id → POST payload，让插件走 D64 档绑定算缓存键。
 
-    不带时 payload 仍只有 text（报时/节日等无会话合成的旧行为逐字不变）。
+    没有会话的请求带入桌宠主对话的入口（R24 追加：报时 / 节日等也按档），不再裸发。
     """
     dsh_mod.configure(_Config(_Dsh()))
     posted = []
@@ -137,8 +264,8 @@ def test_synth_sends_session_id_from_plan_for_slot_binding(monkeypatch, tmp_path
     dsh_mod.PROVIDER.synth("你好。", {}, tmp_path / "c.mp3")
     assert posted == [
         {"text": "你好。", "session_id": "sess-web-1"},
-        {"text": "你好。"},
-        {"text": "你好。"},
+        {"text": "你好。", "entry": "pet-ai"},
+        {"text": "你好。", "entry": "pet-ai"},
     ]
 
 
@@ -177,7 +304,8 @@ def test_chain_puts_dsh_first_when_connected():
     attempts = _chain_attempts()
     assert attempts[0].provider == "dsh"
     assert [a.provider for a in attempts].count("dsh") == 1
-    # 本地兜底仍在链上（DSH 失败不会静音）
+    # 本地兜底仍在链上（DSH **连不上**时不会静音；连上了但插件给了结论则停链，
+    # 见 test_plugin_verdict_is_a_refusal_not_a_fallback_signal）
     assert "edge" in [a.provider for a in attempts]
 
 

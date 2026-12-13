@@ -383,10 +383,11 @@ class ScreenAskDialog(QFrame):
         text = str(reply or "").strip()
         self._append_bubble(text or "（模型没说话，再试一次？）", "assistant")
         # 识屏问答也是「AI 回复」：送进同一个完成订阅，「念出回复」才能覆盖它。
+        # 带上入口名：念的时候按这个入口在插件里绑定的档（fork R24 追加）。
         if text:
             from ..chat_reply_voice import notify_reply_finished
 
-            notify_reply_finished(text)
+            notify_reply_finished(text, entry="pet-shot")
 
     def _on_error(self, gen: int, reason: str) -> None:
         if gen != self._gen:

@@ -190,7 +190,7 @@ after — timers/threads/hotkeys/precaches stay off). Gating tests:
 
 CI 反复红的代价极高（每轮 5-10 分钟 + 诊断烧调用额度）。硬性规矩：
 
-- **推送前必过三道本地门**：ruff、全量 pytest、受影响时序测试族的高负载
+- **推送前必过三道本地门**：ruff、全量 pytest（经 `scripts/run_full_suite.py`）、受影响时序测试族的高负载
   复跑（本地 CPU 打满跑 3 遍）。缝合/脚本化改动后必须重跑 ruff——
   重复定义/残留 import 这类一眼问题不许交给 CI 去发现。
 - **写时序测试 = CI 优先纪律**：新测试涉及真实线程/Qt 事件循环时，一律
@@ -202,8 +202,14 @@ CI 反复红的代价极高（每轮 5-10 分钟 + 诊断烧调用额度）。�
 - 诊断类排查能本地复现就不派付费子代理；派子代理必须给齐已知排除项，
   避免重复劳动烧额度。
 
-Run focused tests before `python -m pytest -q`. Set
-`QT_QPA_PLATFORM=offscreen` in headless environments. A restricted macOS
+Run focused tests before the full suite. Run the full suite through
+`python scripts/run_full_suite.py` — never bare `python -m pytest -q` when
+something waits for the process to exit: on Windows the suite crashes
+intermittently (see `scripts/ci_shards.py`) and a crashed or hung pytest
+process may never exit — one such run sat silent for 37 minutes on
+2026-12-13. The script's watchdog ends the process tree and reports a reason
+instead, and takes the suite with it if the launcher itself is killed. It sets
+`QT_QPA_PLATFORM=offscreen` (set it yourself in other headless runs). A restricted macOS
 sandbox may deny Unix socket creation; rerun QLocalServer tests with local IPC
 permission rather than treating errno 1 as a product failure.
 

@@ -375,6 +375,15 @@ class DshProvider:
             self._session_id = session_id
             return session_id
 
+    def cached_session(self) -> str:
+        """已经解析过的会话 id；没解析过 = 空串。只读缓存，**不联网、不新建会话**。
+
+        给「回复刚完成、要知道它属于哪条对话」的只读场景用（``ChatService`` 送
+        「念出回复」时带会话，插件才知道按哪个档的 TTS 念）。
+        """
+        with self._session_lock:
+            return str(self._session_id or "")
+
     def pin_session(self, session_id: str) -> None:
         """把发送目标钉到指定会话（D103）。
 
@@ -467,6 +476,30 @@ class DshProvider:
         with response:
             body = json.loads(response.read().decode("utf-8"))
         return body if isinstance(body, dict) else None
+
+    def claim_proactive(self) -> dict[str, Any]:
+        """POST /pet/v1/proactive/claim（R26 主动唤醒：取走桌宠对话的待发主动消息）。
+
+        返回 ``{"enabled": bool, "items": [...]}``——``items`` 取走即从插件侧移除
+        （不会重复拿）；``enabled`` = 插件那边有桌宠对话开着主动唤醒，取件器据此
+        决定快轮询（5s）还是慢轮询（60s）。插件没有这个端点（旧版插件）= HTTP 404
+        → 当作没开，不算错误。
+        """
+        try:
+            response = self._open("/pet/v1/proactive/claim", payload={})
+        except DshBackendError as exc:
+            if getattr(getattr(exc, "__cause__", None), "code", None) == 404:
+                return {"enabled": False, "items": []}
+            raise
+        with response:
+            body = json.loads(response.read().decode("utf-8"))
+        if not isinstance(body, dict):
+            return {"enabled": False, "items": []}
+        items = body.get("items")
+        return {
+            "enabled": body.get("enabled") is True,
+            "items": [dict(item) for item in items if isinstance(item, dict)] if isinstance(items, list) else [],
+        }
 
     # ── 附件上传（M3.1 协议：{kind, data:<base64>, name?} → 宿主 ref 原样） ──
 

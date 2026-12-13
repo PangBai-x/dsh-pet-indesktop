@@ -23,7 +23,8 @@
 线程模型：``LiveRelay``（QObject，住 GUI 线程）持有轮询逻辑、仲裁器与 p2
 合并窗（D69）；``_LivePollWorker``（QThread）只做「周期调 ``poll_cycle()``」，
 产出经 ``LiveArbiter``（锁保护的堆）交接，GUI 线程 ``drain()`` 消费——气泡
-与朗读必须在主线程，仲裁顺序在消费侧成立。
+与朗读必须在主线程，仲裁顺序在消费侧成立。停机时线程若卡在一次轮询请求里，不析构
+它、不丢它的引用——挂到模块级名单上等它自己退出（见 ``_STUCK_WORKERS``）。
 """
 
 from __future__ import annotations
@@ -58,6 +59,9 @@ PAGE_LIMIT = 50
 GAP_FILL_MAX_PAGES = 5
 #: 退避上限（乘数）；基础周期 × 乘数，封顶 10 分钟。
 BACKOFF_MAX_MULTIPLIER = 200.0
+#: ``stop()`` 等轮询线程退出的时长（毫秒）。轮询线程按 0.2s 小片睡眠，正常停机 200ms 内
+#: 返回；等不到 = 它卡在一次轮询请求里（连接被黑洞时最长 ``REQUEST_TIMEOUT``）。
+STOP_WAIT_MS = 3000
 
 # ── D69 弹幕合并窗（p2-only；设计稿 §14.3 item5 D69 小节裁定 2）──────────────
 #: 合并缓冲条数上限：满即冲刷（单条 maxReplyChars 50 已天然限 150 字，无需字符 cap）。
@@ -155,6 +159,22 @@ class _LivePollWorker(QThread):
                 time.sleep(min(0.2, remaining))
 
 
+#: 卡在请求里、还没退出的轮询线程。``stop()`` 等不到它们时**不能** ``deleteLater()``：
+#: 延后删除在事件循环的下一拍执行，析构一条还在跑的线程是 Qt 的致命断言，进程直接中止
+#: （实测场景：连接被黑洞时关 DSH 开关）。也不能让引用随局部变量消失。先挂在这里撑到请求
+#: 返回、线程自己退出，下一次 ``stop()`` 再收走（``_reap_stuck_workers``）。R26 终审时
+#: 在主动唤醒取件器上实测复现，两处轮询器写法相同，一并修。
+_STUCK_WORKERS: list["_LivePollWorker"] = []
+
+
+def _reap_stuck_workers() -> None:
+    """收走已经自己退出的残留轮询线程；还在跑的继续留着。"""
+    for worker in _STUCK_WORKERS[:]:
+        if worker.isFinished():
+            _STUCK_WORKERS.remove(worker)
+            worker.deleteLater()
+
+
 class LiveRelay(QObject):
     """live 三窗轮询器 + 仲裁器（AppShell 进程级单例，功能门 + DSH 门双闸）。"""
 
@@ -215,10 +235,18 @@ class LiveRelay(QObject):
         self._flush_merge()
         worker = self._worker
         self._worker = None
+        _reap_stuck_workers()
         if worker is None:
             return
         worker.stop()
-        worker.wait(3000)
+        if not worker.wait(STOP_WAIT_MS):
+            # 卡在一次轮询请求里：不 deleteLater、不丢引用（见 _STUCK_WORKERS），等它自己退出。
+            _STUCK_WORKERS.append(worker)
+            logger.warning(
+                "live 轮询线程 %.1f 秒内没停下（多半卡在一次轮询请求里）：先留着，等请求返回后自行退出",
+                STOP_WAIT_MS / 1000,
+            )
+            return
         worker.deleteLater()
 
     def accents(self) -> dict[str, str]:

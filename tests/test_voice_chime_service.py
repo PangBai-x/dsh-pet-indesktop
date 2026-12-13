@@ -881,7 +881,12 @@ def test_cached_speech_reports_finished(tmp_path, monkeypatch):
 
 
 def test_speak_carries_session_id_in_plan_without_touching_cache_path(tmp_path, monkeypatch):
-    """D98：朗读的 session_id 随 attempt.plan 下传，但不改桌面缓存键（只取 values）。"""
+    """D98：朗读的 session_id 随 attempt.plan 下传；**本地引擎**的缓存键不看会话。
+
+    本地后端本来就不认档（同一个音色念所有话），所以它们的缓存路径与有没有会话无关。
+    DSH 那一环不在此列：它的本地文件名由插件的内容哈希键决定（见下面
+    ``test_connected_chain_asks_the_plugin_before_any_local_cache_hit`` 一组）。
+    """
     import pet.voice.chime_service as svc_mod
 
     service, app, cfg = _service(tmp_path, monkeypatch)
@@ -889,13 +894,438 @@ def test_speak_carries_session_id_in_plan_without_touching_cache_path(tmp_path, 
     _WorkerSpy.instances.clear()
     monkeypatch.setattr(svc_mod, "_TTSWorker", _WorkerSpy)
     text = "这条回复要跨端共享缓存。"
-    path_without = service._cache_path(text, service._usable_attempts()[0])
+    attempts = service._usable_attempts()
+    path_without = service._cache_path(text, attempts[0])
+    local = [a for a in attempts if not svc_mod.VoiceChimeService._asks_output(a)]
+    assert local, "前提：链上有本地引擎"
 
     assert service.speak(text, session_id="sess-abc") is True
     worker = _WorkerSpy.instances[-1]
     assert all(a.plan.get("session_id") == "sess-abc" for a in worker.attempts), \
         "每个尝试都要带上会话 id，回退环也一样（D64 档绑定在服务端解析）"
-    assert worker.paths[0] == path_without, "session_id 不得进桌面本地缓存键"
+    assert worker.paths[0] == path_without, "本地引擎的缓存键不因会话而变"
+
+
+# ------------------------------------------------------------ R24 追加：所有出声按档
+#
+# 用户口径（2026-12-13）：「只要和发声有关」都按所属档的 TTS 链走——档没绑 TTS = 语音
+# 合成链逐个（各自音色）→ Edge 兜底 → 文本；档绑了 TTS = 档内顺序（各自音色）→ Edge
+# 兜底 → 文本。链在插件里；桌宠这一侧要做对的只有三件事：每条请求带对归属、不拿
+# 本地旧缓存 / 本地引擎抢在插件前面、插件给了结论就停。
+
+
+@pytest.fixture
+def dsh_connected():
+    """把 DSH provider 置为「已连接」：合成链变成 ``[dsh, 本地后端…]``。
+
+    只改 provider 的连接判定（模块级配置对象），不打网络——合成线程仍由
+    ``_WorkerSpy`` 替身接住。用例自己保证本地后端可用（见 ``_local_chain_ready``）。
+    """
+    from pet.tts import dsh as dsh_mod
+
+    class _Dsh:
+        enabled = True
+        base_url = "http://127.0.0.1:3080"
+        token = "tok"
+        entry = "pet-ai"
+
+    class _Settings:
+        dsh = _Dsh()
+
+    class _Config:
+        def chat_settings(self):
+            return _Settings()
+
+    dsh_mod.configure(_Config())
+    yield dsh_mod
+    dsh_mod.configure(None)
+
+
+def _local_chain_ready(monkeypatch, *, available=True):
+    """把除 DSH 外的后端的可用性钉死（不看本机装没装 edge-tts / SAPI）。"""
+    import pet.voice.chime_service as svc_mod
+
+    for provider in svc_mod.tts.providers():
+        if provider.id != "dsh":
+            monkeypatch.setattr(type(provider), "availability", lambda self, values: not available)
+
+
+def _local_cache_for(service, text: str) -> Path:
+    """给链上第一个本地后端造一份旧缓存（产品自己的路径算法）。"""
+    service._cache_dir.mkdir(parents=True, exist_ok=True)
+    import pet.voice.chime_service as svc_mod
+
+    local = next(a for a in service._usable_attempts()
+                 if not svc_mod.VoiceChimeService._asks_output(a))
+    path = service._cache_path(text, local)
+    path.write_bytes(b"\x00old-local-voice")
+    return path
+
+
+def test_connected_chain_asks_the_plugin_before_any_local_cache_hit(tmp_path, monkeypatch, dsh_connected):
+    """连着 DSH 时先问插件：本地旧缓存不许抢在插件前面出声。
+
+    实测缺陷：合成前服务按「句子文字」逐个后端查本地缓存，DSH 那一环没命中就轮到
+    本地 edge 的旧音频——于是档里配的音色被桌宠设置里的本地音色顶掉；而 DSH 那一环
+    自己的缓存又只按文字命名，两个档说同一句话会互相命中、念出对方的音色。
+    现在文件名由插件按「档的 TTS 配置 + 文本」算，问过才知道，所以合成前问到 DSH
+    那一环就必须停下来去问。
+    """
+    import pet.voice.chime_service as svc_mod
+
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    service.apply_config()
+    text = "好呀。"
+    stale = _local_cache_for(service, text)
+    assert _cache_hit(stale), "前提：本地旧缓存在"
+
+    assert service.speak(text) is True
+
+    assert service._player.plays == 0, "没问过插件不许出声（本地旧缓存不是这次该用的声音）"
+    assert service._player.sources == []
+    worker = _WorkerSpy.instances[-1]
+    assert worker.attempts[0].provider == "dsh", "第一步必须是问插件"
+    plugin_named = service._cache_dir / "dsh-0123456789abcdef0123456789abcdef.mp3"
+    plugin_named.write_bytes(b"\x00plugin-audio")
+    worker.finish(path=str(plugin_named))
+
+    assert service._player.plays == 1
+    assert [Path(source) for source in service._player.sources] == [plugin_named], \
+        "播的是插件按档合出来的那一份"
+
+
+def test_connected_chime_does_not_replay_a_stale_local_cache_either(tmp_path, monkeypatch, dsh_connected):
+    """报时走同一条路：连着 DSH 时，到点也先问插件，不拿本地旧缓存顶替。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    cfg.set("voice_chime_enabled", True)
+    cfg.set("voice_chime_schedule", "hourly")
+    service.apply_config()
+    now = datetime(2026, 9, 15, 10, 0, 0)
+    sentence = "现在时刻十点整。"  # 不依赖具体台词：下面直接给 _fire 喂这句
+    _local_cache_for(service, sentence)
+
+    service._fire(sentence, now, "十点了")
+
+    assert service._player.plays == 0, "本地旧缓存不得抢播"
+    assert _WorkerSpy.instances[-1].attempts[0].provider == "dsh"
+
+
+def test_worker_keeps_the_plugin_named_file_and_publishes_into_it(tmp_path, monkeypatch):
+    """worker 认 provider 指定的最终文件：已有就直接用，没有就把下载的换名进去。"""
+    import pet.tts as tts
+    from pet.voice.chime_service import _TTSWorker
+
+    class _Named(tts.TtsProvider):
+        id = "_t_plugin_named"
+        label = "插件（替身）"
+        names_output = True
+        final: Path | None = None
+        downloads = True
+
+        def plan(self, values):
+            return {"ext": "mp3"}
+
+        def synth(self, text, plan, out_path):
+            if self.downloads:
+                Path(out_path).write_bytes(b"plugin-audio")
+            return str(type(self).final)
+
+    monkeypatch.setattr(_Named, "availability", lambda self, values: "", raising=False)
+    tts.register(_Named())
+    try:
+        final = tmp_path / "voice_chime_cache" / "dsh-ab12.mp3"
+        final.parent.mkdir(parents=True, exist_ok=True)
+        placeholder = tmp_path / "never-used.mp3"
+        attempt = tts.TtsAttempt(provider="_t_plugin_named", plan={"ext": "mp3"})
+        done = []
+
+        def collect(path, text, error):
+            done.append((path, error))
+
+        # 第一次：最终文件还没有 → provider 把音频下载到临时路径，worker 换名进去
+        _Named.final, _Named.downloads = final, True
+        worker = _TTSWorker("你好。", [attempt], [placeholder], collect)
+        worker.start()
+        worker.join(10)
+        assert not worker.is_alive()
+        assert done == [(str(final), "")], "回调带的是插件命名的文件，不是预算的占位路径"
+        assert final.read_bytes() == b"plugin-audio"
+        assert not placeholder.exists()
+
+        # 第二次：最终文件已经在了 → provider 不下载，worker 直接认它
+        done.clear()
+        _Named.downloads = False
+        worker = _TTSWorker("你好。", [attempt], [placeholder], collect)
+        worker.start()
+        worker.join(10)
+        assert not worker.is_alive()
+        assert done == [(str(final), "")]
+    finally:
+        tts.unregister("_t_plugin_named")
+
+
+def test_worker_stops_the_chain_when_the_plugin_gives_a_verdict(tmp_path, monkeypatch):
+    """插件给了结论 = 停链：后面的本地引擎一个都不许试（否则绕过用户在插件里的设置）。"""
+    import pet.tts as tts
+    from pet.voice.chime_service import _TTSWorker
+
+    class _Refusing(tts.TtsProvider):
+        id = "_t_plugin_refusing"
+        label = "插件（替身）"
+        names_output = True
+
+        def plan(self, values):
+            return {"ext": "mp3"}
+
+        def synth(self, text, plan, out_path):
+            raise tts.TtsRefused(tts.REFUSED_DISABLED, "当前档未开放此能力（tts）")
+
+    class _Local(tts.TtsProvider):
+        id = "_t_local_after"
+        label = "本地（替身）"
+        spoken: list[str] = []
+
+        def plan(self, values):
+            return {"ext": "mp3"}
+
+        def synth(self, text, plan, out_path):
+            type(self).spoken.append(text)
+            Path(out_path).write_bytes(b"local-voice")
+
+    for fake in (_Refusing(), _Local()):
+        monkeypatch.setattr(type(fake), "availability", lambda self, values: "", raising=False)
+        tts.register(fake)
+    try:
+        done = []
+
+        def collect(path, text, error):
+            done.append((path, error))
+
+        attempts = [
+            tts.TtsAttempt(provider="_t_plugin_refusing", plan={"ext": "mp3"}),
+            tts.TtsAttempt(provider="_t_local_after", plan={"ext": "mp3"}),
+        ]
+        worker = _TTSWorker("这句不该出声。", attempts, [tmp_path / "a.mp3", tmp_path / "b.mp3"], collect)
+        worker.start()
+        worker.join(10)
+        assert not worker.is_alive()
+
+        assert _Local.spoken == [], "插件已经说了不行的这一次，本地引擎不得接手出声"
+        assert len(done) == 1
+        assert tts.REFUSED_MARK in done[0][1] and tts.REFUSED_DISABLED in done[0][1]
+        assert "当前档未开放此能力" in done[0][1], "原因要原样带回（红线 7）"
+    finally:
+        tts.unregister("_t_plugin_refusing")
+        tts.unregister("_t_local_after")
+
+
+def test_unreachable_plugin_still_falls_through_to_the_local_engine(tmp_path, monkeypatch):
+    """对照：连不上不是结论——worker 照常往下试本地引擎。"""
+    import pet.tts as tts
+    from pet.voice.chime_service import _TTSWorker
+
+    class _Down(tts.TtsProvider):
+        id = "_t_plugin_down"
+        label = "插件（替身）"
+        names_output = True
+
+        def plan(self, values):
+            return {"ext": "mp3"}
+
+        def synth(self, text, plan, out_path):
+            raise RuntimeError("DSH 语音合成请求失败：Connection refused")
+
+    class _Local(tts.TtsProvider):
+        id = "_t_local_after_down"
+        label = "本地（替身）"
+
+        def plan(self, values):
+            return {"ext": "mp3"}
+
+        def synth(self, text, plan, out_path):
+            Path(out_path).write_bytes(b"local-voice")
+
+    for fake in (_Down(), _Local()):
+        monkeypatch.setattr(type(fake), "availability", lambda self, values: "", raising=False)
+        tts.register(fake)
+    try:
+        done = []
+
+        def collect(path, text, error):
+            done.append((path, error))
+
+        attempts = [
+            tts.TtsAttempt(provider="_t_plugin_down", plan={"ext": "mp3"}),
+            tts.TtsAttempt(provider="_t_local_after_down", plan={"ext": "mp3"}),
+        ]
+        target = tmp_path / "local.mp3"
+        worker = _TTSWorker("连不上也要有声。", attempts, [tmp_path / "a.mp3", target], collect)
+        worker.start()
+        worker.join(10)
+        assert not worker.is_alive()
+
+        assert done == [(str(target), "")]
+        assert target.read_bytes() == b"local-voice"
+    finally:
+        tts.unregister("_t_plugin_down")
+        tts.unregister("_t_local_after_down")
+
+
+def test_slot_disabled_verdict_is_quiet_but_other_verdicts_are_reported(tmp_path, monkeypatch, caplog):
+    """档关了语音生成 = 用户自己的设置：不冒「合成失败」的泡；其它结论照常留痕 + 冒泡。"""
+    import pet.tts as tts
+
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+
+    assert service.speak("这个档不念。") is True
+    _WorkerSpy.instances[-1].finish(error=f"{tts.REFUSED_MARK}{tts.REFUSED_DISABLED}：当前档未开放此能力（tts）")
+    assert app.win.bubbles == [], "按设置不出声不是故障，不该每句回复都弹一个「合成失败」"
+
+    assert service.speak("链全失败。") is True
+    _WorkerSpy.instances[-1].finish(error=f"{tts.REFUSED_MARK}tts-failed：全部合成供应商失败 → edge-tts：down")
+    assert any("语音合成失败" in text for text, _ in app.win.bubbles), "真失败仍要显式告诉用户（红线 7）"
+    with caplog.at_level("WARNING", logger="pet.voice.chime_service"):
+        assert service.speak("再来一次。") is True
+        _WorkerSpy.instances[-1].finish(error=f"{tts.REFUSED_MARK}tts-failed：全部合成供应商失败")
+    assert any("只出文字" in record.getMessage() for record in caplog.records), "日志要说清是「按设置不出声」"
+
+
+def test_speak_scope_reaches_every_attempt_and_the_plugin_step_gets_the_cache_dir(tmp_path, monkeypatch, dsh_connected):
+    """会话 / 入口随每个尝试下传；DSH 那一环另外拿到缓存目录（它要按插件的键落文件）。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    service.apply_config()
+
+    assert service.speak("带归属的一句。", session_id="sess-1", entry="pet-shot") is True
+
+    worker = _WorkerSpy.instances[-1]
+    assert all(a.plan.get("session_id") == "sess-1" and a.plan.get("entry") == "pet-shot"
+               for a in worker.attempts)
+    plugin = next(a for a in worker.attempts if a.provider == "dsh")
+    assert plugin.plan["cache_dir"] == str(service._cache_dir)
+
+
+def test_pending_speech_carries_its_entry_through_the_queue(tmp_path, monkeypatch, dsh_connected):
+    """通道忙时排队的那一句，出队时归属不能丢。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    service.apply_config()
+    service._busy = True
+
+    assert service.speak("排队的一句。", entry="pet-screen") is True
+    assert service._pending_speech == "排队的一句。"
+
+    service._busy = False
+    service._drain_pending_speech()
+
+    worker = _WorkerSpy.instances[-1]
+    assert all(a.plan.get("entry") == "pet-screen" for a in worker.attempts)
+    assert service._pending_entry == "", "出队后清空，不串给下一条"
+
+
+def test_requeued_speech_keeps_its_scope_through_the_play_time_detour(
+        tmp_path, monkeypatch, dsh_connected):
+    """合成回来那一刻通道被占 → 回队的那一句，等它出队重新合成时归属还在。
+
+    与上一条（``speak()`` 时通道忙）是两条不同的入队路径：这一条要先起合成、
+    播放前重判占用才回队（P2-3）。归属若在这里丢了，通道空出来后重新合成的那一句
+    会按未绑档念。
+    """
+    service, _app, _cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    service.apply_config()
+    engaged = {"now": False}
+    monkeypatch.setattr(service, "_player_engaged", lambda: engaged["now"])
+    text = "回队的一句。"
+
+    assert service.speak(text, log_tag="回复朗读", respect_quiet=False,
+                         session_id="sess-home", entry="pet-screen") is True
+    worker = _WorkerSpy.instances[-1]
+    assert worker.text == text and service._pending_speech is None, "通道空闲：直接起合成，不入队"
+
+    engaged["now"] = True                        # 合成期间通道被别的音频接管
+    worker.finish()
+    _qapp().processEvents()
+
+    assert service._pending_speech == text, "这一句回队，不顶掉正在播的"
+    assert service._pending_session_id == "sess-home"
+    assert service._pending_entry == "pet-screen", "回队时会话与入口都要随队带回"
+
+    engaged["now"] = False                       # 通道空出 → 下一拍出队
+    service._terminal_statuses = ("END",)
+    service._on_media_status("END")
+    assert service._pending_speech is None
+    again = _WorkerSpy.instances[-1]
+    assert again is not worker and again.text == text, "缓存问不到插件（文件名由插件定）→ 重新合成"
+    assert [(a.plan.get("session_id"), a.plan.get("entry")) for a in again.attempts] == [
+        ("sess-home", "pet-screen")] * len(again.attempts), "重新合成的这一句仍带着原来的归属"
+
+
+def test_aux_precache_remembers_a_plugin_verdict_too(tmp_path, monkeypatch, dsh_connected):
+    """插件对预合成的回答是「按设置不出声」：同样问过一次就算数，且不冒泡。
+
+    没有这一笔，抽签服务的重试链会对着同一个结论一遍遍起线程去问。
+    """
+    from pet.tts import REFUSED_DISABLED, REFUSED_MARK
+
+    service, _app, _cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    service.apply_config()
+    text = "今天也要认真工作呀。"
+
+    assert service.precache(text, log_tag="每日一签") is True
+    assert len(_WorkerSpy.instances) == 1
+    _WorkerSpy.instances[0].finish(
+        error=f"{REFUSED_MARK}{REFUSED_DISABLED}：当前档未开放此能力（tts）")
+
+    assert service.precache(text, log_tag="每日一签") is True
+    assert len(_WorkerSpy.instances) == 1, "插件已经答过，同一段文本不再重复问"
+    assert service._player.plays == 0
+    assert _app.win.bubbles == [], "按设置不出声，不冒泡"
+
+
+def test_aux_precache_with_plugin_asks_once_then_remembers(tmp_path, monkeypatch, dsh_connected):
+    """每日一签的预热：问过一次就算数，调用方的重试不再每次都起一路合成。
+
+    文件名既然要问插件才知道，``precache()`` 就没有「查本地缓存命中」这条路了；
+    没有这份记忆，抽签服务的重试链会一遍遍起线程去问同一个问题。
+    """
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    service.apply_config()
+    text = "今天也要认真工作呀。"
+
+    assert service.precache(text, log_tag="每日一签") is True
+    assert len(_WorkerSpy.instances) == 1
+    assert _WorkerSpy.instances[0].attempts[0].provider == "dsh", "预热也必须按档问插件"
+    _WorkerSpy.instances[0].finish()
+
+    assert service.precache(text, log_tag="每日一签") is True
+    assert len(_WorkerSpy.instances) == 1, "同一段文本不重复起合成"
+    assert service._player.plays == 0, "预热永不出声"
+
+
+def test_placeholder_path_separates_scopes_so_old_audio_never_crosses_slots(tmp_path, monkeypatch, dsh_connected):
+    """插件没给键（旧插件）时的兜底落点也要按归属分开：两个档的同一句话不许落到同一个文件。"""
+    from pet.tts import TtsAttempt
+
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    _local_chain_ready(monkeypatch)
+    service.apply_config()
+    plugin = next(a for a in service._usable_attempts() if a.provider == "dsh")
+
+    def placeholder(**scope):
+        attempt = TtsAttempt(provider=plugin.provider, values=dict(plugin.values),
+                             plan={**plugin.plan, **scope})
+        return service._cache_path("好呀。", attempt)
+
+    paths = [placeholder(session_id="sess-slot-a"), placeholder(session_id="sess-slot-b"),
+             placeholder(entry="pet-screen"), placeholder()]
+    assert len(set(paths)) == 4
+    assert all(p.parent == service._cache_dir and p.suffix == ".mp3" for p in paths)
 
 
 def test_speak_queues_instead_of_interrupting_when_channel_is_busy(tmp_path, monkeypatch):

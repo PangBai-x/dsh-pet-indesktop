@@ -79,7 +79,8 @@ def _local_backend_ids() -> frozenset:
 DEFAULT_BACKEND = BACKEND_EDGE
 DEFAULT_TTS_FALLBACK = True
 #: 语音总开关（D86，取代 D54 的「使用插件的语音合成」）：开 = DSH 已连接时插件
-#: 合成排链首、失败退本地引擎；关 = 所有 TTS 静音。默认开。
+#: 合成排链首、**连不上**时退本地引擎（插件可达并给出结论——失败或按设置不出声——
+#: 则只出文字，见 ``pet/tts/dsh.py``）；关 = 所有 TTS 静音。默认开。
 DEFAULT_VOICE_ENABLED = True
 
 # edge-tts 中英文音色下拉列表（value=音色名，label=友好中文标签）。
@@ -240,7 +241,8 @@ def synth_attempts(cfg: dict, secrets: dict | None = None) -> tuple[tts.TtsAttem
     secret_map = secrets or {}
     attempts: list[tts.TtsAttempt] = []
     # 插件合成优先（D86 语音总开关的「开」语义）：DSH 已连接时把 dsh 放链首，
-    # 失败由本地链兜底。总开关关着时服务层根本不会走到这里（全部静音）。
+    # **连不上**由本地链兜底（插件给出结论时服务层停链、不退本地，R24 追加）。
+    # 总开关关着时服务层根本不会走到这里（全部静音）。
     # 配置只在 DSH 插件（红线 8）。
     if tts.dsh.ready() and backend != "dsh":
         order = ["dsh", *order]

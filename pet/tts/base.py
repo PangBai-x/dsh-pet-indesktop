@@ -25,7 +25,11 @@ voice_chime*、config.py、UI 或服务层**（配置键仍需在 config.py 登�
    （``pet/tts_secrets``），服务层读出后注入 ``values``，**绝不进 config.json**；
 3. ``flavor()`` 只放「影响音频内容」的参数，密钥与纯展示参数不要放——它进缓存键；
 4. 拿不到依赖/凭据时不要静默降级成空音频：抛 ``TtsUnavailable(code)``（code 与
-   ``availability()`` 的原因码一致），服务层据此回退到下一个后端并给出可操作提示。
+   ``availability()`` 的原因码一致），服务层据此回退到下一个后端并给出可操作提示；
+5. 上游（DSH 插件）对这次合成给出了**明确结论**时抛 ``TtsRefused(code)``：服务层据此
+   **停掉**尝试链、只留痕。结论里已经包含了用户配置的全部意图（这个档关了语音生成 /
+   整条链连 Edge 兜底都失败 / 没配供应商且兜底未开），再退到别的后端出声等于绕过
+   用户的设置。注意区分：「连不上」仍是普通异常 / ``TtsUnavailable``，服务层照常回退。
 """
 
 from __future__ import annotations
@@ -86,6 +90,28 @@ class TtsUnavailable(RuntimeError):
         self.code = code
 
 
+#: ``TtsRefused`` 的原因码：这个档 / 入口按设置关了语音生成（D22）。它不是故障，是
+#: 用户自己的设置——服务层只记一条 info，不冒「合成失败」的泡。
+REFUSED_DISABLED = "tts-disabled"
+#: worker 把逐环错误拼成一个字符串回传；拒绝那一环带这个前缀，服务层据此认出
+#: 「上游已经给了结论」并停掉整条链（见 ``_TTSWorker._synthesize_attempts``）。
+REFUSED_MARK = "[不出声]"
+
+
+class TtsRefused(RuntimeError):
+    """上游对这次合成给出了**明确结论**——不是「连不上」，是「连上了，它说不行」。
+
+    典型：DSH 插件按档的 TTS 设置拒绝（本档关了语音生成）、整条链含 Edge 兜底都
+    失败、没配供应商且 Edge 兜底未开。此时**不该再出声**：服务层收到它就停掉尝试链，
+    不回退到任何别的后端（否则「都失败、Edge 未开或失败就只出文字」会被本地引擎
+    绕过），只按原因留痕。``code`` 是上游的原因码，``str()`` 是给人看的一句。
+    """
+
+    def __init__(self, code: str, message: str = "") -> None:
+        super().__init__(message or code)
+        self.code = code
+
+
 class TtsProvider:
     """provider 基类：子类至少要给出 ``id`` / ``label`` / ``plan()`` / ``synth()``。"""
 
@@ -101,6 +127,11 @@ class TtsProvider:
     #: 供应者（如 DSH 插件合成）：不占引擎下拉、不带本地参数行，由链序逻辑
     #: 自行安排（D54：桌宠只留 edge / Windows 本地两个可配引擎）。
     in_settings: bool = True
+    #: ``synth()`` 的返回值是「最终缓存文件路径」（见 :meth:`synth`）。True = 这段音频
+    #: 叫什么名字由**上游**决定（DSH 插件按档的 TTS 配置算内容哈希键），调用方问过
+    #: 才知道：合成前不得拿自己预算的路径当缓存命中，也不得让后面的后端抢在它前面
+    #: 命中——否则档的音色会被本地旧音频顶掉。
+    names_output: bool = False
     #: 不可用时的用户可见提示（给「怎么办」，不是「失败了」）
     unavailable_message: str = ""
     #: 不可用原因码（availability() 返回它；服务层据此选提示）
@@ -160,8 +191,14 @@ class TtsProvider:
         return values, ""
 
     # ------------------------------------------------------------ IO 层
-    def synth(self, text: str, plan: dict, out_path) -> None:
-        """真正合成并把音频写到 ``out_path``；失败抛异常（缺依赖/凭据用 TtsUnavailable）。"""
+    def synth(self, text: str, plan: dict, out_path) -> str | None:
+        """真正合成并把音频写到 ``out_path``；失败抛异常（缺依赖/凭据用 TtsUnavailable）。
+
+        返回值（``names_output`` 为 True 时有意义）：最终缓存文件路径。音频已经写进
+        ``out_path`` 的，由调用方原子换名到这个路径；返回的路径上已经有完整音频的
+        （上游内容哈希键相同 = 同一段音频，这次没必要重新下载），调用方直接用它、
+        不再换名。返回 ``None`` / 空串 = 用调用方预算的路径。
+        """
         raise NotImplementedError
 
 

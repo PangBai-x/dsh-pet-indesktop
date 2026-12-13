@@ -34,6 +34,9 @@
    ``pytest_configure`` 时 dup 好，不受输出捕获影响。临时改时限：
    ``pytest -o faulthandler_timeout=60``（不要在 conftest 里另起一套
    ``dump_traceback_later``——内置插件每条用例结束都会把那唯一的定时器取消掉）。
+   它管不到的一种情形：原生崩溃之后进程冻住，连这份转储都打不出来（2026-12-13 的
+   一次全量等了 37 分钟）。进程外的兜底是 ``scripts/run_full_suite.py`` 的看门狗——
+   全量一律经它跑（见 AGENTS「Change discipline」）。
 """
 
 import sys

@@ -3214,9 +3214,10 @@ class OverlayShell(QObject):
             return
         self._look_bubble(text, max(4000, min(12000, len(text) * 150)))
         # 识屏回复也是「AI 回复」：送进同一个完成订阅，「念出回复」才能覆盖它。
+        # 带上入口名：念的时候按这个入口在插件里绑定的档（fork R24 追加）。
         from .chat_reply_voice import notify_reply_finished
 
-        notify_reply_finished(text)
+        notify_reply_finished(text, entry="pet-screen")
         sync = self.on_look_synced
         if callable(sync):
             sync(user_text, text)

@@ -277,6 +277,13 @@ class _TTSWorker(threading.Thread):
     线程不直接碰 Qt 对象；完成后把结果交给 owner 提供的回调（owner 在
     GUI 线程，回调触发 queued 信号桥接）。
 
+    **provider 可以指定最终文件**（``TtsProvider.names_output``，DSH 那一环用）：音频
+    叫什么名字由上游按「档的 TTS 配置 + 文本」算，``synth()`` 把路径随结果返回，
+    这里认它而不是调用方预算的 ``paths``。
+
+    **上游给了结论就停链**（``TtsRefused``）：那个错误不是「换下一个后端再试试」的
+    信号，本环之后的尝试一个都不做（见 :meth:`_synthesize_attempts`）。
+
     **落盘是原子的**：合成写的是同目录临时文件（``*.part``），成功后 ``_publish()``
     换名到最终缓存路径。直接写最终路径时，进程在合成中途退出（本线程是 daemon，
     随进程被斩）会留下永久截断的文件，而 ``_cache_hit`` 只看"存在且非空"→ 天天
@@ -321,7 +328,16 @@ class _TTSWorker(threading.Thread):
             # 会随着合成次数无界增长。
             _register_live_temp(temp_path)
             try:
-                provider.synth(self._text, attempt.plan, temp_path)
+                named = provider.synth(self._text, attempt.plan, temp_path)
+            except tts.TtsRefused as exc:
+                # 上游（DSH 插件）连上了并对这次合成下了结论：档关了语音生成、整条链
+                # 连 Edge 兜底都失败……再往下试本地引擎 = 绕过用户在插件里的设置出声。
+                # 停链，把结论原样带回（服务层据此只出文字并留痕）。
+                self._discard_partial(temp_path)
+                errors.append(f"{tts.REFUSED_MARK}{exc.code}：{exc}")
+                logger.warning("%s 对本次合成给了结论，不再尝试其它合成后端（%s）：%s",
+                               provider.id, exc.code, exc)
+                break
             except tts.TtsUnavailable as exc:
                 # provider 在合成时才发现自己不可用（缺库 / 缺 Key）
                 self._discard_partial(temp_path)
@@ -338,6 +354,14 @@ class _TTSWorker(threading.Thread):
                 continue
             finally:
                 _unregister_live_temp(temp_path)
+            final_path = Path(path)
+            if named:
+                # provider 指定了最终文件（上游内容哈希键）：这个键本地已有完整音频时
+                # provider 没有再下载，直接认那份，不碰临时文件。
+                final_path = Path(str(named))
+                if _nonempty_file(final_path):
+                    self._on_done(str(final_path), self._text, "")
+                    return
             if not _nonempty_file(temp_path):
                 # 服务端「成功」但没给音频（0 字节）：也算失败，别留下空缓存
                 errors.append(f"{provider.id}: 服务端未返回音频（空文件）")
@@ -345,13 +369,13 @@ class _TTSWorker(threading.Thread):
                 continue
             # 换名成功才回成功回调：换名失败等于这段音频没落进缓存，
             # 报成功会让到点的缓存命中路径播一个不存在的文件。
-            if not self._publish(temp_path, Path(path)):
+            if not self._publish(temp_path, final_path):
                 errors.append(f"{provider.id}: 缓存换名失败")
                 self._discard_partial(temp_path)
                 continue
-            self._on_done(str(path), self._text, "")
+            self._on_done(str(final_path), self._text, "")
             return
-        fallback_path = str(self._paths[0]) if self._paths else ""
+        fallback_path = next((str(p) for p in self._paths if p), "")
         self._on_done(fallback_path, self._text, "|".join(errors) or "没有可用的合成后端")
 
     @staticmethod
@@ -468,6 +492,9 @@ class VoiceChimeService:
         self._synthesis_respect_quiet = True
         # D98：与本次合成随行的会话 id（朗读按钮带的）；播放被接管回队时随队带回。
         self._synthesis_session_id = ""
+        # 与本次合成随行的入口名（R24 追加）：没有会话 id、但知道属于哪个入口的出声
+        # （识屏回复 / 主动消息的取件）用它让插件找到档。与 _synthesis_session_id 同生命周期。
+        self._synthesis_entry = ""
         # 本次合成的时间戳：只在"播放时刻通道被接管、报时项回队"时原样带回
         # _queued_fire（气泡文本随队携带，该字段本身对播放无影响）。同生命周期。
         self._synthesis_now: datetime | None = None
@@ -495,6 +522,13 @@ class VoiceChimeService:
         # 与 _pending_speech 同生命周期：入队置位、出队消费后清空；无会话的调用方
         # （报时/节日）留空。
         self._pending_session_id = ""
+        # 入口名同样随队（与 _pending_session_id 同生命周期）：没有会话 id、但知道
+        # 属于哪个入口的出声（识屏回复 / 主动消息）用它。
+        self._pending_entry = ""
+        # 旁路预合成（每日一签）的「本进程内已经问过上游」记忆：文本集合。文件名要
+        # 问过 DSH 才知道（见 _asks_output），precache() 没有本地命中可查，不记一笔
+        # 调用方的重试链就会一遍遍起线程问同一个问题。
+        self._prewarmed: set[str] = set()
         # D86：当前在播的 `speak()` 文本（None = 当前在播的不是外部播报）。
         # 媒体终止/播放错误时据此回报「哪一段真的念完了」——语音输入的回答气泡
         # 靠它决定何时收起；报时（role="play"）不参与。
@@ -611,6 +645,7 @@ class VoiceChimeService:
         # 待播队列同样作废：关掉开关/退出后不该再补播一条排队的语音。
         self._pending_speech = None
         self._pending_session_id = ""
+        self._pending_entry = ""
         self._queued_fire = None
         # 合成锁一并松开：当前产品路径 stop() 之后这个对象即被丢（``_sync_chime_service``
         # 把引用置 None，下次懒创建的是新实例），所以这不是可达路径的修复，而是**防复用**：
@@ -642,6 +677,8 @@ class VoiceChimeService:
         self._precache_text = None
         self._precache_bubble = None
         self._precache_path = None
+        # 旁路预合成的「本进程内已问过」记忆一并作废（见 precache）。
+        self._prewarmed = set()
         self._prune_cache()
 
     # ------------------------------------------------------------ 对外入口
@@ -666,7 +703,7 @@ class VoiceChimeService:
         self._fire(build_chime_sentence(now, self._cfg), now, build_bubble_sentence(now, self._cfg))
 
     def speak(self, text: str, *, log_tag: str = "外部播报", respect_quiet: bool = True,
-              session_id: str = "") -> bool:
+              session_id: str = "", entry: str = "") -> bool:
         """向本服务（进程内唯一的音频通道）提交一段**纯语音**播报，不含气泡。
 
         供节日提醒等功能复用：合成、缓存、播放与报时**共用同一套**，因此结构上
@@ -695,6 +732,11 @@ class VoiceChimeService:
 
         返回 False 仅表示文本为空；edge-tts 不可用时只记日志、不出声（调用方的
         气泡照常）。
+
+        ``session_id`` / ``entry`` 是这段话的**归属**（R24 追加：所有出声按所属档的 TTS
+        链）。有对话的带会话 id；只知道入口的（识屏回复、主动消息）带入口名；都不带
+        的（报时 / 节日 / 待办 / 自言自语）由 DSH 那一环按桌宠主对话的入口算。它们只
+        影响向插件要音频时按哪个档的配置念，本地引擎不看。
         """
         stripped = (text or "").strip()
         if not stripped:
@@ -714,10 +756,12 @@ class VoiceChimeService:
             self._pending_speech = stripped
             self._pending_respect_quiet = respect_quiet
             self._pending_session_id = str(session_id or "")
+            self._pending_entry = str(entry or "")
             logger.info("%s：音频通道忙，已排队待播", log_tag)
             return True
         self._fire(stripped, datetime.now(), None, show_bubble=False, role="speak",
-                   respect_quiet=respect_quiet, session_id=str(session_id or ""))
+                   respect_quiet=respect_quiet, session_id=str(session_id or ""),
+                   entry=str(entry or ""))
         return True
 
     @property
@@ -767,7 +811,7 @@ class VoiceChimeService:
         # 键里的 provider flavor 也由 ``_cache_path`` 统一带上：自己拼平铺 dict 会
         # 落到另一个键上，预览永远命中不了这里合出来的文件。
         paths = [self._cache_path(stripped, attempt) for attempt in attempts]
-        if any(_cache_hit(path) for path in paths):
+        if stripped in self._prewarmed or self._cache_hit_before_asking(attempts, paths):
             return True
         if self._busy:
             # 通道忙（多半是上一段预合成在飞）：这次放弃，**由调用方稍后重试**。
@@ -884,7 +928,8 @@ class VoiceChimeService:
         self._precache_slot = next_slot
         self._precache_text = sentence
         self._precache_bubble = bubble
-        self._precache_path = next((str(p) for p in paths if _cache_hit(p)), None)
+        hit = self._cache_hit_before_asking(attempts, paths)
+        self._precache_path = str(hit) if hit is not None else None
         if self._precache_path:
             logger.info("预合成命中已有缓存：%s", Path(self._precache_path).name)
             return
@@ -960,10 +1005,33 @@ class VoiceChimeService:
                 attempt.values = values
                 attempt.plan = provider.plan(values)
                 self._announce_once(note)
+            if getattr(provider, "names_output", False):
+                # 它的音频按上游的内容哈希键落文件（见 _cache_path）：把本服务的缓存
+                # 目录交给它。plan 是每次新建的字典，改它不污染别的合成。
+                attempt.plan = {**attempt.plan, "cache_dir": str(self._cache_dir)}
             if provider.availability(attempt.values):
                 continue
             usable.append(attempt)
         return tuple(usable)
+
+    @staticmethod
+    def _asks_output(attempt: tts.TtsAttempt) -> bool:
+        """这一环的缓存文件名要**问过上游**才知道（``TtsProvider.names_output``）。"""
+        return bool(getattr(tts.get(attempt.provider), "names_output", False))
+
+    def _cache_hit_before_asking(self, attempts, paths) -> Path | None:
+        """合成**之前**就能确定的缓存命中；问到「文件名由上游定」的那一环就停。
+
+        那一环之后的后端也不许先命中。它们的旧音频不分档、可能是换音色之前合的，
+        抢在插件前面出声，用户听到的就不是这个档在插件里配的声音——要出声，先问
+        插件（R24 追加：所有出声按所属档的 TTS 链）。
+        """
+        for attempt, out_path in zip(attempts, paths):
+            if self._asks_output(attempt):
+                return None
+            if _cache_hit(out_path):
+                return out_path
+        return None
 
     def _announce_once(self, note: str) -> None:
         """同一条提示每个进程只弹一次（避免每次报时都重复刷屏）。"""
@@ -980,13 +1048,26 @@ class VoiceChimeService:
         键取**这个 attempt 自己**的 provider + values（``_usable_attempts`` 已跑过
         ``preflight``）：即时合成、预合成、缓存查找三处传的都是同一份 resolved
         attempt，音色被自动回退后产物仍按实际合成输入命名，不会挂在配置原音色名下。
+
+        文件名由上游定的那一环（``_asks_output``）**没有**可查的缓存路径：真正落盘的
+        名字是插件按「档的 TTS 配置 + 文本」算的键（worker 合成后才拿到）。这里给的
+        只是「上游没给键时」的兜底落点——它同样按归属（会话 / 入口）分开，两个档的
+        同一句话在任何情况下都不会落到同一个文件上。
         """
+        if self._asks_output(attempt):
+            import hashlib
+
+            scope = f"{attempt.plan.get('session_id') or ''}|{attempt.plan.get('entry') or ''}"
+            digest = hashlib.sha1(
+                f"{text}|{attempt.provider}|unkeyed|{scope}".encode("utf-8")
+            ).hexdigest()[:16]
+            return self._cache_dir / f"unkeyed-{digest}.{attempt.ext}"
         key = cache_key(text, provider_id=attempt.provider, values=attempt.values)
         return self._cache_dir / f"{key}.{attempt.ext}"
 
     def _fire(self, sentence: str, now: datetime, bubble_text: str | None = None,
               *, show_bubble: bool = True, role: str = "play",
-              respect_quiet: bool = True, session_id: str = "") -> None:
+              respect_quiet: bool = True, session_id: str = "", entry: str = "") -> None:
         """播报一次。
 
         语音用口播文本 ``sentence``（同时作为合成输入与缓存键）；气泡用
@@ -1012,14 +1093,14 @@ class VoiceChimeService:
         if not attempts:
             self._notify_missing_tts()
             return
-        if session_id:
-            # D98：会话 id 经每次新建的 attempt.plan 透传给 DSH provider（它据此让
-            # 插件走 D64 档绑定，与 Web 同文同键）。plan 不进 flavor/缓存键，桌面
-            # 本地缓存行为不变；attempts 由 _usable_attempts() 每次新建，改它不污染
-            # 其它合成。无会话的调用方（报时/节日等）不带，行为逐字同旧。
+        if session_id or entry:
+            # 归属（D98 会话 id；R24 追加入口名）经每次新建的 attempt.plan 透传给 DSH
+            # provider：插件据此找到这条话所属的档，按那个档的 TTS 链与语音开关办。
+            # plan 不进本地引擎的缓存键（它们不认档）；DSH 那一环的本地文件名由插件
+            # 的键决定。attempts 由 _usable_attempts() 每次新建，改它不污染其它合成。
             attempts = tuple(
                 tts.TtsAttempt(provider=a.provider, values=dict(a.values),
-                               plan={**a.plan, "session_id": session_id})
+                               plan={**a.plan, "session_id": session_id, "entry": entry})
                 for a in attempts
             )
         bubble = bubble_text if bubble_text is not None else build_bubble_sentence(now, self._cfg)
@@ -1035,9 +1116,10 @@ class VoiceChimeService:
         # 缓存命中（含预合成已完成）直接播放，零网络延迟；合成中不阻塞缓存播放。
         # 命中要求文件非空：失败的合成会留下 0 字节文件，只判 exists() 会把它当成
         # 「已有缓存」→ 播出一声静音且再也不重新合成。
-        for out_path in paths:
-            if not _cache_hit(out_path):
-                continue
+        # 文件名要问上游的那一环（DSH）没有合成前可查的缓存：问到它就先去问，
+        # 本地旧缓存不抢播（_cache_hit_before_asking）。
+        hit = self._cache_hit_before_asking(attempts, paths)
+        for out_path in ([hit] if hit is not None else []):
             if role in PRECACHE_ROLES:
                 # 预合成（报时 / 旁路）撞上已有缓存：什么都不做。**不能往下走播放
                 # 分支**——那会让"我只是想提前合好"变成"偷偷播了一次"。
@@ -1073,6 +1155,7 @@ class VoiceChimeService:
         self._synthesis_role = role
         self._synthesis_respect_quiet = respect_quiet
         self._synthesis_session_id = session_id
+        self._synthesis_entry = entry
         self._synthesis_now = now
         self._pending_bubble = bubble if show_bubble else None
         # 本次合成有效：清掉上一次 stop() 留下的作废标记，
@@ -1173,13 +1256,15 @@ class VoiceChimeService:
         self._synthesis_respect_quiet = True
         session_id = getattr(self, "_synthesis_session_id", "")
         self._synthesis_session_id = ""
+        entry = getattr(self, "_synthesis_entry", "")
+        self._synthesis_entry = ""
         self._busy = False
         # 本次合成已有结局：**结算**看门狗表（不是裸撤）——播放接管那一支可能还挂着
         # （手动通道没有 tick，撤了就再也没人续命），由 _disarm_unlock_timer 按剩余
         # 期限重算。若 drain 又起了新合成，_fire 会重新布一道。
         self._disarm_unlock_timer()
         try:
-            self._handle_synthesized(role, path, text, error, respect_quiet, session_id)
+            self._handle_synthesized(role, path, text, error, respect_quiet, session_id, entry)
         finally:
             # 任何结局（完成/失败/已停止）都必须结算排队项：_stopped 时
             # _drain 内部丢弃，其余情况补播——不能让到点报时静默消失。
@@ -1212,11 +1297,15 @@ class VoiceChimeService:
                    respect_quiet=respect_quiet)
 
     def _handle_synthesized(self, role: str, path: str, text: str, error: str,
-                            respect_quiet: bool = True, session_id: str = "") -> None:
+                            respect_quiet: bool = True, session_id: str = "",
+                            entry: str = "") -> None:
         if self._stopped:
             # stop()（关闭开关 / 应用退出）之后才回来的结果：不再回放/气泡——
             # 否则「关掉语音报时之后又响一声」，退出路径上还可能触碰正在析构的窗口。
             logger.info("语音报时已停止，丢弃迟到的合成结果：%s", Path(path).name)
+            return
+        if error and error.startswith(tts.REFUSED_MARK):
+            self._note_verdict(role, text, error)
             return
         if error:
             if error == EDGE_TTS_MISSING:
@@ -1258,6 +1347,7 @@ class VoiceChimeService:
             # 旁路预合成完成：缓存文件已经在按自己文本算出的 key 上，**没有占位要记**
             # ——记进 ``_precache_path`` 会把它挂到报时那个槽位上（覆盖报时的完成结果）。
             # 这里的 return 同时挡住下面的播放出口：写日志时"提前合好"绝不出声。
+            self._prewarmed.add(text)
             logger.info("旁路预合成完成：%s", Path(path).name)
             return
         if self._recording_pause or (respect_quiet and self._quiet_muted()):
@@ -1288,6 +1378,7 @@ class VoiceChimeService:
                 self._pending_speech = text
                 self._pending_respect_quiet = respect_quiet
                 self._pending_session_id = session_id
+                self._pending_entry = entry
                 return
             self._current_respect_quiet = respect_quiet
             self._playing_speech_text = text
@@ -1311,6 +1402,28 @@ class VoiceChimeService:
             return
         self._current_respect_quiet = respect_quiet
         self._play_and_bubble(path, text, self._pending_bubble)
+
+    def _note_verdict(self, role: str, text: str, error: str) -> None:
+        """上游对这次合成给了结论（见 ``_TTSWorker._synthesize_attempts``）：只出文字。
+
+        结论分两种语气。「这个档关了语音生成 / 额度用完」是用户自己在插件里的设置，
+        不是故障——只记一条 info，不冒泡（否则每句回复都弹「合成失败」）。其余的
+        （整条链连 Edge 兜底都失败、没配供应商且兜底未开）是真没念出来：留 warning
+        并冒泡说明（红线 7）。两种都不再试任何别的后端。
+
+        预合成角色被拒时不冒泡；旁路预合成（每日一签）顺便记进「已问过」，免得调用
+        方的重试链对着同一个结论一遍遍问。
+        """
+        detail = error[len(tts.REFUSED_MARK):]
+        by_setting = detail.startswith(tts.REFUSED_DISABLED)
+        if role == AUX_PRECACHE_ROLE:
+            self._prewarmed.add(text)
+        if by_setting:
+            logger.info("这个档按设置不出语音，只出文字：%s", detail)
+            return
+        logger.warning("语音没有念出来，只出文字：%s", detail)
+        if role not in PRECACHE_ROLES:
+            self._bubble(f"语音合成失败（{detail[:40]}…）")
 
     def _play_and_bubble(self, path: str, text: str, bubble_text: str | None = None) -> None:
         """播放音频并展示气泡。
@@ -1561,10 +1674,12 @@ class VoiceChimeService:
         # D98：随队携带的会话 id 一并取出并复位（与 _pending_speech 同生命周期）。
         session_id = getattr(self, "_pending_session_id", "")
         self._pending_session_id = ""
+        entry = getattr(self, "_pending_entry", "")
+        self._pending_entry = ""
         if not pending or self._stopped:
             return
         self._fire(pending, datetime.now(), None, show_bubble=False, role="speak",
-                   respect_quiet=respect_quiet, session_id=session_id)
+                   respect_quiet=respect_quiet, session_id=session_id, entry=entry)
 
     def _ensure_player(self) -> bool:
         if self._player is not None:
