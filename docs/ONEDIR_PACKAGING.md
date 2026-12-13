@@ -372,7 +372,9 @@ tag 推送的既有发布行为不变。每个工作流会把「这次构建的�
 summary（`git rev-parse HEAD`、`github.sha`、`python --version`、`node --version`、
 `pip freeze`）——三端 artifact 对不对得上，看这一步的 SHA。
 
-`pr-test.yml` 同样是 PR/push/手动三种触发：手动运行也有 `source_ref`，用于三端跨平台
+`pr-test.yml` 是 PR/手动两种触发（fork 2026-12-14 起 `push` 不再触发：本仓库以私有仓库
+发布，Actions 按分钟扣额度；守卫见 `tests/test_ci_workflows.py::test_main_push_does_not_trigger`）：
+手动运行也有 `source_ref`，用于三端跨平台
 对齐同一棵树。**PR 事件仍检出合并提交**（`refs/pull/N/merge`，见 run summary 里同时
 记录的 head sha 与 merge sha）——"集成后才有红绿判定"的语义不为对齐需求让步。
 

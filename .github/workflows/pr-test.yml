@@ -1,12 +1,13 @@
 name: PR Test Gate
 
-# PR/push 门禁：测试 + ruff。与三条 build-*.yml（tag/手动触发的打包发布）
+# PR 门禁：测试 + ruff。与三条 build-*.yml（tag/手动触发的打包发布）
 # 职责不同——本工作流给每个 PR 提供红绿判定，防止「测试只在本机是财富」。
+# fork（2026-12-14）：push 不再触发——本仓库以私有仓库发布，Actions 按分钟扣
+# 额度（Windows ×2、macOS ×10），而 main 上只有直接提交、没有 PR 可触发。
+# 要在 GitHub 上跑三端，用 Actions 页面的 Run workflow（workflow_dispatch）。
 
 on:
   pull_request:
-  push:
-    branches: [main]
   # 手动运行（Actions 页面 → Run workflow）：用于三端跨平台对齐——手动指定
   # source_ref 时三端检出同一棵树。PR 路径不受影响：PR 事件仍检出合并提交
   # （refs/pull/N/merge），保留「集成后才有红绿判定」的语义。

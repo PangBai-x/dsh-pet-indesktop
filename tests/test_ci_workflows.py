@@ -86,6 +86,15 @@ def _block(text: str, marker: str) -> str:
     return "\n".join(out)
 
 
+def _on_block(text: str) -> str:
+    """取顶层 ``on:`` 事件表本体（到下一个顶层键为止），已去掉注释行。"""
+    lines = text.splitlines()
+    start = lines.index("on:")
+    end = next(i for i in range(start + 1, len(lines))
+               if lines[i] and not lines[i].startswith((" ", "#")))
+    return _without_comments("\n".join(lines[start:end]))
+
+
 def _step_block(text: str, name: str) -> str:
     """按 ``- name: <name>`` 取一个 workflow step 的原文（缩进感知）。"""
     return _block(text, f"- name: {name}")
@@ -234,13 +243,21 @@ class TestPrTestWorkflow:
 
     def test_keeps_three_os_matrix_and_pr_integration_trigger(self):
         text = _text(PR_TEST)
-        # PR 集成语义（合并提交后才判红绿）+ main push 回归，不许为「同一 SHA」
-        # 把 PR 触发删掉或换成 head 检出
+        # PR 集成语义（合并提交后才判红绿），不许为「同一 SHA」把 PR 触发删掉或
+        # 换成 head 检出。上游此处的「+ main push 回归」在 fork 里已停用（见下一条）。
         assert "pull_request:" in text
-        assert "branches: [main]" in text
         matrix = _block(text, "matrix:")
         for os_name in ("windows-latest", "ubuntu-latest", "macos-latest"):
             assert os_name in matrix, f"{os_name} 真实 runner 必须保留在矩阵里"
+
+    def test_main_push_does_not_trigger(self):
+        # fork（2026-12-14）：本仓库以私有仓库发布，Actions 按分钟扣额度
+        # （Windows ×2、macOS ×10），而 main 上只有直接提交、没有 PR 可触发——
+        # 「push main 就跑三端全量」只会白烧额度。门禁保留 PR 与手动两个入口。
+        events = _on_block(_text(PR_TEST))
+        assert "pull_request:" in events
+        assert "workflow_dispatch:" in events
+        assert not re.search(r"\bpush\s*:", events), "PR 门禁不得随 main 推送开跑：私有仓库按分钟扣额度"
 
     def test_has_manual_dispatch_with_source_ref(self):
         text = _text(PR_TEST)
@@ -610,9 +627,13 @@ class TestWorkflowYamlShape:
         data = self._load(path)
         events = self._events(data)
         assert "workflow_dispatch" in events
-        assert "push" in events
         if path.name == "pr-test.yml":
+            # fork：PR 门禁不随 push 开跑（私有仓库按分钟扣额度）
             assert "pull_request" in events
+            assert "push" not in events
+        else:
+            # 三条 build-*.yml 照旧：打 tag 才自动构建并发布 Release
+            assert "push" in events
 
     @pytest.mark.parametrize("path", [PR_TEST, *BUILDS.values()], ids=lambda p: Path(p).name)
     def test_raw_on_key_is_not_quoted_away(self, path):
