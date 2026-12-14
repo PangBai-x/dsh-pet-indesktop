@@ -8,6 +8,11 @@ __pycache__/
 tmp_appdata/
 tests/_tmp_*/
 
+# pytest 自定临时根 / 会话临时目录（--basetemp .tmp-full-xxx 之类）：跑完全量删掉，
+# 但漏删时不能出现在 git status / GitHub Desktop 的「更改」里（几千个文件、几十 MB）
+.tmp-*/
+.pytest_tmp_*/
+
 # 素材：只提交 assets/characters（角色动画），其他 assets 内容不入库
 assets/*
 !assets/characters/
