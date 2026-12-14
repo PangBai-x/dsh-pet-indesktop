@@ -27,6 +27,14 @@ if "--ocr-worker" in sys.argv:
 
     sys.exit(_run_ocr_worker())
 
+# 同 pet_entry.py：提权开关的启动分流（冻结入口必须自己登记一份，pet/__main__
+# 不参与冻结启动），且必须在 import pet.app / 抢单实例门之前。
+from pet.elevation import maybe_relaunch_elevated
+
+_elevation_exit = maybe_relaunch_elevated()
+if _elevation_exit is not None:
+    sys.exit(_elevation_exit)
+
 from pet.app import main
 
 if __name__ == "__main__":

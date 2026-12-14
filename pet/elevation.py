@@ -92,6 +92,27 @@ def _build_relaunch_args() -> list[str]:
     return ["-m", "pet", *args, ELEVATION_ATTEMPT_FLAG]
 
 
+def _relaunch_program() -> str:
+    """提权子进程用的可执行文件。
+
+    源码运行且当前是控制台解释器（``python.exe``）时，优先用同目录的
+    ``pythonw.exe``：``ShellExecuteW runas`` 会给控制台程序**新开一个控制台
+    窗口**，用户看到的是「原来的控制台 + 新的控制台 + 桌宠」——实测反馈「勾了
+    管理员启动后变成两个窗口」就是它。pythonw 没有控制台，提权后只剩桌宠窗。
+
+    冻结包（``sys.frozen``）本来就是 windowed exe，原样返回。
+    """
+    exe = sys.executable
+    if getattr(sys, "frozen", False):
+        return exe
+    path = Path(exe)
+    if path.name.lower() == "python.exe":
+        windowed = path.with_name("pythonw.exe")
+        if windowed.is_file():
+            return str(windowed)
+    return exe
+
+
 def relaunch_elevated() -> bool:
     """以管理员权限重启当前进程（阻塞式发起；成功后调用方应立即退出）。
 
@@ -103,10 +124,11 @@ def relaunch_elevated() -> bool:
     import ctypes
 
     params = subprocess.list2cmdline(_build_relaunch_args())
-    logger.info("请求提权重启：%s %s", sys.executable, params)
+    program = _relaunch_program()
+    logger.info("请求提权重启：%s %s", program, params)
     try:
         result = ctypes.windll.shell32.ShellExecuteW(
-            None, "runas", sys.executable, params, None, 1  # SW_SHOWNORMAL
+            None, "runas", program, params, None, 1  # SW_SHOWNORMAL
         )
     except Exception:
         logger.warning("提权重启失败（降级为普通权限继续）", exc_info=True)

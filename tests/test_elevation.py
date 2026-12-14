@@ -81,7 +81,7 @@ def test_relaunch_builds_source_args_and_reports_success(monkeypatch):
     monkeypatch.setattr("ctypes.windll.shell32.ShellExecuteW", fake_shell_execute)
     assert elevation.relaunch_elevated() is True
     assert seen["verb"] == "runas"
-    assert seen["exe"] == sys.executable
+    assert seen["exe"] == elevation._relaunch_program()
     assert "--slot" in seen["params"] and "-m pet" in seen["params"]
     assert seen["params"].endswith(elevation.ELEVATION_ATTEMPT_FLAG), (
         "提权子进程必须带防环标记（环境变量穿不过 UAC，标记走 argv）"
@@ -170,3 +170,43 @@ def test_config_key_defaults_off(tmp_path):
     assert cfg.save()
     cfg2 = Config(base=tmp_path)
     assert cfg2.get("run_elevated", False) is True
+
+
+# ---------------------------------------------------------------- 提权子进程窗口形态
+def test_relaunch_prefers_pythonw_to_avoid_a_second_console(tmp_path, monkeypatch):
+    """源码 + 控制台解释器：提权子进程要用 pythonw，否则 runas 会新开一个控制台。"""
+    python = tmp_path / "python.exe"
+    windowed = tmp_path / "pythonw.exe"
+    python.write_bytes(b"")
+    windowed.write_bytes(b"")
+    monkeypatch.setattr(elevation.sys, "executable", str(python))
+    monkeypatch.setattr(elevation.sys, "frozen", False, raising=False)
+
+    assert elevation._relaunch_program() == str(windowed)
+
+
+def test_relaunch_falls_back_to_the_same_interpreter(tmp_path, monkeypatch):
+    """没有 pythonw（或本身就是 pythonw / 冻结 exe）时原样使用当前可执行文件。"""
+    python = tmp_path / "python.exe"
+    python.write_bytes(b"")
+    monkeypatch.setattr(elevation.sys, "executable", str(python))
+    monkeypatch.setattr(elevation.sys, "frozen", False, raising=False)
+    assert elevation._relaunch_program() == str(python)
+
+    frozen_exe = tmp_path / "dsh-pet.exe"
+    frozen_exe.write_bytes(b"")
+    monkeypatch.setattr(elevation.sys, "executable", str(frozen_exe))
+    monkeypatch.setattr(elevation.sys, "frozen", True, raising=False)
+    assert elevation._relaunch_program() == str(frozen_exe)
+
+
+def test_frozen_entries_route_elevation_before_app_import():
+    """安装版走 packaging/pet_entry*.py：提权分流必须登记在那里，且早于 pet.app。"""
+    from pathlib import Path
+
+    for name in ("packaging/pet_entry.py", "packaging/pet_entry_no_chat.py"):
+        source = Path(name).read_text(encoding="utf-8")
+        assert "maybe_relaunch_elevated" in source, f"{name} 未接提权分流"
+        assert source.index("maybe_relaunch_elevated") < source.index("from pet.app import main"), (
+            f"{name} 的提权分流必须在 import pet.app 之前（否则先拿门，提权实例被拒）"
+        )

@@ -56,6 +56,15 @@ if "--ocr-worker" in sys.argv:
 
     sys.exit(_run_ocr_worker())
 
+# D56 提权开关：冻结启动走本文件，pet/__main__.py 不参与——分流必须在这里补一份
+# （此前只在源码入口登记，安装版勾了「以管理员权限运行」实际不生效）。同样要在
+# import pet.app 之前：本进程若先拿了单实例门，提权实例会被门拒掉。
+from pet.elevation import maybe_relaunch_elevated
+
+_elevation_exit = maybe_relaunch_elevated()
+if _elevation_exit is not None:
+    sys.exit(_elevation_exit)
+
 from pet.app import main
 
 if __name__ == "__main__":
