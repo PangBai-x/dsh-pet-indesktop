@@ -349,9 +349,10 @@ class ModernSettingsDialog(QDialog):
         self.version_footer.setObjectName("settingsVersion")
         self.version_footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.version_footer.setToolTip("当前运行版本")
-        # fork（2026-11-23）：版本串不参与侧栏「内容所需宽度」的约束——whale fork
-        # 的版本号（v4.4.0-whale.N）比 upstream 长，footer 的 sizeHint 会把侧栏从
-        # 设计令牌 200px 顶宽（实测 212px）。 Ignoring = 该控件不撑宽列（宽度由列定），
+        # fork（2026-11-23）：版本串不参与侧栏「内容所需宽度」的约束。当时 fork 的
+        # 版本号（v4.4.0-whale.N）比 upstream 长，footer 的 sizeHint 会把侧栏从设计
+        # 令牌 200px 顶宽（实测 212px）。版本号现在是 v4.4.N，短了，这层保险留着——
+        # 版本串再怎么变也不该撑宽侧栏。Ignoring = 该控件不撑宽列（宽度由列定），
         # 与导航列表/搜索框同口径；12px 字号下 175px 内宽可容纳 ~20 字符，够用。
         self.version_footer.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
