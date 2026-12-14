@@ -43,20 +43,21 @@ from . import translation_secrets
 #: 下拉与卡片标题用的正式名（含「哪一版接口」，避免选错成图片翻译/文档翻译）。
 _PROVIDER_LABELS = {
     "baidu": "百度通用文本翻译",
+    "baidu_llm": "百度大模型文本翻译",
     "aliyun": "阿里云机器翻译通用版",
 }
-#: 添加清单与展示顺序（与 config.TRANSLATION_PROVIDERS 同源语义）。
-_PROVIDER_ORDER = ("baidu", "aliyun")
+#: 添加清单与展示顺序（与 config.TRANSLATION_PROVIDER_TYPES 同源语义）。
+_PROVIDER_ORDER = ("baidu", "baidu_llm", "aliyun")
 #: 类型 → 条目里的编号字段（行键也是 ``translation_<id>_<字段>``）。
-_CRED_FIELD = {"baidu": "appid", "aliyun": "access_key_id"}
+_CRED_FIELD = {"baidu": "appid", "baidu_llm": "appid", "aliyun": "access_key_id"}
 #: 两行的标题：直接写字段名（机主口径：不用中文长名、不加解释）。
-_CRED_LABEL = {"baidu": "appid", "aliyun": "access_key_id"}
+_CRED_LABEL = {"baidu": "appid", "baidu_llm": "appid", "aliyun": "access_key_id"}
 _SECRET_LABEL = "key"
-_CRED_PLACEHOLDER = {"baidu": "appid", "aliyun": "access_key_id"}
+_CRED_PLACEHOLDER = {"baidu": "appid", "baidu_llm": "appid", "aliyun": "access_key_id"}
 _SECRET_PLACEHOLDER = "key"
 
 _ADD_HINT = "可以重复添加同一家的多个账号（例如两个百度账号）；列表顺序就是优先级，排在前面的先尝试。"
-_EMPTY_HINT = "还没有添加翻译服务：此时截图翻译会退回聊天模型。用上面的「添加」把服务加进来。"
+_EMPTY_HINT = "还没有添加翻译服务：此时截图翻译会提示先添加服务。用上面的「添加」把服务加进来。"
 
 
 def _eye_icon(*, crossed: bool = False) -> QIcon:
@@ -339,7 +340,7 @@ def _load_entries(dialog) -> list[dict]:
             if kind not in _PROVIDER_ORDER:
                 continue
             field = _CRED_FIELD[kind]
-            legacy_key = "baidu_appid" if kind == "baidu" else "aliyun_access_key_id"
+            legacy_key = {"baidu": "baidu_appid", "aliyun": "aliyun_access_key_id"}.get(kind, "")
             entry = {
                 "id": kind,
                 "type": kind,

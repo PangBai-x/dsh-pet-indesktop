@@ -275,6 +275,165 @@ def test_same_provider_twice_uses_its_own_secret(monkeypatch):
     assert translate_api.configured_provider_ids(config) == ["baidu", "baidu"]
 
 
+# ------------------------------------------------------------------ 百度大模型（R20 追加）
+def _llm_entry():
+    return {"id": "baidu_llm", "type": "baidu_llm", "appid": "appid"}
+
+
+def test_baidu_llm_uses_json_body_and_llm_model(monkeypatch):
+    """R20 追加：大模型接口是 JSON + ``model_type=llm``，签名与通用接口同一套。"""
+    monkeypatch.setattr(
+        translation_secrets, "get",
+        lambda ref: "secret-llm" if ref == translation_secrets.ref_for("baidu_llm") else "",
+    )
+    seen = {}
+
+    def fake_read(request, provider):
+        seen["url"] = request.full_url
+        seen["content_type"] = request.get_header("Content-type")
+        seen["body"] = json.loads(request.data.decode("utf-8"))
+        return {"trans_result": [{"dst": "你好"}]}
+
+    monkeypatch.setattr(translate_api, "_read_json", fake_read)
+    result = translate_api._translate_baidu_llm("hello", _llm_entry(), "中文")
+
+    assert result == "你好"
+    assert seen["url"] == translate_api.BAIDU_LLM_ENDPOINT
+    assert seen["content_type"] == "application/json"
+    body = seen["body"]
+    assert body["model_type"] == "llm"
+    assert body["appid"] == "appid"
+    assert body["from"] == "auto"
+    assert body["to"] == "zh"
+    # 服务端把 salt 当 uint64 读：必须是 JSON 数字，签名用同一串十进制文本。
+    assert isinstance(body["salt"], int) and 0 <= body["salt"] < 2 ** 64
+    assert body["sign"] == translate_api.baidu_sign(
+        "appid", "hello", str(body["salt"]), "secret-llm"
+    )
+
+
+def test_baidu_llm_error_codes_are_mapped(monkeypatch):
+    monkeypatch.setattr(
+        translation_secrets, "get",
+        lambda ref: "secret-llm" if ref == translation_secrets.ref_for("baidu_llm") else "",
+    )
+    monkeypatch.setattr(
+        translate_api, "_read_json", lambda request, provider: {"error_code": "59004"}
+    )
+    with pytest.raises(translate_api.TranslateApiError, match="QPS 超限"):
+        translate_api._translate_baidu_llm("hello", _llm_entry(), "中文")
+
+
+def test_baidu_llm_falls_back_to_bearer_on_invalid_sign(monkeypatch):
+    """填了 API Key（文档推荐）而不是 sign 密钥时，换 Bearer 再试一次。"""
+    monkeypatch.setattr(
+        translation_secrets, "get",
+        lambda ref: "api-key-value" if ref == translation_secrets.ref_for("baidu_llm") else "",
+    )
+    calls = []
+
+    def fake_read(request, provider):
+        calls.append(request.get_header("Authorization") or "")
+        if len(calls) == 1:
+            return {"error_code": "54001", "error_msg": "invalid sign"}
+        return {"trans_result": [{"dst": "你好"}]}
+
+    monkeypatch.setattr(translate_api, "_read_json", fake_read)
+    assert translate_api._translate_baidu_llm("hello", _llm_entry(), "中文") == "你好"
+    assert calls == ["", "Bearer api-key-value"]
+
+
+def test_baidu_llm_error_keeps_the_server_message(monkeypatch):
+    """未知 / 新错误码不能只剩一个数字，服务端原文要带出来（红线 7）。"""
+    monkeypatch.setattr(
+        translation_secrets, "get",
+        lambda ref: "secret-llm" if ref == translation_secrets.ref_for("baidu_llm") else "",
+    )
+    monkeypatch.setattr(
+        translate_api, "_read_json",
+        lambda request, provider: {
+            "error_code": "53001",
+            "error_msg": "parse json body error: aitext.AITextRequest.Salt: readUint64",
+        },
+    )
+    with pytest.raises(translate_api.TranslateApiError) as exc:
+        translate_api._translate_baidu_llm("hello", _llm_entry(), "中文")
+    assert "53001" in str(exc.value)
+    assert "readUint64" in str(exc.value)
+
+
+def test_baidu_llm_chunks_at_its_own_limit(monkeypatch):
+    monkeypatch.setattr(
+        translation_secrets, "get",
+        lambda ref: "secret-llm" if ref == translation_secrets.ref_for("baidu_llm") else "",
+    )
+    sleeps = []
+    monkeypatch.setattr(translate_api.time, "sleep", lambda seconds: sleeps.append(seconds))
+    calls = []
+
+    def fake_read(request, provider):
+        body = json.loads(request.data.decode("utf-8"))
+        calls.append(body["q"])
+        return {"trans_result": [{"dst": body["q"][:2]}]}
+
+    monkeypatch.setattr(translate_api, "_read_json", fake_read)
+    text = "a" * (translate_api.BAIDU_LLM_CHUNK_CHARS * 2 + 3)
+    translate_api._translate_baidu_llm(text, _llm_entry(), "中文")
+
+    assert len(calls) == 3
+    assert all(len(chunk) <= translate_api.BAIDU_LLM_CHUNK_CHARS for chunk in calls)
+    assert sleeps == [translate_api.BAIDU_CHUNK_INTERVAL_S] * 2
+
+
+def test_chain_runs_baidu_llm_before_aliyun(monkeypatch):
+    mapping = {
+        translation_secrets.ref_for("baidu_llm"): "secret-llm",
+        translation_secrets.ref_for("aliyun"): "secret-aliyun",
+    }
+    monkeypatch.setattr(translation_secrets, "get", lambda ref: mapping.get(ref, ""))
+    monkeypatch.setattr(
+        translate_api, "_translate_baidu_llm", lambda *args, **kwargs: "大模型译文"
+    )
+    monkeypatch.setattr(
+        translate_api, "_translate_aliyun",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("不该轮到阿里云")),
+    )
+    config = {"translation": {"providers": [
+        {"id": "baidu_llm", "type": "baidu_llm", "appid": "appid"},
+        {"id": "aliyun", "type": "aliyun", "access_key_id": "ak"},
+    ]}}
+    assert translate_api.translate_with_api("hello", config) == "大模型译文"
+    assert translate_api.configured_provider_ids(config) == ["baidu_llm", "aliyun"]
+
+
+def test_chain_falls_through_from_baidu_llm_with_its_own_label(monkeypatch):
+    mapping = {
+        translation_secrets.ref_for("baidu_llm"): "secret-llm",
+        translation_secrets.ref_for("aliyun"): "secret-aliyun",
+    }
+    monkeypatch.setattr(translation_secrets, "get", lambda ref: mapping.get(ref, ""))
+    monkeypatch.setattr(
+        translate_api, "_translate_baidu_llm",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            translate_api.TranslateApiError("额度用完了")
+        ),
+    )
+    monkeypatch.setattr(translate_api, "_translate_aliyun", lambda *args, **kwargs: "阿里云译文")
+    config = {"translation": {"providers": [
+        {"id": "baidu_llm", "type": "baidu_llm", "appid": "appid"},
+        {"id": "aliyun", "type": "aliyun", "access_key_id": "ak"},
+    ]}}
+    assert translate_api.translate_with_api("hello", config) == "阿里云译文"
+
+
+def test_baidu_llm_without_secret_is_skipped(monkeypatch):
+    monkeypatch.setattr(translation_secrets, "get", lambda ref: "")
+    config = {"translation": {"providers": [
+        {"id": "baidu_llm", "type": "baidu_llm", "appid": "appid"},
+    ]}}
+    assert translate_api.configured_providers(config) == []
+
+
 def test_legacy_string_providers_are_still_understood(monkeypatch):
     """D92 的字符串列表（+ 顶层编号键）不经 Config 归一也要能跑（旧配置/旧调用）。"""
     _ready_secrets(monkeypatch, "REF_BAIDU")

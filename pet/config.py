@@ -376,12 +376,20 @@ def _merge_file_interpret_data(raw: Any) -> dict:
     return result
 
 
-#: 截图翻译支持的供应商**类型**（顺序与 UI「添加供应商」的清单一致）。
+#: 截图翻译**出厂默认**的供应商类型（新装用户看到的两张空卡）。
 TRANSLATION_PROVIDERS: tuple[str, ...] = ("baidu", "aliyun")
+
+#: 截图翻译**可添加**的供应商类型（顺序与 UI「添加供应商」的清单一致）。
+#: D128 追加 ``baidu_llm``：百度大模型文本翻译（通用文本翻译额度不够时的另一条链）。
+TRANSLATION_PROVIDER_TYPES: tuple[str, ...] = ("baidu", "baidu_llm", "aliyun")
 
 #: 类型 → 该类型条目的「非敏感编号」字段名。行键也按它拼
 #: （``translation_<id>_appid`` / ``translation_<id>_access_key_id``）。
-TRANSLATION_CRED_FIELDS: dict[str, str] = {"baidu": "appid", "aliyun": "access_key_id"}
+TRANSLATION_CRED_FIELDS: dict[str, str] = {
+    "baidu": "appid",
+    "baidu_llm": "appid",
+    "aliyun": "access_key_id",
+}
 #: 编号字段的长度上限（官方格式后台才知道，这里只防手滑粘进一整段文本）。
 _TRANSLATION_CRED_LIMITS: dict[str, int] = {"appid": 64, "access_key_id": 128}
 
@@ -420,10 +428,10 @@ def _translation_entry(item: Any, legacy: dict, taken: set[str]) -> dict | None:
     """
     if isinstance(item, str):
         kind = item.strip().lower()
-        if kind not in TRANSLATION_PROVIDERS:
+        if kind not in TRANSLATION_PROVIDER_TYPES:
             return None
         field = TRANSLATION_CRED_FIELDS[kind]
-        legacy_key = "baidu_appid" if kind == "baidu" else "aliyun_access_key_id"
+        legacy_key = {"baidu": "baidu_appid", "aliyun": "aliyun_access_key_id"}.get(kind, "")
         return {
             "id": _translation_entry_id(kind, taken),
             "type": kind,
@@ -432,7 +440,7 @@ def _translation_entry(item: Any, legacy: dict, taken: set[str]) -> dict | None:
     if not isinstance(item, dict):
         return None
     kind = str(item.get("type") or "").strip().lower()
-    if kind not in TRANSLATION_PROVIDERS:
+    if kind not in TRANSLATION_PROVIDER_TYPES:
         return None
     field = TRANSLATION_CRED_FIELDS[kind]
     return {

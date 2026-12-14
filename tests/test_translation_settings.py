@@ -84,8 +84,10 @@ def test_both_services_stay_in_the_menu_after_they_are_added(host):
     """D93 的核心口径：加过一家，下拉里它**不消失**（可能有第二个账号）。"""
     widget, _config, _stored, _calls = host
     select = widget.translation_add_provider_select
-    assert select.count() == 2
-    assert [select.itemData(index) for index in range(select.count())] == ["baidu", "aliyun"]
+    assert select.count() == 3
+    assert [select.itemData(index) for index in range(select.count())] == [
+        "baidu", "baidu_llm", "aliyun"
+    ]
     assert widget.translation_add_provider_btn.isEnabled() is True
 
 
@@ -115,24 +117,69 @@ def test_default_config_offers_one_card_per_service(tmp_path, monkeypatch):
     try:
         assert _ids(widget) == ["baidu", "aliyun"]
         assert _title(widget, "baidu") == "供应商 1 · 百度通用文本翻译"
-        assert widget.translation_add_provider_select.count() == 2
+        assert widget.translation_add_provider_select.count() == 3
     finally:
         widget.close()
 
 
 # ---------------------------------------------------------------- 增删移
+def test_config_accepts_baidu_llm_but_default_stays_two_cards(tmp_path):
+    """R20 追加：可选类型多了大模型版，出厂默认仍是通用版 + 阿里云两张卡。"""
+    from pet.config import _default_translation_data
+
+    assert [item["type"] for item in _default_translation_data()["providers"]] == [
+        "baidu", "aliyun"
+    ]
+    config = Config(base=tmp_path)
+    config.set("translation", {"providers": [
+        {"id": "baidu_llm", "type": "baidu_llm", "appid": "llm-app"},
+        {"id": "baidu", "type": "baidu", "appid": "normal-app"},
+    ]})
+    assert config.save() is True
+    reloaded = Config(base=tmp_path)
+    assert reloaded.get("translation")["providers"] == [
+        {"id": "baidu_llm", "type": "baidu_llm", "appid": "llm-app"},
+        {"id": "baidu", "type": "baidu", "appid": "normal-app"},
+    ]
+
+
 def test_adding_a_second_account_of_the_same_service(host):
     widget, _config, _stored, _calls = host
     _add(widget, "baidu")
     assert _ids(widget) == ["baidu", "aliyun", "baidu-2"]
     assert _title(widget, "baidu-2") == "供应商 3 · 百度通用文本翻译"
     # 下拉仍是完整清单，且按钮照常可用（还能再加第三个账号）
-    assert widget.translation_add_provider_select.count() == 2
+    assert widget.translation_add_provider_select.count() == 3
     assert widget.translation_add_provider_btn.isEnabled() is True
 
     _add(widget, "baidu")
     assert _ids(widget) == ["baidu", "aliyun", "baidu-2", "baidu-3"]
     assert _title(widget, "baidu-3") == "供应商 4 · 百度通用文本翻译"
+
+
+def test_baidu_llm_is_a_separate_chain_entry(host):
+    """R20 追加：大模型文本翻译是独立实例（独立 id/密钥），可和通用版并存、各自排序。"""
+    widget, config, stored, calls = host
+    _add(widget, "baidu_llm")
+
+    assert _ids(widget) == ["baidu", "aliyun", "baidu_llm"]
+    assert _title(widget, "baidu_llm") == "供应商 3 · 百度大模型文本翻译"
+    # 编号字段与通用版一样是 appid
+    assert _card(widget, "baidu_llm")["cred_edit"].placeholderText() == "appid"
+
+    _card(widget, "baidu_llm")["cred_edit"].setText("llm-app")
+    _card(widget, "baidu_llm")["secret_edit"].setText("llm-secret")
+    _card(widget, "baidu_llm")["up"].click()  # 提到第二位
+    translation_settings.save_translation_settings(widget)
+    assert config.save() is True
+
+    assert config.get("translation")["providers"] == [
+        {"id": "baidu", "type": "baidu", "appid": "baidu-app"},
+        {"id": "baidu_llm", "type": "baidu_llm", "appid": "llm-app"},
+        {"id": "aliyun", "type": "aliyun", "access_key_id": "aliyun-ak"},
+    ]
+    assert ("set", translation_secrets.ref_for("baidu_llm"), "llm-secret") in calls
+    assert "llm-secret" not in config.path.read_text(encoding="utf-8")
 
 
 def test_move_and_remove_renumber_the_cards(host):
@@ -165,7 +212,7 @@ def test_removing_every_card_shows_the_empty_hint(host):
     assert _ids(widget) == []
     assert widget.translation_provider_cards == {}
     assert widget.translation_empty_hint.isHidden() is False
-    assert widget.translation_add_provider_select.count() == 2, "空列表时清单照旧完整"
+    assert widget.translation_add_provider_select.count() == 3, "空列表时清单照旧完整"
 
 
 # ---------------------------------------------------------------- 保存
