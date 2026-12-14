@@ -23,14 +23,24 @@ from typing import Callable
 from . import __version__
 
 APP_VERSION = __version__
-REPO = 'MerZlin/dsh-pet-indesktop'
-RELEASE_API = f'https://api.github.com/repos/{REPO}/releases/latest'
-REPO_URL = f'https://github.com/{REPO}'
+#: 检查更新查 fork 自己的发布页（R23 / 2026-12-14，用户口径「检查更新换成咱们自己的仓库」）。
+#: 判的是**已发布的最新 Release** 的版本号，和代码提交无关。查上游的不行：上游一发版，
+#: fork 就会被提示「有新版本」，装上去等于把 fork 换回上游。
+UPDATE_REPO = 'PangBai-x/dsh-pet-indesktop'
+UPDATE_REPO_URL = f'https://github.com/{UPDATE_REPO}'
+RELEASE_API = f'https://api.github.com/repos/{UPDATE_REPO}/releases/latest'
 _UPDATE_JSON_URLS = (
-    f'https://cdn.jsdelivr.net/gh/{REPO}@main/update.json',
-    f'https://fastly.jsdelivr.net/gh/{REPO}@main/update.json',
-    f'https://gcore.jsdelivr.net/gh/{REPO}@main/update.json',
+    f'https://cdn.jsdelivr.net/gh/{UPDATE_REPO}@main/update.json',
+    f'https://fastly.jsdelivr.net/gh/{UPDATE_REPO}@main/update.json',
+    f'https://gcore.jsdelivr.net/gh/{UPDATE_REPO}@main/update.json',
 )
+#: 上游仓库。只做两件与更新无关的事：角色包清单 / 素材的下载地址
+#: （``character_packs_page`` / ``packs-index.json``），和右键菜单「GitHub 项目页」
+#: （作者署名，随 MIT 一并保留）。
+REPO = 'MerZlin/dsh-pet-indesktop'
+REPO_URL = f'https://github.com/{REPO}'
+#: github.com 上只放行这两个仓库的路径：自己的（更新安装包）和上游的（角色包素材）。
+_TRUSTED_GITHUB_REPOS = (UPDATE_REPO, REPO)
 _USER_AGENT = 'dsh-pet-standalone-updater'
 _TRUSTED_ASSET_HOSTS = {
     'github.com',
@@ -47,6 +57,19 @@ _TRUSTED_ASSET_HOSTS = {
 }
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 _MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024
+
+#: 更新源明确说「没有」时的提示。仓库私有时 GitHub 对匿名请求一律回 404（不暴露仓库是否存在），
+#: 没发布过 Release 时 releases/latest 也是 404——两种现场分不开，所以一句话都说上。
+UPDATE_SOURCE_UNAVAILABLE_MESSAGE = '拿不到发布信息：更新仓库是私有的，或还没有发布过版本。'
+#: ``_fetch_json`` 的「源明确回 404」标记（与「没连上」的 None 区分开）。
+_NOT_FOUND = object()
+
+
+class UpdateSourceUnavailable(RuntimeError):
+    """更新源明确说「没有」：仓库是私有的，或还没有发布过版本。
+
+    不是网络问题——照实告诉用户，别让他去查网络（红线 7）。
+    """
 
 
 class _TrustedRedirect(urllib.request.HTTPRedirectHandler):
@@ -68,7 +91,7 @@ def trusted_urlopen(req_or_url, *, timeout: float):
 
 
 def _fetch_json(url: str, timeout: float):
-    """GET JSON；任何失败返回 None。"""
+    """GET JSON；拿不到返回 None。更新源明确回 404 时返回 ``_NOT_FOUND``。"""
     try:
         req = urllib.request.Request(
             url,
@@ -79,6 +102,9 @@ def _fetch_json(url: str, timeout: float):
             if len(raw) > _MAX_MANIFEST_BYTES:
                 return None
             return json.loads(raw.decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        # HTTPError 是 URLError 的子类，必须先于它接住：只有 404 算「源说没有」
+        return _NOT_FOUND if exc.code == 404 else None
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
@@ -93,7 +119,7 @@ def _trusted_https_url(url: str) -> bool:
     host = parsed.hostname.lower().rstrip('.')
     if host in _TRUSTED_ASSET_HOSTS:
         if host.endswith('github.com') and host == 'github.com':
-            return f'/{REPO}/' in parsed.path or parsed.path.startswith(f'/{REPO}/releases/')
+            return any(f'/{repo}/' in parsed.path for repo in _TRUSTED_GITHUB_REPOS)
         return True
     return False
 
@@ -151,7 +177,7 @@ def _release_from_payload(data: dict) -> dict | None:
     assets, asset_details = _normalise_assets(data.get('assets') or {})
     return {
         'version': str(data['version']).lstrip('vV'),
-        'html_url': str(data.get('html_url') or REPO_URL),
+        'html_url': str(data.get('html_url') or UPDATE_REPO_URL),
         'notes': str(data.get('notes') or ''),
         'assets': assets,
         'asset_details': asset_details,
@@ -159,7 +185,12 @@ def _release_from_payload(data: dict) -> dict | None:
 
 
 def latest_release(timeout: float = 5.0) -> dict | None:
-    """多源查询最新版本信息（GitHub API 优先，静态 CDN 兜底）。"""
+    """多源查询最新版本信息（GitHub API 优先，静态 CDN 兜底）。
+
+    三个 CDN 地址**全部**明确回 404 时抛 :class:`UpdateSourceUnavailable`：它们对匿名请求
+    的 404 不受 GitHub API 限流影响，是「更新信息不可公开读取」的确凿证据。其余拿不到的
+    情况（连不上、被限流、清单残缺）照旧返回 None，由调用方按网络问题处理。
+    """
     release = _fetch_json(RELEASE_API, timeout)
     if isinstance(release, dict) and release.get('tag_name'):
         assets, asset_details = _normalise_assets({
@@ -174,16 +205,22 @@ def latest_release(timeout: float = 5.0) -> dict | None:
         })
         return {
             'version': str(release['tag_name']).lstrip('vV'),
-            'html_url': str(release.get('html_url') or REPO_URL),
+            'html_url': str(release.get('html_url') or UPDATE_REPO_URL),
             'notes': str(release.get('body') or ''),
             'assets': assets,
             'asset_details': asset_details,
         }
+    not_found = 0
     for url in _UPDATE_JSON_URLS:
         data = _fetch_json(url, timeout)
+        if data is _NOT_FOUND:
+            not_found += 1
+            continue
         result = _release_from_payload(data) if isinstance(data, dict) else None
         if result is not None:
             return result
+    if not_found == len(_UPDATE_JSON_URLS):
+        raise UpdateSourceUnavailable(UPDATE_SOURCE_UNAVAILABLE_MESSAGE)
     return None
 
 

@@ -44,8 +44,8 @@ def test_settings_update_page_does_not_write_config(tmp_path, monkeypatch):
     before = config.path.read_bytes() if config.path.exists() else None
     page = UpdatePage(config, include_chat=False)
     # 模拟版本必须比当前 __version__ 新（版本号会随发布上涨，写死必腐坏）。
-    # 解析走产品的 version_parts（逐段取前导数字）：fork 版本号带 -whale.N
-    # 后缀（v4.4.0-whale.1），朴素 int(seg) 会在这里炸。
+    # 用产品的 version_parts 取当前版本再把末段 +1：比较规则与更新检查同源，
+    # 版本写法以后再变（2026-12-14 前带 -whale.N 后缀）也不用改这里。
     from pet import __version__ as _cur
     from pet.updater import version_parts
     _parts = version_parts(_cur)
@@ -84,3 +84,29 @@ def test_settings_process_page_deep_link_is_passed(tmp_path, monkeypatch):
     instance = object()
     assert shell.open_settings_process(instance, page="更新") is True
     assert calls == [(instance, "更新")]
+
+
+def test_settings_update_page_explains_unavailable_source(tmp_path, monkeypatch):
+    """更新源明确说「没有」（私有仓库 / 没发布）：状态栏照实说原因、不赖网络；
+    「打开下载页」打开的是 fork 自己的仓库。"""
+    from pet import updater
+    from pet.config import Config
+    from pet.update_settings import UpdatePage
+
+    _qapp()
+    opened = []
+    monkeypatch.setattr(
+        "pet.update_settings.QDesktopServices.openUrl", lambda url: opened.append(url.toString())
+    )
+    page = UpdatePage(Config(tmp_path), include_chat=False)
+    try:
+        page._on_check_finished(
+            updater.UpdateSourceUnavailable("拿不到发布信息：更新仓库是私有的，或还没有发布过版本。")
+        )
+        assert "私有" in page.status_label.text()
+        assert "检查网络" not in page.status_label.text()
+        assert page.manual_button.isEnabled()
+        page.open_download_page()
+        assert opened == [updater.UPDATE_REPO_URL]
+    finally:
+        page.close()

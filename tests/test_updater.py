@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 from types import SimpleNamespace
 
 from pet import updater
@@ -33,6 +34,27 @@ def test_version_parts_and_is_newer():
     assert updater.is_newer("v3.0.1", "3.0.0") is True
     assert updater.is_newer("v3.0.0", "3.0.0") is False
     assert updater.is_newer("v2.9", "3.0.0") is False
+
+
+def test_app_version_is_three_plain_decimal_segments():
+    """版本号写法（2026-12-14 用户裁定）：``4.4.<fork 序号>``，三段十进制整数。
+
+    旧写法 ``4.4.0-whale.N`` 把 fork 序号挂在后缀里，``version_parts`` 读出来是
+    [4, 4, 0, N]——对外比较时第三段一直是 0。序号进了第三段之后每段独立按十进制
+    比大小：4.4.99 后面是 4.4.100，不需要「满 100 进一」。
+    """
+    from pet import __version__
+
+    assert re.fullmatch(r"\d+\.\d+\.\d+", __version__), __version__
+    assert updater.APP_VERSION == __version__
+    assert len(updater.version_parts(__version__)) == 3
+    # 装着旧写法的构建照样能被更新：4.4.49 > 4.4.0-whale.49，反过来不成立
+    assert updater.is_newer(__version__, "4.4.0-whale.49") is True
+    assert updater.is_newer("4.4.0-whale.49", __version__) is False
+    # 上游停在 4.4.0：不算「有新版本」
+    assert updater.is_newer("v4.4.0", __version__) is False
+    # 每段独立、不进位：100 就排在 99 后面
+    assert updater.is_newer("4.4.100", "4.4.99") is True
 
 
 def test_latest_release_parses_github_api(monkeypatch):
@@ -95,6 +117,70 @@ def test_latest_release_all_sources_fail(monkeypatch):
 
     monkeypatch.setattr(updater, "trusted_urlopen", fake_fail)
     assert updater.latest_release() is None
+
+
+def test_update_check_targets_the_fork_repo():
+    """检查更新查 fork 自己的发布页（2026-12-14 用户裁定）——查上游的话，上游一发新版
+    桌宠就会被提示「有新版本」，装上去等于把 fork 换回上游。"""
+    assert updater.UPDATE_REPO == "PangBai-x/dsh-pet-indesktop"
+    assert updater.UPDATE_REPO_URL == "https://github.com/PangBai-x/dsh-pet-indesktop"
+    assert updater.RELEASE_API == (
+        "https://api.github.com/repos/PangBai-x/dsh-pet-indesktop/releases/latest"
+    )
+    assert updater._UPDATE_JSON_URLS and all(
+        "/PangBai-x/dsh-pet-indesktop@main/update.json" in url for url in updater._UPDATE_JSON_URLS
+    )
+    # 上游仓库只剩两件事：角色包清单 / 素材，和右键菜单「GitHub 项目页」
+    assert updater.REPO == "MerZlin/dsh-pet-indesktop"
+    assert updater.REPO_URL == "https://github.com/MerZlin/dsh-pet-indesktop"
+
+
+def test_trusted_github_urls_cover_update_and_pack_repos_only():
+    """github.com 上只放行两个仓库：自己的（更新安装包）和上游的（角色包素材）。"""
+    ours = "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v4.4.50/setup.exe"
+    pack = "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/assets-v1/core.zip"
+    stranger = "https://github.com/someone-else/dsh-pet-indesktop/releases/download/setup.exe"
+    assert updater._trusted_https_url(ours) is True
+    assert updater._trusted_https_url(pack) is True
+    assert updater._trusted_https_url(stranger) is False
+    assert updater._trusted_https_url("http://github.com/PangBai-x/dsh-pet-indesktop/x.exe") is False
+
+
+def _http_error(status, url):
+    import urllib.error
+
+    return urllib.error.HTTPError(url, status, "x", {}, None)
+
+
+def test_latest_release_says_so_when_the_source_answers_not_found(monkeypatch):
+    """拿不到发布信息时要分清原因（红线 7）：更新源明确回 404 = 仓库私有 / 没发布，
+    不是网络问题。两种现场都盖住——API 直接 404；API 被限流（403）而 CDN 副本 404。"""
+    import pytest
+
+    def fake(request, *args, **kwargs):
+        url = request.full_url if hasattr(request, "full_url") else str(request)
+        raise _http_error(api_status if url == updater.RELEASE_API else 404, url)
+
+    for api_status in (404, 403):
+        monkeypatch.setattr(updater, "trusted_urlopen", fake)
+        with pytest.raises(updater.UpdateSourceUnavailable, match="私有"):
+            updater.latest_release()
+
+
+def test_latest_release_prefers_a_manifest_over_api_not_found(monkeypatch):
+    """API 回 404 但 CDN 上有清单：照常返回清单，不报「拿不到」；缺页面地址时补自己的仓库。"""
+    import io
+
+    def fake(request, *args, **kwargs):
+        url = request.full_url if hasattr(request, "full_url") else str(request)
+        if url == updater.RELEASE_API:
+            raise _http_error(404, url)
+        return io.BytesIO(json.dumps({"version": "4.4.60", "assets": {}}).encode())
+
+    monkeypatch.setattr(updater, "trusted_urlopen", fake)
+    release = updater.latest_release()
+    assert release["version"] == "4.4.60"
+    assert release["html_url"] == updater.UPDATE_REPO_URL
 
 
 def test_config_persists_auto_hide(tmp_path):

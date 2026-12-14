@@ -133,6 +133,12 @@ class UpdatePage(QWidget):
 
     def _on_check_finished(self, result) -> None:
         self._busy = False
+        if isinstance(result, updater.UpdateSourceUnavailable):
+            # 更新源明确说「没有」（仓库私有 / 没发布过）：照实说，别让用户去查网络（红线 7）
+            self.release = None
+            self._set_state(str(result), checking=False)
+            self.manual_button.setEnabled(True)
+            return
         if isinstance(result, Exception) or result is None:
             self.release = None
             self._set_state("无法连接更新服务，请检查网络后重试。", checking=False)
@@ -214,7 +220,7 @@ class UpdatePage(QWidget):
         self.window().close()
 
     def open_download_page(self) -> None:
-        url = str((self.release or {}).get("html_url") or updater.REPO_URL)
+        url = str((self.release or {}).get("html_url") or updater.UPDATE_REPO_URL)
         QDesktopServices.openUrl(QUrl(url))
 
     def _set_state(self, text: str, *, checking: bool) -> None:
