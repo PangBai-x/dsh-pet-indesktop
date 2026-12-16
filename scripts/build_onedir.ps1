@@ -85,6 +85,21 @@ Write-Host "[build] pet-runtime-2026-09-01.1 build_started=$buildStamp source=$r
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 
+# 抓 Python 输出到 PowerShell 字符串时的编码（2026-12-15）：PowerShell 5.1 按**系统
+# ANSI 码页**解码子进程的 stdout；本机是 gb2312，而 Python 那边被 PYTHONUTF8=1 设成
+# UTF-8 输出，中文路径（如 `F:\code\鲸鱼娘`）会被拆成乱码，Test-Path 随之找不到文件
+# （实测：`椴搁奔濞榎`）。CI 的 runner 是 UTF-8 码页，所以上游没遇到。只在「读一行
+# 输出」这一瞬间切到 gbk，读完立刻还原——全局仍是 UTF-8，源码/资源解码不受影响。
+function Get-PythonOutput([string]$Code) {
+    $saved = $env:PYTHONIOENCODING
+    try {
+        $env:PYTHONIOENCODING = 'gbk'
+        return (& python -c $Code).Trim()
+    } finally {
+        $env:PYTHONIOENCODING = $saved
+    }
+}
+
 python scripts\verify_bundle_tts.py --environment
 if ($LASTEXITCODE -ne 0) { throw '[tts] upgrade build dependencies with pip install -r requirements.txt' }
 
@@ -296,7 +311,7 @@ if (-not $SkipBuild) {
     # 见 .scratch/screen-capture/build_ocr-v1.log）。为什么不用 --collect-data
     # rapidocr：那会把它 wheel 自带的同一批 30.3 MiB 模型再收一份（v2 变体实测），
     # 而模型我们只从 resources\ 拿一份；所以只显式补这两份 yaml。
-    $rapidocrDir = (& python -c "import os, rapidocr; print(os.path.dirname(rapidocr.__file__))").Trim()
+    $rapidocrDir = Get-PythonOutput "import os, rapidocr; print(os.path.dirname(rapidocr.__file__))"
     if (-not $rapidocrDir) { throw "[rapidocr] cannot resolve the rapidocr package directory" }
     foreach ($cfgName in @('config.yaml', 'default_models.yaml')) {
         if (-not (Test-Path (Join-Path $rapidocrDir $cfgName))) {
@@ -416,7 +431,7 @@ Write-Host "[bridge] zero-dependency bundle OK" -ForegroundColor Green
 # 的 PySide6 runtime 目录，并兜底补齐 platform plugin。
 # 注意：本段 Write-Host 消息保持纯 ASCII——PowerShell 5.1 按系统 ANSI
 # 码页解析 .ps1，可执行字符串里的中文在 GBK 环境下会破坏引号配对。
-$pythonPrefix = (& python -c "import sys; print(sys.prefix)").Trim()
+$pythonPrefix = Get-PythonOutput "import sys; print(sys.prefix)"
 $condaBin = Join-Path $pythonPrefix "Library\bin"
 $condaQtPlugins = Join-Path $pythonPrefix "Library\lib\qt6\plugins"
 $bundlePySide = Join-Path $appDir "_internal\PySide6"

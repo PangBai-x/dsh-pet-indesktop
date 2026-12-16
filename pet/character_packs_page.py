@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""设置页「角色与素材」——角色包列表与分件下载。
+"""设置页「角色与素材」——角色包列表与整包下载。
 
 **为什么单独成模块**：``modern_settings_dialog.py`` 有硬行数预算且明文规定
 「再往上帝类里塞新页面时只许降不涨」。对话框里只留三行接线，页面本体在这里。
@@ -22,12 +22,12 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QPushButton, QVBoxLayout, QWidget)
 
 from . import pack_download as pd
-from .settings_widgets import CollapsibleGroup, SettingsSection
-from .updater import REPO, _trusted_https_url
+from .settings_widgets import SettingsSection
+from .updater import UPDATE_REPO, _trusted_https_url
 
 ENV_REGISTRY = "PET_PACK_REGISTRY"
 
-#: 官方角色包清单地址（按序尝试）。清单随仓库 main 分支更新——**发新素材包不需要
+#: 素材包清单地址（按序尝试）。清单随仓库 main 分支更新——**发新素材包不需要
 #: 用户更新应用**（这是清单不内置的原因）。``PET_PACK_REGISTRY`` 环境变量仍可
 #: 整体覆盖（测试/自建源）。
 #:
@@ -35,11 +35,15 @@ ENV_REGISTRY = "PET_PACK_REGISTRY"
 #: main 合并 + 缓存刷新，且偶发不可达）；**Release 资产地址兜底**（首次发布后就
 #: 永远存在，jsdelivr 404/不可达时用户不至于看到空页）。主清单以 main 为准，
 #: Release 副本由发布脚本同步（见 docs/PACK-PUBLISHING.md §3）。
+#:
+#: **R23 / 2026-12-15 起指本仓库**（原为上游 ``MerZlin/dsh-pet-indesktop``）：
+#: 素材包改由我们自己发布（core+extra1..6 合并成一个整包），上游那份清单里的
+#: 分件地址已不是当前发行，继续跟着它走只会让用户装回旧的分件形态。
 DEFAULT_REGISTRY_URLS: tuple[str, ...] = (
-    f"https://cdn.jsdelivr.net/gh/{REPO}@main/packs-index.json",
-    f"https://fastly.jsdelivr.net/gh/{REPO}@main/packs-index.json",
-    f"https://gcore.jsdelivr.net/gh/{REPO}@main/packs-index.json",
-    f"https://github.com/{REPO}/releases/download/assets-v1/packs-index.json",
+    f"https://cdn.jsdelivr.net/gh/{UPDATE_REPO}@main/packs-index.json",
+    f"https://fastly.jsdelivr.net/gh/{UPDATE_REPO}@main/packs-index.json",
+    f"https://gcore.jsdelivr.net/gh/{UPDATE_REPO}@main/packs-index.json",
+    f"https://github.com/{UPDATE_REPO}/releases/download/assets-v1/packs-index.json",
 )
 
 
@@ -202,11 +206,13 @@ def _friendly_error(text) -> str:
 
 
 def _parse_part_filename(path: Path) -> tuple[str, str] | None:
-    """从分件文件名解析 ``(角色 id, 版本目录名)``。
+    """从压缩包文件名解析 ``(角色 id, 版本目录名)``。
 
     发布门产物的命名是 ``<id>-<version>-<variant>-<WxH>.<part>.zip``
-    （``shenshen-2.0.0-base-640x360.extra3.zip``）。用户手动下载的文件叫别的
-    名字就拒掉（版本目录名没法猜——猜错了装成"另一个包"）。
+    （``shenshen-2.0.0-base-640x360.extra3.zip``）。
+
+    **只作为老包的兜底**（那时 ``part.json`` 里没有 version/variant）。新包一律
+    以 :func:`archive_identity` 为准——文件名是给用户看的，可以随便取。
     """
     m = re.match(r"^([A-Za-z0-9_-]+)-([0-9][A-Za-z0-9._-]*)-([A-Za-z0-9_-]+)-(\d+x\d+)\.[A-Za-z0-9_-]+\.zip$",
                  path.name)
@@ -216,8 +222,58 @@ def _parse_part_filename(path: Path) -> tuple[str, str] | None:
     return cid, f"{version}-{variant}-{wh}"
 
 
+def archive_identity(path: Path) -> dict | None:
+    """认一个素材包的身份：``{id, version, variant, canvas}``；认不出给 ``None``。
+
+    **先读包内的 ``part.json``**（新包自带 version/variant），读不到才退回按
+    文件名解析（老包，文件名是发布约定）。这样文件名就只是**显示名**：用户把
+    包改名成「鲸鱼娘女仆标清2.0.zip」也能装对地方，不会因为猜不出目录名被拒
+    （用户口径：「改成鲸鱼娘女仆标清2.0.zip，那可下载里应该也是这个名字」）。
+
+    为什么不让用户随便命名也能装：安装目录由 ``id`` + ``version-variant-WxH``
+    决定，猜错就等于装成"另一个包"（与已装的那套并存，白占一份磁盘）。
+    """
+    try:
+        import zipfile
+        with zipfile.ZipFile(path) as zf:
+            doc = json.loads(zf.read("part.json"))
+    except (OSError, KeyError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    canvas = doc.get("canvas")
+    if (not isinstance(canvas, (list, tuple)) or len(canvas) != 2
+            or any(not isinstance(v, int) or isinstance(v, bool) or v <= 0
+                   for v in canvas)):
+        return None
+    cid = str(doc.get("id") or "").strip()
+    if not cid or any(ch in cid for ch in ("/", "\\", ":")) or cid.startswith(".."):
+        return None                      # id 直接拼进安装路径，必须是单段
+    version = str(doc.get("version") or "").strip()
+    variant = str(doc.get("variant") or "").strip() or "base"
+    if version:
+        return {"id": cid, "version": version, "variant": variant,
+                "canvas": (int(canvas[0]), int(canvas[1]))}
+    parsed = _parse_part_filename(path)
+    if parsed is None:
+        return None
+    cid_from_name, folder = parsed
+    version_from_name, _, rest = folder.partition("-")
+    variant_from_name, _, wh = rest.rpartition("-")
+    if (cid_from_name, wh) != (cid, f"{canvas[0]}x{canvas[1]}"):
+        return None                      # 文件名与包内身份打架：不猜，直接拒
+    return {"id": cid, "version": version_from_name, "variant": variant_from_name,
+            "canvas": (int(canvas[0]), int(canvas[1]))}
+
+
+def _identity_folder(ident: dict) -> str:
+    """身份 → 版本目录名（``2.0.0-base-640x360``，与 ``Pack.folder_name()`` 同口径）。"""
+    w, h = ident["canvas"]
+    return f"{ident['version']}-{ident['variant']}-{w}x{h}"
+
+
 class _LocalInstaller(QWidget):
-    """「从本地文件安装…」：选一个分件 zip，走与应用内下载**完全相同**的安装闸
+    """「从本地文件安装…」：选一个素材包 zip，走与应用内下载**完全相同**的安装闸
     （解包预算 / 结构校验 / 发行身份 / 能播验证 / 事务安装）。"""
 
     done = Signal(str, bool)
@@ -241,18 +297,18 @@ class _LocalInstaller(QWidget):
     def _pick(self) -> None:
         from PySide6.QtWidgets import QFileDialog
         selected, _ = QFileDialog.getOpenFileName(
-            self, "选择角色包分件", str(Path.home()),
-            "角色包分件 (*.zip)")
+            self, "选择素材包", str(Path.home()),
+            "素材包 (*.zip)")
         if not selected:
             return
         path = Path(selected)
-        parsed = _parse_part_filename(path)
-        if parsed is None:
+        ident = archive_identity(path)
+        if ident is None:
             self._status.setText(
-                "文件名需为 <角色>-<版本>-<变体>-<宽x高>.<分件>.zip 格式"
-                "（与发布页一致，例如 shenshen-2.0.0-base-640x360.extra3.zip）")
+                "认不出这个包：文件名需为 <角色>-<版本>-<变体>-<宽x高>.<分件>.zip，"
+                "或包里的 part.json 带 version（例如 shenshen-2.0.0-base-640x360.full.zip）")
             return
-        cid, folder = parsed
+        cid, folder = ident["id"], _identity_folder(ident)
         self._btn.setEnabled(False)
         self._status.setText("安装中…")
 
@@ -289,10 +345,6 @@ class _LocalInstaller(QWidget):
 _BADGE_ACTIVE = "<span style='color:#3a7bd5'>●</span> 当前使用"
 _BADGE_NONE = "<span style='color:#999999'>○</span> 未安装"
 _BADGE_INSTALLED = "<span style='color:#3d9a50'>●</span> 已安装"
-
-
-def _badge_installed(done: int, total: int) -> str:
-    return f"<span style='color:#3d9a50'>●</span> 已装 {done}/{total}"
 
 
 def _preview_pixmap(target: Path) -> QPixmap | None:
@@ -397,16 +449,22 @@ def _safe_card_done(card: _PackCard, static_hint: str, text: str, ok: bool) -> N
         pass
 
 
-class _BatchDownloader(QWidget):
-    """「一键下载全部」：把缺的分件逐个下完（后台线程，进度经 signal 回主线程）。
+class _Downloader(QWidget):
+    """一个素材包一个下载按钮（后台线程，进度经 signal 回主线程）。
 
-    与 ``_Downloader`` 同一纪律：绝不在 GUI 线程下载/解压；装完由
-    ``on_installed``（重建已安装区块）与 ``on_changed``（重铺清单行）收尾。
+    **整包一个按钮**（用户口径：「不用分一键下载全部和逐个下载了」）：合并包
+    上架后，分件（core/extra1…）只是内部标识，用户面前只有一个压缩包。按钮上
+    写的就是**压缩包名**，和下载页卡片标题、落盘文件名是同一个字符串。
+
+    纪律照旧：绝不在 GUI 线程下载/解压；装完由 ``on_installed``（重建已安装
+    区块）与 ``on_changed``（重铺清单行）收尾。
     """
 
     done = Signal(str, bool)
+    #: 进度也必须经 signal 回主线程——在 worker 线程里直接 setText 是跨线程碰
+    #: QWidget（Qt 不允许，轻则警告重则崩）。
     progressed = Signal(str)
-    #: 数值进度（got, total）：卡片进度条用，与文字进度同一次采样发出。
+    #: 数值进度（got, total）：卡片进度条用。
     progress_value = Signal(object, object)
 
     def __init__(self, pack, parts, target_dir: Path, parent=None, *,
@@ -418,92 +476,7 @@ class _BatchDownloader(QWidget):
         self._on_installed = on_installed
         self._on_changed = on_changed
         total = sum(p.bytes for p in self._parts)
-        self._btn = QPushButton(f"一键下载全部（{_fmt_mb(total)}）", self)
-        self._btn.clicked.connect(self._start)
-        self._status = QLabel("", self)
-        self._status.setObjectName("settingHint")
-        self.done.connect(self._on_done)
-        self.progressed.connect(self._status.setText)
-
-    def button(self) -> QPushButton:
-        return self._btn
-
-    def status(self) -> QLabel:
-        return self._status
-
-    def _start(self) -> None:
-        self._btn.setEnabled(False)
-
-        def work() -> None:
-            try:
-                missing = [p for p in self._parts
-                           if p.name not in _installed_part_names(self._target)]
-                if not missing:
-                    self.done.emit("已是全部安装状态", True)
-                    return
-                probe = self._target
-                while not probe.exists() and probe != probe.parent:
-                    probe = probe.parent
-                import shutil
-                free = shutil.disk_usage(probe).free
-                need = (sum(p.bytes for p in missing)
-                        + int(sum((p.unpacked_bytes or p.bytes) for p in missing) * 1.2))
-                if free < need:
-                    raise pd.DownloadError(
-                        f"磁盘空间不足：约需 {need // 1048576} MB，剩余 {free // 1048576} MB")
-                for i, part in enumerate(missing, 1):
-                    self.progressed.emit(
-                        f"下载 {part.name}（{i}/{len(missing)}，{_fmt_mb(part.bytes)}）…")
-                    archive = pd.download_part(
-                        part, self._target,
-                        progress=lambda got, total: self.progress_value.emit(got, total))
-                    pd.install_part(archive, self._target)
-                    try:
-                        archive.unlink()
-                    except OSError:
-                        pass
-                self.done.emit("全部已安装，重启后生效", True)
-            except Exception as exc:      # noqa: BLE001 - 失败要显示给用户
-                self.done.emit(f"失败：{_friendly_error(exc)}", False)
-
-        threading.Thread(target=work, daemon=True,
-                         name=f"pack-dl-all-{self._pack.id}").start()
-
-    def _on_done(self, text: str, ok: bool) -> None:
-        # 按钮/状态标签可能已随卡片重建被删（逻辑对象活着、可见对象死了）：
-        # 与 _RegistryLoader._emit 同纪律，死了就丢，_rerender 会重建出新状态。
-        try:
-            self._status.setText(text)
-            self._btn.setEnabled(not ok)
-        except RuntimeError:
-            pass
-        if ok:
-            for cb in (self._on_installed, self._on_changed):
-                if cb is not None:
-                    try:
-                        cb()
-                    except Exception:      # noqa: BLE001 - 刷新失败不改下载结果
-                        logging.getLogger(__name__).debug('装完刷新失败', exc_info=True)
-
-
-class _Downloader(QWidget):
-    """一个分件一行：名字 + 体积 + 进度/结果。下载跑在后台线程。"""
-
-    done = Signal(str, bool)
-    #: 进度也必须经 signal 回主线程——在 worker 线程里直接 setText 是跨线程碰
-    #: QWidget（Qt 不允许，轻则警告重则崩）。
-    progressed = Signal(str)
-    #: 数值进度（got, total）：卡片进度条用。
-    progress_value = Signal(object, object)
-
-    def __init__(self, part: pd.Part, target_dir: Path, parent=None, *,
-                 on_installed=None, on_changed=None):
-        super().__init__(parent)
-        self._part = part
-        self._target = target_dir
-        self._on_installed = on_installed
-        self._on_changed = on_changed
-        self._btn = QPushButton(f"下载 {part.name}（{_fmt_mb(part.bytes)}）", self)
+        self._btn = QPushButton(f"下载（{_fmt_mb(total)}）", self)
         self._btn.clicked.connect(self._start)
         self._status = QLabel("", self)
         self._status.setObjectName("settingHint")
@@ -522,36 +495,44 @@ class _Downloader(QWidget):
 
         def work() -> None:
             try:
+                if _pack_installed(self._target, self._parts):
+                    self.done.emit("已安装，重启后生效", True)
+                    return
+                missing = [p for p in self._parts
+                           if p.name not in _installed_part_names(self._target)]
                 # 磁盘不足预检（终审：几百 MB 的东西下到一半才发现放不下是最差的
-                # 失败方式）。压缩包 + 解包余量（webp 已压缩，解包≈下载体积）按 2 倍算。
+                # 失败方式）。压缩包 + 解包余量（清单带 unpacked_bytes 时按真实
+                # 解包体积 +20%）
                 probe = self._target
                 while not probe.exists() and probe != probe.parent:
                     probe = probe.parent
-                free = __import__("shutil").disk_usage(probe).free
-                # 压缩包 + 解包余量（清单带 unpacked_bytes 时按真实解包体积 +20%）
-                unpacked = self._part.unpacked_bytes or self._part.bytes
-                need = self._part.bytes + int(unpacked * 1.2)
+                import shutil
+                free = shutil.disk_usage(probe).free
+                need = (sum(p.bytes for p in missing)
+                        + int(sum((p.unpacked_bytes or p.bytes) for p in missing) * 1.2))
                 if free < need:
                     raise pd.DownloadError(
                         f"磁盘空间不足：约需 {need // 1048576} MB，剩余 {free // 1048576} MB")
-                archive = pd.download_part(
-                    self._part, self._target,
-                    progress=lambda got, total: (
-                        self.progressed.emit(
-                            f"下载中 {got // 1048576}/{total // 1048576} MB"
-                            f"（{got * 100 // max(1, total)}%）"),
-                        self.progress_value.emit(got, total)))
-                pd.install_part(archive, self._target)
-                try:
-                    archive.unlink()
-                except OSError:
-                    pass
+                for part in missing:
+                    archive = pd.download_part(
+                        part, self._target,
+                        progress=lambda got, total: (
+                            self.progressed.emit(
+                                f"下载中 {got // 1048576}/{total // 1048576} MB"
+                                f"（{got * 100 // max(1, total)}%）"),
+                            self.progress_value.emit(got, total)))
+                    pd.install_part(archive, self._target)
+                    try:
+                        archive.unlink()
+                    except OSError:
+                        pass
                 # 重启生效：装完只改磁盘与指针，播放进程下次启动时校验并应用
                 self.done.emit("已安装，重启后生效", True)
             except Exception as exc:      # noqa: BLE001 - 失败要显示给用户
                 self.done.emit(f"失败：{_friendly_error(exc)}", False)
 
-        threading.Thread(target=work, daemon=True, name=f"pack-dl-{self._part.name}").start()
+        threading.Thread(target=work, daemon=True,
+                         name=f"pack-dl-{self._pack.id}").start()
 
     def _on_done(self, text: str, ok: bool) -> None:
         # 按钮/状态标签可能已随卡片重建被删（逻辑对象活着、可见对象死了）：
@@ -676,22 +657,30 @@ class _DownloadSection(QObject):
         self._section = SettingsSection(title, rows, self._content)
         self._layout.insertWidget(max(0, idx), self._section)
 
-    def _local_install_widgets(self) -> list:
+    def _local_install_widgets(self, *, empty: bool = False) -> list:
         """「从本地文件安装…」行（断网/镜像站手动下载的 zip 也能装）。
 
         联网清单加载失败时这行也必须在——手动安装本来就不依赖清单。
+        ``empty`` = 仓库还没发布任何素材包：**只留这一行「从本地安装」**，
+        不塞「还没发布素材包」之类的提示（用户口径：「这里应该什么都没有才对，
+        只有一个从本地安装才对」）。
         """
         li = _LocalInstaller(self._content, on_installed=self._on_installed,
                              on_changed=self._rerender)
-        return [_InfoRow(self._content, "手动下载的分件",
-                         "从本地 zip 文件安装（文件名需与发布页一致）",
-                         control=li.button()), li.status()]
+        if empty:
+            title = "从本地安装"
+            desc = ("还没有已发布的素材包；从本地 zip 文件安装"
+                    "（文件名随意，按包内的版本信息定向）")
+        else:
+            title = "手动下载的素材包"
+            desc = "从本地 zip 文件安装（文件名随意，按包内的版本信息定向）"
+        return [_InfoRow(self._content, title, desc, control=li.button()), li.status()]
 
     def _on_loaded(self, entries) -> None:
         if not entries:
-            self._replace("可下载", [
-                _InfoRow(self._content, "下载源里暂无分件", "确认来源地址指向的是角色包注册表"),
-                *self._local_install_widgets()])
+            # 「清单里一个包都没有」是**合法状态**（仓库还没发布素材包）：
+            # 只有一个从本地安装，既不显示包卡片，也不说成网络故障（R23 追加）。
+            self._replace("可下载", self._local_install_widgets(empty=True))
             return
         self._entries = entries
         by_pack: dict = {}
@@ -708,52 +697,40 @@ class _DownloadSection(QObject):
                     f"{label}角色包 · {pack.version}（{pack.canvas[0]}×{pack.canvas[1]}）",
                     f"需要应用 ≥ {pack.app_min} 才能使用，请先升级应用"))
                 continue
-            installed = _installed_part_names(target)
             active = _is_active(target)
             total = sum(p.bytes for p in parts)
+            clips = sum(p.clips for p in parts)
+            done = _pack_installed(target, parts)
             badge = (_BADGE_ACTIVE if active
-                     else _badge_installed(len(installed), len(parts)) if installed
+                     else _BADGE_INSTALLED if done
                      else _BADGE_NONE)
-            static_hint = f"已装 {len(installed)}/{len(parts)} 个分件 · 共 {_fmt_mb(total)}"
-            card = _PackCard(f"{label}角色包 · {pack.version}", badge, static_hint,
+            # 卡片标题 = **压缩包名**（用户口径：「名字直接显示拉取到的压缩包的名字」）。
+            # 一个包一个下载按钮，分件明细整块去掉。
+            title = (parts[0].archive_name() if len(parts) == 1
+                     else f"{label}角色包 · {pack.version}")
+            bits = [f"共 {_fmt_mb(total)}"]
+            if clips:
+                bits.append(f"{clips} 段动作")
+            bits.append(f"{pack.canvas[0]}×{pack.canvas[1]}")
+            if done:
+                bits.append("已安装，重启后生效")
+            static_hint = " · ".join(bits)
+            card = _PackCard(title, badge, static_hint,
                              preview=_preview_pixmap(target), parent=self._content)
-            batch = _BatchDownloader(pack, parts, target, self._content,
-                                     on_installed=self._on_installed,
-                                     on_changed=self._rerender)
-            card.add_action(batch.button())
-            batch.progressed.connect(card.set_info)
-            batch.progress_value.connect(card.set_progress)
-            batch.done.connect(
+            dl = _Downloader(pack, parts, target, self._content,
+                             on_installed=self._on_installed,
+                             on_changed=self._rerender)
+            card.add_action(dl.button())
+            dl.progressed.connect(card.set_info)
+            dl.progress_value.connect(card.set_progress)
+            dl.done.connect(
                 lambda text, ok, c=card, s=static_hint: _safe_card_done(c, s, text, ok))
-            group = CollapsibleGroup(
-                f"分件明细（{len(parts)} 个）", self._content, expanded=False,
-                description="每个分件单独下载，断点续传；装完重启后生效。")
-            for part in parts:
-                if part.name in installed:
-                    group.body_layout.addWidget(
-                        _InfoRow(group.body, f"{part.name}（{_fmt_mb(part.bytes)}）",
-                                 "已安装，重启后生效"))
-                    continue
-                # 任务对象必须挂在长寿的 content 上（P1：_rerender 会 deleteLater
-                # 整棵卡片树；挂在 group.body 下的下载器会被一起删掉，worker 线程
-                # 随后 emit 直接 RuntimeError——并发下载时先完成的弄死后完成的）。
-                # 按钮/状态标签交给布局随便重挂父（卡片没了会重建），逻辑对象不死。
-                dl = _Downloader(part, target, self._content,
-                                 on_installed=self._on_installed,
-                                 on_changed=self._rerender)
-                dl.progress_value.connect(card.set_progress)
-                dl.done.connect(
-                    lambda text, ok, c=card, s=static_hint: _safe_card_done(c, s, text, ok))
-                group.body_layout.addWidget(
-                    _InfoRow(group.body, part.name, "", control=dl.button()))
-                group.body_layout.addWidget(dl.status())
-            card.add_extra(group)
             rows.append(card)
         rows.extend(self._local_install_widgets())
         self._replace("可下载", rows)
 
     def _rerender(self) -> None:
-        """装完一批后重铺清单行（分件状态 未下载 → 已安装）。"""
+        """装完后重铺清单行（状态 未安装 → 已安装）。"""
         entries = getattr(self, "_entries", None)
         if entries:
             self._on_loaded(entries)
@@ -802,6 +779,48 @@ def _installed_part_names(target: Path) -> set[str]:
         if all((target / d).is_dir() for d in dirs):
             out.add(part)
     return out
+
+
+def _pack_installed(target: Path, parts) -> bool:
+    """这一套素材是否**已经装好**（决定"已安装"徽标与下载按钮语义）。
+
+    两条路，按清单形态自动选：
+
+    * **整包形态**（清单给了 ``file``）：看安装凭证 ``install-receipt.json`` 的
+      ``archive_sha256`` 是否等于这个包的 sha256。**不能按分件名比**——合并包的
+      分件名是 ``full``，而 ``character.json`` 的 parts 是 ``core/extra1…``
+      （每段 clip 保留原始归属，见 ``scripts/merge_pack_archives.py``），按名比
+      会判成未安装，用户被引导重下整个包。
+    * **老分件形态**（core/extra1…）：按分件名逐个查（``_installed_part_names``），
+      且要求这些分件声明的素材目录都在盘上（删过素材就要能重下修复）。
+
+    整包形态不看目录：安装是事务性的（``install_part`` 失败即整体不落地），
+    所以凭证在 = 素材完整；反过来"目录在但凭证不是这个包"必须给下载按钮。
+    """
+    parts = tuple(parts)
+    if not parts:
+        return False
+    if len(parts) == 1 and parts[0].file:
+        # 整包形态**只认安装凭证**：凭证里的 sha256 是"盘上这套素材是哪次下载
+        # 装的"的唯一凭据。目录齐不齐不能当判据——换了新包（sha 变了）时目录
+        # 当然也齐，那就永远重下不了，用户唯一的修复入口被封死（终审第六轮）。
+        return bool(parts[0].sha256) and _receipt_sha(target) == parts[0].sha256
+    installed_parts = _installed_part_names(target)
+    if not installed_parts:
+        return False
+    return all(p.name in installed_parts for p in parts)
+
+
+def _receipt_sha(target: Path) -> str:
+    """安装凭证里记的压缩包 sha256（读不到给空串）。"""
+    from .pack_download import RECEIPT_NAME
+    try:
+        doc = json.loads((target / RECEIPT_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(doc, dict):
+        return ""
+    return str(doc.get("archive_sha256") or "").lower()
 
 
 class _InfoRow(QWidget):
@@ -867,7 +886,7 @@ def build_content(dialog=None) -> QWidget:
     holder: dict = {}
 
     def _refresh_installed() -> None:
-        """装完分件后重建「已安装」区块（闭环：装完当页就能点「使用这套」，
+        """装完后重建「已安装」区块（闭环：装完当页就能点「使用这套」，
         不用关掉设置页重开——终审第七轮）。"""
         old = holder.get("section")
         idx = layout.indexOf(old) if old is not None else 0

@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .updater import _safe_filename, _trusted_https_url, trusted_urlopen
+from .updater import _trusted_https_url, trusted_urlopen
 
 SCHEMA = 1
 PART_SUFFIX = ".part"
@@ -66,6 +66,41 @@ class DownloadError(RuntimeError):
     """下载/校验失败。"""
 
 
+#: 文件名里 Windows 不接受的字符（``<>:"/\|?*`` 与控制字符）。
+_ILLEGAL_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+#: Windows 保留设备名（``CON.zip`` 建不出来，Explorer 会静默改名）。
+_RESERVED_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"COM{i}" for i in range(1, 10)]
+    + [f"LPT{i}" for i in range(1, 10)])
+
+
+def pack_archive_name(raw) -> str:
+    """把清单里的压缩包名收拾成一个**能落盘、也还能给人看**的文件名。
+
+    与 ``updater._safe_filename`` 的区别在**允许的范围**：那个是给安装包
+    （``.exe``）用的 ASCII 白名单，中文会被整段换成下划线；素材包名却是用户
+    在下载页看到的**显示名**（用户口径：「改成鲸鱼娘女仆标清2.0.zip，那可下载
+    里应该也是这个名字」），所以这里保留 Unicode，只清掉真正不能落盘的东西：
+
+    * 路径分隔符 → 只取最后一段（清单是不可信输入，不许决定落盘位置）；
+    * Windows 非法字符 → ``_``（``你好:世界.zip`` 在 Windows 上建不出来）；
+    * 首尾的空格与点 → 去掉（Windows 静默吞掉，``a.zip.`` 与 ``a.zip`` 撞名）；
+    * 保留设备名（``CON``/``NUL``…）→ 前面加 ``_``。
+    """
+    text = str(raw or "").strip()
+    text = re.split(r"[\\/]", text)[-1]
+    text = _ILLEGAL_NAME_CHARS.sub("_", text)
+    stem, ext = os.path.splitext(text)
+    stem = stem.strip(" .")
+    ext = ext.strip(" .")
+    if stem.upper() in _RESERVED_NAMES:
+        stem = "_" + stem
+    name = f"{stem}.{ext}" if ext else stem
+    return name or "pack.zip"
+
+
 @dataclass(frozen=True)
 class Part:
     name: str
@@ -74,6 +109,29 @@ class Part:
     sha256: str
     #: 解包后体积（磁盘预检用；0 = 清单没给，按压缩体积估算）
     unpacked_bytes: int = 0
+    #: 压缩包文件名（清单 ``file`` 字段；空 = 按发布门命名约定推）。
+    #: 下载页把**这个名字**显示给用户——整包上架后它才是用户看到的"素材包"，
+    #: 分件名（core/extra1…）只剩内部标识的作用。
+    file: str = ""
+    #: 这个包里有多少段 clip（清单 ``clips`` 字段；0 = 清单没给）。
+    clips: int = 0
+
+    def archive_name(self) -> str:
+        """下载页显示 + 落盘用的压缩包名。
+
+        清单给了 ``file`` 就用它；没给就按发布门约定推（分件名本来就是
+        ``extra3`` 这类，补 ``.zip``；已经带后缀的名字保持原样——老清单里的
+        ``core.zip`` 不许变成 ``core.zip.zip``）。
+
+        **中文与空格照原样保留**：这是给用户看的名字（用户口径：「改成鲸鱼娘
+        女仆标清2.0.zip，那可下载里应该也是这个名字」）。只清掉不能落盘的部分
+        （路径、Windows 非法字符、首尾点/空格、保留设备名），见
+        :func:`pack_archive_name`。
+        """
+        if self.file:
+            return pack_archive_name(self.file)
+        name = self.name if self.name.lower().endswith(".zip") else f"{self.name}.zip"
+        return pack_archive_name(name)
 
 
 @dataclass(frozen=True)
@@ -116,8 +174,12 @@ def parse_registry(data) -> tuple[Pack, ...]:
     if schema != SCHEMA:
         raise RegistryError(f"不支持的注册表 schema: {schema}（本版支持 {SCHEMA}）")
     raw_packs = data.get("packs")
-    if not isinstance(raw_packs, (list, tuple)) or not raw_packs:
-        raise RegistryError("packs 必须是非空数组")
+    if not isinstance(raw_packs, (list, tuple)):
+        raise RegistryError("packs 必须是数组")
+    if not raw_packs:
+        # **合法状态**：我们还没发布任何素材包。当成错误抛会让设置页把
+        # 「还没上架」说成「网络坏了」（R23 追加）。
+        return ()
 
     packs: list[Pack] = []
     #: 去重键含**分辨率**：同一版本号的 640 与 720 是两条独立产品线，不是重复包
@@ -153,9 +215,19 @@ def parse_registry(data) -> tuple[Pack, ...]:
                             f"packs[{i}].parts[{j}].unpacked_bytes")
             if unpacked < 0:
                 raise RegistryError(f"packs[{i}].parts[{j}].unpacked_bytes 越界: {unpacked}")
+            clips = _int(rp.get("clips", 0), f"packs[{i}].parts[{j}].clips")
+            if clips < 0:
+                raise RegistryError(f"packs[{i}].parts[{j}].clips 越界: {clips}")
+            # file 只允许是**文件名**：清单是不可信输入，带路径会决定落盘位置。
+            # 中文/空格是**允许的显示名**（用户口径：改成什么名就显示什么名），
+            # 真正不能落盘的字符交给 ``pack_archive_name`` 在落盘那一刻清掉。
+            file_name = str(rp.get("file") or "").strip()
+            if file_name and file_name != Path(file_name.replace("\\", "/")).name:
+                raise RegistryError(
+                    f"packs[{i}].parts[{j}].file 只能是文件名（不含路径）: {file_name!r}")
             parts.append(Part(name=_str(rp.get("name"), f"packs[{i}].parts[{j}].name"),
                               urls=urls, bytes=size, sha256=sha,
-                              unpacked_bytes=unpacked))
+                              unpacked_bytes=unpacked, file=file_name, clips=clips))
         key = (_safe_component(_str(raw.get("id"), f"packs[{i}].id"), f"packs[{i}].id"),
                _safe_component(_str(raw.get("variant", "base"), f"packs[{i}].variant"),
                                f"packs[{i}].variant"),
@@ -204,7 +276,9 @@ def download_part(part: Part, target_dir: str | os.PathLike, *,
     """
     target_dir = Path(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-    final = target_dir / _safe_filename(part.name)
+    # 落盘名 = 压缩包名（清单 ``file``）：下载页显示的、用户能在目录里找到的、
+    # 安装凭证里记的是同一个名字。分件名只作内部标识。
+    final = target_dir / part.archive_name()
     partial = final.with_name(final.name + PART_SUFFIX)
 
     # 已经下好了（上次校验通过但没来得及换名）：直接复检

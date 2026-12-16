@@ -32,6 +32,93 @@ def _write_pack(root: Path, cid: str, folder: str, *, clips=3, broken=False) -> 
     return d
 
 
+def test_registry_urls_point_at_our_repo():
+    """清单跟**我们自己的**仓库走（素材包由我们发布，R23 / 2026-12-15）。
+
+    原来指上游：上游清单里是分件形态（core/extra1…），继续跟它走会让用户装回
+    旧的分件发行，而且新合并包永远发现不了。
+    """
+    from pet import updater
+
+    urls = page.registry_urls()
+    assert urls, "默认清单地址不能为空"
+    for url in urls:
+        assert updater.UPDATE_REPO in url, f"清单地址该指本仓库: {url}"
+        assert updater.REPO not in url or updater.REPO == updater.UPDATE_REPO, \
+            f"清单地址不该再指上游: {url}"
+    assert any(url.endswith("packs-index.json") for url in urls)
+
+
+def test_registry_env_override_still_wins(monkeypatch):
+    monkeypatch.setenv(page.ENV_REGISTRY, "https://cdn.jsdelivr.net/custom/index.json")
+    assert page.registry_urls() == ["https://cdn.jsdelivr.net/custom/index.json"]
+
+
+def test_pack_installed_recognises_merged_archive(tmp_path):
+    """整包装完后必须判「已安装」——**不能**靠分件名比。
+
+    合并包的清单分件名是 ``full``，但装出来的 ``character.json`` 里 parts 是
+    ``core/extra1…``（每段 clip 保留原始归属，见 ``scripts/merge_pack_archives.py``）。
+    按分件名比会判成未安装，用户就被引导再下 1.4GB。
+    """
+    import json as _json
+
+    from pet import pack_download as pd
+
+    target = tmp_path / "shenshen" / "2.0.0-base-640x360"
+    for i in range(3):
+        (target / "anim" / "idle" / f"c{i}").mkdir(parents=True)
+    (target / "character.json").write_text(_json.dumps({
+        "schema": 1, "id": "shenshen", "canvas": [640, 360], "fps": 24.0,
+        "pipeline": "white-v6", "format": "lossless-frame-v1",
+        "parts": ["core", "extra1"],
+        "clips": [{"name": f"c{i}", "category": "idle", "dir": f"anim/idle/c{i}",
+                   "frames": 2, "key_every": 12, "part": "core" if i == 0 else "extra1",
+                   "content_sha": "a" * 64, "bytes": 10} for i in range(3)],
+    }, ensure_ascii=False), encoding="utf-8")
+    sha = "b" * 64
+    (target / pd.RECEIPT_NAME).write_text(_json.dumps(
+        {"part": "shenshen-2.0.0-base-640x360.full",
+         "archive": "shenshen-2.0.0-base-640x360.full.zip",
+         "archive_sha256": sha, "clips": 3}), encoding="utf-8")
+
+    full = pd.Part(name="full", urls=("https://cdn.jsdelivr.net/x",),
+                   bytes=100, sha256=sha, clips=3,
+                   file="shenshen-2.0.0-base-640x360.full.zip")
+    assert page._pack_installed(target, (full,)) is True
+
+    # 换了一个包（sha 不同）就不是"已安装"——不能只看目录在不在
+    other = pd.Part(name="full", urls=("https://cdn.jsdelivr.net/x",),
+                    bytes=100, sha256="c" * 64, clips=3,
+                    file="shenshen-2.0.0-base-640x360.full.zip")
+    assert page._pack_installed(target, (other,)) is False
+
+
+def test_pack_installed_falls_back_to_part_names(tmp_path):
+    """老清单（无 file/clips、多分件）仍按分件名判断，不许因新逻辑失效。"""
+    import json as _json
+
+    target = tmp_path / "pack"
+    (target / "anim" / "idle" / "c").mkdir(parents=True)
+    (target / "character.json").write_text(_json.dumps({
+        "schema": 1, "id": "shenshen", "canvas": [640, 360], "fps": 24.0,
+        "pipeline": "white-v6", "format": "lossless-frame-v1",
+        "parts": ["core"],
+        "clips": [{"name": "c", "category": "idle", "dir": "anim/idle/c",
+                   "frames": 2, "key_every": 12, "part": "core",
+                   "content_sha": "a" * 64, "bytes": 10}],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    from pet import pack_download as pd
+
+    core = pd.Part(name="core", urls=("https://cdn.jsdelivr.net/x",),
+                   bytes=10, sha256="a" * 64)
+    extra = pd.Part(name="extra1", urls=("https://cdn.jsdelivr.net/x",),
+                    bytes=10, sha256="b" * 64)
+    assert page._pack_installed(target, (core,)) is True
+    assert page._pack_installed(target, (core, extra)) is False
+
+
 def test_installed_packs_empty(tmp_path):
     assert page.installed_packs(tmp_path) == []
 
@@ -243,17 +330,23 @@ def test_installed_packs_marks_active_one(tmp_path):
     assert active == ["1.0.0-base-640x360"], "活动包应是指针指向的旧版本，不是最高版"
 
 
-def test_download_section_loaded_builds_rows_without_crash(tmp_path, monkeypatch, qapp):
-    """清单拉取成功后的回调必须真的铺出行（六轮抓到的 QObject→QWidget parent 崩溃）。"""
+def test_download_section_shows_archive_name_and_one_button(tmp_path, monkeypatch, qapp):
+    """下载页形态：**卡片标题就是压缩包名**，一个包一个下载按钮，没有分件明细。
+
+    用户口径：「桌宠里可下载素材包名字直接显示拉取到的压缩包的名字，不用分一键
+    下载全部和逐个下载了」——合并包上架后，分件（core/extra1…）对用户不再有意义。
+    """
     from pet import character_packs_page as page
     from pet import pack_download as pd
 
     monkeypatch.setenv("PET_PACK_DIR", str(tmp_path))
+    archive = "shenshen-2.0.0-base-640x360.full.zip"
     pack = pd.Pack(id="shenshen", name="深深", variant="base", version="2.0.0",
                    canvas=(640, 360), pipeline="unblend-white-v6",
                    format="lossless-frame-v1", app_min="0",
-                   parts=(pd.Part(name="core", urls=("https://cdn.jsdelivr.net/x",),
-                                  bytes=1024, sha256="a" * 64),))
+                   parts=(pd.Part(name="full", urls=("https://cdn.jsdelivr.net/x",),
+                                  bytes=1024 * 1024 * 1400, sha256="a" * 64,
+                                  file=archive, clips=106),))
     from PySide6.QtCore import QObject
 
     w = page.build_content(None)
@@ -263,19 +356,83 @@ def test_download_section_loaded_builds_rows_without_crash(tmp_path, monkeypatch
         qapp.processEvents()
         from PySide6.QtWidgets import QLabel, QPushButton
         texts = [lb.text() for lb in w.findChildren(QLabel)]
-        # 一包一行：画质档名 + 折叠分件明细（用户拍板形态）
-        assert any("标清角色包" in t for t in texts), texts[:8]
+        assert any(archive in t for t in texts), f"卡片标题要显示压缩包名: {texts[:8]}"
+        # 旧形态的两样东西必须消失（用户明确说「不用分」）
         from pet.settings_widgets import CollapsibleGroup
         groups = w.findChildren(CollapsibleGroup)
-        assert any(g.toggle.text().startswith("分件明细") for g in groups), [
+        assert not any(g.toggle.text().startswith("分件明细") for g in groups), [
             g.toggle.text() for g in groups]
         buttons = [b.text() for b in w.findChildren(QPushButton)]
-        assert any("一键下载全部" in b for b in buttons), buttons[:8]
+        assert not any("一键下载全部" in b for b in buttons), buttons[:8]
+        download_buttons = [b for b in buttons if "下载" in b]
+        assert len(download_buttons) == 1, f"一个包只该有一个下载按钮: {buttons}"
         # 离线分支同样不许崩
         section._on_failed("boom")
         qapp.processEvents()
         texts = [lb.text() for lb in w.findChildren(QLabel)]
         assert any("暂时拉不到素材清单" in t for t in texts), texts[:8]
+    finally:
+        w.deleteLater()
+        qapp.processEvents()
+
+
+def test_download_section_empty_registry_shows_only_local_install(tmp_path, monkeypatch, qapp):
+    """清单是合法的空（仓库还没发布素材包）→ 可下载里**只有一个从本地安装**。
+
+    用户口径：「咱们现在仓库没有发布任何素材包，所以这里应该什么都没有才对，
+    只有一个从本地安装才对」。改前 ``packs: []`` 被 ``parse_registry`` 当错误抛，
+    页面显示「暂时拉不到素材清单 / 网络不通或清单还没发布」——把「我们还没上架」
+    说成了「你网络坏了」；再往后改成「还没发布素材包」提示 + 本地安装两行，
+    仍不是「只有从本地安装」。
+    """
+    from pet import character_packs_page as page
+
+    monkeypatch.setenv("PET_PACK_DIR", str(tmp_path))
+    from PySide6.QtCore import QObject
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    w = page.build_content(None)
+    try:
+        section = next(c for c in w.findChildren(QObject)
+                       if isinstance(c, page._DownloadSection))
+        section._on_loaded([])
+        qapp.processEvents()
+        texts = [lb.text() for lb in w.findChildren(QLabel)]
+        buttons = [b.text() for b in w.findChildren(QPushButton)]
+        assert any("从本地文件安装" in b for b in buttons), buttons[:10]
+        assert not w.findChildren(page._PackCard), "空清单不应出现任何素材包卡片"
+        assert not any("标清角色包" in t for t in texts), texts[:10]
+        assert not any("暂时拉不到" in t for t in texts), texts[:10]
+        assert not any("还没发布" in t for t in texts), texts[:10]
+        assert not any("下载（" in b for b in buttons), buttons[:10]
+    finally:
+        w.deleteLater()
+        qapp.processEvents()
+
+
+def test_download_card_title_shows_archive_name_verbatim(tmp_path, monkeypatch, qapp):
+    """卡片标题 = 清单里的压缩包名**原样**（中文/空格不许被洗或加前后缀）。"""
+    from pet import character_packs_page as page
+    from pet import pack_download as pd
+    from PySide6.QtCore import QObject
+    from PySide6.QtWidgets import QLabel
+
+    monkeypatch.setenv("PET_PACK_DIR", str(tmp_path))
+    archive = "鲸鱼娘女仆标清2.0.zip"
+    pack = pd.Pack(id="shenshen", name="深深", variant="base", version="2.0.0",
+                   canvas=(640, 360), pipeline="unblend-white-v6",
+                   format="lossless-frame-v1", app_min="0",
+                   parts=(pd.Part(name="full", urls=("https://cdn.jsdelivr.net/x",),
+                                  bytes=1024, sha256="a" * 64,
+                                  file=archive, clips=106),))
+    w = page.build_content(None)
+    try:
+        section = next(c for c in w.findChildren(QObject)
+                       if isinstance(c, page._DownloadSection))
+        section._on_loaded([(pack, pack.parts[0])])
+        qapp.processEvents()
+        texts = [lb.text() for lb in w.findChildren(QLabel)]
+        assert archive in texts, f"标题必须逐字等于压缩包名: {texts[:10]}"
     finally:
         w.deleteLater()
         qapp.processEvents()
@@ -314,6 +471,60 @@ def test_parse_part_filename():
     for bad in ("random.zip", "shenshen.zip", "a-b-c.zip.part",
                 "shenshen-2.0.0-base-640x360.extra3.zip.bak"):
         assert _parse_part_filename(_P(bad)) is None, bad
+
+
+def _zip_with_identity(tmp_path: Path, name: str, *, cid="shenshen",
+                       version="2.0.0", variant="base", canvas=(640, 360)):
+    """造一个只有 part.json 的最小包（本地安装只按包内身份定向，不解帧）。
+
+    ``version=None`` 模拟**老包**（part.json 里没有 version/variant）。
+    """
+    import zipfile
+    doc = {
+        "schema": 1, "id": cid, "name": "深深", "canvas": list(canvas),
+        "fps": 24.0, "pipeline": "unblend-white-v6",
+        "format": "lossless-frame-v1", "parts": ["core"], "clips": [],
+    }
+    if version is not None:
+        doc["version"] = version
+        doc["variant"] = variant
+    p = tmp_path / name
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr("part.json", json.dumps(doc, ensure_ascii=False))
+    return p
+
+
+def test_archive_identity_reads_part_json_not_filename(tmp_path):
+    """包的身份取自**包内 part.json**：文件名可以叫任何名字（含中文）。
+
+    用户口径：「如果改成鲸鱼娘女仆标清2.0.zip，那可下载里应该也是这个名字」。
+    按文件名正则认身份的老做法，中文名会被直接拒装（"文件名需为 … 格式"）。
+    """
+    arc = _zip_with_identity(tmp_path, "鲸鱼娘女仆标清2.0.zip")
+    assert page.archive_identity(arc) == {
+        "id": "shenshen", "version": "2.0.0", "variant": "base",
+        "canvas": (640, 360)}
+
+
+def test_archive_identity_falls_back_to_filename_for_old_packs(tmp_path):
+    """老包（part.json 里没有 version/variant）退回文件名解析——向后兼容。"""
+    arc = _zip_with_identity(tmp_path, "shenshen-2.0.0-base-640x360.core.zip",
+                             version=None)
+    assert page.archive_identity(arc) == {
+        "id": "shenshen", "version": "2.0.0", "variant": "base",
+        "canvas": (640, 360)}
+
+
+def test_archive_identity_rejects_unidentifiable(tmp_path):
+    """既没 version/variant、文件名也不是发布约定 → 拒（猜错的目录名只会装坏）。"""
+    assert page.archive_identity(
+        _zip_with_identity(tmp_path, "随便起的名字.zip", version=None)) is None
+    bad = _zip_with_identity(tmp_path, "鲸鱼娘.zip", cid=".." + chr(92) + "evil")
+    assert page.archive_identity(bad) is None, "id 带路径必须拒"
+    # 文件名与包内身份打架（角色 id / 画布对不上）→ 不猜
+    clash = _zip_with_identity(tmp_path, "otherid-2.0.0-base-640x360.core.zip",
+                               version=None)
+    assert page.archive_identity(clash) is None
 
 
 def test_registry_falls_through_on_structurally_invalid_json(monkeypatch):

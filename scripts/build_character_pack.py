@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import json
 import sys
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -134,6 +135,10 @@ def write_part(char_dir: Path, clips: list[dict], part: str, target: Path,
         "fps": ident["fps"],
         "pipeline": ident["pipeline"],
         "format": ident["format"],
+        # version/variant 写进包内（R23 / 2026-12-16 追加）：安装端据此定向，
+        # 文件名就只是给用户看的显示名（可以改成中文，不必遵守发布命名约定）。
+        "version": ident["version"],
+        "variant": ident["variant"],
         "parts": [p for p in ("core", "extra") if any(c["part"] == p for c in clips)] or [part],
         "clips": [{k: c[k] for k in ("name", "category", "dir", "frames",
                                      "key_every", "part", "content_sha", "bytes")}
@@ -202,6 +207,8 @@ def main() -> int:
         "fps": float(first_meta.get("fps") or 24.0),
         "pipeline": fp.UNBLEND_MARK,
         "format": "lossless-frame-v1",
+        "version": args.version,
+        "variant": args.variant,
     }
 
     out_dir = REPO_ROOT / args.out
@@ -237,7 +244,9 @@ def main() -> int:
         target = out_dir / f"{stem}.{part}.zip"
         info = write_part(char_dir, subset, part, target, ident=ident)
         if args.url_base:
-            direct = f"{args.url_base.rstrip('/')}/{target.name}"
+            # 文件名可能含中文/空格，进 URL 前必须百分号编码
+            direct = (f"{args.url_base.rstrip('/')}/"
+                      f"{urllib.parse.quote(target.name)}")
             # 多镜像回退（国内直连 GitHub 经常断流，实机踩过）：镜像只当 CDN，
             # 内容身份由 sha256 校验兜底。顺序 = 直连优先、镜像兜底。
             info["urls"] = [direct,

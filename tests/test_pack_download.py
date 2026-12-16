@@ -106,11 +106,17 @@ def test_registry_rejects_untrusted_url():
         pd.parse_registry(bad)
 
 
-def test_registry_rejects_bad_schema_and_empty_packs():
+def test_registry_allows_empty_packs_but_rejects_bad_schema():
+    """``packs: []`` 是**合法状态**：还没发布任何素材包。
+
+    改前这里当错误抛（"packs 必须是非空数组"），设置页于是显示「暂时拉不到素材
+    清单」——把「我们还没发布」说成了「网络坏了」，用户会去查网络（R23 追加）。
+    """
+    assert pd.parse_registry({"schema": 1, "packs": []}) == ()
+    with pytest.raises(pd.RegistryError):
+        pd.parse_registry({"schema": 1})              # 缺 packs 字段仍是错
     with pytest.raises(pd.RegistryError):
         pd.parse_registry(_registry(schema=7))
-    with pytest.raises(pd.RegistryError):
-        pd.parse_registry(_registry(packs=[]))
 
 
 def test_registry_rejects_duplicate_pack():
@@ -131,7 +137,73 @@ def test_registry_rejects_bad_sha_and_size():
         pd.parse_registry(reg)
 
 
+def test_registry_reads_file_name_and_clip_count():
+    """清单可以给 ``file``（压缩包名）与 ``clips``（段数）——下载页显示前者。"""
+    reg = _registry()
+    reg["packs"][0]["parts"][0].update(
+        {"file": "shenshen-2.0.0-base-640x360.full.zip", "clips": 106})
+    part = pd.parse_registry(reg)[0].parts[0]
+    assert part.file == "shenshen-2.0.0-base-640x360.full.zip"
+    assert part.clips == 106
+    assert part.archive_name() == "shenshen-2.0.0-base-640x360.full.zip"
+
+
+def test_registry_rejects_file_with_path():
+    """清单是不可信输入：``file`` 带路径就能决定落盘位置，必须拒。"""
+    reg = _registry()
+    reg["packs"][0]["parts"][0]["file"] = "../../evil.zip"
+    with pytest.raises(pd.RegistryError, match="只能是文件名"):
+        pd.parse_registry(reg)
+    reg = _registry()
+    reg["packs"][0]["parts"][0]["file"] = "sub/evil.zip"
+    with pytest.raises(pd.RegistryError, match="只能是文件名"):
+        pd.parse_registry(reg)
+
+
+def test_part_archive_name_falls_back_to_part_name():
+    """清单没给 ``file`` 时按发布门约定推（老清单不许因此失效）。"""
+    part = pd.Part(name="extra3", urls=("https://cdn.jsdelivr.net/x",),
+                   bytes=10, sha256="a" * 64)
+    assert part.archive_name() == "extra3.zip"
+
+
+def test_part_archive_name_keeps_unicode_and_spaces():
+    """压缩包名是**给用户看的名字**：中文、空格照原样，不许洗成下划线。
+
+    用户口径：「如果改成鲸鱼娘女仆标清2.0.zip，那可下载里应该也是这个名字」。
+    旧实现借用了 ``updater._safe_filename``（那是给 .exe 用的 ASCII 白名单），
+    中文全被换成 ``_``，于是显示名和用户手里的文件名对不上。
+    """
+    for name in ("鲸鱼娘女仆标清2.0.zip", "深深 (标清) v2.zip", "鲸鱼娘-女仆_标清.zip"):
+        part = pd.Part(name="full", urls=("https://cdn.jsdelivr.net/x",),
+                       bytes=10, sha256="a" * 64, file=name)
+        assert part.archive_name() == name
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("a/b.zip", "b.zip"),                       # 只取文件名：清单不许决定落盘位置
+    (".." + chr(92) + "evil.zip", "evil.zip"),
+    ("鲸鱼娘<女仆>.zip", "鲸鱼娘_女仆_.zip"),     # Windows 非法字符
+    ("  spaced name .zip", "spaced name.zip"),  # 首尾点/空格会被 Windows 静默吞掉
+    ("CON.zip", "_CON.zip"),                    # Windows 保留设备名
+    ("", "pack.zip"),
+])
+def test_pack_archive_name_sanitizes(raw, want):
+    assert pd.pack_archive_name(raw) == want
+
+
+
 # ------------------------------------------------------------------ 下载
+def test_download_part_keeps_unicode_archive_name(server, tmp_path):
+    """下载落盘名 = 清单里的压缩包名（中文照原样，用户能在目录里找到同一个名字）。"""
+    data = _Handler.payload
+    part = pd.Part(name="full", urls=(server,), bytes=len(data),
+                   sha256=_sha(data), file="鲸鱼娘女仆标清2.0.zip")
+    got = pd.download_part(part, tmp_path)
+    assert got.name == "鲸鱼娘女仆标清2.0.zip"
+    assert got.read_bytes() == data
+
+
 def test_download_from_scratch(server, tmp_path):
     data = _Handler.payload
     got = pd.download_part(_part(server, data), tmp_path)
