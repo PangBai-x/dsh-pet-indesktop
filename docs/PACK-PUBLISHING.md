@@ -15,6 +15,11 @@
   （角色 id / 版本 / 变体 / 画布）写在包内 `part.json` 的 `version`/`variant` 里，
   不再靠文件名反推。文件名只是**下载页上显示的名字**，也决定用户磁盘上的落盘名。
   唯一要求：别用 Windows 非法字符 `<>:"/\|?*`，别用 `CON`/`NUL` 这类保留设备名。
+  **注意 GitHub Release 资产名只收 ASCII**（实测中文名会被洗成 `2.0.0.zip` 或
+  `default.zip`）：上传 Release 时资产用规范 ASCII 名（如
+  `shenshen-2.0.0-base-640x360.full.zip`），清单 `file` 字段仍写中文显示名，
+  下载地址 `urls` 指 Release 上的 ASCII 资产名（例如
+  `https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/shenshen-2.0.0-base-640x360.full.zip`）。
 - 货架 = **GitHub Release**（放 zip 大包）+ **仓库 main 分支的 `packs-index.json`**（清单）。
   用户的设置页每次打开时拉清单，**发新包不需要用户更新桌宠版本**（除非 §4 的情形）。
 - 每个分件有**三条下载地址**（GitHub 直连 + 两条镜像），断流自动换线 + 断点续传，

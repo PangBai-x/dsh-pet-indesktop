@@ -219,7 +219,13 @@ def _variant_of(path: Path) -> str:
 
 
 def _part_of(path: Path) -> str:
-    """压缩包名最后那一段（``…640x360.full.zip`` → ``full``）。"""
+    """压缩包名最后那一段（``…640x360.full.zip`` → ``full``）。
+
+    文件名不是发布命名约定（例如改了中文名「鲸鱼娘女仆标清2.0.0.zip」）时，
+    最后一个点后面是版本号的一段（``0``）——认不出就按整包 ``full``。
+    """
+    if _split_stem(path) is None:
+        return FULL_PART
     stem = path.name
     for suffix in (".zip", ".part"):
         if stem.endswith(suffix):

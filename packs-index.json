@@ -1,4 +1,33 @@
 {
  "schema": 1,
- "packs": []
+ "packs": [
+  {
+   "id": "shenshen",
+   "name": "shenshen",
+   "variant": "base",
+   "version": "2.0.0",
+   "canvas": [
+    640,
+    360
+   ],
+   "pipeline": "white-v6",
+   "format": "lossless-frame-v1",
+   "app_min": "4.4.0",
+   "parts": [
+    {
+     "name": "full",
+     "file": "deepseek-2.0.0.zip",
+     "bytes": 1488428983,
+     "unpacked_bytes": 1488428983,
+     "sha256": "263b58e4d9491c18351401bc60b5a8dd109adb4bb2a6711e7a59b11478bc43f4",
+     "clips": 106,
+     "urls": [
+      "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/deepseek-2.0.0.zip",
+      "https://mirror.ghproxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/deepseek-2.0.0.zip",
+      "https://gh-proxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/deepseek-2.0.0.zip"
+     ]
+    }
+   ]
+  }
+ ]
 }

@@ -234,6 +234,7 @@ def test_registry_entry_survives_rename(tmp_path):
     assert entry["id"] == "shenshen"
     assert entry["version"] == "2.0.0", "版本不许从中文文件名反推成 0.0.0"
     assert entry["variant"] == "base"
+    assert entry["parts"][0]["name"] == "full", "整包分件名不该被文件名里的 2.0.0 带成 '0'"
     assert entry["parts"][0]["file"] == "鲸鱼娘女仆标清2.0.zip"
 
     from pet import pack_download as pd
