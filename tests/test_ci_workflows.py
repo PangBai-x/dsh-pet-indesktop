@@ -463,6 +463,13 @@ class TestBuildWorkflowStructure:
         # tag 推送仍检出该 tag 的提交（github.sha），既有发布行为不变
         assert "ref: " in checkout
 
+    @pytest.mark.parametrize("name", ["linux", "macos"])
+    def test_native_main_suite_retries_once_on_sigsegv(self, name):
+        """两端主套件偶发 PySide6/Qt SIGSEGV（exit 139），原样重试一次再判红。"""
+        step = _step_block(_text(BUILDS[name]), "Pytest (main suite)")
+        assert step.count("python -m pytest -q") == 2, "必须且只能重试一次"
+        assert " || " in step
+
     @pytest.mark.parametrize("name", sorted(BUILDS))
     def test_records_resolved_sha_and_toolchain(self, name):
         text = _text(BUILDS[name])

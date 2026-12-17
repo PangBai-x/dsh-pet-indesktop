@@ -90,7 +90,9 @@ jobs:
       - name: Pytest (main suite)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q --ignore=tests/test_webm_reader_lifecycle.py --ignore=tests/test_webm_clip_lifecycle.py --ignore=tests/test_webm_first_frame_lock.py --ignore=tests/test_low_priority_warm_interaction_yield.py
+        # 同 Linux：PySide6/Qt 原生崩溃偶发（exit 139），整条主套件原样重试一次；
+        # 两次都崩仍红，不放过真实失败。
+        run: python -m pytest -q --ignore=tests/test_webm_reader_lifecycle.py --ignore=tests/test_webm_clip_lifecycle.py --ignore=tests/test_webm_first_frame_lock.py --ignore=tests/test_low_priority_warm_interaction_yield.py || python -m pytest -q --ignore=tests/test_webm_reader_lifecycle.py --ignore=tests/test_webm_clip_lifecycle.py --ignore=tests/test_webm_first_frame_lock.py --ignore=tests/test_low_priority_warm_interaction_yield.py
         # 三文件同进程在 macOS 确定性段错误（见 pr-test.yml 同款注释）：拆独立进程照跑
       - name: Pytest (webm lifecycle family, isolated + one retry)
         env:
