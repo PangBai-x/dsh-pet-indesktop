@@ -18,6 +18,7 @@
 - **作者账号**：BiliBili `@367752855`、GitHub `@PangBai-x`、GitHub `@MerZlin`（标注「原作者」）；账号名本身是超链接（点击打开主页），每行保留复制按钮与独立外链按钮；抖音 `@64694387318` 按机主要求**不做链接**（纯文本账号 + 复制按钮，无外链按钮）；第二个 BiliBili 留空不显示。
 - **截图翻译出厂零供应商**：`translation.providers` 默认 `[]`，新装「截图翻译」页没有供应商卡、只有空态提示与「添加供应商」；旧版出厂默认（百度 + 阿里云两条空账号）的存量配置读入时丢弃，用户自己填过编号/添加过的条目原样保留。
 - **DSH 地址初次安装留空**：`chat.dsh.base_url` 默认 `""`，设置页「DSH 地址」初次安装是空框；留空保存仍存空，运行时解析为同机默认 `http://127.0.0.1:3001`（旧默认 3080 迁移逻辑不变）。
+- **卸载提示中文化（收尾追加）**：用户口径「卸载过程中的提示能否用中文？保留用户配置等提示框里的内容」。`packaging/dsh-pet.iss` 四处 `SuppressibleMsgBox` 提示全部改为中文：桌宠仍在运行、是否保留个人设置（保留 / 彻底清理二选一说明）、清理未完全成功（含退出码与日志路径）、无法运行清理程序；`Log()` 技术日志保留英文。`.iss` 改存 **UTF-8 with BOM**，Inno Setup 6 按 BOM 判定 UTF-8（无 BOM 按系统 ANSI 读取中文会乱码）。
 
 ## 二、修改文件说明
 
@@ -30,17 +31,19 @@
 - `pet/settings_page_guide.py`：「作者账号」引导文案补「（含原作者）」。
 - `pet/chat/ai_settings_page.py`：DSH 地址输入框显示配置原值（出厂为空；旧 3080 显示迁移后的 3001），保存时留空原样存 `""`。
 - `pet/__init__.py` / `packaging/dsh-pet.iss`：版本 `4.4.60` → `4.4.61`（两处同步）。
+- `packaging/dsh-pet.iss`（收尾追加）：四处卸载提示框改中文；文件改存 UTF-8 with BOM；注释说明编码约定。
 - 测试：
   - `tests/test_voice_chime.py`：默认键集合移除 fallback；新增「回退恒开且旧开关被忽略」1 条。
   - `tests/test_voice_chime_settings_layout.py`：引擎下拉后直接是当前后端字段（无回退行）。
   - `tests/test_voice_chime_service.py`：抽签语音链断言 `sapi` 优先 + 自动回退 `edge`。
   - `tests/test_self_talk_voice_precache.py`：夹具把 edge 判不可用避免联网；移除 fallback=False 设置。
   - `tests/test_translation_settings.py`：默认零卡片、旧默认空账号对丢弃、密钥不预填/不可明文/保存后清空、空框保存不误清。
-  - `tests/test_settings_about.py` / `tests/test_settings_search_aliases.py`：新账号/链接/原作者/旧账号移除断言。
+  - `tests/test_settings_about.py` / `tests/test_settings_search_aliases.py`：新账号/链接/原作者/旧账号移除断言；抖音不做链接（纯文本、无外链按钮）断言。
+  - `tests/test_final_cleanup_boundaries.py`：改为断言 `.iss` 带 UTF-8 BOM、四处卸载提示为中文、旧英文提示已移除。
   - `tests/test_chat_subsystem.py`：新增「初次安装 DSH 地址空框、留空保存仍空、运行时默认 3001」。
   - `tests/test_chat_dsh_backend.py`：新增「空 base_url 运行时回落到同机默认」。
   - `tests/test_config_schema.py` / `tests/test_menu_layout.py` / `tests/test_settings_page_guide.py`：同步移除回退键与旧默认供应商行断言。
-- 文档：`README.md` 新增 v4.4.61 段；`AGENTS.md` 快照更新为 `v4.4.61` / 7268 passed / 15 skipped（收集 7283）；台账归档卷追加 R30 / 2026-12-17 段并重建目录；本报告登记 `docs/INDEX.md`。
+- 文档：`README.md` 新增 v4.4.61 段；`AGENTS.md` 快照更新为 `v4.4.61` / 7270 passed / 15 skipped（收集 7285）；台账归档卷追加 R30 / 2026-12-17 段并重建目录；本报告登记 `docs/INDEX.md`。
 
 ## 三、实现要点
 
@@ -48,18 +51,20 @@
 - **密钥「不显示」不是「不保存」**：设置页不读已存值进输入框，只用 `translation_secrets.get(ref)` 判断是否已存来切占位文案；保存时仅在用户输入了新值才写钥匙串，留空不碰（钥匙串不可用时不会误清）。移除供应商仍在保存那一刻清对应条目。
 - **旧默认供应商的迁移边界**：只丢弃「恰好是百度通用 + 阿里云各一条空账号」的旧出厂默认；只要任一条目填过编号、改过类型/顺序或用户自己添加过，就原样保留，不误删用户配置。
 - **DSH 空地址的运行时语义**：配置存储层保留 `""`（设置页空框），`DshSettings.from_dict` 仍把空解析成 `http://127.0.0.1:3001`，因此连接、会话隔离、打开 DSH 界面等既有链路行为不变；旧默认 3080 迁移照旧。
-- **作者链接**：账号名用富文本 `<a href>` + `openExternalLinks`，同时保留每行外链按钮（读屏/键盘可达），复制按钮仍复制带 `@` 的账号。
+- **作者链接**：账号名用富文本 `<a href>` + `openExternalLinks`，同时保留每行外链按钮（读屏/键盘可达），复制按钮仍复制带 `@` 的账号；抖音按机主要求不做链接（纯文本账号 + 复制按钮、无外链按钮）。
+- **`.iss` 编码**：Inno Setup 6 仅凭 BOM 判定 UTF-8（无 BOM 按系统 ANSI 读取），因此 `packaging/dsh-pet.iss` 必须保留 UTF-8 BOM（`tests/test_final_cleanup_boundaries.py` 守护）；新增中文提示时不要用会去 BOM 的编辑器重存。
 
 ## 四、性能分析
 
 - 无热路径改动：TTS 改动只在配置归一化与合成尝试序列构造（少一个布尔分支）；截图翻译/作者/DSH 改动只在设置页构造与配置读写；不影响启动、托盘、聊天、播放性能。
-- 全量并行套件（`scripts/run_parallel_suite.py`，362 个文件 / 7283 条用例，8 并发）：**7268 passed / 15 skipped / 0 failed / 0 errors**（176.2s），较 4.4.60 基线 7264 / 15（收集 7279）新增 4 条。受影响切片 708 passed / 1 skipped，修正断言后相关 17 passed。
+- 全量并行套件（`scripts/run_parallel_suite.py`，362 个文件 / 7285 条用例，8 并发）：**7270 passed / 15 skipped / 0 failed / 0 errors**（202.5s），较 4.4.60 基线 7264 / 15（收集 7279）新增 6 条。受影响切片 708 passed / 1 skipped，修正断言后相关 17 passed。
 
 ## 五、实机运行记录
 
 - 环境：Windows 10 x64（26300）、Python 3.11.9（项目 `.venv`）、PySide6（offscreen 自动化）。
 - 自动化验证：
   - 受影响 12 个测试文件切片 **708 passed / 1 skipped**（首轮 3 条断言因行为变化失败：作者 BiliBili 计数被引导文案干扰、引导搜索仍找旧默认「百度翻译」卡；修正断言后 `test_settings_about.py + test_settings_page_guide.py` **17 passed**）。
-  - 新增/调整后全量并行 **7268 passed / 15 skipped / 0 failed / 0 errors**（362 文件 / 7283 用例，176.2s）。
+  - 新增/调整后全量并行 **7270 passed / 15 skipped / 0 failed / 0 errors**（362 文件 / 7285 用例，202.5s）。
   - `ruff check pet/ tests/ scripts/slim_bundle_assets.py` 全净；台账 `scripts/ledger_index.py --check` 一致（30 轮 / 209 段）。
+  - 收尾（抖音不做链接 / 卸载提示中文化）：`test_settings_about.py + test_settings_search_aliases.py + test_settings_page_guide.py` **39 passed**；`test_final_cleanup_boundaries.py + test_application_icon.py + test_fork_identity_isolation.py + test_packaging_slim_assets.py` **67 passed**；`test_pr_report_discipline.py` **259 passed**；用本机 Inno Setup 6.7.3 在临时目录编译真实 `dsh-pet.iss` 副本（`[Files]` 指向占位目录，不产出正式包）**编译成功**，并在最小样例中确认 UTF-8 BOM 下中文以 UTF-16LE 正确进入安装器。
 - **未打包**：按用户要求「做完之后暂时不要打包，我说打包了再打」，本轮未重建 onedir / portable zip / 安装包；`dist-onedir/` 仍是 4.4.60 产物。未做真机 GUI 手测（设置页空态、外链点击、DSH 空框可在下次打包后实机确认）。

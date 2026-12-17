@@ -62,6 +62,10 @@ dist-onedir\whale-pet-standalone-webm-chat-portable.zip
 >   `dsh-pet-standalone*` 与同机其他 fork 变体目录（符号链接/junction 一律不跟随）。
 > - **留痕**：保留配置的结果追加到数据目录 `uninstall-cleanup.log`；彻底清理会把
 >   数据目录整棵删掉，结果改写 `%TEMP%\whale-pet-uninstall-cleanup.log`。
+> - **中文提示（4.4.61 起）**：卸载过程四处面向用户的提示框（桌宠仍在运行 / 是否
+>   保留个人设置 / 清理未完全成功 / 无法运行清理程序）全部为中文；`dsh-pet.iss`
+>   存为 **UTF-8 with BOM**（Inno Setup 6 按 BOM 判定 UTF-8，无 BOM 会按系统 ANSI
+>   读取导致中文乱码），`Log()` 技术日志仍保留英文。
 
 绿色版用法：解压 zip 到任意盘（E:\、D:\、U 盘均可），双击 exe 即用；无安装、无缓存。
 
@@ -328,7 +332,7 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif /DMyAppEx
   `whale-pet-uninstall-cleanup.log`（彻底清理）。命令行可传 `/PURGE=1`（彻底清理）
   或 `/PURGE=0`（保留配置）；静默卸载未传时默认保留。安装目录里的 `_MEI*`
   **不再按名字通配删除**（见第五节）
-- 语言：简体中文 + English
+- 语言：简体中文 + English（卸载过程的提示框统一中文，见上文「卸载行为」）
 
 ## 三、冒烟验证清单
 

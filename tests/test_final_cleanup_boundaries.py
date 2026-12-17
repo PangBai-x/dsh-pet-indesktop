@@ -414,7 +414,11 @@ def test_uninstall_cleanup_main_reports_unreadable_config(monkeypatch, capsys) -
 
 
 def test_iss_uninstall_runs_cleanup_before_removing_files() -> None:
-    iss = (ROOT / "packaging" / "dsh-pet.iss").read_text(encoding="utf-8")
+    raw = (ROOT / "packaging" / "dsh-pet.iss").read_bytes()
+    # 中文提示必须靠 UTF-8 BOM 让 Inno Setup 按 UTF-8 读取：无 BOM 会按系统 ANSI
+    # 解码，卸载提示框与日志会变成乱码。
+    assert raw.startswith(b"\xef\xbb\xbf"), "dsh-pet.iss 必须带 UTF-8 BOM"
+    iss = raw.decode("utf-8-sig")
     # 只看生效的指令：注释里会提到旧写法，不能拿来判定行为
     live = "\n".join(
         line for line in iss.splitlines() if line.strip() and not line.strip().startswith(";")
@@ -429,10 +433,11 @@ def test_iss_uninstall_runs_cleanup_before_removing_files() -> None:
     # 按名字通配删除 `_MEI*` 无法保证归属：必须去掉（可能是别的应用的解包目录）
     assert "[UninstallDelete]" not in live
     assert "_MEI*" not in live
-    # .iss 是 UTF-8 无 BOM（Inno 按 ANSI 读取）：字符串字面量必须保持 ASCII，
-    # 否则用户看到的提示与卸载日志会变成乱码。中文说明留在注释里。
+    # 面向用户的提示框是中文（生效代码里能读到，不是只写在注释里）
     code_section = iss[iss.index("\n[Code]") :]
-    _code_without_comments(code_section).encode("ascii")
+    code_only = _code_without_comments(code_section)
+    assert "是否保留个人设置" in code_only
+    assert "Keep your personal settings" not in iss, "旧英文提示已被中文替换"
     # Pascal 的 `{ }` 注释不嵌套：注释里再写 `{`（例如把常量名写进注释）会让注释
     # 提前结束，后面的字变成代码 -> 编译失败。
     assert re.search(r"\{[^{}]*\{", code_section) is None, "Pascal 注释里不能再出现 `{`"
@@ -440,7 +445,7 @@ def test_iss_uninstall_runs_cleanup_before_removing_files() -> None:
 
 def test_iss_uninstall_stops_running_app_and_offers_purge() -> None:
     """卸载脚本四件事：先停运行中的桌宠、问是否保留配置、按选择传 --purge、失败留痕。"""
-    iss = (ROOT / "packaging" / "dsh-pet.iss").read_text(encoding="utf-8")
+    iss = (ROOT / "packaging" / "dsh-pet.iss").read_text(encoding="utf-8-sig")
     live = "\n".join(
         line for line in iss.splitlines() if line.strip() and not line.strip().startswith(";")
     )
@@ -459,17 +464,21 @@ def test_iss_uninstall_stops_running_app_and_offers_purge() -> None:
 
     # 2) 交互式询问是否保留配置；静默/命令行按默认走保留（安全默认），/PURGE=1 才彻底清
     assert "{param:purge|}" in live
-    assert "Keep your personal settings" in live
+    assert "是否保留个人设置" in live
     assert "SuppressibleMsgBox(" in live
     assert "IDYES" in live and "= IDNO" in live
     purge_args = "--uninstall-cleanup --purge"
     assert purge_args in live
-    assert live.index("Keep your personal settings") < live.index(purge_args)
+    assert live.index("是否保留个人设置") < live.index(purge_args)
+    # 卸载过程四处面向用户的提示框全部是中文
+    for prompt in ("桌宠仍在运行", "是否保留个人设置", "桌宠卸载清理未完全成功",
+                   "无法运行桌宠卸载清理程序"):
+        assert prompt in live, f"卸载提示未中文化：{prompt}"
 
     # 3) 默认保留配置走不带 --purge 的清理
     assert "'--uninstall-cleanup'" in live
 
-    # 4) ASCII 约束与无嵌套花括号注释仍由既有测试守护；这里钉住版本默认值同步
+    # 4) 版本默认值同步
     from pet import __version__
 
     assert f'#define MyAppVersion "{__version__}"' in iss

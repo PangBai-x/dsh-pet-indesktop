@@ -1,4 +1,4 @@
-; -*- mode: ini -*-
+﻿; -*- mode: ini -*-
 ; Generic whale-pet onedir installer (Inno Setup 6, fork 独立身份)
 ;
 ; 身份隔离说明：AppId / 安装目录 / 快捷方式名 / 显示名全部使用 fork 专属值，
@@ -142,8 +142,8 @@ begin
   if IsProcessRunning(ExeName) then
   begin
     Log('whale-pet uninstall: could not stop running instance: ' + ExeName);
-    SuppressibleMsgBox('Whale Pet is still running. Please exit it from the system'
-      + ' tray and run the uninstaller again.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('桌宠仍在运行。请先从系统托盘退出桌宠，然后重新运行卸载程序。',
+      mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
@@ -162,8 +162,9 @@ end;
   保留模式：删自启项 / Claude hooks / DSH 桥接插件，数据目录与凭据保留；
   彻底清理模式：追加删除当前变体数据目录、系统钥匙串凭据、产品临时缓存、
   全局桥接事件目录。失败必须留痕：退出码写进卸载日志，交互式卸载还会弹提示。
-  注：本 .iss 是 UTF-8 无 BOM（Inno 按 ANSI 读取），因此**字符串字面量只用 ASCII**，
-  中文说明留在注释里；面向用户的详细结果由 Python 侧写进 uninstall-cleanup.log
+  注：本 .iss 存为 UTF-8 **带 BOM**——Inno Setup 6 按 BOM 判定 UTF-8 编码，无 BOM
+  会按系统 ANSI 读取导致中文提示乱码；面向用户的提示框直接写中文，技术日志
+  （Log）保留英文。面向用户的详细结果仍由 Python 侧写进 uninstall-cleanup.log
   或临时目录下的 whale-pet-uninstall-cleanup.log。 }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
@@ -190,12 +191,11 @@ begin
     Purge := False
   else
     Purge := SuppressibleMsgBox(
-      'Keep your personal settings, chat history, characters and saved credentials'
-      + ' for a future reinstall?'
+      '是否保留个人设置、聊天记录、角色与已保存的凭据，以便日后重新安装时继续使用？'
       + #13#10 + #13#10
-      + 'Yes: keep personal data (recommended).' + #13#10
-      + 'No: remove everything, including personal data, app caches, saved'
-      + ' credentials, Claude hooks and the DSH bridge plugin.',
+      + '是：保留个人数据（推荐）。' + #13#10
+      + '否：彻底清理所有内容，包括个人数据、应用缓存、已保存的凭据、'
+      + 'Claude hooks 与 DSH 桥接插件。',
       mbConfirmation, MB_YESNO, IDYES) = IDNO;
 
   if Purge then
@@ -224,17 +224,17 @@ begin
     begin
       Log('whale-pet uninstall cleanup failed for some steps (exit '
         + IntToStr(ResultCode) + ')');
-      SuppressibleMsgBox('Whale Pet uninstall cleanup did not fully succeed (exit code '
-        + IntToStr(ResultCode) + '). Some items (autostart, Claude hooks, the DSH'
-        + ' bridge plugin, saved credentials, cached or personal data) may still be'
-        + ' present; see uninstall-cleanup.log or whale-pet-uninstall-cleanup.log'
-        + ' in the configuration or temp directory for details.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('桌宠卸载清理未完全成功（退出码 '
+        + IntToStr(ResultCode) + '）。开机自启、Claude hooks、DSH 桥接插件、'
+        + '已保存的凭据、缓存或个人数据可能仍有残留；详情见配置目录下的'
+        + ' uninstall-cleanup.log 或临时目录下的 whale-pet-uninstall-cleanup.log。',
+        mbError, MB_OK, IDOK);
     end;
   end
   else
   begin
     Log('whale-pet uninstall cleanup could not start: ' + SysErrorMessage(ResultCode));
-    SuppressibleMsgBox('Could not run the Whale Pet uninstall cleanup program: '
+    SuppressibleMsgBox('无法运行桌宠卸载清理程序：'
       + SysErrorMessage(ResultCode), mbError, MB_OK, IDOK);
   end;
 end;
