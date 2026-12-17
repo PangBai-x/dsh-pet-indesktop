@@ -202,7 +202,7 @@
 
 > **v4.4.59（2026-12-17，R23 追加）：fork 作为独立应用，与上游版同机并存互不干扰**——用户口径：「如果安装过上游的版本，他就会覆盖安装，我想让咱们这个项目单独作为一个，不要和其他的有冲突，互不干扰」。① **安装身份**：Inno Setup 两个 WebM 变体改用全新 AppId（`{{e35c4f78-1581-45c6-be60-f875cab84a40}}` / `{{b68dac08-41b9-49af-9755-787d0de4e6a0}}`），安装目录改 `%LOCALAPPDATA%\Programs\whale-pet-standalone-<variant>`（`AppendDefaultDirName=no`：用户选中的目录即最终安装目录，不再追加子目录），显示名 `Whale Pet (WebM Chat)` / `Whale Pet (WebM)`，快捷方式/卸载项/发布者独立；装 fork 不再覆盖上游，上游装/卸也不动 fork。② **运行时隔离**：打包数据目录改 `%APPDATA%\whale-pet-standalone-<variant>`（配置/会话/单实例锁/日志），自启注册表值名与 macOS LaunchAgent Label 独立，系统钥匙串凭据服务名改 `whale-pet-standalone`，onefile 运行目录归属标记独立；独立版首次启动为全新配置，不继承旧共享目录/上游配置。③ 卸载清理扫描同时覆盖 `dsh-pet-standalone*` 与 `whale-pet-standalone*`，避免误删对方仍在用的全局 Agent 联动；更新器改按 fork 安装包资产名选择；三端构建与工作流同步改用 `whale-` 产物名。
 > **v4.4.60（2026-12-17，R23 追加）：卸载先停运行中的桌宠，并可选保留 / 彻底清理配置**——用户口径：「上游卸载时，如果桌宠当时是打开状态，会导致安装目录卸载不干净。咱们这个项目应该避免这个事情。卸载时检测是否在运行，如果在运行先停止再卸载，卸载时可选是否保留用户配置。不保留的话要清理干净，包括app缓存、开机自启、凭据、agent联动的插件或文件等」。① **卸载前停进程**：`packaging/dsh-pet.iss` 新增 `InitializeUninstall` → `StopRunningApp`（`tasklist /FI` 检测当前变体 exe 是否运行 + `taskkill /F /T /IM` 结束多开 / 设置页 / 子进程树，轮询等待退出）；仍杀不掉（如桌宠提权运行而卸载器未提权）则提示先退出并中止卸载，不在占用状态删出半残目录。② **保留 / 彻底清理可选**：`usUninstall` 询问是否保留个人配置（`/PURGE=1` 直接彻底清理、`/PURGE=0` 直接保留、交互默认「是」保留、静默卸载默认保留）；保留时照旧只清自启项 / Claude hooks / DSH 桥接插件（数据目录与凭据保留）；彻底清理追加 `--uninstall-cleanup --purge`：删当前变体数据目录 `%APPDATA%\whale-pet-standalone-<variant>`、系统钥匙串本产品命名空间凭据（DSH 口令 / 翻译 Key 等）、产品临时缓存（`%TEMP%\dsh-pet`、`dsh-pet-thumbs`、`dsh-pet-updates`）、无其他实例用联动时的 `%APPDATA%\dsh-pet-bridge` 事件目录；只清自己变体，不碰上游与其他 fork 变体（符号链接 / junction 不跟随）。③ **留痕**：保留配置写数据目录 `uninstall-cleanup.log`；彻底清理写 `%TEMP%\whale-pet-uninstall-cleanup.log`（数据目录已删不复活）。版本 `4.4.59`→`4.4.60`。
-> **v4.4.61（2026-12-17，R30 追加，当日更正 key 口径）：TTS 回退开关删除 + 截图翻译 key 密文回填/眼镜明文 + 出厂空供应商 + 作者账号换成机主 + DSH 地址初次安装留空**——用户口径：「1、tts-失败自动回退开关删除，默认就是这样不需要开关。2、截图翻译里不显示key。4、作者账号里，把里面的都替换成我的，我的bilibili id是367752855，第二个bilibili留空，抖音是64694387318，做成链接形式的，github是PangBai-x，只保留上游的github号，并明确是原作者。5、新安装桌宠，截图翻译里会有供应商1、2空的，正常应该一个都没有，用户需要的话会自行添加」「dsh链接里初次安装也应该是空」。① **TTS 失败自动回退开关删除**：设置页不再有「失败自动回退」行，`voice_chime_tts_fallback` 从默认值 / 功能清单移除（旧配置残留值保存时清掉、运行时忽略），主后端失败总是回退后备 edge。② **截图翻译 key 密文回填 + 眼镜按钮**：已保存的 key 以打码形式回填到输入框，点框尾眼镜按钮切明文、再点切回密文；所见即所得——填新值保存 = 替换，清空保存 = 删除，没动过 = 不碰（钥匙串读不出来时不会误清）。机主原话「截图翻译里不显示 key」指的是**此前连密文都不回填、眼睛按钮自然没用**，不是要删掉显示与明文切换——已按澄清更正。③ **作者账号**：BiliBili `@367752855`、GitHub `@PangBai-x` 做成可点击链接（账号名与外链按钮），抖音 `@64694387318` 不做链接（纯文本账号 + 复制按钮，无外链按钮），第二个 BiliBili 留空不显示；上游只保留原作者 GitHub `@MerZlin` 并标注「原作者」。④ **截图翻译出厂零供应商**：`translation.providers` 默认 `[]`，新装不再出现「供应商 1、2」空卡；旧版默认两家空账号的存量配置读入时丢弃。⑤ **DSH 地址初次安装留空**：`chat.dsh.base_url` 默认 `""`，设置页空框显示、留空保存仍为空；运行时仍解析为同机默认 `http://127.0.0.1:3001`（旧默认 3080 迁移不变）。⑥ **卸载提示中文化**：卸载过程四处面向用户的提示框（桌宠仍在运行 / 是否保留个人设置 / 清理未完全成功 / 无法运行清理程序）由英文改为中文；`dsh-pet.iss` 改存 **UTF-8 with BOM**（Inno Setup 6 按 BOM 判定 UTF-8，无 BOM 中文会乱码），`Log()` 技术日志仍英文。**已发布 Release**：[v4.4.61](https://github.com/PangBai-x/dsh-pet-indesktop/releases/tag/v4.4.61)（Windows WebM Chat / WebM 两变体安装包 + 绿色包）。
+> **v4.4.61（2026-12-17，R30 追加，当日更正 key 口径）：TTS 回退开关删除 + 截图翻译 key 密文回填/眼镜明文 + 出厂空供应商 + 作者账号换成机主 + DSH 地址初次安装留空**——用户口径：「1、tts-失败自动回退开关删除，默认就是这样不需要开关。2、截图翻译里不显示key。4、作者账号里，把里面的都替换成我的，我的bilibili id是367752855，第二个bilibili留空，抖音是64694387318，做成链接形式的，github是PangBai-x，只保留上游的github号，并明确是原作者。5、新安装桌宠，截图翻译里会有供应商1、2空的，正常应该一个都没有，用户需要的话会自行添加」「dsh链接里初次安装也应该是空」。① **TTS 失败自动回退开关删除**：设置页不再有「失败自动回退」行，`voice_chime_tts_fallback` 从默认值 / 功能清单移除（旧配置残留值保存时清掉、运行时忽略），主后端失败总是回退后备 edge。② **截图翻译 key 密文回填 + 眼镜按钮**：已保存的 key 以打码形式回填到输入框，点框尾眼镜按钮切明文、再点切回密文；所见即所得——填新值保存 = 替换，清空保存 = 删除，没动过 = 不碰（钥匙串读不出来时不会误清）。机主原话「截图翻译里不显示 key」指的是**此前连密文都不回填、眼睛按钮自然没用**，不是要删掉显示与明文切换——已按澄清更正。③ **作者账号**：BiliBili `@367752855`、GitHub `@PangBai-x` 做成可点击链接（账号名与外链按钮），抖音 `@64694387318` 不做链接（纯文本账号 + 复制按钮，无外链按钮），第二个 BiliBili 留空不显示；上游只保留原作者 GitHub `@MerZlin` 并标注「原作者」。④ **截图翻译出厂零供应商**：`translation.providers` 默认 `[]`，新装不再出现「供应商 1、2」空卡；旧版默认两家空账号的存量配置读入时丢弃。⑤ **DSH 地址初次安装留空**：`chat.dsh.base_url` 默认 `""`，设置页空框显示、留空保存仍为空；运行时仍解析为同机默认 `http://127.0.0.1:3001`（旧默认 3080 迁移不变）。⑥ **卸载提示中文化**：卸载过程四处面向用户的提示框（桌宠仍在运行 / 是否保留个人设置 / 清理未完全成功 / 无法运行清理程序）由英文改为中文；`dsh-pet.iss` 改存 **UTF-8 with BOM**（Inno Setup 6 按 BOM 判定 UTF-8，无 BOM 中文会乱码），`Log()` 技术日志仍英文。**已发布 Release**：[v4.4.61](https://github.com/PangBai-x/dsh-pet-indesktop/releases/tag/v4.4.61)（Windows WebM Chat 安装包 + 绿色包；2026-12-18 起三端只保留 Chat 变体，非 Chat 变体资产已删除）。
 >
 > **v4.4.57（2026-12-17，R23 追加）：退出后恢复主宠 + 起名只问一次**——用户真机反馈：「退出后，每次打开都需要设置名字，而且设置名字时显示的是给 shenshen 起个名字，应该是给桌宠起个名字」。① **退出不再清空主宠**：单窗（`len(shell.instances) <= 1`）右键「退出」改走退出应用（`shell.request_app_quit()`），保留活跃集合，下次启动主宠自动复活；多窗时仍只收口本窗，托盘逐只「退出这只」路径不变。② **起名只问一次**：overlay `_restore_slot0` 与 legacy `spawn_pet` 生成前先读 `character_alias`——已有别名直接沿用、不再弹框；从未起名才弹框并写 `character_aliases`（取消仍不生成、不写盘）。③ **文案**：起名对话框与右键「重命名角色」改为「给桌宠起个名字」，不再露出内部 id `shenshen`。
 >
@@ -258,17 +258,15 @@
 | 版本 | 安装包（setup.exe） | 绿色版（zip） | 适合场景 |
 |---|---|---|---|
 | Chat WebM | `dsh-pet-standalone-webm-chat-setup.exe` | `dsh-pet-standalone-webm-chat-portable.zip` | WebM 高清播放 + AI 对话，功能完整 |
-| 无 Chat WebM | `dsh-pet-standalone-webm-setup.exe` | `dsh-pet-standalone-webm-portable.zip` | 只想要桌宠本体，不接入 AI |
 
 选择建议：
 
 - **想体验完整功能（含 AI 对话）**：装 Chat 版。
-- **只需要桌宠陪伴**：装无 Chat 版，包体更小、启动更轻。
 - **不想安装、追求便携**：用绿色版 zip，解压到任意目录双击即用。
 
-> 两个版本使用同一套高清 WebM 素材（106 段动画），只是入口不同：Chat 版会加载聊天子系统，无 Chat 版完全不携带 AI 对话依赖。
+> 2026-12-18 起三端只发布 Chat 版（`webm-chat`）：无 Chat 版已删除，不再构建或发布。
 >
-> **macOS（Apple Silicon）**：产物为 `dsh-pet-standalone-<webm-chat|webm>-macos-arm64.zip`（onedir .app），随 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 一同发布，从该页面下载即可；首次打开步骤见下文「macOS（Apple Silicon）」。
+> **macOS（Apple Silicon）**：产物为 `dsh-pet-standalone-webm-chat-macos-arm64.zip`（onedir .app），随 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 一同发布，从该页面下载即可；首次打开步骤见下文「macOS（Apple Silicon）」。
 >
 > **Linux（x86_64）**：产物为 `dsh-pet-standalone-*-linux-x86_64.zip`（onedir 目录，解压即用），同样随 Releases 发布，见下文「Linux（x86_64）」。
 >
@@ -282,7 +280,7 @@ Android 原生悬浮桌宠已提供本地测试版构建入口，支持 Android 
 
 ### Windows：安装包（setup.exe）
 
-1. **下载**：选择 `dsh-pet-standalone-webm-chat-setup.exe`（或无 Chat 版）放到任意位置。
+1. **下载**：选择 `dsh-pet-standalone-webm-chat-setup.exe` 放到任意位置。
 2. **双击运行**：如果出现 Windows SmartScreen 提示，点「更多信息 → 仍要运行」（软件尚未购买代码签名证书）。
 3. **选择语言**：向导默认简体中文，也可切换 English，点「下一步」。
 4. **选择安装目录**：
@@ -309,7 +307,7 @@ Android 原生悬浮桌宠已提供本地测试版构建入口，支持 Android 
 
 ### macOS（Apple Silicon）
 
-1. **获取**：到 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 页面，在对应版本的 Assets 里下载 `dsh-pet-standalone-webm-chat-macos-arm64.zip`（或无 Chat 版 `dsh-pet-standalone-webm-macos-arm64.zip`）。若你手上的版本没有附 macOS 产物，请到 [Issues](https://github.com/MerZlin/dsh-pet-indesktop/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
+1. **获取**：到 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 页面，在对应版本的 Assets 里下载 `dsh-pet-standalone-webm-chat-macos-arm64.zip`。若你手上的版本没有附 macOS 产物，请到 [Issues](https://github.com/MerZlin/dsh-pet-indesktop/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
 2. **解压**：得到 `dsh-pet-standalone-webm-chat.app`，可拖入「应用程序」文件夹。
 3. **首次打开**：应用未签名（ad-hoc codesign），Gatekeeper 会拦截——**右键 .app → 打开**，或终端执行：
    ```bash
@@ -324,7 +322,7 @@ Android 原生悬浮桌宠已提供本地测试版构建入口，支持 Android 
 
 ### Linux（x86_64）
 
-1. **获取**：到 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 页面，在对应版本的 Assets 里下载 `dsh-pet-standalone-webm-chat-linux-x86_64.zip`（或无 Chat 版 `dsh-pet-standalone-webm-linux-x86_64.zip`）。若你手上的版本没有附 Linux 产物，请到 [Issues](https://github.com/MerZlin/dsh-pet-indesktop/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
+1. **获取**：到 [Releases](https://github.com/MerZlin/dsh-pet-indesktop/releases) 页面，在对应版本的 Assets 里下载 `dsh-pet-standalone-webm-chat-linux-x86_64.zip`。若你手上的版本没有附 Linux 产物，请到 [Issues](https://github.com/MerZlin/dsh-pet-indesktop/issues) 反馈——**不要自己去 Actions 页面点构建**，那是维护者发布流程的一部分。
 2. **解压**：得到 `dsh-pet-standalone-webm-chat/` 目录，运行其中的同名二进制：
    ```bash
    unzip dsh-pet-standalone-webm-chat-linux-x86_64.zip
@@ -358,7 +356,7 @@ python -m pip install -r requirements.txt
 python -m pet        # Windows 也可直接双击 run.bat（实际执行 pythonw -m pet）
 ```
 
-源码入口默认包含 Chat 能力；如果只想验证桌宠核心功能，可使用无 Chat 的打包入口或在本地配置中关闭聊天。完整的环境准备、依赖清单、运行期目录与常用命令见 [`docs/DEV-HANDOVER.md`](docs/DEV-HANDOVER.md) §1.2 与附录 A。
+源码入口默认包含 Chat 能力；可在本地配置中关闭聊天。完整的环境准备、依赖清单、运行期目录与常用命令见 [`docs/DEV-HANDOVER.md`](docs/DEV-HANDOVER.md) §1.2 与附录 A。
 
 ### 升级
 
@@ -384,7 +382,7 @@ python -m pet        # Windows 也可直接双击 run.bat（实际执行 pythonw
 | macOS | `~/Library/Application Support/dsh-pet-standalone-<变体>/` |
 | Linux | `~/.config/dsh-pet-standalone-<变体>/` |
 
-目录名按变体分：Chat 版 `dsh-pet-standalone-webm-chat`、无 Chat 版 `dsh-pet-standalone-webm`、源码运行为 `dsh-pet-standalone`。目录中主要包含：
+目录名按变体分：打包版 `dsh-pet-standalone-webm-chat`、源码运行为 `dsh-pet-standalone`。目录中主要包含：
 
 ```text
 config.json                      # 全局设置；v4.3.0 起主宠的每宠键迁到 config-slot-0.json
@@ -418,7 +416,7 @@ python scripts/cleanup_mei_cache.py --delete
 3. 首次使用建议打开「设置」：右键桌宠 → 桌宠设置（或托盘菜单 → 桌宠设置）。改完点左下角**「保存并退出」**才会写盘并立即生效；直接关窗（X / Esc）不保存、本次改动丢弃。少数几项要重启或重新登录才生效，清单见[新版设置对话框](#新版设置对话框)。
 4. 让它说话：设置 → 互动 →「自言自语」（定时气泡）与「点击与音效」（点击反馈、点击台词朗读）都在这里；点击、拖动、丢出去、拖文件给它都有不同反应。
 5. 单宠：右键菜单不再提供「生小肥鱼」多开入口（D51）；已存在的子宠配置仍可读，主宠可随时恢复。
-6. Chat 版额外提供「AI 对话」（右键菜单）与「AI 设置」（**托盘菜单**，打开的是设置窗的「AI 与对话」页）入口；无 Chat 版不会显示。AI 对话的零基础配置见 [AI 对话使用教程（Chat 版）](#ai-对话使用教程chat-版)。
+6. 提供「AI 对话」（右键菜单）与「AI 设置」（**托盘菜单**，打开的是设置窗的「AI 与对话」页）入口。AI 对话的零基础配置见 [AI 对话使用教程（Chat 版）](#ai-对话使用教程chat-版)。
 
 ## 功能概览
 
@@ -841,10 +839,10 @@ assets/characters/<character_id>/manifest.json
 
 ## 已知限制
 
-- 当前发布只提供 WebM 变体（Chat / 无 Chat）；GIF 变体（Windows/macOS/Linux）自 v4.0.0 起不再发布——包体约 800 MB，构建、上传与下载成本过高。确有需要的用户请按 [`docs/ONEDIR_PACKAGING.md`](docs/ONEDIR_PACKAGING.md) 自行构建（先运行 `python scripts/convert_to_gif.py --force --clean` 生成素材）。
+- 当前发布只提供 WebM Chat 变体（2026-12-18 起三端只发 Chat 版，无 Chat 版已删除）；GIF 变体（Windows/macOS/Linux）自 v4.0.0 起不再发布——包体约 800 MB，构建、上传与下载成本过高。确有需要的用户请按 [`docs/ONEDIR_PACKAGING.md`](docs/ONEDIR_PACKAGING.md) 自行构建（先运行 `python scripts/convert_to_gif.py --force --clean` 生成素材）。
 - 安装包未做代码签名，首次运行时 SmartScreen 可能出现提示，需手动放行；macOS 同样未签名，需 Gatekeeper 放行（右键打开）。
 - 当前 macOS 发布只提供 Apple Silicon（arm64）的 onedir .app；Intel Mac 请源码运行或自行构建。
-- Linux 发布只提供 x86_64 的 onedir 目录包（WebM 两个变体），需自行安装少量系统库（见「Linux（x86_64）」一节）；建议在 X11 桌面使用，Wayland 会话下透明/置顶表现取决于桌面合成器。
+- Linux 发布只提供 x86_64 的 onedir 目录包（WebM Chat 变体），需自行安装少量系统库（见「Linux（x86_64）」一节）；建议在 X11 桌面使用，Wayland 会话下透明/置顶表现取决于桌面合成器。
 - macOS / Linux 的真实 GUI 未做实机验收（三端 CI 均为无屏环境），这两个平台请当「预览」对待。
 - 当前 AI 对话只实现 OpenAI Chat Completions 兼容协议，不实现 Gemini 原生协议。
 - 当前不提供云端同步，也不支持编辑历史消息后重发。
@@ -965,11 +963,10 @@ python -m compileall pet packaging scripts
 
 ```powershell
 python -m pip install pyinstaller
-# WebM Chat 版 / WebM 无 Chat 版
+# WebM Chat 版（默认变体；三端只发布 Chat 变体）
 powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm-chat
-powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm
 ```
 
-macOS / Linux 用 `scripts/build_macos.sh` / `scripts/build_linux.sh`（与 CI 共用）；Chat 入口为 `packaging/pet_entry.py`、无 Chat 入口为 `packaging/pet_entry_no_chat.py`。
+macOS / Linux 用 `scripts/build_macos.sh` / `scripts/build_linux.sh`（与 CI 共用）；打包入口为 `packaging/pet_entry.py`（无 Chat 入口 `pet_entry_no_chat.py` 已随无 Chat 变体一并删除）。
 
 完整的构建门（编码自检、包体瘦身、Qt 排他、产物 TTS 自检等）、Inno Setup 各变体的编译命令、GIF 变体与三端 CI 构建方式见 [`docs/ONEDIR_PACKAGING.md`](docs/ONEDIR_PACKAGING.md)；打包流程与冒烟要求见 [`docs/DEV-HANDOVER.md`](docs/DEV-HANDOVER.md) §7；历史 onefile 产物的大小与 SHA-256 记录见 [`docs/BUILD_ARTIFACTS-2026-08-22.md`](docs/BUILD_ARTIFACTS-2026-08-22.md)。

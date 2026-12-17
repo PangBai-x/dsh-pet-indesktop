@@ -30,7 +30,6 @@ UPSTREAM_APP_IDS = (
     "308454BF-3FD5-4A30-B0FF-1D23BF31DCF1",
 )
 FORK_CHAT_APP_ID = "e35c4f78-1581-45c6-be60-f875cab84a40"
-FORK_WEBM_APP_ID = "b68dac08-41b9-49af-9755-787d0de4e6a0"
 
 
 def _text(rel: str) -> str:
@@ -51,24 +50,19 @@ class TestInstallerIdentity:
         for upstream_id in UPSTREAM_APP_IDS:
             assert upstream_id not in iss
 
-    def test_windows_workflow_webm_args_use_fork_identity(self):
+    def test_windows_workflow_has_no_non_chat_installer(self):
+        """2026-12-18 起无 Chat 变体已删除：工作流不再编译 webm 安装包。"""
         text = _text(".github/workflows/build-windows.yml")
-        start = text.index("$webm = @(")
-        block = text[start:text.index("ISCC.exe @webm", start)]
-        assert "MyAppShortName=whale-pet-standalone-webm" in block
-        assert "MyAppExeName=whale-pet-standalone-webm.exe" in block
-        assert "MyAppDir=..\\dist-onedir\\whale-pet-standalone-webm" in block
-        assert f"MyAppId={{{{{FORK_WEBM_APP_ID}}}" in block
-        assert "MyAppDisplay=Whale Pet (WebM)" in block
-        assert FORK_WEBM_APP_ID != FORK_CHAT_APP_ID
+        assert "$webm = @(" not in text
+        assert "ISCC.exe @webm" not in text
+        assert "MyAppDisplay=Whale Pet (WebM)" not in text
         for upstream_id in UPSTREAM_APP_IDS:
-            assert upstream_id not in block
+            assert upstream_id not in text
 
     @pytest.mark.parametrize(
         ("rel", "needle"),
         [
             ("scripts/build_onedir.ps1", "Name = 'whale-pet-standalone-webm-chat'"),
-            ("scripts/build_onedir.ps1", "Name = 'whale-pet-standalone-webm'"),
             ("scripts/build_linux.sh", 'name="whale-pet-standalone-$variant"'),
             ("scripts/build_macos.sh", 'name="whale-pet-standalone-$variant"'),
             (".github/workflows/build-linux.yml", 'APP="whale-pet-standalone-$VARIANT"'),

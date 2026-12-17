@@ -2,8 +2,8 @@
 """卸载清理：删除自启项、移除 Claude hooks、卸载 DSH 桥接插件；可选彻底清除个人数据。
 
 供 `--uninstall-cleanup` / `--uninstall-cleanup --purge` 参数使用——安装包
-（Inno Setup）卸载时调用。两个冻结入口（`packaging/pet_entry.py` /
-`pet_entry_no_chat.py`）必须在 import `pet.app` 之前分流到本模块的 :func:`main`，
+（Inno Setup）卸载时调用。冻结入口（`packaging/pet_entry.py`）必须在
+import `pet.app` 之前分流到本模块的 :func:`main`，
 否则参数会当成普通启动、清理根本不会执行。
 
 两种模式：

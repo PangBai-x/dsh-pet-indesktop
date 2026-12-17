@@ -7,11 +7,9 @@
     Builds a PyInstaller --onedir variant (no runtime extraction, no _MEI cache),
     output at dist-onedir\<name>\ plus a <name>-portable.zip green package.
 
-    Variants:
+    Variants (2026-12-18 起只有 Chat 变体，无 Chat 变体 webm / gif 已删除):
       webm-chat   - WebM assets + AI chat (default)
-      webm        - WebM assets, no chat
       gif-chat    - GIF assets + AI chat (run with -Gif to generate GIFs first)
-      gif         - GIF assets, no chat
 
     Encoding isolation (issue #26):
       The whole build runs with PYTHONUTF8=1 + PYTHONIOENCODING=utf-8 so neither
@@ -49,9 +47,8 @@
       2026-10-13).
 
     Credential store + bundled notices (2026-10-17):
-      Every variant collects keyring, including the no-chat ones: the voice-chime
-      settings page and its paid TTS backends (MiMo / Doubao API keys) exist in all
-      four variants, and a bundle without keyring can only keep a key in the memory
+      Every variant collects keyring: the voice-chime settings page (it exists in
+      all variants), and a bundle without keyring can only keep a key in the memory
       of the process that wrote it (settings pages run in their own process), so the
       main pet process never sees it while the UI says "saved". The repo-root LICENSE
       and THIRD_PARTY_NOTICES.md are bundled too: the click sounds under
@@ -72,7 +69,7 @@
 
     Examples:
       powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1
-      powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm -SkipZip
+      powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant gif-chat -Gif
       powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -SkipSlim
 #>
 param(
@@ -118,9 +115,7 @@ if ($LASTEXITCODE -ne 0) { throw '[tts] upgrade build dependencies with pip inst
 
 $variants = @{
     'webm-chat' = @{ Name = 'whale-pet-standalone-webm-chat'; Entry = 'packaging\pet_entry.py' }
-    'webm'      = @{ Name = 'whale-pet-standalone-webm';      Entry = 'packaging\pet_entry_no_chat.py'; NoChat = $true }
     'gif-chat'  = @{ Name = 'whale-pet-standalone-gif-chat';  Entry = 'packaging\pet_entry.py'; Gif = $true }
-    'gif'       = @{ Name = 'whale-pet-standalone-gif';       Entry = 'packaging\pet_entry_no_chat.py'; Gif = $true; NoChat = $true }
 }
 
 if (-not $variants.ContainsKey($Variant)) {
@@ -129,7 +124,6 @@ if (-not $variants.ContainsKey($Variant)) {
 $name  = $variants[$Variant].Name
 $entry = $variants[$Variant].Entry
 $isGif = $variants[$Variant].Gif
-$noChat = $variants[$Variant].NoChat
 
 # Bridge is linked into dsh profiles via pnpm's link: protocol, which does NOT
 # install the linked package's own dependencies, and the link target is usually
@@ -170,12 +164,12 @@ if ($nodeExe) {
 
 # GIF builds ship assets/characters_gif (webm dir must NOT be bundled, else runtime prefers webm)
 $datas = if ($isGif) { 'assets/characters_gif;assets/characters_gif' } else { 'assets/characters;assets/characters' }
-# no-chat 变体只排 chat 子系统本体（2026-10-17 起不再排 keyring）：
-# 语音报时设置页与它的收费 TTS 后端（MiMo / 豆包都要 API Key）在四个变体里都在，
-# 少了 keyring 的变体只能把 Key 留在**写它的那个进程**的内存里——而设置页跑在独立
-# 进程（--settings），主程序读不到，界面却报「已保存」。四个变体三个平台都由
-# tests/test_packaging_keyring_notices.py 钉住。
-$excludes = if ($noChat) { @('--exclude-module', 'pet.chat') } else { @() }
+# 只剩 Chat 变体（2026-12-18 起无 Chat 变体已删除），不再排除 pet.chat。
+# keyring 的收集是无条件的（理由见下方 $keyringCollect 段）。
+# 语音报时设置页在全部变体里都在，少了 keyring 的变体只能把 Key 留在**写它的那个
+# 进程**的内存里——设置页跑在独立进程（--settings），主程序读不到，界面却报「已保存」。
+# 三端构建参数由 tests/test_packaging_keyring_notices.py 钉住。
+$excludes = @()
 # PyOpenGL 与本应用无关（Qt 用自带 OpenGL），但其 freeglut_README.txt 是
 # CP1252 编码，会触发 check_bundle_encoding 的 UTF-8 严格校验（该自检针对
 # 中文资源，第三方 README 属误伤）；排除后包体也更小。
@@ -231,8 +225,7 @@ foreach ($m in @('matplotlib','matplotlib_inline','seaborn','IPython','ipykernel
 foreach ($m in @('django','hypothesis')) {
     $excludes += @('--exclude-module', $m)
 }
-# keyring 必须显式收集，且**四个变体都要**（凭据的系统安全存储）：no-chat 变体把
-# pet.chat 排掉了，静态分析因此摸不到 keyring（chat 的 SecretStore 是它原来的唯一入口）；
+# keyring 必须显式收集，**每个变体都要**（凭据的系统安全存储）：
 # D54 后内置 TTS 引擎全部免凭据，keyring 仍保留是给凭据机制本身（pet/tts_secrets，
 # 第三方 provider 即插即拔）与 chat.dsh.token 钥匙串。少了它，凭据只能留在写它的进程
 # 内存里，主程序永远读不到（见上面 $excludes 那段）。
@@ -260,12 +253,10 @@ $keyringCollect += @('--collect-all', 'win32ctypes')
 # 不分发许可。两份都落在 _internal（onedir 的数据根），安装包整目录拷贝即随分发。
 # 这两行刻意写成内联的 --add-data（同 assets\icon.ico 那行）：漏掉不报错，只在产物里
 # 静默少一份声明，所以它要待在参数段里一眼看得见（守卫：tests/test_packaging_keyring_notices.py）。
-$chatData = if ($noChat) { @() } else {
-    @(
-        '--add-data', 'pet\chat\legacy_styles.qss;pet\chat',
-        '--add-data', 'pet\chat\modern_styles.qss;pet\chat'
-    )
-}
+$chatData = @(
+    '--add-data', 'pet\chat\legacy_styles.qss;pet\chat',
+    '--add-data', 'pet\chat\modern_styles.qss;pet\chat'
+)
 # GIF variants: generate GIF assets from webm first (auto when missing, -Gif forces regen)
 if ($isGif -and -not $Gif -and -not (Test-Path 'assets\characters_gif')) {
     $Gif = $true

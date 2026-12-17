@@ -26,8 +26,8 @@ exe、运行期窗口图标与安装包共用同一份；换形象后重新生�
 [运行期应用图标](#运行期应用图标assetsiconico三端都带)）。
 
 ```powershell
-# 全部变体：
-#   webm-chat（默认）| webm | gif-chat | gif（GIF 变体加 -Gif 先生成 GIF 素材）
+# 变体（2026-12-18 起只有 Chat 变体；无 Chat 的 webm / gif 已删除）：
+#   webm-chat（默认，三端唯一发布变体）| gif-chat（GIF 素材，本地调试用，加 -Gif 先生成）
 powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm-chat
 ```
 
@@ -93,7 +93,7 @@ python scripts\slim_bundle_assets.py --app-dir dist-onedir\<name>
 - 删除后自检：产物里仍有 `events` / `random` 目录即退出码 1、构建中止，绝不静默
   产出超重包；符号链接 / junction 不跟随；重复执行幂等（0 删除、退出码 0）；
 - 实测（4.4.60，webm-chat）：精简后 onedir **621 MB**、portable zip **333.7 MB**
-  （349,926,345 B）、setup.exe **286.0 MB**（299,836,600 B）；两个变体均不含
+  （349,926,345 B）、setup.exe **286.0 MB**（299,836,600 B）；产物不含
   `events` / `random`（zip 内条目核对过）。
 - `-KeepExtraAssets` 保留全量素材（仅非发布调试用，**不要拿去出包**）。
 
@@ -108,7 +108,7 @@ python scripts\slim_bundle_assets.py --app-dir dist-onedir\<name>
 协议变更的旧版 403 对照及真实试听证据见
 [4.3.1 交付报告](PR-REPORT-DESKTOP-431-2026-10-16.md)。
 **`--app-dir` 那一份清单从 2026-10-17 起还要求 `keyring`**（收费后端的凭据存储，
-四个变体都要有；理由见下方第四节「`keyring` 四个变体都带」）。
+所有变体都要有；理由见下方第四节「`keyring` 所有变体都带」）。
 
 ### 包体瘦身（默认开启，`-SkipSlim` 可关闭）
 
@@ -233,7 +233,7 @@ macOS 的正式构建在最终签名前写入 `LSUIElement=true`：独立设置�
 `du -sm` 报 31 MB），加上许可证与说明三份文本共 22 659 字节。
 
 - **三端都带**：`--add-data "resources/rapidocr_models;…"` 写在三个构建脚本里
-  （`build_onedir.ps1` / `build_linux.sh` / `build_macos.sh`），四个变体都有。
+  （`build_onedir.ps1` / `build_linux.sh` / `build_macos.sh`），所有变体都有。
 - **引擎模块本身还要 hidden-import**（2026-10-13 交叉审查 B1）：截图的引擎走的是
   **动态 seam**——`pet/screen_capture/actions.py::_resolve_engine` 用 `importlib` 按
   字符串（`OCR_MODULE = "ocr"`）解析 `pet.screen_capture.ocr`，仓库 `pet/` 下没有一处
@@ -323,17 +323,11 @@ onedir 里就是 `_internal/`，安装包整目录拷贝即随分发：
 > 编译非默认变体时显式传 `/DMyAppVersion=<同版本>`，不要把旧版本号写进安装包。
 
 ```powershell
-# webm-chat（脚本默认值）
+# webm-chat（默认值，三端唯一发布变体）
 E:\tools\InnoSetup6\ISCC.exe packaging\dsh-pet.iss
 
-# webm
-E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-webm /DMyAppExeName=whale-pet-standalone-webm.exe /DMyAppDir=..\dist-onedir\whale-pet-standalone-webm "/DMyAppId={{b68dac08-41b9-49af-9755-787d0de4e6a0}}" "/DMyAppDisplay=Whale Pet (WebM)" packaging\dsh-pet.iss
-
-# gif-chat
+# gif-chat（本地调试用，不发布）
 E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif-chat /DMyAppExeName=whale-pet-standalone-gif-chat.exe /DMyAppDir=..\dist-onedir\whale-pet-standalone-gif-chat "/DMyAppId={{8812b1da-aedf-4de7-9ea0-51dadf65d020}}" "/DMyAppDisplay=Whale Pet (GIF Chat)" packaging\dsh-pet.iss
-
-# gif
-E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif /DMyAppExeName=whale-pet-standalone-gif.exe /DMyAppDir=..\dist-onedir\whale-pet-standalone-gif "/DMyAppId={{cccd5997-5356-451b-b8c5-42de3504b441}}" "/DMyAppDisplay=Whale Pet (GIF)" packaging\dsh-pet.iss
 ```
 
 产物：`dist-onedir\<shortname>-setup.exe`
@@ -343,9 +337,12 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif /DMyAppEx
 | 变体 | AppId | 显示名 |
 |---|---|---|
 | webm-chat | `{{e35c4f78-1581-45c6-be60-f875cab84a40}}`（`.iss` 默认值） | Whale Pet (WebM Chat) |
-| webm | `{{b68dac08-41b9-49af-9755-787d0de4e6a0}}` | Whale Pet (WebM) |
 | gif-chat | `{{8812b1da-aedf-4de7-9ea0-51dadf65d020}}` | Whale Pet (GIF Chat) |
-| gif | `{{cccd5997-5356-451b-b8c5-42de3504b441}}` | Whale Pet (GIF) |
+| ~~webm~~（已删除） | `{{b68dac08-41b9-49af-9755-787d0de4e6a0}}` | Whale Pet (WebM) |
+| ~~gif~~（已删除） | `{{cccd5997-5356-451b-b8c5-42de3504b441}}` | Whale Pet (GIF) |
+
+> 2026-12-18 起三端只发布 Chat 变体：`webm` / `gif` 两个无 Chat 变体与
+> `packaging/pet_entry_no_chat.py` 已删除，对应 AppId 退役不再使用。
 
 上游的 `{{3424d6cc-af3c-4383-8797-ab520b923aa6}}` / `{{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}}`
 不再使用：AppId 是 Inno 判断“同一产品升级”的唯一依据，换新值后装 fork 不会覆盖
@@ -393,25 +390,31 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif /DMyAppEx
    **本机实测**（最小 onedir 探针，非产品变体）：`_MEIPASS/LICENSE` 与
    `_MEIPASS/THIRD_PARTY_NOTICES.md` 都在，MIT 正文逐字命中；原始输出见
    `.scratch/packaging-final-20261017/evidence.txt`。
-9. **no-chat 变体的收费 TTS 凭据能存住**：`_internal` 里有 `keyring` 包，冻结进程里
+9. **打包产物的凭据（`keyring`）能存住**：`_internal` 里有 `keyring` 包，冻结进程里
    `keyring.get_keyring()` 解析出真实后端（Windows = WinVaultKeyring）。少了它，
-   MiMo / 豆包这类要 API Key 的后端在 no-chat 包里**永远**自报「没配 Key」，而设置页
+   任何要 API Key 的后端在缺 keyring 的包里**永远**自报「没配 Key」，而设置页
    还会报「已保存」。**本机实测**同上（同一次探针；消融对照：修复前参数的同类探针
    `import keyring` 直接 `ModuleNotFoundError`，而**构建阶段不报任何错**）。现在这一条由
    产物侧清单兜住：`verify_bundle_tts.py --app-dir` 的 `MINIMUM_MODULES` 含 `keyring`，
    真产物实测"修复前参数判缺、修复后不缺"（同 `evidence.txt`）；构建期以退出码 4 中止。
    > **D54（fork）注**：MiMo 与豆包两个收费后端已删除，内置引擎（`dsh` / `edge` / `sapi`）全部免本地
-   > API Key。`keyring` 仍随四个变体无条件收集，理由改为凭据机制本身（`pet/tts_secrets`，第三方 provider
+   > API Key。`keyring` 仍随所有变体无条件收集，理由改为凭据机制本身（`pet/tts_secrets`，第三方 provider
    > 即插即用）与 `chat.dsh.token` 钥匙串——与三端构建脚本的注释同口径。
 
-## 四、无 Chat 变体兼容性
+## 四、变体与 `keyring`（2026-12-18：无 Chat 变体已删除）
 
-无 Chat 入口使用 `packaging/pet_entry_no_chat.py`，构建规格明确排除 `pet.chat`
-（**只排它**）。配置仍可能来自曾经启用 Chat 的用户目录，因此运行时
-`Config._migrate_plaintext_keys_to_keyring()` 对缺失的 `pet.chat` 只跳过迁移，
-不能让配置加载失败；除该明确缺失模块外的导入错误仍应抛出。
+**2026-12-18 起三端只构建 / 发布 Chat 变体**：Windows / Linux / macOS 的构建脚本与
+工作流只构建 `webm-chat`（`scripts/build_onedir.ps1` 另有本地调试用 `gif-chat`，
+不发布）；无 Chat 的 `webm` / `gif` 两个变体、`packaging/pet_entry_no_chat.py`
+入口与对应 CI 循环全部删除。守卫见 `tests/test_ci_workflows.py` 的
+`test_windows_builds_only_chat_variant` / `test_native_workflows_build_only_chat_variant` /
+`test_build_scripts_only_ship_chat_variants`。运行时 `enable_chat` 能力门控保留
+（测试用轻量壳、功能模块降级仍依赖它），但打包侧不再有 no-chat 入口。
 
-### `keyring` 四个变体都带（2026-10-17 修正）
+（历史：2026-12-18 之前曾提供无 Chat 变体，构建时排除 `pet.chat`；以下保留 `keyring`
+口径的来由。）
+
+### `keyring` 所有变体都带（2026-10-17 修正）
 
 2026-10-17 之前，三个构建脚本把 `keyring` 与 `pet.chat` 一起排除在 no-chat 变体之外
 （Windows 是 `--exclude-module keyring`，Linux/macOS 是 `excludes="pet.chat,keyring"`），
@@ -429,8 +432,8 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif /DMyAppEx
   > 后端连同其 Key 字段都已删除；`pet/voice_chime_settings.py` 现为 `pet/voice/chime_settings.py`。
   > 保留 keyring 的现行理由见本节上文的 D54 注。
 
-所以现在：`--collect-all keyring` 在**四个变体 × 三端**都无条件生效，`keyring` 不再出现
-在任何排除清单里；no-chat 只排除 `pet.chat`。守卫是
+所以现在：`--collect-all keyring` 在**三端所有变体**都无条件生效，`keyring` 不再出现
+在任何排除清单里（2026-12-18 起已无 no-chat 变体与 `pet.chat` 排除）。守卫是
 [`tests/test_packaging_keyring_notices.py`](../tests/test_packaging_keyring_notices.py)
 （构建参数清单）＋ [`tests/test_tts_secrets.py`](../tests/test_tts_secrets.py)（跨进程读不到
 的行为回归）。界面对这条链路的说法：写失败时行状态是「没能保存上（只在本进程内存，重启
@@ -447,7 +450,6 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif /DMyAppEx
 
 ```powershell
 $env:QT_QPA_PLATFORM = "offscreen"
-python -m pytest -q tests/test_chat_subsystem.py::test_no_chat_packaging_uses_isolated_entrypoint
 python -m pytest -q tests/test_config_key_migration.py
 python -m pytest -q tests/test_packaging_keyring_notices.py tests/test_tts_secrets.py
 ```
@@ -475,7 +477,8 @@ python -m pytest -q tests/test_packaging_keyring_notices.py tests/test_tts_secre
 
 > **fork 最终发布分工（2026-12-17 定稿）：Windows 本地打包 + API 建 Release，
 > `v*` tag 只触发 `build-linux.yml` / `build-macos.yml` 两条原生构建**，把两端
-> 两变体的 zip 挂到同一个 Release（正文由本地 API 写入，CI 只加资产）。
+> 的 `webm-chat` zip 挂到同一个 Release（正文由本地 API 写入，CI 只加资产）。
+> 2026-12-18 起三端只发布 Chat 变体（`webm-chat`），无 Chat 变体已删除。
 > 此前 fork 的模块级 `ctypes.WINFUNCTYPE` 回归与 17/18 条 Windows 专属测试断言
 > 已修，两端主套件在原生 runner 上验证；上游同口径、v4.4.0 三端全绿 8 资产。
 > 守卫见 `tests/test_ci_workflows.py::TestBuildWorkflowStructure::test_tag_push_trigger_only_on_linux_macos`
@@ -494,7 +497,7 @@ Actions → *Run workflow* 手动运行，两个输入：
 | `upload_artifacts` | `false` | 是否把产物上传为 Actions artifact。手动默认**不上传**（不往公共仓库堆大产物）；显式打开才上传（Linux/macOS 另有 `v*` tag 触发） |
 
 手动运行**不会**创建或改写 Release：`Publish Release` 只在 `push` + `refs/tags/` 时执行，
-手动把 ref 指到 tag 也不算。`v*` tag 推送时只有 Linux/macOS 开跑，并把两变体 zip
+手动把 ref 指到 tag 也不算。`v*` tag 推送时只有 Linux/macOS 开跑，并把 `webm-chat` zip
 挂到**本地已建好并发布**的同名 Release（正文不传、`generate_release_notes: false` 保留原文；
 `draft: false` 保证新建分支也会 finalize 发布）；Windows 工作流不再随 tag 开跑，产物由本地构建 + API 上传。
 每个工作流会把「这次构建的是哪棵树 + 装了什么」写进 run
@@ -520,7 +523,7 @@ python scripts/prepare_frameseq_bundle.py --character shenshen
 顺序是「先验证 → 缺才转 → 转完再验」：素材已完整（缓存命中）直接跳过转换；不完整才跑
 `tools/convert_frameseq.py --character shenshen --include random,events`（`--include`
 不可省：该 CLI 默认只转热集 11 段，而构建门要**全树 106 段**），全量冷转约 28 min。
-两个变体共用这一次素材准备，不重复转。
+素材只准备一次，不重复转。
 
 - **缓存**：`actions/cache` 缓存 `assets/characters/*/frameseq`，key 由
   `python scripts/prepare_frameseq_bundle.py --print-cache-key` 算出 = 源 webm 摘要 +

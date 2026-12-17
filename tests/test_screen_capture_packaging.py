@@ -51,9 +51,8 @@ MODULE = "pet.screen_capture.ocr"
 WORKER_MODULE = "pet.screen_capture.ocr_worker"
 BUNDLED_MODULES = (MODULE, WORKER_MODULE)
 
-#: 冻结入口（exe 的 ``__main__``）。两条都要能分流 --ocr-worker。
-FROZEN_ENTRIES = (REPO / "packaging" / "pet_entry.py",
-                  REPO / "packaging" / "pet_entry_no_chat.py")
+#: 冻结入口（exe 的 ``__main__``）。要能分流 --ocr-worker。
+FROZEN_ENTRIES = (REPO / "packaging" / "pet_entry.py",)
 
 #: 加静态 import 的人会在这里看到理由，而不是以为那行 hidden-import 是多余的。
 STATIC_IMPORT_HINT = (

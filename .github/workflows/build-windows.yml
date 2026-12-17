@@ -143,16 +143,16 @@ jobs:
           key: ${{ steps.frameseq-cache.outputs.key }}
 
       # 先验完整（命中即跳过转换）→ 缺才转 → 转完再验；坏缓存不会被盲跳过，
-      # 命令的真实退出码原样冒泡。两个变体共用这一次素材准备，不重复转。
+      # 命令的真实退出码原样冒泡。素材只准备一次，不重复转。
       - name: Prepare frameseq material
         shell: bash
         run: python scripts/prepare_frameseq_bundle.py --character shenshen --include ""
 
-      # 与上游发布一致：只构建 webm 两个变体（GIF 包体约 800 MB，不发布）
+      # 只构建 webm-chat 一个变体（2026-12-18 起三端只发 Chat 变体，无 Chat 变体已删除）
       - name: Build onedir variants
         shell: pwsh
         run: |
-          foreach ($VARIANT in 'webm-chat', 'webm') {
+          foreach ($VARIANT in 'webm-chat') {
             Write-Host "==> building $VARIANT"
             & "$env:GITHUB_WORKSPACE\scripts\build_onedir.ps1" -Variant $VARIANT
             if ($LASTEXITCODE -ne 0) { throw "$VARIANT build failed" }
@@ -175,21 +175,6 @@ jobs:
           )
           & ISCC.exe @chat
           if ($LASTEXITCODE -ne 0) { throw "ISCC webm-chat failed" }
-          # webm 用与 webm-chat 不同的 AppId（docs/ONEDIR_PACKAGING.md 记载的
-          # {{b68dac08-41b9-49af-9755-787d0de4e6a0}}）：两个安装包共用 AppId 会
-          # 互装覆盖对方的卸载登记。fork 的两个 AppId 都是独立于上游的新值，
-          # 与上游安装互不覆盖（4.4.59 起）。
-          $webm = @(
-            '/DMyAppShortName=whale-pet-standalone-webm',
-            '/DMyAppExeName=whale-pet-standalone-webm.exe',
-            '/DMyAppDir=..\dist-onedir\whale-pet-standalone-webm',
-            '/DMyAppId={{b68dac08-41b9-49af-9755-787d0de4e6a0}',
-            '/DMyAppDisplay=Whale Pet (WebM)',
-            "/DMyAppVersion=$version",
-            'packaging\dsh-pet.iss'
-          )
-          & ISCC.exe @webm
-          if ($LASTEXITCODE -ne 0) { throw "ISCC webm failed" }
           Get-ChildItem dist-onedir\*-setup.exe | ForEach-Object { Write-Host $_.Name $_.Length }
 
       # 产物默认不上传：手动 dispatch 是验证用途，往公共仓库 Actions 堆大产物

@@ -206,10 +206,10 @@ def test_relaunch_falls_back_to_the_same_interpreter(tmp_path, monkeypatch):
 
 
 def test_frozen_entries_route_elevation_before_app_import():
-    """安装版走 packaging/pet_entry*.py：提权分流必须登记在那里，且早于 pet.app。"""
+    """安装版走 packaging/pet_entry.py：提权分流必须登记在那里，且早于 pet.app。"""
     from pathlib import Path
 
-    for name in ("packaging/pet_entry.py", "packaging/pet_entry_no_chat.py"):
+    for name in ("packaging/pet_entry.py",):
         source = Path(name).read_text(encoding="utf-8")
         assert "maybe_relaunch_elevated" in source, f"{name} 未接提权分流"
         assert source.index("maybe_relaunch_elevated") < source.index("from pet.app import main"), (

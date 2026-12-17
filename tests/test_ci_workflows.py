@@ -637,20 +637,33 @@ class TestReleaseBoundary:
 class TestWindowsInstaller:
     """Windows 安装器两处真实不一致（三端读数报告 E6）。"""
 
-    def test_webm_installer_uses_documented_app_id(self):
+    def test_windows_builds_only_chat_variant(self):
+        """2026-12-18 起三端只发 Chat 变体：Windows 只构建并编译 webm-chat。"""
         text = _text(BUILDS["windows"])
-        webm_args = _block(text, "$webm = @(")
-        # 与 docs/ONEDIR_PACKAGING.md 记载的 webm 唯一标识一致：两个安装包
-        # 共用 AppId 会互装覆盖对方卸载登记
-        # fork 专属新 AppId（4.4.59 起）：与上游两个 AppId 都不同，装 fork 不覆盖上游
-        assert "{{b68dac08-41b9-49af-9755-787d0de4e6a0}" in webm_args
-        assert "{{e35c4f78-1581-45c6-be60-f875cab84a40}" not in webm_args
-        assert "3424d6cc-af3c-4383-8797-ab520b923aa6" not in webm_args
-        assert "ED2590E4-A968-4E8D-B7C4-75DFE012D0E9" not in webm_args
-        # 文档是这条唯一标识的出处，两边必须一致（改一处即红）
-        doc = (ROOT / "docs" / "ONEDIR_PACKAGING.md").read_text(encoding="utf-8")
-        assert "b68dac08-41b9-49af-9755-787d0de4e6a0" in doc
-        assert "e35c4f78-1581-45c6-be60-f875cab84a40" in doc
+        assert "foreach ($VARIANT in 'webm-chat')" in text
+        assert "$webm = @(" not in text
+        assert "ISCC.exe @webm" not in text
+        assert "ISCC.exe @chat" in text
+        assert "pet_entry_no_chat" not in text
+
+    def test_native_workflows_build_only_chat_variant(self):
+        """Linux / macOS 工作流同样只构建 webm-chat（无 Chat 变体已删除）。"""
+        for name in ("linux", "macos"):
+            text = _text(BUILDS[name])
+            assert "--variants webm-chat" in text, name
+            assert "--variants webm-chat,webm" not in text, name
+            assert "for VARIANT in webm-chat; do" in text, name
+            assert "for VARIANT in webm-chat webm; do" not in text, name
+            assert "pet_entry_no_chat" not in text, name
+
+    def test_build_scripts_only_ship_chat_variants(self):
+        """三端构建脚本都不再有 no-chat 入口/变体；GIF 仅保留 chat 的 gif-chat。"""
+        for rel in ("scripts/build_onedir.ps1", "scripts/build_linux.sh",
+                    "scripts/build_macos.sh"):
+            text = _text(ROOT / rel)
+            assert "pet_entry_no_chat" not in text, rel
+            assert "packaging/pet_entry.py" in text or "packaging\\pet_entry.py" in text, rel
+            assert "webm-chat" in text, rel
 
     def test_chat_installer_gets_version_from_single_source(self):
         text = _text(BUILDS["windows"])

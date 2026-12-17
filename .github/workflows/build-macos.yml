@@ -19,7 +19,7 @@ on:
         default: false
   push:
     tags:
-      - 'v*'                # tag 推送：构建 macOS 两变体并把 zip 挂到已有 Release
+      - 'v*'                # tag 推送：构建 macOS webm-chat 并把 zip 挂到已有 Release
 
 permissions:
   contents: write           # 用于创建 Release 上传产物
@@ -79,8 +79,8 @@ jobs:
             echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # GIF 变体（gif-chat / gif）不再发布：包体约 800 MB×2、上传与下载
-      # 成本过高，v4.0.0 起停供。确有需要的用户请按 README「打包发布」
+      # GIF 变体（gif-chat）不再发布（无 Chat 的 gif 变体已删除）：包体约 800 MB，
+      # 上传与下载成本过高，v4.0.0 起停供。确有需要的用户请按 README「打包发布」
       # 一节自行构建（先运行 scripts/convert_to_gif.py 生成素材）。
       # 命令与 PR 门禁（pr-test.yml）保持同一套：时序 flake 家族从主套件里
       # 隔离成独立步骤——webm 生命周期族的 reader/ffmpeg teardown 竞态在 macOS
@@ -149,7 +149,7 @@ jobs:
           key: ${{ steps.frameseq-cache.outputs.key }}
 
       # 先验完整（命中即跳过转换）→ 缺才转 → 转完再验；坏缓存不会被盲跳过，
-      # 命令的真实退出码原样冒泡。两个变体共用这一次素材准备，不重复转。
+      # 命令的真实退出码原样冒泡。素材只准备一次，不重复转。
       - name: Prepare frameseq material
         shell: bash
         run: python scripts/prepare_frameseq_bundle.py --character shenshen --include ""
@@ -157,16 +157,16 @@ jobs:
       # 构建入口与本地完全一致：scripts/build_macos.sh（PyInstaller 打包 +
       # 中文编码自检 + ad-hoc 签名都在脚本内完成），CI 不内联
       # 任何构建命令，避免本地/CI 两套逻辑漂移。
-      # 只构建两个 webm 变体（与 Windows/Linux 发布一致）。
+      # 只构建 webm-chat 一个变体（2026-12-18 起三端只发 Chat 变体，无 Chat 变体已删除）。
       - name: Build onedir .app variants
         run: |
           bash scripts/build_macos.sh \
             --dist dist \
-            --variants webm-chat,webm
+            --variants webm-chat
 
       - name: Verify pet module collected
         run: |
-          for VARIANT in webm-chat webm; do
+          for VARIANT in webm-chat; do
             APP="whale-pet-standalone-$VARIANT"
             WARN="$(find build -name "warn-$APP.txt" | head -1)"
             if [ -n "$WARN" ] && grep -q "missing module named pet" "$WARN"; then
@@ -182,7 +182,7 @@ jobs:
       - name: Package as zip
         run: |
           cd dist
-          for VARIANT in webm-chat webm; do
+          for VARIANT in webm-chat; do
             ditto -c -k --keepParent "whale-pet-standalone-$VARIANT.app" \
               "whale-pet-standalone-$VARIANT-macos-arm64.zip"
             ls -l "whale-pet-standalone-$VARIANT-macos-arm64.zip"
@@ -231,7 +231,7 @@ jobs:
         with:
           files: dist/*.zip
           # 本地 API 已建好并发布该 tag 的 Release（正文由维护者写）：这里只挂
-          # macOS 两变体的 zip。action-gh-release v2 复用已有 Release 时沿用其
+          # macOS webm-chat 的 zip。action-gh-release v2 复用已有 Release 时沿用其
           # draft 状态（draft 输入不生效），写 false 是为了 tag 先于 Release 推送、
           # 由 action 新建时也能被 finalize 发布而不是停在草稿；正文不传 + notes
           # 关，保留原文。

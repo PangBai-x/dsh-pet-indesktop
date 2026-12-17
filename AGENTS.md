@@ -234,8 +234,8 @@ permission rather than treating errno 1 as a product failure.
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
   grow a changelog here): version `v4.4.61` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7300 passed / 15 skipped** (collected 7315, full rerun
-  on 4.4.61 + R30 POSIX slim / retry-gate branch, 2026-12-18); next = restart DSH Web + pet at `v4.4.61` and verify
+  full pytest baseline **7298 passed / 15 skipped** (collected 7313, full rerun
+  on 4.4.61 + Chat-only packaging, 2026-12-18); next = restart DSH Web + pet at `v4.4.61` and verify
   on real hardware "all audio output follows its slot's TTS chain" (checklist:
   `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`), proactive wake-up (R26,
   archive) and TTS providers audible after configuration.
@@ -339,7 +339,9 @@ exact breakpoint there; see `docs/agents/handoff.md`.
   (`session_watcher`, `match_shutdown`, `AppShell._on_session_end`).
 - Read `docs/ONEDIR_PACKAGING.md` when changing PyInstaller specs, bundled
   resources, or platform build scripts. **三端出包一律照脚本走，不要手写 PyInstaller 命令**：
-  - Windows（安装包 / 绿色包）：`scripts/build_onedir.ps1 -Variant webm-chat|webm` 会自动调用
+  - Windows（安装包 / 绿色包）：`scripts/build_onedir.ps1 -Variant webm-chat`（2026-12-18 起三端只发
+    Chat 变体，无 Chat 的 `webm` / `gif` 变体与 `packaging/pet_entry_no_chat.py` 已删除；`gif-chat`
+    仅本地调试）会自动调用
     `scripts/slim_bundle_assets.py` 从**产物**剔除 `frameseq/{events,random}` 与
     `videos/{events,random}`（源码素材树不动，不要手工移走再恢复素材；`-KeepExtraAssets`
     仅调试用）与 `scripts/slim_bundle.py`（移除零引用的 Qt Quick/QML/Pdf 等），再用 ISCC 按变体

@@ -19,7 +19,7 @@ on:
         default: false
   push:
     tags:
-      - 'v*'                # tag 推送：构建 Linux 两变体并把 zip 挂到已有 Release
+      - 'v*'                # tag 推送：构建 Linux webm-chat 并把 zip 挂到已有 Release
 
 permissions:
   contents: write           # 用于创建 Release 上传产物
@@ -153,15 +153,15 @@ jobs:
           key: ${{ steps.frameseq-cache.outputs.key }}
 
       # 先验完整（命中即跳过转换）→ 缺才转 → 转完再验；坏缓存不会被盲跳过，
-      # 命令的真实退出码原样冒泡。两个变体共用这一次素材准备，不重复转。
+      # 命令的真实退出码原样冒泡。素材只准备一次，不重复转。
       - name: Prepare frameseq material
         shell: bash
         run: python scripts/prepare_frameseq_bundle.py --character shenshen --include ""
 
       # 构建入口与本地完全一致：scripts/build_linux.sh（PyInstaller 打包 +
       # 中文编码自检都在脚本内完成），CI 不内联任何构建命令，
-      # 避免本地/CI 两套逻辑漂移。只构建两个 webm 变体（与 Windows/macOS
-      # 发布一致，GIF 包体约 800 MB 不发布）。
+      # 避免本地/CI 两套逻辑漂移。只构建 webm-chat 一个变体（2026-12-18 起
+      # 三端只发 Chat 变体，无 Chat 变体已删除；GIF 变体不发布）。
       # onedir 形态：运行期零解压、不产生临时缓存；build_variant.py 注入
       # 变体标识，配置目录/自启项按变体隔离（与 Windows/macOS 行为一致）。
       # Linux 上 PyInstaller 忽略 --icon（只对 Windows/macOS 生效），故省略。
@@ -169,11 +169,11 @@ jobs:
         run: |
           bash scripts/build_linux.sh \
             --dist dist \
-            --variants webm-chat,webm
+            --variants webm-chat
 
       - name: Verify pet module collected
         run: |
-          for VARIANT in webm-chat webm; do
+          for VARIANT in webm-chat; do
             APP="whale-pet-standalone-$VARIANT"
             WARN="$(find build -name "warn-$APP.txt" | head -1)"
             if [ -n "$WARN" ] && grep -q "missing module named pet" "$WARN"; then
@@ -195,7 +195,7 @@ jobs:
       - name: Package as zip
         run: |
           cd dist
-          for VARIANT in webm-chat webm; do
+          for VARIANT in webm-chat; do
             # -y：符号链接按链接存（PyInstaller 的重复共享库 / slim_bundle_posix.py
             # 的去重链接都以符号链接存在；不加 -y 会跟随链接把内容再存一份，去重白做）
             zip -r -y "whale-pet-standalone-$VARIANT-linux-x86_64.zip" "whale-pet-standalone-$VARIANT"
@@ -246,7 +246,7 @@ jobs:
         with:
           files: dist/*.zip
           # 本地 API 已建好并发布该 tag 的 Release（正文由维护者写）：这里只挂
-          # Linux 两变体的 zip。action-gh-release v2 复用已有 Release 时沿用其
+          # Linux webm-chat 的 zip。action-gh-release v2 复用已有 Release 时沿用其
           # draft 状态（draft 输入不生效），写 false 是为了 tag 先于 Release 推送、
           # 由 action 新建时也能被 finalize 发布而不是停在草稿；正文不传 + notes
           # 关，保留原文。

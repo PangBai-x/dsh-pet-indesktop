@@ -102,11 +102,13 @@ def test_windows_build_collects_keyring_for_every_variant():
     assert "@keyringCollect" in _pyinstaller_command(text), "收集参数没真的交给 PyInstaller"
 
 
-def test_windows_build_excludes_only_the_chat_subsystem():
-    """no-chat 变体该排的是 chat 子系统本体，不是它的存储依赖。"""
+def test_windows_build_has_only_chat_variants():
+    """2026-12-18 起三端只发 Chat 变体：no-chat 入口与 pet.chat 排除分支都已删除。"""
     text = PS1.read_text(encoding="utf-8")
 
-    assert "'--exclude-module', 'pet.chat'" in text
+    assert "pet_entry_no_chat" not in text
+    assert "'--exclude-module', 'pet.chat'" not in text
+    assert "'webm-chat'" in text and "'gif-chat'" in text
 
 
 def _load_tts_gate():

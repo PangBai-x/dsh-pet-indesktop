@@ -24,8 +24,8 @@ from typing import Any
 # 顶层导入常驻进程；PIL 顶层导入会让它在启动期常驻数 MB。用到的地方在
 # 函数内延迟导入（PIL 进入 sys.modules 后重复 import 代价可忽略）。
 #
-# 同样不在此处顶层 import pet.chat —— 无 Chat 变体打包时排除 pet.chat，
-# 顶层导入会导致 pet_entry_no_chat.py 启动即 ModuleNotFoundError。
+# 同样不在此处顶层 import pet.chat —— 运行时能力门控（enable_chat=False / 功能模块
+# 降级）下 pet.chat 可能不可用，顶层导入会在启动期直接失败。
 # 需要的地方（post_messages_via_dsh / dsh_vision_settings）在函数内延迟导入。
 
 log = logging.getLogger('dsh-pet-standalone')

@@ -177,7 +177,7 @@ def test_settings_process_keeps_its_window_without_a_second_dock_item(tmp_path, 
 def test_packaging_entries_route_settings_before_importing_app():
     """打包入口必须在 import pet.app 之前分流 --settings，否则子进程跑成桌宠。"""
     root = Path(__file__).resolve().parents[1]
-    for name in ("packaging/pet_entry.py", "packaging/pet_entry_no_chat.py"):
+    for name in ("packaging/pet_entry.py",):
         source = (root / name).read_text(encoding="utf-8")
         settings_at = source.index('"--settings" in sys.argv')
         app_import_at = source.index("from pet.app import main")

@@ -8,7 +8,7 @@
 # 用法：
 #   ./scripts/build_linux.sh                            # 本地默认输出 dist
 #   ./scripts/build_linux.sh --dist dist                # 指定输出目录
-#   ./scripts/build_linux.sh --variants webm-chat,webm  # 只构建指定变体（CI 只发两个）
+#   ./scripts/build_linux.sh --variants webm-chat  # 只构建指定变体（默认 webm-chat；可选 gif-chat）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-$(command -v python3 || echo python3)}"
 DIST_DIR="$ROOT/dist"
 WORK_DIR="$ROOT/build/.pyinstaller/linux"
-VARIANTS="webm-chat,webm,gif-chat,gif"
+VARIANTS="webm-chat"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -29,9 +29,9 @@ done
 cd "$ROOT"
 "$PYTHON_BIN" scripts/verify_bundle_tts.py --environment
 
-# 仅当要构建 gif 变体时才生成 GIF 素材（convert_to_gif 默认幂等：只转换
-# 缺失/过期的，CI 只构建 webm 变体时不会触发；与 build_macos.sh 一致）。
-if [[ ",$VARIANTS," == *",gif-chat,"* || ",$VARIANTS," == *",gif,"* ]]; then
+# 仅当要构建 gif-chat 变体时才生成 GIF 素材（convert_to_gif 默认幂等：只转换
+# 缺失/过期的，默认只构建 webm-chat 时不会触发；与 build_macos.sh 一致）。
+if [[ ",$VARIANTS," == *",gif-chat,"* ]]; then
     "$PYTHON_BIN" scripts/convert_to_gif.py --clean
 fi
 
@@ -55,7 +55,7 @@ IFS=',' read -ra variant_list <<< "$VARIANTS"
 needs_frameseq=0
 for requested in "${variant_list[@]}"; do
     case "$requested" in
-        gif|gif-chat) ;;
+        gif-chat) ;;
         *) needs_frameseq=1 ;;
     esac
 done
@@ -107,10 +107,8 @@ RAPIDOCR_HIDDEN=(--hidden-import pet.screen_capture.ocr --hidden-import pet.scre
 
 for variant in "${variant_list[@]}"; do
     case "$variant" in
-        webm-chat)  entry="packaging/pet_entry.py";            assets="assets/characters";       excludes="" ;;
-        webm)       entry="packaging/pet_entry_no_chat.py";    assets="assets/characters";       excludes="pet.chat" ;;
-        gif-chat)   entry="packaging/pet_entry.py";            assets="assets/characters_gif";   excludes="" ;;
-        gif)        entry="packaging/pet_entry_no_chat.py";    assets="assets/characters_gif";   excludes="pet.chat" ;;
+        webm-chat)  entry="packaging/pet_entry.py";            assets="assets/characters" ;;
+        gif-chat)   entry="packaging/pet_entry.py";            assets="assets/characters_gif" ;;
         *) echo "未知变体: $variant" >&2; exit 1 ;;
     esac
     name="whale-pet-standalone-$variant"
@@ -121,11 +119,10 @@ for variant in "${variant_list[@]}"; do
     # 不会有任何报错（只有源文件不存在时 PyInstaller 才会挡下），因此由
     # tests/test_application_icon.py 的打包契约测试守着。
     #
-    # keyring（2026-10-17）：四个变体都收集。no-chat 变体排掉了 pet.chat，静态分析因此
-    # 摸不到 keyring（chat 的 SecretStore 是它原来的唯一入口）；D54 后内置 TTS 引擎
-    # 全部免凭据，keyring 仍保留是给凭据机制本身（pet/tts_secrets，第三方 provider
-    # 即插即拔）与 chat.dsh.token 钥匙串。少了它，凭据只能留在写它的进程内存里，
-    # 设置页（独立进程）报「已保存」而主程序永远读不到。
+    # keyring（2026-10-17）：每个变体都收集（2026-12-18 起只有 Chat 变体）。
+    # D54 后内置 TTS 引擎全部免凭据，keyring 仍保留是给凭据机制本身（pet/tts_secrets，
+    # 第三方 provider 即插即拔）与 chat.dsh.token 钥匙串。少了它，凭据只能留在写它
+    # 的进程内存里，设置页（独立进程）报「已保存」而主程序永远读不到。
     #
     # LICENSE / THIRD_PARTY_NOTICES.md：assets/sounds 下的内置点击音是 MeteorNOX 的
     # MIT 素材，许可正文写在仓根 THIRD_PARTY_NOTICES.md 第 1 节。只打素材不打声明，
@@ -163,12 +160,6 @@ for variant in "${variant_list[@]}"; do
     if [[ "$name" == *-chat ]]; then
         args+=(--add-data "pet/chat/legacy_styles.qss:pet/chat")
         args+=(--add-data "pet/chat/modern_styles.qss:pet/chat")
-    fi
-    if [[ -n "$excludes" ]]; then
-        IFS=',' read -ra exclude_modules <<< "$excludes"
-        for module in "${exclude_modules[@]}"; do
-            args+=(--exclude-module "$module")
-        done
     fi
 
     echo "==> 构建 $name"

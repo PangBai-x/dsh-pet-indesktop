@@ -28,7 +28,7 @@ from pet.config import Config
 from pet import uninstall_cleanup
 
 ROOT = Path(__file__).resolve().parents[1]
-FROZEN_ENTRIES = ("packaging/pet_entry.py", "packaging/pet_entry_no_chat.py")
+FROZEN_ENTRIES = ("packaging/pet_entry.py",)
 
 
 def _touch_dir(path: Path, age_seconds: float) -> Path:
