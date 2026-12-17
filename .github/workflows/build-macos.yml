@@ -1,8 +1,9 @@
 name: Build macOS App
 
-# fork 2026-12-17 起只保留手动入口：本 fork 已 Windows-only（pet/ 有 66 个文件
-# 直接依赖 Win32 API），tag 推送开跑只会白烧 macOS 额度（10× 计时）并污染发布记录。
-# 发布产物由 build-windows.yml 单独负责；本工作流留作手动验证/取 artifact。
+# fork 2026-12-17 起只保留手动入口：当前树的 Linux 主套件会被模块级
+# ctypes.WINFUNCTYPE 打断（123 errors），三端 tag 发布暂不齐全；在此之前让
+# macOS 随 tag 开跑只会白烧额度（10× 计时）并污染发布记录。
+# 修掉那一处守卫后即可恢复 tag 触发；本工作流先留作手动验证/取 artifact。
 on:
   workflow_dispatch:        # 手动触发（Actions 页面 → Run workflow）
     inputs:

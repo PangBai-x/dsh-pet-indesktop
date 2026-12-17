@@ -444,9 +444,11 @@ python -m pytest -q tests/test_packaging_keyring_notices.py tests/test_tts_secre
 > **fork 4.4.61 起只有 `build-windows.yml` 随 `v*` tag 自动开跑**：Release 由本地
 > 打包 + API 上传（见上文出包规范），tag 触发的 Windows 构建会被立刻取消。
 > `build-linux.yml` / `build-macos.yml` 已删掉 `push: tags: v*`，只留手动
-> *Run workflow* 入口——本 fork 已 Windows-only（`pet/` 有 66 个文件直接依赖
-> Win32 API，Linux 主套件在收集期就有 123 个 `ctypes.WINFUNCTYPE` 错误），
-> 让这两端随 tag 开跑只会失败并污染发布记录。守卫见
+> *Run workflow* 入口——当前树有一条 fork 回归：`whale.11–18` 新增的右键菜单
+> 「点外面关闭」在模块级建 `ctypes.WINFUNCTYPE`，Linux 无此属性，主套件收集期
+> 即有 123 errors，构建根本没起跑。上游同处只有字体栈平台分派、Win32 调用都
+> 在函数内并带 `sys.platform` 守卫，所以上游 v4.4.0 三端全绿、8 资产齐发。
+> 修掉这一处后即可恢复两端 tag 触发。守卫见
 > `tests/test_ci_workflows.py::TestBuildWorkflowStructure::test_tag_push_trigger_only_on_windows`。
 
 ### 手动运行构建工作流

@@ -432,8 +432,9 @@ class TestBuildWorkflowStructure:
         """fork 已 Windows-only：v* tag 只触发 Windows；其余两端仅留手动入口。
 
         4.4.61 发布时 Release API 建的 tag 仍触发三端 push-tag Actions：Windows
-        被取消、macOS 被取消、Linux 在收集期因 ctypes.WINFUNCTYPE 失败（123 errors）。
-        此后发版不应再让这两端开跑，故把触发范围钉成「仅 Windows」。
+        被取消、macOS 被取消、Linux 在收集期因模块级 ctypes.WINFUNCTYPE 失败
+        （123 errors，收敛到 fork 新增的右键菜单「点外面关闭」一处）。修复该处
+        并在两端手动验证前，不应让它们随 tag 开跑，故把触发范围钉成「仅 Windows」。
         """
         events = _on_block(_text(BUILDS[name]))
         has_push = re.search(r"^\s*push\s*:", events, re.M) is not None

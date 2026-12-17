@@ -3,7 +3,14 @@
 - 日期：2026-12-17
 - 版本：`4.4.61`（不变——本笔只动 CI 触发条件、结构守卫与文档，产品代码零改动，已发布的 Release 与四个资产不受影响）
 - 起因：用户「提交并打包发布 Releases」后追问「下面 linux 和 macos 要怎么办」。Release API 建 `v4.4.61` tag 仍触发三端 `push` tag Actions：Windows `50053046417` 与 macOS `50053046287` 已取消，Linux `50053046358` 失败。核查 Linux 日志：`Pytest (main suite)` 收集期 **123 errors**，全部是 `AttributeError: module 'ctypes' has no attribute 'WINFUNCTYPE'`（`pet/` 有 66 个文件直接依赖 Win32 API），后续构建步骤全部 skipped，`Publish Release` 未执行；Release 仍只有 4 个 Windows 资产，正文未被覆盖。
-- 结论：这次的失败/取消是历史记录，无需补包；根治办法是把 Linux/macOS 的 `push: tags: v*` 去掉，保留手动入口。本 fork 当前是 Windows-only，真正支持 Linux/macOS 需要改造 66 个 Win32 依赖文件，不在本笔范围。
+- 结论：这次的失败/取消是历史记录，无需补包；根治办法是把 Linux/macOS 的 `push: tags: v*` 去掉，保留手动入口。**不是平台能力缺失**：失败根因是 fork 自身的一处回归（见下），上游同一 tag 机制三端全绿。
+
+## 附：上游怎么发 Linux/macOS，为什么咱们这次没跟上
+
+- 上游 `MerZlin/dsh-pet-indesktop` 与 fork 起点（`34d810b`）用的是同一套三工作流：推 `v*` tag → `build-windows.yml`（windows-latest）/ `build-linux.yml`（ubuntu-latest）/ `build-macos.yml`（macos-latest）各在原生 runner 上用 PyInstaller 构建两个变体 → 上传 artifact → `softprops/action-gh-release` 把 zip 挂到该 tag 的（草稿）Release，维护者核对后发布。上游 v4.4.0 的三条 run 全部 success，Release 有 8 个资产：每端 `webm-chat` / `webm` 两个 zip，Windows 另多两个安装包。PyInstaller 不能交叉编译，所以必须三台原生 runner，这不是我们缺了什么工具。
+- 上游代码之所以能在 Linux/macOS 跑，是因为 Win32 调用都留在函数里、进入前先判 `sys.platform`：`pet/context_menus/menu_styles/common.py` 上游只有字体栈的三分支平台分派，`pet/screen_capture/hdr_capture.py` / `pet/sound_winmm.py` / `pet/gpu_monitor.py` / `pet/music/foobar.py` 的 `WINFUNCTYPE` 都在函数内部且只在 Windows 分支调用；全树没有模块级 `ctypes.WinDLL` / `winreg` 导入。
+- 本 fork 在 `fd57afc`（whale.11–18 / D51–D58）给右键菜单加「点外面关闭」时，在 `pet/context_menus/menu_styles/common.py:218` 写了模块级 `_HOOKPROC = ctypes.WINFUNCTYPE(...)`。Linux 的 `ctypes` 没有该属性，任何测试只要 import 到右键菜单就在收集期炸；这次 123 errors 的调用链全部收敛到这一行（另有一条 `cannot import name 'context_menus'` 是它的连锁反应）。`pet/` 里 66 个文件在文本上提到 Win32，但 31 个文件有 `sys.platform` 守卫、Win32 调用多为懒加载，并不需要重写 66 个文件。
+- 因此恢复路线很短：把 `_HOOKPROC` 收进 Windows 分支或 `_user32()` 里 → 在 Linux/macOS 手动 dispatch（`source_ref` 指向同一提交）跑通主套件与两变体构建 → 再恢复两端 `push: tags: v*`。本笔只做止血，不改产品代码。
 
 ## 修改文件说明
 

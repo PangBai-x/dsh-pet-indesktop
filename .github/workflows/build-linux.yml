@@ -1,8 +1,9 @@
 name: Build Linux App
 
-# fork 2026-12-17 起只保留手动入口：本 fork 已 Windows-only（pet/ 有 66 个文件
-# 直接依赖 Win32 API，Linux 主套件在收集期就有 123 个 ctypes.WINFUNCTYPE 错误），
-# tag 推送开跑只会失败并污染发布记录。发布产物由 build-windows.yml 单独负责。
+# fork 2026-12-17 起只保留手动入口：whale.11–18 新增的右键菜单「点外面关闭」
+# 在模块级建 ctypes.WINFUNCTYPE，Linux 无此属性 → 主套件收集期 123 errors，
+# tag 推送只会红着开跑。上游同处只有字体栈平台分派、Win32 调用都在函数内并带
+# sys.platform 守卫；修掉这一处即可恢复 tag 触发（见 docs/PR-REPORT-CI-TAG-WINDOWS-ONLY-2026-12-17.md）。
 on:
   workflow_dispatch:        # 手动触发（Actions 页面 → Run workflow）
     inputs:
