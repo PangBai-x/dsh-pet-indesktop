@@ -126,6 +126,29 @@ python scripts\slim_bundle_assets.py --app-dir dist-onedir\<name>
 - 后续需要完整 Qt 栈（例如启用 QML 界面）时加 `-SkipSlim`；
 - 冒烟建议：把配置切到 `voice_chime_schedule=every_minute` 启动 exe，确认 `%APPDATA%\whale-pet-standalone-<variant>\voice_chime_cache` 新增 mp3（edge-tts 合成落盘），验证完恢复配置。
 
+### Linux / macOS 产物瘦身（`scripts/slim_bundle_posix.py`，2026-12-18 起）
+
+与 Windows 侧 `slim_bundle.py` **同口径**：`scripts/build_linux.sh` 与 `scripts/build_macos.sh`
+（本地与 CI 共用的唯一入口）在 `verify_bundle_tts.py` 之后、中文编码自检之前自动调用
+`python scripts/slim_bundle_posix.py --app-dir <产物> --platform linux|macos`；macOS 必须在
+`codesign --force --deep --sign -` **之前**（删完再签，签名覆盖最终文件集）。
+
+- **移除白名单**（依据与 Windows 相同：全仓无 QtQuick/QML/QVirtualKeyboard/QtPdf 使用）：
+  Linux 的 `libQt6{Quick*,Qml*,QuickWidgets*,VirtualKeyboard*,OpenGL*,Pdf*}.so*`，macOS 的
+  `Qt*.framework`（同模块）与 `libQt6*.dylib`；PySide6 的 `qml/` 目录；`translations/` 只留
+  zh_CN / zh_TW / en；PIL 的 avif 插件；OpenCV 的 videoio ffmpeg 后端。
+- **安全校验**：移除前做依赖闭包校验（Linux `readelf -dW` 读 NEEDED，macOS `otool -L` 读依赖；
+  保留的二进制若仍引用待移除项即中止；工具缺失/解析失败也中止，不静默放行）与必需清单校验
+  （Qt 核心库 + PySide6 绑定 + 平台/多媒体插件，瘦身前/后都要齐）。任一不过即非零退出、构建判红。
+- **与 Windows 有意不同**：Linux 的 `plugins/platforminputcontexts/` **一律不动**（Fcitx5
+  中文输入插件在那里）；macOS 无 `opengl32sw` 项。
+- **未做**：Linux 产物里同名共享库在 `_internal/` 根与 `<pkg>.libs/`/`PySide6/Qt/lib` 各有一份
+  （libopenblasp / libscipy_openblas / libicudata 等，约 100 MB），去重需要按 RPATH 解析加载路径，
+  无法在 Windows 本机验证，暂不动；Linux 包体的大头是平台 wheel 自带物（ffmpeg-linux 172 MB、
+  cv2 82 MB）——上游 v4.4.0 的 Linux zip 本就是 544.6 MB（macOS 376.1 / Windows 349.3）。
+- **验证**：见 [三端发布分工报告](PR-REPORT-CI-TAG-WINDOWS-ONLY-2026-12-17.md) 的「复审追加」节
+  （Linux / macOS 原生 runner 上手动 dispatch 实测瘦身字节数与全绿记录）。
+
 ### 运行期应用图标：`assets/icon.ico`（三端都带）
 
 macOS 的正式构建在最终签名前写入 `LSUIElement=true`：独立设置进程从启动起

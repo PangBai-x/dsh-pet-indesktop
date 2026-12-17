@@ -338,12 +338,17 @@ exact breakpoint there; see `docs/agents/handoff.md`.
   scheduling, or anything that runs during Windows shutdown/logoff
   (`session_watcher`, `match_shutdown`, `AppShell._on_session_end`).
 - Read `docs/ONEDIR_PACKAGING.md` when changing PyInstaller specs, bundled
-  resources, or platform build scripts. **出包（Windows 安装包 / 绿色包）一律照文档
-  命令走**：`scripts/build_onedir.ps1 -Variant webm-chat|webm` 会自动调用
-  `scripts/slim_bundle_assets.py` 从**产物**剔除 `frameseq/{events,random}` 与
-  `videos/{events,random}`（源码素材树不动，不要手工移走再恢复素材；`-KeepExtraAssets`
-  仅调试用），再用 ISCC 按变体 `/D` 编译 `packaging/dsh-pet.iss`（`MyAppVersion` 与
-  `__version__` 同步），最后记录产物大小 / SHA256。
+  resources, or platform build scripts. **三端出包一律照脚本走，不要手写 PyInstaller 命令**：
+  - Windows（安装包 / 绿色包）：`scripts/build_onedir.ps1 -Variant webm-chat|webm` 会自动调用
+    `scripts/slim_bundle_assets.py` 从**产物**剔除 `frameseq/{events,random}` 与
+    `videos/{events,random}`（源码素材树不动，不要手工移走再恢复素材；`-KeepExtraAssets`
+    仅调试用）与 `scripts/slim_bundle.py`（移除零引用的 Qt Quick/QML/Pdf 等），再用 ISCC 按变体
+    `/D` 编译 `packaging/dsh-pet.iss`（`MyAppVersion` 与 `__version__` 同步），最后记录产物大小 / SHA256。
+  - Linux / macOS：`scripts/build_linux.sh` / `scripts/build_macos.sh`（本地与 CI 共用的唯一入口）
+    构建后自动调 `scripts/slim_bundle_posix.py` 做与 Windows 同口径的产物瘦身（带依赖闭包
+    `readelf`/`otool` 与必需清单硬校验；macOS 在 `codesign` 之前）。**不要绕过脚本直接
+    `python -m PyInstaller`**，否则会打出未瘦身的超重包。
+  - 三条 `build-*.yml` 的主套件重试只在退出码 139（原生崩溃）时触发一次，真实测试失败不重试。
 - Read `docs/PR-REPORT-FRAMESEQ-ALPHA-FLOOR-2026-10-16.md` when changing the
   frame-sequence encode grade or unblend chain
   (`pet/frameseq_provision.py`: `ENCODER_DESC` / `UNBLEND_MARK` / `unblend_v3` /

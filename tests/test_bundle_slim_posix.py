@@ -2,8 +2,9 @@
 """Linux / macOS 产物瘦身脚本（scripts/slim_bundle_posix.py）纯逻辑 + 假产物测试。
 
 不触碰真实 dist 产物、不调用 readelf/otool：依赖闭包用注入的假 scanner，平台
-形态用 tmp_path 假目录树。真实产物由 build_linux.sh / build_macos.sh 在 runner
-上调用脚本执行（带自检）。
+形态用 tmp_path 假目录树，符号链接用注入的假 symlinker（Windows 开发机不要求
+建链接权限）。真实产物由 build_linux.sh / build_macos.sh 在 runner 上调用脚本
+执行（带自检）。
 """
 
 from __future__ import annotations
@@ -41,16 +42,22 @@ LINUX_BUNDLE = [
     "_internal/PySide6/Qt/lib/libQt6Gui.so.6",
     "_internal/PySide6/Qt/lib/libQt6Widgets.so.6",
     "_internal/PySide6/Qt/lib/libQt6Multimedia.so.6",
+    # Linux 上这几个被 libffmpegmediaplugin.so 等依赖，必须保留
     "_internal/PySide6/Qt/lib/libQt6Quick.so.6",
-    "_internal/PySide6/Qt/lib/libQt6QuickWidgets.so.6",
     "_internal/PySide6/Qt/lib/libQt6Qml.so.6",
     "_internal/PySide6/Qt/lib/libQt6OpenGL.so.6",
+    # 可移除的模块与插件
     "_internal/PySide6/Qt/lib/libQt6Pdf.so.6",
+    "_internal/PySide6/Qt/lib/libQt6PdfWidgets.so.6",
     "_internal/PySide6/Qt/lib/libQt6VirtualKeyboard.so.6",
-    "_internal/PySide6/Qt/plugins/platforms/libqxcb.so",
-    "_internal/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so",
+    "_internal/PySide6/Qt/lib/libQt6VirtualKeyboardQml.so.6",
+    "_internal/PySide6/Qt/plugins/imageformats/libqpdf.so",
+    "_internal/PySide6/Qt/plugins/imageformats/libqsvg.so",
+    "_internal/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so",
     "_internal/PySide6/Qt/plugins/platforminputcontexts/libfcitx5platforminputcontextplugin.so",
     "_internal/PySide6/Qt/plugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so",
+    "_internal/PySide6/Qt/plugins/platforms/libqxcb.so",
+    "_internal/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so",
     "_internal/PySide6/Qt/qml/QtQuick/plugins.qmltypes",
     "_internal/PySide6/Qt/translations/qtbase_de.qm",
     "_internal/PySide6/Qt/translations/qtbase_ja.qm",
@@ -61,7 +68,6 @@ LINUX_BUNDLE = [
     "_internal/PIL/Image.py",
     "_internal/cv2/libopencv_videoio_ffmpeg4110_64.so",
     "_internal/cv2/cv2.abi3.so",
-    "_internal/libopenblasp-r0-abc.so",
 ]
 
 MACOS_BUNDLE = [
@@ -74,27 +80,28 @@ MACOS_BUNDLE = [
     "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtGui.framework/Versions/A/QtGui",
     "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtWidgets.framework/Versions/A/QtWidgets",
     "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtMultimedia.framework/Versions/A/QtMultimedia",
-    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtPdf.framework/Versions/A/QtPdf",
     "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtQuick.framework/Versions/A/QtQuick",
-    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtQml.framework/Versions/A/QtQml",
+    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtPdf.framework/Versions/A/QtPdf",
+    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/QtVirtualKeyboard.framework/Versions/A/QtVirtualKeyboard",
+    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/plugins/imageformats/libqpdf.dylib",
+    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/plugins/imageformats/libqsvg.dylib",
+    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.dylib",
     "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/qml/QtQuick/qmldir",
     "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/translations/qtbase_ja.qm",
     "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/translations/qtbase_zh_CN.qm",
-    "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt/lib/libQt6Quick.dylib",
     "whale-pet-standalone-webm-chat.app/Contents/Resources/assets/icon.ico",
 ]
 
 
 def test_linux_plan_removes_unused_qt_and_keeps_fcitx(slim):
     removals, skipped = slim.plan_removals(LINUX_BUNDLE, "linux")
-    assert "whale-pet-standalone-webm-chat" not in removals
     for rel in (
-        "_internal/PySide6/Qt/lib/libQt6Quick.so.6",
-        "_internal/PySide6/Qt/lib/libQt6QuickWidgets.so.6",
-        "_internal/PySide6/Qt/lib/libQt6Qml.so.6",
-        "_internal/PySide6/Qt/lib/libQt6OpenGL.so.6",
         "_internal/PySide6/Qt/lib/libQt6Pdf.so.6",
+        "_internal/PySide6/Qt/lib/libQt6PdfWidgets.so.6",
         "_internal/PySide6/Qt/lib/libQt6VirtualKeyboard.so.6",
+        "_internal/PySide6/Qt/lib/libQt6VirtualKeyboardQml.so.6",
+        "_internal/PySide6/Qt/plugins/imageformats/libqpdf.so",
+        "_internal/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so",
         "_internal/PySide6/Qt/qml/QtQuick/plugins.qmltypes",
         "_internal/PySide6/Qt/translations/qtbase_de.qm",
         "_internal/PySide6/Qt/translations/qtbase_ja.qm",
@@ -105,31 +112,40 @@ def test_linux_plan_removes_unused_qt_and_keeps_fcitx(slim):
     for rel in (
         "_internal/PySide6/Qt/lib/libQt6Core.so.6",
         "_internal/PySide6/Qt/lib/libQt6Multimedia.so.6",
+        # 2026-12-18 Linux 闭包校验结论：ffmpeg 媒体插件 NEEDED 这三个，不能删
+        "_internal/PySide6/Qt/lib/libQt6Quick.so.6",
+        "_internal/PySide6/Qt/lib/libQt6Qml.so.6",
+        "_internal/PySide6/Qt/lib/libQt6OpenGL.so.6",
+        "_internal/PySide6/Qt/plugins/imageformats/libqsvg.so",
         "_internal/PySide6/Qt/translations/qtbase_zh_CN.qm",
         "_internal/PySide6/Qt/translations/qtbase_en.qm",
         "_internal/PIL/Image.py",
         "_internal/cv2/cv2.abi3.so",
-        "_internal/libopenblasp-r0-abc.so",
     ):
         assert rel not in removals, rel
-    # Linux 的 platforminputcontexts（Fcitx5）一律跳过，哪怕未来规则变宽
+    # Linux 的 platforminputcontexts 里 Fcitx5 等一律跳过（只有虚拟键盘插件可删）
     assert "_internal/PySide6/Qt/plugins/platforminputcontexts/libfcitx5platforminputcontextplugin.so" in skipped
     assert "_internal/PySide6/Qt/plugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so" in skipped
-    assert not any("platforminputcontexts" in r for r in removals)
+    assert "_internal/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" not in skipped
 
 
-def test_macos_plan_removes_frameworks_and_dylibs(slim):
+def test_macos_plan_removes_frameworks_and_plugins(slim):
     removals, _skipped = slim.plan_removals(MACOS_BUNDLE, "macos")
     base = "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt"
-    assert f"{base}/lib/QtPdf.framework/Versions/A/QtPdf" in removals
-    assert f"{base}/lib/QtQuick.framework/Versions/A/QtQuick" in removals
-    assert f"{base}/lib/QtQml.framework/Versions/A/QtQml" in removals
-    assert f"{base}/qml/QtQuick/qmldir" in removals
-    assert f"{base}/translations/qtbase_ja.qm" in removals
-    assert f"{base}/lib/libQt6Quick.dylib" in removals
+    for rel in (
+        f"{base}/lib/QtPdf.framework/Versions/A/QtPdf",
+        f"{base}/lib/QtVirtualKeyboard.framework/Versions/A/QtVirtualKeyboard",
+        f"{base}/plugins/imageformats/libqpdf.dylib",
+        f"{base}/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.dylib",
+        f"{base}/qml/QtQuick/qmldir",
+        f"{base}/translations/qtbase_ja.qm",
+    ):
+        assert rel in removals, rel
     for keep in (
         f"{base}/lib/QtCore.framework/Versions/A/QtCore",
         f"{base}/lib/QtMultimedia.framework/Versions/A/QtMultimedia",
+        f"{base}/lib/QtQuick.framework/Versions/A/QtQuick",
+        f"{base}/plugins/imageformats/libqsvg.dylib",
         f"{base}/translations/qtbase_zh_CN.qm",
         f"{base}/QtCore.abi3.so",
     ):
@@ -161,17 +177,17 @@ def test_closure_conflict_is_reported(slim, tmp_path):
     """保留的二进制还 NEEDED 待移除库 → 必须报冲突。"""
     root = tmp_path / "app"
     for rel in ("_internal/PySide6/Qt/lib/libQt6Core.so.6",
-                "_internal/PySide6/Qt/lib/libQt6Quick.so.6",
+                "_internal/PySide6/Qt/lib/libQt6Pdf.so.6",
                 "_internal/PySide6/QtCore.abi3.so"):
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(ELF)
-    removals = ["_internal/PySide6/Qt/lib/libQt6Quick.so.6"]
+    removals = ["_internal/PySide6/Qt/lib/libQt6Pdf.so.6"]
     remaining = ["_internal/PySide6/QtCore.abi3.so"]
-    deps = {root / remaining[0]: {"libQt6Quick.so.6", "libQt6Core.so.6"}}
+    deps = {root / remaining[0]: {"libQt6Pdf.so.6", "libQt6Core.so.6"}}
     conflicts = slim.verify_closure(
         remaining, root, removals, "linux", scanner=lambda p: deps[p])
-    assert conflicts == [("_internal/PySide6/QtCore.abi3.so", ["libQt6Quick.so.6"])]
+    assert conflicts == [("_internal/PySide6/QtCore.abi3.so", ["libQt6Pdf.so.6"])]
     ok = slim.verify_closure(
         remaining, root, removals, "linux", scanner=lambda p: {"libQt6Core.so.6"})
     assert ok == []
@@ -205,11 +221,10 @@ def test_run_applies_slimming_on_fake_linux_bundle(slim, tmp_path):
     assert code == 0
     assert summary["mode"] == "applied"
     assert summary["removed_count"] == len(summary["removed"])
-    assert not (root / "_internal/PySide6/Qt/lib/libQt6Quick.so.6").exists()
-    assert (root / "_internal/PySide6/Qt/lib/libQt6Core.so.6").exists()
+    assert not (root / "_internal/PySide6/Qt/lib/libQt6Pdf.so.6").exists()
+    assert (root / "_internal/PySide6/Qt/lib/libQt6Quick.so.6").exists()
     assert (root / "_internal/PySide6/Qt/plugins/platforminputcontexts"
             / "libfcitx5platforminputcontextplugin.so").exists()
-    # 空目录被清理
     assert not (root / "_internal/PySide6/Qt/qml").exists()
 
 
@@ -221,7 +236,52 @@ def test_run_applies_slimming_on_fake_macos_bundle(slim, tmp_path):
     assert code == 0
     base = root / "whale-pet-standalone-webm-chat.app/Contents/Frameworks/PySide6/Qt"
     assert not (base / "lib/QtPdf.framework").exists()
+    assert not (base / "lib/QtVirtualKeyboard.framework").exists()
     assert (base / "lib/QtCore.framework/Versions/A/QtCore").exists()
+    assert (base / "lib/QtQuick.framework/Versions/A/QtQuick").exists()
+
+
+def test_symlink_dedup_replaces_duplicate_with_link(slim, tmp_path):
+    root = tmp_path / "app"
+    _build_fake_tree(root, LINUX_BUNDLE, ELF)
+    payload = b"Z" * (1024 * 1024 + 64)
+    dup_root = root / "_internal/libopenblasp-r0-abc.so"
+    dup_libs = root / "_internal/opencv_python_headless.libs/libopenblasp-r0-abc.so"
+    for p in (dup_root, dup_libs):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(payload)
+
+    links = slim.plan_symlink_dedup(root, ["_internal/libopenblasp-r0-abc.so",
+                                           "_internal/opencv_python_headless.libs/libopenblasp-r0-abc.so"])
+    assert links == [("_internal/libopenblasp-r0-abc.so",
+                      "_internal/opencv_python_headless.libs/libopenblasp-r0-abc.so")]
+
+    made = []
+
+    def fake_link(target, link_path):
+        made.append((target, str(link_path)))
+        Path(link_path).write_bytes(b"")
+
+    code, summary = slim.run(
+        root, platform="linux", scanner=lambda p: set(), symlinker=fake_link)
+    assert code == 0
+    assert summary["linked_count"] == 1
+    assert summary["linked_saved_bytes"] == len(payload)
+    assert len(made) == 1
+    assert made[0][0].replace("\\", "/") == "opencv_python_headless.libs/libopenblasp-r0-abc.so"
+    assert dup_root.stat().st_size == 0
+    assert dup_libs.stat().st_size == len(payload)
+
+
+def test_symlink_dedup_skips_different_content(slim, tmp_path):
+    root = tmp_path / "app"
+    a = root / "_internal/libfoo.so.1"
+    b = root / "_internal/numpy.libs/libfoo.so.1"
+    for p, ch in ((a, b"A"), (b, b"B")):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(ch * (1024 * 1024 + 8))
+    assert slim.plan_symlink_dedup(root, ["_internal/libfoo.so.1",
+                                          "_internal/numpy.libs/libfoo.so.1"]) == []
 
 
 def test_run_refuses_when_closure_check_unavailable(slim, tmp_path):
@@ -234,16 +294,16 @@ def test_run_refuses_when_closure_check_unavailable(slim, tmp_path):
     code, _ = slim.run(root, platform="linux", scanner=boom)
     assert code == 4
     # 校验不可用时一个文件都不许删
-    assert (root / "_internal/PySide6/Qt/lib/libQt6Quick.so.6").exists()
+    assert (root / "_internal/PySide6/Qt/lib/libQt6Pdf.so.6").exists()
 
 
 def test_run_refuses_and_removes_nothing_on_conflict(slim, tmp_path):
     root = tmp_path / "app"
     _build_fake_tree(root, LINUX_BUNDLE, ELF)
     code, _ = slim.run(
-        root, platform="linux", scanner=lambda p: {"libQt6Quick.so.6"})
+        root, platform="linux", scanner=lambda p: {"libQt6Pdf.so.6"})
     assert code == 5
-    assert (root / "_internal/PySide6/Qt/lib/libQt6Quick.so.6").exists()
+    assert (root / "_internal/PySide6/Qt/lib/libQt6Pdf.so.6").exists()
 
 
 def test_run_rejects_polluted_bundle(slim, tmp_path):
@@ -262,4 +322,5 @@ def test_dry_run_changes_nothing(slim, tmp_path):
     assert code == 0
     assert summary["mode"] == "dry-run"
     assert summary["freed_bytes"] > 0
-    assert (root / "_internal/PySide6/Qt/lib/libQt6Quick.so.6").exists()
+    assert summary["linked_count"] == 0
+    assert (root / "_internal/PySide6/Qt/lib/libQt6Pdf.so.6").exists()

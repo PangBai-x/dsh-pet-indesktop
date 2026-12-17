@@ -1,38 +1,50 @@
 # -*- coding: utf-8 -*-
 """Linux / macOS onedir 产物瘦身（构建期调用，见 scripts/build_linux.sh / build_macos.sh）。
 
-与 Windows 侧 ``scripts/slim_bundle.py`` 同口径：**只移除白名单里的「产品零引用」文件**，
+与 Windows 侧 ``scripts/slim_bundle.py`` 同口径：**只动白名单里的「产品零引用」文件**，
 且移除前必须通过两道硬校验（任一不过即中止构建，绝不静默产出残缺包）：
 
-1. 依赖闭包校验：仍保留的原生二进制（Linux 用 ``readelf -d`` 读 NEEDED，macOS 用
+1. 依赖闭包校验：仍保留的原生二进制（Linux 用 ``readelf -dW`` 读 NEEDED，macOS 用
    ``otool -L`` 读依赖列表）若引用了待移除文件，立即中止——说明该模块仍在运行链上；
-2. 必需清单校验：瘦身前/后核心运行文件（Qt 核心库、Python 绑定、平台插件、多媒体
-   插件）必须齐全，缺一个即中止。
+2. 必需清单校验：瘦身前/后核心运行文件（Qt 核心库、Python 绑定、平台/多媒体插件）
+   必须齐全，缺一个即中止。
 
-白名单依据与 Windows 完全相同（同一份源码、同样的零引用事实）：
+白名单（与 Windows 同依据：同一份源码，全仓无 QVirtualKeyboard / QtPdf 使用）：
 
-- Qt Quick / QML / QuickWidgets / VirtualKeyboard / OpenGL / Pdf：桌宠为纯
-  QtWidgets + QtMultimedia 应用，全仓无 QtQuick/QtQml/QVirtualKeyboard 使用；
-  Linux 形态是 ``libQt6*.so*``，macOS 形态是 ``Qt*.framework`` / ``libQt6*.dylib``。
-- PySide6 的 ``qml/`` 目录。
+- Qt VirtualKeyboard 与 QtPdf 族（库 + 对应插件：``platforminputcontexts/*virtualkeyboard*``
+  与 ``plugins/imageformats/libqpdf.*``）。Linux 形态是 ``libQt6*.so*``，macOS 形态是
+  ``Qt*.framework`` / ``libQt6*.dylib``。
+- PySide6 的 ``qml/`` 数据目录（纯 QML 文件，桌宠为纯 QtWidgets 应用，不加载 QML）。
 - Qt 翻译：只留 zh_CN / zh_TW / en（界面为中文）。
 - PIL 的 avif 插件（全仓无 AVIF 图片）。
 - OpenCV 的 videoio ffmpeg 后端（本地 OCR 只用 cv2 图像算子，不碰视频 I/O）。
 
-**与 Windows 有意不同的两处**：
+**与 Windows 有意不同的三处**（2026-12-18 Linux 实跑 50122937518 的闭包校验结论）：
 
-- Linux 的 ``plugins/platforminputcontexts/`` **一律不动**：Fcitx5 插件在那里，中文输入
-  必需（见 build_linux.sh 的 Fcitx 硬门）。
+- **Linux 不删 Qt Quick / Qml / OpenGL 库**：Linux 的 ``libffmpegmediaplugin.so``（音频
+  播放必需）NEEDED 里带着 ``libQt6OpenGL/Qml/Quick.so.6``，EglFS / wayland 插件也依赖
+  OpenGL——闭包校验会拒绝（Windows 的 ``ffmpegmediaplugin.dll`` 不链这几个 DLL，所以
+  Windows 侧照删）。同理不删 QuickWidgets 等派生模块，避免依赖链误判。
+- Linux 的 ``plugins/platforminputcontexts/`` 除 ``*virtualkeyboard*`` 外**一律不动**：
+  Fcitx5 插件在那里，中文输入必需（见 build_linux.sh 的 Fcitx 硬门）。
 - macOS 没有 ``opengl32sw.dll`` 这类 Mesa 后备，白名单里没有该项。
 
-stdout 最后一行打印 JSON 摘要（removed_count / freed_bytes / removed / skipped），所有
-日志为 ASCII，避免控制台编码差异。
+**符号链接去重（2026-12-18 新增）**：Linux 产物里同名共享库常在 ``_internal/`` 根与
+``<pkg>.libs/`` / ``PySide6/Qt/lib/`` 各有一份（实测 libopenblasp 39 MB ×2、
+libscipy_openblas64 25 MB ×2、libicudata 32 MB ×2，合计约 96 MB 重复）。内容 sha256
+完全相同才处理：保留一份规范副本，其余**替换为指向它的相对符号链接**——两个路径
+照旧都能加载（不依赖 RPATH 推断，零运行期风险），``zip -y`` / ``ditto`` 打包后
+重复内容只存一份。只对 ≥1 MB 的共享库生效。
+
+stdout 最后一行打印 JSON 摘要（removed_count / freed_bytes / linked_count /
+linked_saved_bytes / removed / linked / skipped），所有日志为 ASCII。
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -42,22 +54,19 @@ from pathlib import Path
 
 TRANSLATION_KEEP = ("_zh_CN", "_zh_TW", "_en")
 QT_TRANSLATION_DIR = "translations"
+#: 符号链接去重的最小文件大小（小文件不值得动，也避免噪音）。
+DEDUP_MIN_BYTES = 1024 * 1024
 
 #: 构建机环境污染（产品零引用）一旦被连带收集直接判失败（与 Windows 同清单）。
 FORBIDDEN_SEGMENTS = ("django", "hypothesis")
 
-#: Linux：libQt6{Quick*,Qml*,QuickWidgets*,VirtualKeyboard*,OpenGL*,Pdf*}.so[.N]
-_LINUX_QT_MODULE_RE = re.compile(
-    r"^libqt6(?:quick|qml|virtualkeyboard|opengl|pdf)[^/]*\.so(?:\.[0-9]+)*$"
-)
-#: macOS：Qt*.framework 目录段（或 dylib 形态）
+#: Linux：libQt6{VirtualKeyboard*,Pdf*}.so[.N]
+_LINUX_QT_MODULE_RE = re.compile(r"^libqt6(?:virtualkeyboard|pdf)[^/]*\.so(?:\.[0-9]+)*$")
+#: macOS：Qt{VirtualKeyboard,Pdf}*.framework 目录段（或 dylib 形态）
 _MAC_QT_FRAMEWORK_PREFIXES = (
-    "qtquick", "qtqml", "qtvirtualkeyboard", "qtopengl", "qtpdf",
-    "libqt6quick", "libqt6qml", "libqt6virtualkeyboard", "libqt6opengl", "libqt6pdf",
+    "qtvirtualkeyboard", "qtpdf", "libqt6virtualkeyboard", "libqt6pdf",
 )
-_MAC_QT_DYLIB_RE = re.compile(
-    r"^libqt6(?:quick|qml|virtualkeyboard|opengl|pdf)[^/]*\.dylib$"
-)
+_MAC_QT_DYLIB_RE = re.compile(r"^libqt6(?:virtualkeyboard|pdf)[^/]*\.dylib$")
 
 #: 瘦身后必须仍然存在（glob，路径统一小写；`*` 吃掉布局前缀差异）。
 REQUIRED_GLOBS = {
@@ -140,10 +149,23 @@ def _is_qt_module_path(rel: str, platform: str) -> bool:
     return False
 
 
+def _is_removed_plugin(rel: str, platform: str) -> bool:
+    """随 Qt 模块一起移除的插件：qpdf 图像格式插件、虚拟键盘输入法插件。"""
+    segs = _segments(rel)
+    if not segs:
+        return False
+    name = segs[-1]
+    if "imageformats" in segs and name.startswith("libqpdf"):
+        return True
+    if "platforminputcontexts" in segs and "virtualkeyboard" in name:
+        return True
+    return False
+
+
 def plan_removals(rel_paths, platform: str):
     """纯函数：bundle 内相对路径列表 → (待移除列表, 显式跳过列表)。
 
-    Linux 下 ``platforminputcontexts`` 里的任何文件一律跳过（Fcitx5 输入法插件）。
+    Linux 下 ``platforminputcontexts`` 里除虚拟键盘插件外一律跳过（Fcitx5 输入法插件）。
     """
     removals: list[str] = []
     skipped: list[str] = []
@@ -153,13 +175,13 @@ def plan_removals(rel_paths, platform: str):
         if not segs:
             continue
         name = segs[-1]
-        if platform == "linux" and "platforminputcontexts" in segs:
+        if platform == "linux" and "platforminputcontexts" in segs and not _is_removed_plugin(item, platform):
             skipped.append(item)
             continue
-        if _is_qt_module_path(item, platform):
+        if _is_qt_module_path(item, platform) or _is_removed_plugin(item, platform):
             removals.append(item)
             continue
-        # PySide6 的 qml/ 目录（整个目录树）
+        # PySide6 的 qml/ 数据目录（整个目录树；只删数据，Quick/Qml 库在 Linux 保留）
         if "qml" in segs and "pyside6" in segs:
             removals.append(item)
             continue
@@ -219,7 +241,7 @@ def _run_tool(cmd: list[str]) -> str:
 
 
 def scan_elf_needed(path: Path) -> set[str]:
-    """``readelf -d`` 读 ELF 的 NEEDED soname 集合。"""
+    """``readelf -dW`` 读 ELF 的 NEEDED soname 集合。"""
     out = _run_tool(["readelf", "-dW", str(path)])
     deps: set[str] = set()
     for line in out.splitlines():
@@ -287,6 +309,75 @@ def verify_closure(remaining, app_dir: Path, removals, platform: str, scanner=No
     return conflicts
 
 
+# ---------------------------------------------------------------- 符号链接去重
+def _is_shared_lib(rel: str) -> bool:
+    segs = _segments(rel)
+    if not segs:
+        return False
+    name = segs[-1]
+    if name.endswith(".so") or ".so." in name or name.endswith(".dylib"):
+        return True
+    return any(seg.endswith(".framework") for seg in segs)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _canonical_rank(rel: str) -> tuple[int, str]:
+    """规范副本优先级：包内 libs 目录 > PySide6/Qt/lib > 其他（同分按路径字典序）。"""
+    segs = _segments(rel)
+    if any(seg.endswith(".libs") for seg in segs):
+        return (0, rel)
+    if "pyside6" in segs and "qt" in segs and "lib" in segs:
+        return (1, rel)
+    return (2, rel)
+
+
+def plan_symlink_dedup(app_dir: Path, rel_paths):
+    """纯函数（读文件算 sha256）：同内容重复共享库 → [(重复文件, 规范副本), ...]。"""
+    groups: dict[tuple[str, int], list[str]] = {}
+    for rel in rel_paths:
+        item = _norm(rel)
+        if not _is_shared_lib(item):
+            continue
+        path = app_dir / item
+        if path.is_symlink():
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size < DEDUP_MIN_BYTES:
+            continue
+        groups.setdefault((path.name.lower(), size), []).append(item)
+
+    links: list[tuple[str, str]] = []
+    for _key, rels in groups.items():
+        if len(rels) < 2:
+            continue
+        by_hash: dict[str, list[str]] = {}
+        for rel in rels:
+            by_hash.setdefault(_sha256(app_dir / rel), []).append(rel)
+        for _digest, same in by_hash.items():
+            if len(same) < 2:
+                continue
+            same_sorted = sorted(same, key=_canonical_rank)
+            canonical = same_sorted[0]
+            for rel in same_sorted[1:]:
+                links.append((rel, canonical))
+    return sorted(links)
+
+
+def _make_symlink(target: str, link_path: Path) -> None:
+    """建相对符号链接（单独成函数便于单测注入）。"""
+    os.symlink(target, link_path)
+
+
 def prune_empty_dirs(app_dir: Path) -> int:
     """清理瘦身后留下的空目录（仅 app_dir 内部，不越界）。"""
     removed = 0
@@ -303,7 +394,7 @@ def prune_empty_dirs(app_dir: Path) -> int:
 
 
 def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
-        scanner=None, out=print) -> tuple[int, dict]:
+        scanner=None, symlinker=None, out=print) -> tuple[int, dict]:
     """执行瘦身；返回 (退出码, JSON 摘要)。"""
     app_dir = Path(app_dir).resolve()
     if not app_dir.is_dir():
@@ -313,6 +404,7 @@ def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
     if platform not in REQUIRED_GLOBS:
         print(f"[slim] FAIL unknown platform: {platform}", file=sys.stderr)
         return 2, {}
+    symlinker = symlinker or _make_symlink
 
     before = [_rel(app_dir, p) for p in app_dir.rglob("*") if p.is_file()]
     forbidden = find_forbidden(before)
@@ -360,12 +452,33 @@ def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
                 return 6, {}
         removed.append(rel)
 
+    links = plan_symlink_dedup(app_dir, remaining) if not dry_run else []
+    linked_saved = 0
+    linked: list[str] = []
+    for dup_rel, canonical_rel in links:
+        dup_path = app_dir / dup_rel
+        canonical_path = app_dir / canonical_rel
+        try:
+            size = dup_path.stat().st_size
+        except OSError:
+            continue
+        target = os.path.relpath(str(canonical_path), str(dup_path.parent))
+        try:
+            dup_path.unlink()
+            symlinker(target, dup_path)
+        except OSError as exc:
+            print(f"[slim] FAIL link {dup_rel} -> {canonical_rel}: {exc}", file=sys.stderr)
+            return 8, {}
+        linked_saved += size
+        linked.append(dup_rel)
+
     if not dry_run:
         prune_empty_dirs(app_dir)
 
-    after = remaining if dry_run else [
-        _rel(app_dir, p) for p in app_dir.rglob("*") if p.is_file()
-    ]
+    if dry_run:
+        after = remaining
+    else:
+        after = [_rel(app_dir, p) for p in app_dir.rglob("*") if p.is_file()]
     missing_after = verify_required(after, platform)
     if missing_after:
         print("[slim] FAIL required files missing after slimming: " + ", ".join(missing_after),
@@ -378,12 +491,18 @@ def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
         "removed_count": len(removed),
         "freed_bytes": freed,
         "freed_mb": round(freed / 1048576, 2),
+        "linked_count": len(linked),
+        "linked_saved_bytes": linked_saved,
+        "linked_saved_mb": round(linked_saved / 1048576, 2),
         "skipped_count": len(skipped),
         "removed": sorted(removed),
+        "linked": sorted(linked),
         "skipped": sorted(skipped),
     }
     text = json.dumps(summary, ensure_ascii=True)
-    out(f"[slim] {platform}: removed {summary['removed_count']} files, freed {summary['freed_mb']} MB")
+    out(f"[slim] {platform}: removed {summary['removed_count']} files "
+        f"({summary['freed_mb']} MB), linked {summary['linked_count']} duplicates "
+        f"({summary['linked_saved_mb']} MB saved)")
     out(text)
     return 0, summary
 
