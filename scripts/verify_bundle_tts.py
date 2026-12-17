@@ -57,7 +57,7 @@ from packaging.version import InvalidVersion, Version
 MINIMUM_MODULES = (
     "edge_tts",
     "edge_tts.communicate",
-    "edge_tts.util",
+    "edge_tts.util",  # edge-tts <7.4；7.4 起改名 edge_tts.text（见 minimum_modules）
     "tabulate",
     "aiohttp",
     "aiohttp.client",
@@ -87,6 +87,25 @@ def platform_modules(platform: str | None = None) -> tuple[str, ...]:
     """目标平台必须随包的平台专用模块（纯函数，便于按平台直接断言）。"""
     target = sys.platform if platform is None else platform
     return WINDOWS_ONLY_MODULES if target.startswith("win") else ()
+
+
+def minimum_modules(build_version: str) -> set[str]:
+    """按实际 edge-tts 版本取兜底清单（7.4 把 util.py 改名 text.py）。
+
+    requirements 允许 `>=7.3.1,<8`：本机 7.3.1 有 `edge_tts.util`，CI 装到的
+    7.4.2 已无此模块（wheel 实测只有 `edge_tts/text.py`）。硬编码旧名会让
+    Linux/macOS 构建在产物门禁 exit 4，而 PyInstaller 还会报 hidden import
+    not found——修法是按版本换名，不是强塞一个不存在的模块。
+    """
+    modules = set(MINIMUM_MODULES)
+    try:
+        modern = Version(build_version) >= Version("7.4")
+    except InvalidVersion:
+        modern = False
+    if modern:
+        modules.discard("edge_tts.util")
+        modules.add("edge_tts.text")
+    return modules
 
 
 def required_version() -> str:
@@ -291,7 +310,7 @@ def verify(app_dir: Path | None, exe: Path | None) -> tuple[int, dict]:
                     "只警告不报错，产物会静默缺 TTS）",
             "exe": str(exe),
         }
-    required = (set(MINIMUM_MODULES) | set(platform_modules())
+    required = (minimum_modules(versions["bundle_version"]) | set(platform_modules())
                 | {m for m in closure if m == "edge_tts" or m.startswith("edge_tts.")})
     # 闭包里其余的第三方依赖（aiohttp / tabulate / certifi 及其传递依赖）也要在包里。
     required |= {m.split(".")[0] for m in closure}

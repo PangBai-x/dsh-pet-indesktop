@@ -114,6 +114,16 @@ def test_minimum_modules_are_still_required(verify_tts):
     assert "edge_tts" in verify_tts.MINIMUM_MODULES
 
 
+def test_minimum_modules_follow_edge_tts_7_4_rename(verify_tts):
+    """7.4 起 util.py 改名 text.py：门禁不能拿旧名字把新产物判缺。"""
+    old = verify_tts.minimum_modules("7.3.1")
+    new = verify_tts.minimum_modules("7.4.2")
+    assert "edge_tts.util" in old and "edge_tts.text" not in old
+    assert "edge_tts.text" in new and "edge_tts.util" not in new
+    assert {"tabulate", "edge_tts", "keyring"} <= old
+    assert {"tabulate", "edge_tts", "keyring"} <= new
+
+
 @pytest.mark.parametrize("build_version,bundle_version,ok", [
     ("7.3.1", "7.3.1", True), ("7.2.8", "7.2.8", False),
     ("7.3.1", "7.2.8", False), ("7.3.1", None, False),

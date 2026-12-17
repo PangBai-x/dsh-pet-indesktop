@@ -34,6 +34,8 @@
 | `tests/test_menu_outside_dismiss.py` | +30 | AST 守卫 `_HOOKPROC` 不得模块级无条件构造 |
 | `tests/test_translation_settings.py` | +35 / −18 | 改为密文回填/眼镜切明文/清空=删除/没动过不写（21 passed） |
 | `tests/test_elevation.py` 等 7 份平台门槛测试 + `test_runtime_dependencies.py` | 各 +1~8 | Windows 专属断言按平台跳过/分流；PySide6 多发行包族按 umbrella 声明认定 |
+| `scripts/verify_bundle_tts.py` | +18 / −2 | 兜底模块清单按 edge-tts 版本换名：7.3.x 要 `edge_tts.util`，7.4.x 要 `edge_tts.text`（wheel 实测 7.4.2 已无 util.py）；产物门禁不再拿旧名判新包缺模块 |
+| `tests/test_verify_bundle_tts.py` | +9 | 钉住 7.3/7.4 两个版本清单的换名关系 |
 | `docs/ONEDIR_PACKAGING.md` / `docs/INDEX.md` / `docs/fork-deltas-archive.md` / `README.md` | 多处 | 同步最终发布分工、key 口径更正与验证结果 |
 | `docs/PR-REPORT-CI-TAG-WINDOWS-ONLY-2026-12-17.md` | 大改 | 本报告（标题与正文改为最终分工） |
 

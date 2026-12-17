@@ -399,7 +399,6 @@ if (-not $SkipBuild) {
         --collect-all certifi `
         --collect-all PySide6.QtMultimedia `
         --collect-all edge_tts `
-        --hidden-import=edge_tts.util `
         --collect-all aiofiles `
         --collect-all tzdata `
         @keyringCollect `
