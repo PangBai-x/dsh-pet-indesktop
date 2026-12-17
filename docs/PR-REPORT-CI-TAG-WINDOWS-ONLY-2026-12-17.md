@@ -19,7 +19,7 @@
 
 1. **修真实回归**：`pet/context_menus/menu_styles/common.py` 的 `_HOOKPROC` 收进 `sys.platform == "win32"` 分支（新增 AST 守卫测试）；修复后 Linux 首次验证收集期不再 123 errors，但主套件暴露 17 条 Windows 专属断言（macOS 18 条）在原生 runner 上失败。
 2. **平台门槛收口**：`test_elevation.py` 整模块仅 Windows；`test_feature_modules_gating.py` 的 `proactive_screen` 菜单能力按 `sys.platform` 分支；`test_harness_launcher.py` 用平台无关的映像名；`test_settings_page_guide.py` 组数门槛按平台 + 高级直播捕获组仅 Windows；`test_settings_scope_notes.py` 的 `stream_capture` 行仅 Windows；`test_settings_search_aliases.py` 的三条语音快捷键行/主动识屏行按平台分流；`test_window_privacy.py` 的捕获排除仅 Windows；`test_runtime_dependencies.py` 接受 macOS 把 PySide6 拆成 Essentials/Addons/Pdf/WebEngine 多发行包。
-3. **发布分工**：`build-windows.yml` 删 `push: tags: v*`（本地打包 + API 发版）；`build-linux.yml` / `build-macos.yml` 恢复 `push: tags: v*`，`Publish Release` 从 `draft: true` 改为 `draft: false`——本地 API 已建好并发布的 Release 不能 CI 再改回草稿；正文不传 + `generate_release_notes: false` 保留原文，`overwrite_files` 默认 true 只覆盖同名平台资产。
+3. **发布分工**：`build-windows.yml` 删 `push: tags: v*`（本地打包 + API 发版）；`build-linux.yml` / `build-macos.yml` 恢复 `push: tags: v*`，`Publish Release` 从 `draft: true` 改为 `draft: false`——action-gh-release v2 复用已有 Release 时沿用其 draft 状态（`draft` 输入不生效），该输入只在新建分支起作用：输入 false 才会 finalize 成已发布、true 会停在草稿；正文不传 + `generate_release_notes: false` 保留原文，`overwrite_files` 默认 true 只覆盖同名平台资产。
 4. **截图翻译 key 更正**（同批）：撤销 4.4.61 对机主原话的误解，恢复「密钥框预填已存值（打码）+ 眼镜按钮切明文」，保存语义恢复所见即所得（改过非空=替换、清空=删除、没动过不写）。TTS 的「失败自动回退」只删了开关，`synth_attempts` 恒 `[backend, *fallback_ids]`，功能未删。
 
 ## 修改文件说明
@@ -27,7 +27,7 @@
 | 文件 | 增删 | 改动意图 |
 |---|---|---|
 | `.github/workflows/build-windows.yml` | +5 / −4 | 删掉 `push: tags: v*`，Windows 不走 CI 发版；保留手动入口与发布步骤作纵深防御 |
-| `.github/workflows/build-linux.yml` / `build-macos.yml` | 各 +8 / −10 | 恢复 `push: tags: v*`；`Publish Release` 改 `draft: false`（复用已发布 Release 不改回草稿）+ 不传 body + notes 关；注释写明与本地 API 发版的配合 |
+| `.github/workflows/build-linux.yml` / `build-macos.yml` | 各 +8 / −10 | 恢复 `push: tags: v*`；`Publish Release` 改 `draft: false`（新建分支也会 finalize 发布）+ 不传 body + notes 关；注释写明与本地 API 发版的配合 |
 | `pet/context_menus/menu_styles/common.py` | +7 / −3 | `_HOOKPROC` 只在 `sys.platform == "win32"` 构造，修掉 Linux 收集期 123 errors |
 | `pet/screen_capture/translation_settings.py` | +40 / −18 | 撤销 key 误解：恢复密文回填 + 眼镜按钮切明文、所见即所得保存语义 |
 | `.github/workflows/build-linux.yml` / `build-macos.yml` 主套件步骤 | 各 +3 / −1 | 偶发 PySide6/Qt SIGSEGV（exit 139，实测崩在 `test_memory_trim` 非 Windows 线程路径）原样重试一次，两次都崩仍红 |

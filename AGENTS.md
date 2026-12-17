@@ -234,8 +234,8 @@ permission rather than treating errno 1 as a product failure.
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
   grow a changelog here): version `v4.4.61` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7270 passed / 15 skipped** (collected 7285, full rerun
-  on 4.4.61, 2026-12-17); next = restart DSH Web + pet at `v4.4.61` and verify
+  full pytest baseline **7282 passed / 15 skipped** (collected 7297, full rerun
+  on 4.4.61, 2026-12-18); next = restart DSH Web + pet at `v4.4.61` and verify
   on real hardware "all audio output follows its slot's TTS chain" (checklist:
   `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`), proactive wake-up (R26,
   archive) and TTS providers audible after configuration.
@@ -262,7 +262,7 @@ permission rather than treating errno 1 as a product failure.
   min(8, cpu count) pytest processes by default (floor 2), each with its own
   isolated APPDATA; a crashed task is split in half down to nodeids and rerun
   in fresh processes; assertion failures are never retried; measured 7235
-  tests in ~164 s at R27 and 7285 tests in ~202 s on 4.4.61 (2026-12-17) vs
+  tests in ~164 s at R27 and 7297 tests in ~180 s on 4.4.61 (2026-12-18) vs
   ~942 s single-process (`--jobs 12` was ~120 s but 16-way
   runs flaked one load-sensitive chat streaming test, so the default stays 8).
   Known slow cases: `test_pack_download` retry stubs (52 s/32 s → 5.5 s/1.5 s,

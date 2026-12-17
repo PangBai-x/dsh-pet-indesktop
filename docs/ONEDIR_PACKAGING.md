@@ -448,7 +448,8 @@ python -m pytest -q tests/test_packaging_keyring_notices.py tests/test_tts_secre
 > 已修，两端主套件在原生 runner 上验证；上游同口径、v4.4.0 三端全绿 8 资产。
 > 守卫见 `tests/test_ci_workflows.py::TestBuildWorkflowStructure::test_tag_push_trigger_only_on_linux_macos`
 > 与 `TestReleaseBoundary::test_native_release_step_keeps_existing_release_published`（两端
-> `draft: false`，避免把已发布 Release 改回草稿）。
+> `draft: false`：action-gh-release v2 复用已有 Release 时沿用其 draft 状态，该输入在
+> 新建分支才起作用——tag 先于 Release 推送时也能 finalize 成已发布，不停在草稿）。
 
 ### 手动运行构建工作流
 
@@ -463,7 +464,7 @@ Actions → *Run workflow* 手动运行，两个输入：
 手动运行**不会**创建或改写 Release：`Publish Release` 只在 `push` + `refs/tags/` 时执行，
 手动把 ref 指到 tag 也不算。`v*` tag 推送时只有 Linux/macOS 开跑，并把两变体 zip
 挂到**本地已建好并发布**的同名 Release（正文不传、`generate_release_notes: false` 保留原文；
-`draft: false` 防止改回草稿）；Windows 工作流不再随 tag 开跑，产物由本地构建 + API 上传。
+`draft: false` 保证新建分支也会 finalize 发布）；Windows 工作流不再随 tag 开跑，产物由本地构建 + API 上传。
 每个工作流会把「这次构建的是哪棵树 + 装了什么」写进 run
 summary（`git rev-parse HEAD`、`github.sha`、`python --version`、`node --version`、
 `pip freeze`）——三端 artifact 对不对得上，看这一步的 SHA。

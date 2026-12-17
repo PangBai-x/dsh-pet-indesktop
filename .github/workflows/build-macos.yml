@@ -215,7 +215,9 @@ jobs:
         with:
           files: dist/*.zip
           # 本地 API 已建好并发布该 tag 的 Release（正文由维护者写）：这里只挂
-          # macOS 两变体的 zip。draft 必须为 false——若复用已发布 Release 时显式
-          # 写 true，会把维护者发布的 Release 改回草稿；正文不传 + notes 关，保留原文。
+          # macOS 两变体的 zip。action-gh-release v2 复用已有 Release 时沿用其
+          # draft 状态（draft 输入不生效），写 false 是为了 tag 先于 Release 推送、
+          # 由 action 新建时也能被 finalize 发布而不是停在草稿；正文不传 + notes
+          # 关，保留原文。
           draft: false
           generate_release_notes: false

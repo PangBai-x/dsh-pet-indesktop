@@ -445,7 +445,7 @@ class TestBuildWorkflowStructure:
         )
         if has_push:
             assert re.search(r"tags:\s*\n\s*-\s*['\"]?v\*", events), (
-                "Windows 的 push 必须限定 v* tag，不能是任意分支推送"
+                f"{name} 的 push 必须限定 v* tag，不能是任意分支推送"
             )
 
     @pytest.mark.parametrize("name", sorted(BUILDS))
@@ -599,13 +599,14 @@ class TestReleaseBoundary:
 
     @pytest.mark.parametrize("name", ["linux", "macos"])
     def test_native_release_step_keeps_existing_release_published(self, name):
-        """API 先建好已发布 Release，两端只挂 zip：不许改回草稿、不许覆盖正文。
+        """API 先建好已发布 Release，两端只挂 zip：不覆盖正文、不留在草稿。
 
-        softprops/action-gh-release 复用同 tag Release 时，显式 draft: true 会把
-        已发布 Release 改回草稿，generate_release_notes: true 会覆盖维护者正文。
+        softprops/action-gh-release v2：复用已有 Release 时沿用其 draft 状态
+        （draft 输入不生效），body 未提供则保留原文；draft: false 的作用在新建
+        分支（tag 先于 Release 推送时，输入 false 才会 finalize 成已发布）。
         """
         step = _step_block(_text(BUILDS[name]), "Publish Release")
-        assert "draft: false" in step, "复用已发布 Release 时不能显式 draft: true"
+        assert "draft: false" in step, "新建分支须 finalize 发布，不能停在草稿"
         assert "generate_release_notes: false" in step
         assert not re.search(r"^\s*body(_path)?\s*:", step, re.M), "正文由 API 创建时写入"
         assert "files: dist/*.zip" in step
