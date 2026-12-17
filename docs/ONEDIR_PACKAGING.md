@@ -441,15 +441,14 @@ python -m pytest -q tests/test_packaging_keyring_notices.py tests/test_tts_secre
 
 ## 六、CI 验证与三端手动构建（2026-10-11）
 
-> **fork 4.4.61 起只有 `build-windows.yml` 随 `v*` tag 自动开跑**：Release 由本地
-> 打包 + API 上传（见上文出包规范），tag 触发的 Windows 构建会被立刻取消。
-> `build-linux.yml` / `build-macos.yml` 已删掉 `push: tags: v*`，只留手动
-> *Run workflow* 入口——当前树有一条 fork 回归：`whale.11–18` 新增的右键菜单
-> 「点外面关闭」在模块级建 `ctypes.WINFUNCTYPE`，Linux 无此属性，主套件收集期
-> 即有 123 errors，构建根本没起跑。上游同处只有字体栈平台分派、Win32 调用都
-> 在函数内并带 `sys.platform` 守卫，所以上游 v4.4.0 三端全绿、8 资产齐发。
-> 修掉这一处后即可恢复两端 tag 触发。守卫见
-> `tests/test_ci_workflows.py::TestBuildWorkflowStructure::test_tag_push_trigger_only_on_windows`。
+> **fork 最终发布分工（2026-12-17 定稿）：Windows 本地打包 + API 建 Release，
+> `v*` tag 只触发 `build-linux.yml` / `build-macos.yml` 两条原生构建**，把两端
+> 两变体的 zip 挂到同一个 Release（正文由本地 API 写入，CI 只加资产）。
+> 此前 fork 的模块级 `ctypes.WINFUNCTYPE` 回归与 17/18 条 Windows 专属测试断言
+> 已修，两端主套件在原生 runner 上验证；上游同口径、v4.4.0 三端全绿 8 资产。
+> 守卫见 `tests/test_ci_workflows.py::TestBuildWorkflowStructure::test_tag_push_trigger_only_on_linux_macos`
+> 与 `TestReleaseBoundary::test_native_release_step_keeps_existing_release_published`（两端
+> `draft: false`，避免把已发布 Release 改回草稿）。
 
 ### 手动运行构建工作流
 
@@ -459,11 +458,12 @@ Actions → *Run workflow* 手动运行，两个输入：
 | 输入 | 默认 | 作用 |
 |---|---|---|
 | `source_ref` | 空 | 要构建的 ref/SHA。留空 = 触发本 workflow 的 ref（事件默认检出）。三端对齐同一棵树时三端填**同一个提交** |
-| `upload_artifacts` | `false` | 是否把产物上传为 Actions artifact。手动默认**不上传**（不往公共仓库堆大产物）；显式打开才上传（仅 Windows 另有 `v*` tag 触发） |
+| `upload_artifacts` | `false` | 是否把产物上传为 Actions artifact。手动默认**不上传**（不往公共仓库堆大产物）；显式打开才上传（Linux/macOS 另有 `v*` tag 触发） |
 
 手动运行**不会**创建或改写 Release：`Publish Release` 只在 `push` + `refs/tags/` 时执行，
-而 Linux/macOS 已无 `push` 事件，这一步在两端实际不可达（保留条件是纵深防御；
-将来若恢复 tag 触发也不会被手动 dispatch 绕过）。Windows 仍是 `v*` tag 推送才构建。
+手动把 ref 指到 tag 也不算。`v*` tag 推送时只有 Linux/macOS 开跑，并把两变体 zip
+挂到**本地已建好并发布**的同名 Release（正文不传、`generate_release_notes: false` 保留原文；
+`draft: false` 防止改回草稿）；Windows 工作流不再随 tag 开跑，产物由本地构建 + API 上传。
 每个工作流会把「这次构建的是哪棵树 + 装了什么」写进 run
 summary（`git rev-parse HEAD`、`github.sha`、`python --version`、`node --version`、
 `pip freeze`）——三端 artifact 对不对得上，看这一步的 SHA。

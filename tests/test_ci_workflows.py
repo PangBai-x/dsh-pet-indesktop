@@ -428,18 +428,17 @@ class TestBuildWorkflowStructure:
     """三条 build-*.yml 的共用契约（参数化，逐端跑同一套断言）。"""
 
     @pytest.mark.parametrize("name", sorted(BUILDS))
-    def test_tag_push_trigger_only_on_windows(self, name):
-        """fork 已 Windows-only：v* tag 只触发 Windows；其余两端仅留手动入口。
+    def test_tag_push_trigger_only_on_linux_macos(self, name):
+        """fork 最终分工：v* tag 只触发 Linux/macOS；Windows 本地打包 + API 发版。
 
-        4.4.61 发布时 Release API 建的 tag 仍触发三端 push-tag Actions：Windows
-        被取消、macOS 被取消、Linux 在收集期因模块级 ctypes.WINFUNCTYPE 失败
-        （123 errors，收敛到 fork 新增的右键菜单「点外面关闭」一处）。修复该处
-        并在两端手动验证前，不应让它们随 tag 开跑，故把触发范围钉成「仅 Windows」。
+        此前 fork 的模块级 ctypes.WINFUNCTYPE 让 Linux 收集期 123 errors，
+        已修复；两端主套件的 Windows 专属断言也按平台收口。现在 tag 由原生
+        runner 产出两端 zip 并挂到同一个 Release，Windows 不再开跑。
         """
         events = _on_block(_text(BUILDS[name]))
         has_push = re.search(r"^\s*push\s*:", events, re.M) is not None
-        assert has_push is (name == "windows"), (
-            f"{name}: tag 推送触发={has_push}，fork 只允许 Windows 随 tag 开跑"
+        assert has_push is (name != "windows"), (
+            f"{name}: tag 推送触发={has_push}，fork 只允许 Linux/macOS 随 tag 开跑"
         )
         assert re.search(r"^\s*workflow_dispatch\s*:", events, re.M), (
             f"{name}: 停用 tag 触发后必须仍保留手动入口"
@@ -591,6 +590,19 @@ class TestReleaseBoundary:
         }
         assert len(set(conditions.values())) == 1, conditions
 
+    @pytest.mark.parametrize("name", ["linux", "macos"])
+    def test_native_release_step_keeps_existing_release_published(self, name):
+        """API 先建好已发布 Release，两端只挂 zip：不许改回草稿、不许覆盖正文。
+
+        softprops/action-gh-release 复用同 tag Release 时，显式 draft: true 会把
+        已发布 Release 改回草稿，generate_release_notes: true 会覆盖维护者正文。
+        """
+        step = _step_block(_text(BUILDS[name]), "Publish Release")
+        assert "draft: false" in step, "复用已发布 Release 时不能显式 draft: true"
+        assert "generate_release_notes: false" in step
+        assert not re.search(r"^\s*body(_path)?\s*:", step, re.M), "正文由 API 创建时写入"
+        assert "files: dist/*.zip" in step
+
 
 # ------------------------------------------------------------ Windows 安装器
 
@@ -658,8 +670,8 @@ class TestWorkflowYamlShape:
             assert "pull_request" in events
             assert "push" not in events
         else:
-            # fork 4.4.61 起：仅 Windows 保留 tag 推送；Linux/macOS 只有手动入口
-            assert ("push" in events) is (path == BUILDS["windows"])
+            # fork 最终分工：Linux/macOS 保留 tag 推送；Windows 只有手动入口
+            assert ("push" in events) is (path != BUILDS["windows"])
 
     @pytest.mark.parametrize("path", [PR_TEST, *BUILDS.values()], ids=lambda p: Path(p).name)
     def test_raw_on_key_is_not_quoted_away(self, path):
