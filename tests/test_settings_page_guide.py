@@ -403,7 +403,10 @@ def test_every_group_has_a_description(tmp_path, monkeypatch):
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         groups = _all_groups(dialog)
-        assert len(groups) > 40, f"只扫到 {len(groups)} 个组，装配可能变了，本用例会假绿"
+        # 非 Windows 少一整页主动识屏与直播捕获高级组，组数门槛按平台放宽
+        threshold = 40 if sys.platform == "win32" else 30
+        assert len(groups) > threshold, (
+            f"只扫到 {len(groups)} 个组（本平台门槛 {threshold}），装配可能变了，本用例会假绿")
         missing = [title for title, widget in groups if not widget.description_label.text().strip()]
         assert not missing, f"这些组没有描述（请在 SECTION_GUIDE 里补一行）：{missing}"
     finally:
@@ -452,6 +455,8 @@ def test_auto_hide_hint_mentions_quiet_mode(tmp_path, monkeypatch):
 
 def test_advanced_group_shows_its_description_while_collapsed(tmp_path, monkeypatch):
     """高级组收起时也看得见「这里是什么」，否则要先展开才知道里面有没有要找的。"""
+    if sys.platform != "win32":
+        pytest.skip("「直播捕获（高级）」组只在 Windows 构造")
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         dialog.resize(900, 700)

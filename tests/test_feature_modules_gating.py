@@ -80,7 +80,12 @@ def test_projection_hides_feature_when_hard_dependency_missing():
     assert "chat" in ids  # pinned 模块恒激活
     assert "todo_panel" in ids  # D88：待办 pinned 恒激活
     fa.freeze_snapshot_for_tests(["proactive", "vision"])
-    assert "proactive_screen" in MENU_ACTIONS.available_ids(_FakePet())
+    # 菜单动作本身带 win32 能力门（add_proactive_menu 依赖 Win32 窗口枚举）：
+    # 非 Windows 即使两个模块都激活也不投影该动作，上游同口径。
+    if sys.platform == "win32":
+        assert "proactive_screen" in MENU_ACTIONS.available_ids(_FakePet())
+    else:
+        assert "proactive_screen" not in MENU_ACTIONS.available_ids(_FakePet())
 
 
 def test_unfrozen_snapshot_shows_everything():

@@ -16,17 +16,20 @@
 ``save_translation_settings`` 在设置窗 ``_write_config`` 末尾调用
 （与 ``file_interpret.settings`` 同口径）。
 
-密钥纪律：**绝不进 config.json**，设置页也**不显示已保存的密钥**（4.4.61 机主
-口径：截图翻译里不显示 key）——密钥框永远从空开始、只打码，不预填、不提供明文
-查看。保存语义：填了新值 = 替换、留空 = 不改动已保存的密钥（不会误清）；要删除
-某条密钥就把那个供应商移除（保存时清掉它的钥匙串条目）。keyring 不可用时如实
-显示「仅本次运行」——设置页默认独立进程，主宠进程读不到那份内存，不能假装已保存。
+密钥纪律：**绝不进 config.json**。百度密钥 / 阿里云 AccessKeySecret 走
+``translation_secrets``（系统钥匙串优先）。密钥框**预填已存值**（默认打码，
+框尾的眼镜按钮可临时明文），所以保存语义就是所见即所得：填入新值 = 替换、
+清空 = 删除、没动过 = 一个字节都不碰（钥匙串读不出来时不会误清）。keyring
+不可用时如实显示「仅本次运行」——设置页默认独立进程，主宠进程读不到那份内存，
+不能假装已保存。
 
 出厂默认**空列表**（4.4.61）：新安装一张供应商卡都没有，由用户按需点「添加」。
 """
 
 from __future__ import annotations
 
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -54,19 +57,54 @@ _CRED_LABEL = {"baidu": "appid", "baidu_llm": "appid", "aliyun": "access_key_id"
 _SECRET_LABEL = "key"
 _CRED_PLACEHOLDER = {"baidu": "appid", "baidu_llm": "appid", "aliyun": "access_key_id"}
 _SECRET_PLACEHOLDER = "key"
-_SECRET_SAVED_PLACEHOLDER = "已保存（留空不变）"
 
 _ADD_HINT = "可以重复添加同一家的多个账号（例如两个百度账号）；列表顺序就是优先级，排在前面的先尝试。"
 _EMPTY_HINT = "还没有添加翻译服务：此时截图翻译会提示先添加服务。用上面的「添加」把服务加进来。"
 
 
-def _secret_field(dialog) -> QLineEdit:
-    """密钥输入框：永远空框开始、只打码（不预填已存值，不提供明文查看）。"""
+def _eye_icon(*, crossed: bool = False) -> QIcon:
+    """画一枚眼镜图标（不依赖字体：emoji 字形在部分环境会掉成方框）。"""
+    pixmap = QPixmap(18, 18)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#8a94a6"))
+    pen.setWidthF(1.3)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawEllipse(QRectF(1.5, 5.0, 15.0, 8.0))
+    painter.setBrush(QColor("#8a94a6"))
+    painter.drawEllipse(QRectF(7.0, 7.0, 4.0, 4.0))
+    if crossed:
+        painter.drawLine(QPointF(2.5, 15.0), QPointF(15.5, 3.0))
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _secret_field(dialog) -> tuple[QLineEdit, QAction]:
+    """密钥输入框 + 框内尾部的眼镜按钮（行内动作，不额外占宽度）。
+
+    做成 ``QLineEdit`` 的 trailing action 而不是旁边再放一个按钮：这样 appid 与 key
+    两行的控件都是**同一种、同宽度的**输入框，右对齐后两行的框自然上下对齐。
+    """
     edit = QLineEdit(dialog)
     edit.setEchoMode(QLineEdit.EchoMode.Password)
     edit.setPlaceholderText(_SECRET_PLACEHOLDER)
     edit.setMinimumWidth(240)
-    return edit
+    eye = edit.addAction(_eye_icon(), QLineEdit.ActionPosition.TrailingPosition)
+    eye.setObjectName("translationSecretReveal")
+    eye.setCheckable(True)
+    # QAction 没有 setAccessibleName：读屏拿的是 tooltip，所以文案要写全
+    eye.setToolTip("显示密钥")
+    eye.triggered.connect(
+        lambda shown, field=edit, action=eye: _toggle_reveal(field, action, shown))
+    return edit, eye
+
+
+def _toggle_reveal(edit: QLineEdit, action: QAction, shown: bool) -> None:
+    edit.setEchoMode(QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password)
+    action.setIcon(_eye_icon(crossed=shown))
+    action.setToolTip("隐藏密钥" if shown else "显示密钥")
 
 
 def _status_text(ref: str) -> str:
@@ -179,12 +217,12 @@ def _build_card(dialog, entry: dict) -> dict:
     cred_edit.setPlaceholderText(_CRED_PLACEHOLDER[kind])
     cred_edit.setText(str(entry.get(field, "") or ""))
 
-    # 4.4.61：不显示已保存的密钥——输入框永远从空开始；是否已存只体现在占位文案与
-    # 状态行里。填新值保存 = 替换，留空保存 = 不改动（要删就移除供应商）。
-    secret_edit = _secret_field(dialog)
-    has_secret = bool(translation_secrets.get(ref))
-    if has_secret:
-        secret_edit.setPlaceholderText(_SECRET_SAVED_PLACEHOLDER)
+    # 预填已存密钥（默认打码、眼镜按钮切明文）：所见即所得。没动过 = 一个字节
+    # 都不碰；清空 = 删除；填新值 = 替换。读不到（钥匙串不可用）就是空框，
+    # 保存时按「未改动」处理，不会误清。
+    secret_edit, secret_action = _secret_field(dialog)
+    initial_secret = translation_secrets.get(ref)
+    secret_edit.setText(initial_secret)
 
     buttons_box, buttons = _order_buttons(dialog, entry_id)
     order_row = SettingRow(
@@ -226,7 +264,8 @@ def _build_card(dialog, entry: dict) -> dict:
         "remove": buttons["remove"],
         "cred_edit": cred_edit,
         "secret_edit": secret_edit,
-        "has_secret": has_secret,
+        "secret_action": secret_action,
+        "initial_secret": initial_secret,
     }
 
 
@@ -428,15 +467,17 @@ def save_translation_settings(dialog) -> None:
             "type": kind,
             field: card["cred_edit"].text().strip(),
         })
-        # 4.4.61：输入框不预填密钥。填了新值 = 替换；留空 = 不改动已保存的值
-        # （钥匙串读不出来时也不会误清）；要删除某条密钥就移除该供应商。
+        # 密钥框预填的是已存值：与预填值不同才算用户改过——
+        # 改过且非空 = 替换，改过且为空 = 清除，没动过 = 一个字节都不碰
+        # （否则钥匙串读不出来时，一次普通保存就会把密钥清掉）。
         secret = card["secret_edit"].text().strip()
-        if secret:
+        if secret != card["initial_secret"]:
             ref = translation_secrets.ref_for(entry_id)
-            if translation_secrets.set(ref, secret):
-                card["has_secret"] = True
-                card["secret_edit"].clear()
-                card["secret_edit"].setPlaceholderText(_SECRET_SAVED_PLACEHOLDER)
+            if secret:
+                translation_secrets.set(ref, secret)
+            else:
+                translation_secrets.clear(ref)
+            card["initial_secret"] = secret
 
     data["providers"] = providers
     # 迁移后不再写回：D15 的 provider/fallback、D92 的顶层两个编号键。

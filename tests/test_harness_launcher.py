@@ -62,9 +62,11 @@ def test_desktop_process_detection_filters_by_image_name(monkeypatch):
     monkeypatch.setattr(hl, "_enum_pids", lambda: [123, 456, 789])
 
     def fake_image(pid):
+        # 只给映像名：被测代码用 Path(image).name 比较，Windows 路径在 Linux 上
+        # 的 Path.name 仍是整条反斜杠路径，会让这条跨平台测试假红。
         return {
-            123: r"C:\Users\me\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe",
-            456: r"C:\Windows\System32\cmd.exe",
+            123: "DeepSeek Harness.exe",
+            456: "cmd.exe",
         }.get(pid)
 
     monkeypatch.setattr(hl, "_pid_image_path", fake_image)

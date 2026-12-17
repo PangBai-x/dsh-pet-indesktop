@@ -113,7 +113,14 @@ def test_pet_third_party_imports_are_declared():
         dists = _distributions_for(module)
         if not dists:
             continue  # 解析不出归属（例如仓库内相对路径注入的模块）
-        if not any(_canonical(dist) in declared for dist in dists):
+        # PySide6 在 macOS 的 wheel 拆成 PySide6_Essentials / Addons / Pdf /
+        # WebEngine 等多个发行包，requirements.txt 声明的是 umbrella 名 PySide6。
+        # 只要 umbrella 已声明，这一族都算覆盖（Windows/Linux 单包时照旧精确匹配）。
+        pyside6_family = (
+            "pyside6" in declared
+            and any(_canonical(dist).startswith("pyside6") for dist in dists)
+        )
+        if not pyside6_family and not any(_canonical(dist) in declared for dist in dists):
             undeclared.append(
                 f"{module} (发行包: {', '.join(sorted(dists))}) <- {', '.join(sorted(users))}"
             )

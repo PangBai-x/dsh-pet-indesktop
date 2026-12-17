@@ -19,6 +19,7 @@ settingHint 的小字，不新增样式面）：既不与说明黏成一句，�
 from __future__ import annotations
 
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -38,7 +39,11 @@ from pet.settings_widgets import ToggleSwitch  # noqa: E402
 app = QApplication.instance() or QApplication([])
 
 #: 声明里逐字写着的行（说明末尾那句 = 标注要显示的那句）。
-GLOBAL_SCOPE_ROW_IDS = ("autostart", "stream_capture", "cross_screen")
+# stream_capture 行只在 Windows 构造（可枚举窗口源是 Win32），其余两端只验两行
+GLOBAL_SCOPE_ROW_IDS = (
+    ("autostart", "stream_capture", "cross_screen") if sys.platform == "win32"
+    else ("autostart", "cross_screen")
+)
 
 
 def _dialog(tmp_path, monkeypatch, *, instance_id: str = ""):
@@ -175,8 +180,10 @@ def test_scope_annotation_stays_searchable(tmp_path, monkeypatch):
     """搜作用域那句话仍能命中这些行（索引读的是"说明 + 标注"）。"""
     dialog = _dialog(tmp_path, monkeypatch)
     try:
+        other_global = ("settingRow_stream_capture" if sys.platform == "win32"
+                        else "settingRow_cross_screen")
         for query, expected in (("影响所有桌宠", "settingRow_autostart"),
-                                ("所有桌宠", "settingRow_stream_capture")):
+                                ("所有桌宠", other_global)):
             dialog.search_edit.setText("")
             app.processEvents()
             dialog.search_edit.setText(query)

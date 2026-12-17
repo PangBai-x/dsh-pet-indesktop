@@ -222,7 +222,7 @@
 | R28 / 12-17 · 两仓整体排查（第三轮）——工作区再出现的本机用户名 3 处已脱敏 | 2026-12-17 | R28 测试脚本关闭 safe-delete 回收站改写 + 清理 pytest 临时残留 | — |
 | R29 / 12-17 · 文档分仓——台账、UPSTREAM、生成器、桌宠快照与全量测试跑法迁入桌宠仓；主仓新建 `docs/pet-suite-changes.md` | 2026-12-17 | R29 桌宠与插件文档分仓（台账随桌宠仓，主仓另立插件变更记录） | — |
 | R29 / 12-17 · 两仓整体排查（分仓后首轮）——文档计数口径与并行实测数字校准 | 2026-12-17 | R29 桌宠与插件文档分仓（台账随桌宠仓，主仓另立插件变更记录） | — |
-| R30 / 12-17 · TTS 回退开关删除 + 截图翻译不显示 key / 出厂空供应商 + 作者账号换机主 + DSH 地址初次安装留空（4.4.61） | 2026-12-17 | R30 界面默认值与账号收口（4.4.61） | v4.4.61 |
+| R30 / 12-17 · TTS 回退开关删除 + 截图翻译 key 密文回填/眼镜明文 / 出厂空供应商 + 作者账号换机主 + DSH 地址初次安装留空（4.4.61） | 2026-12-17 | R30 界面默认值与账号收口（4.4.61） | v4.4.61 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4037,7 +4037,7 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 **R30 / 2026-12-17 追加：TTS 回退开关删除 + 截图翻译不显示 key / 出厂空供应商 + 作者账号换机主 + DSH 地址初次安装留空（4.4.61）**。用户口径：「1、tts-失败自动回退开关删除，默认就是这样不需要开关。2、截图翻译里不显示key。4、作者账号里，把里面的都替换成我的，我的bilibili id是367752855，第二个bilibili留空，抖音是64694387318，做成链接形式的，github是PangBai-x，只保留上游的github号，并明确是原作者。5、新安装桌宠，截图翻译里会有供应商1、2空的，正常应该一个都没有，用户需要的话会自行添加」「dsh链接里初次安装也应该是空」。
 
 - **TTS 回退开关删除**：`pet/voice/chime_settings.py` 删「失败自动回退」行与 `fallback_check`；`pet/voice_chime.py` 删 `DEFAULT_TTS_FALLBACK`，`synth_attempts` 恒 `[backend, *fallback_ids]`（旧配置 `fallback=False` 忽略），`normalize_chime_config` / `default_chime_config` 不再出该键；`pet/config.py` DEFAULTS 与重置列表移除并在保存时清理旧键；`pet/features.py` config_keys 移除。
-- **截图翻译不显示 key**：`pet/screen_capture/translation_settings.py` 密钥框不再预填已存值、移除眼镜明文按钮，永远空框 + 密码模式（已存时占位「已保存（留空不变）」）；保存语义改为填新值 = 替换并清空输入框、留空 = 不改动；移除供应商仍在保存时清钥匙串条目。
+- **截图翻译 key 密文回填 + 眼镜明文（当日更正）**：机主澄清原话「截图翻译里不显示 key」指此前连密文都不回填、眼睛按钮没用，并非要删掉明文切换。`pet/screen_capture/translation_settings.py` 恢复预填已存值（默认密码模式）+ 框尾眼镜 QAction 切明文/切回（含图标与 tooltip）；保存语义恢复所见即所得：与预填值不同才算改过，改过非空 = 替换、清空 = 删除、没动过 = 一个字节不碰；移除供应商仍在保存时清钥匙串条目。`tests/test_translation_settings.py` 同步改写（21 passed）。
 - **截图翻译出厂零供应商**：`pet/config.py` `_default_translation_data` 返回 `{"providers": []}`；`_translation_providers_from` 仅在存在旧迁移来源键时按 D15/D92 迁移，并丢弃旧版默认「百度+阿里云两条空账号」；`translation_settings._load_entries` 同步。
 - **作者账号换机主 + 链接化**：`pet/settings_about.py` `AUTHOR_ACCOUNTS` 改 BiliBili `@367752855`（`space.bilibili.com/367752855`）、抖音 `@64694387318`（`url=""`，机主要求不做链接）、GitHub `@PangBai-x`（`github.com/PangBai-x`）、GitHub `@MerZlin` 标注「原作者」；有链接的账号名为可点击外链（`openExternalLinks`）且行尾有外链按钮，抖音行纯文本账号 + 复制按钮（无外链按钮）；每行都有复制按钮；第二个 BiliBili 留空不占行。`pet/settings_page_guide.py` 作者账号引导补「（含原作者）」。
 - **DSH 地址初次安装留空**：`pet/config.py` `_default_chat_data` 的 `chat.dsh.base_url` 默认改 `""`；`pet/chat/ai_settings_page.py` 输入框读配置原值（出厂空框；旧 3080 仍显示迁移后的 3001），保存留空原样存 `""`；运行时 `DshSettings.from_dict` 仍把空解析成同机默认 `http://127.0.0.1:3001`。

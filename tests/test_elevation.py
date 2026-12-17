@@ -17,6 +17,11 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
+# UAC 提权是 Windows 专属：pet.elevation 在非 Windows 一律不重启且不碰 windll，
+# 这些用例的断言（含 ctypes.windll 替身）只在 win32 有意义。
+pytestmark = pytest.mark.skipif(
+    sys.platform != "win32", reason="UAC 提权只存在于 Windows")
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pet import elevation  # noqa: E402

@@ -24,6 +24,8 @@ from __future__ import annotations
 import os
 import sys
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
@@ -241,12 +243,19 @@ def test_hotkey_words_reach_all_three_action_rows(tmp_path, monkeypatch):
         "settingRow_hotkey_look_screen",
         "settingRow_hotkey_screen_capture",
     ]
+    # 非 Windows 还会挂出三条语音快捷键行（TTS 后端可用性判据不同）
+    if sys.platform != "win32":
+        expected += [
+            "settingRow_hotkey_voice_record",
+            "settingRow_hotkey_voice_send",
+            "settingRow_hotkey_voice_capture",
+        ]
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         for query in ("快捷键", "热键", "全局快捷键在哪"):
             assert _keys(_matches(dialog, query)) == expected, query
             assert _search(dialog, query).objectName() == expected[0]
-            assert dialog.search_status.text() == "1/3 · AI 对话"
+            assert dialog.search_status.text() == f"1/{len(expected)} · AI 对话"
     finally:
         dialog.close()
 
@@ -297,6 +306,8 @@ def test_domain_names_land_on_their_representative_rows(tmp_path, monkeypatch):
 
 def test_proactive_name_still_reaches_the_remaining_switch_page(tmp_path, monkeypatch):
     """D89 修订：「开启主动识屏」行退役后，照旧说法仍要能搜到「看看屏幕」页签。"""
+    if sys.platform != "win32":
+        pytest.skip("主动识屏整页只在 Windows 构造")
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         # 短词由高级组标题命中（细调组第一行），长说法由别名落到节奏行——两者都
@@ -449,8 +460,10 @@ def test_alias_hit_is_not_counted_twice_when_the_row_also_matches_by_keyword(
             assert len(set(keys)) == len(keys), f"「{query}」候选行重复：{keys}"
         # 「冷却」既是别名（→ 试运行冷却间隔）又被主动识屏行文案命中——
         # （agent 提示音冷却行已随 D91 退役，本用例只验不重复。）
-        keys = _keys(_matches(dialog, "冷却"))
-        assert "settingRow_proactive_cooldown" in keys
+        # 主动识屏整页只在 Windows 构造，非 Windows 只验前半段「不重复」。
+        if sys.platform == "win32":
+            keys = _keys(_matches(dialog, "冷却"))
+            assert "settingRow_proactive_cooldown" in keys
     finally:
         dialog.close()
 

@@ -14,10 +14,12 @@
 from __future__ import annotations
 
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
+import pytest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from pet import platform_win, window_screen
 from pet.overlay_window import OverlayWindow
@@ -53,6 +55,8 @@ def test_display_affinity_failure_is_reported_not_raised():
 # ---------------------------------------------------------------- 窗口重放
 def test_overlay_show_replays_capture_exclusion(monkeypatch):
     """改 flags 重建原生窗口会丢属性：每次 showEvent 都要按配置重放一次。"""
+    if sys.platform != "win32":
+        pytest.skip("捕获排除属性走 Win32 SetWindowDisplayAffinity")
     calls: list[tuple[int, bool]] = []
     monkeypatch.setattr(
         "pet.overlay_window._set_windows_display_affinity",
@@ -210,6 +214,8 @@ def test_set_fullscreen_passthrough_persists_and_clears_flag():
 
 
 def test_set_hide_from_capture_applies_immediately():
+    if sys.platform != "win32":
+        pytest.skip("hide_from_capture 只在 Windows 立刻应用到窗口")
     host = _FakeHost()
     window_screen.set_hide_from_capture(host, True)
     assert host.cfg.values["hide_from_capture"] is True
