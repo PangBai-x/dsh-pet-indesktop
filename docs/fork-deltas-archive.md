@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 212 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 213 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -225,6 +225,7 @@
 | R30 / 12-17 · TTS 回退开关删除 + 截图翻译不显示 key / 出厂空供应商 + 作者账号换机主 + DSH 地址初次安装留空（4.4.61） | 2026-12-17 | R30 界面默认值与账号收口（4.4.61） | v4.4.61 |
 | R30 / 12-18 · 交叉审查修正（Linux/macOS 发布） | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 | R30 / 12-18 · 落实复审建议——主套件重试只限 exit 139 + Linux/macOS 产物瘦身（`scripts/slim_bundle_posix.py`） | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
+| R30 / 12-18 · 三端只保留 Chat 变体——删除无 Chat 变体 webm/gif 与 `packaging/pet_entry_no_chat.py`，CI 只构建 `webm-chat` | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4067,3 +4068,14 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **最终实测（`source_ref=7fd27fd6`，手动 dispatch，`upload_artifacts=false`）**：Linux run `50141952643` success——主套件 7147 passed / 95 skipped（544.61s），webm lifecycle 40 passed / 1 skipped，`[slim] linux: removed 125 files (11.83 MB), linked 0 duplicates (0.0 MB saved)` ×2，zip chat 494,531,723 B / webm 494,251,503 B（瘦身前 593,680,032 / 593,398,562），解压后符号链接 71 个、可执行位保留；macOS run `50142156056` success——主套件 7154 passed / 88 skipped（805.28s），`[slim] macos: removed 146 files (17.41 MB), linked 0 duplicates (0.0 MB saved)` ×2，zip chat 348,670,193 B / webm 348,388,089 B（瘦身前 356,348,562 / 356,065,078），解压后符号链接 232 个、可执行位保留。本地 `run_parallel_suite.py` 363 文件 / 7315 用例 **7300 passed / 15 skipped / 0 failed**（181.0s）；ruff 净。未推 tag、未动 Release `v4.4.61` 的 8 个资产。
 - **纪律写入**：`AGENTS.md` 出包段改为「三端出包一律照脚本走，不要手写 PyInstaller 命令」——Windows `build_onedir.ps1` 自动 `slim_bundle_assets.py` + `slim_bundle.py`；Linux/macOS `build_linux.sh` / `build_macos.sh` 自动 `slim_bundle_posix.py`（闭包 + 必需清单硬校验，macOS 在 codesign 之前）；主套件重试只限 exit 139；快照基线 7282/7297 → **7300 passed / 15 skipped（收集 7315）**。`docs/ONEDIR_PACKAGING.md` 新增瘦身节，PR 报告追加「复审追加」节。
 - **未做**：Linux/macOS GUI 真机启动验收（仍按 README 标注「预览」）。
+
+**R30 / 2026-12-18 追加：三端只保留 Chat 变体——删除无 Chat 变体 webm/gif 与 `packaging/pet_entry_no_chat.py`，CI 只构建 `webm-chat`**。用户口径「把非chat的删掉，以后打包也不要了。只要chat的，三端都是」。
+
+- **入口删除**：`git rm packaging/pet_entry_no_chat.py`；`pet/uninstall_cleanup.py`、`pet/vision.py` 注释里对它的引用改掉。运行时 `enable_chat` 能力门控**保留**（测试轻量壳 / 功能模块降级仍依赖），只是打包侧不再有 no-chat 入口。
+- **三端构建脚本**：Windows `scripts/build_onedir.ps1` 的 `$variants` 只剩 `'webm-chat'` 与 `'gif-chat'`（`Gif = $true`），删 `'webm'` / `'gif'` 与 `$noChat` 分支、`$excludes` 不再传 `--exclude-module pet.chat`，`$chatData` 无条件含 `pet\chat\legacy_styles.qss` / `modern_styles.qss`；Linux `scripts/build_linux.sh` / macOS `scripts/build_macos.sh` 的 `VARIANTS` 默认只 `webm-chat`，变体表只剩 `webm-chat)` / `gif-chat)`，删 `excludes` 变量与排除块，gif 条件与 `needs_frameseq` 门保留 `gif-chat`（本地调试用）。
+- **工作流**：`build-linux.yml` / `build-macos.yml` 改 `--variants webm-chat`、三处循环 `for VARIANT in webm-chat; do`（Verify pet module collected / Package as zip / Verify zip）；`build-windows.yml` 只编译 `$chat`（`foreach ($VARIANT in 'webm-chat')`，删 `$webm = @(...)` 与 `ISCC.exe @webm`）。上传/发布 `if:` 不变。
+- **守卫测试**：`tests/test_ci_workflows.py` 删 `test_webm_installer_uses_documented_app_id`，新增 `test_windows_builds_only_chat_variant`、`test_native_workflows_build_only_chat_variant`、`test_build_scripts_only_ship_chat_variants`（三端脚本无 `pet_entry_no_chat`、含 `packaging/pet_entry.py` 与 `webm-chat`）；`tests/test_fork_identity_isolation.py` 删 `FORK_WEBM_APP_ID` 与对应用例，新增 `test_windows_workflow_has_no_non_chat_installer`；`tests/test_packaging_keyring_notices.py` 改 `test_windows_build_has_only_chat_variants`；`tests/test_chat_subsystem.py` 删 `test_no_chat_packaging_uses_isolated_entrypoint`；`tests/test_elevation.py` / `test_final_cleanup_boundaries.py` / `test_screen_capture_packaging.py` / `test_settings_process_isolation.py` 的 `FROZEN_ENTRIES` 只含 `packaging/pet_entry.py`。
+- **文档**：`README.md`（下载表删「无 Chat WebM」行、加「2026-12-18 起三端只发布 Chat 版」、打包发布段只 `-Variant webm-chat`、v4.4.61 发布行注明非 Chat 资产已删）、`docs/ONEDIR_PACKAGING.md`（AppId 表把 `webm` / `gif` 划删除线标已删除；新增「四、变体与 keyring（2026-12-18：无 Chat 变体已删除）」；CI 段「两变体 zip」改 `webm-chat` zip）、`AGENTS.md` 出包段 `-Variant webm-chat` 并注明无 Chat 变体已删、`docs/INDEX.md` 条目同步。
+- **Release `v4.4.61` 清理**：删 4 个非 chat 资产（`whale-pet-standalone-webm-linux-x86_64.zip` id 896646676、`webm-macos-arm64.zip` 896822759、`webm-portable.zip` 895748397、`webm-setup.exe` 895752698，均 204）；PATCH 正文删「无 AI 对话」下载行与 4 行 SHA-256 表，末尾追加「2026-12-18 起三端只提供 Chat 变体（`webm-chat`）；无 AI 对话的 WebM 变体已删除，不再构建或发布」；现资产 4 个（webm-chat 的 linux / macos / portable / setup）。
+- **验证**：受影响 17 个测试文件 731 passed / 1 skipped、ruff 净；本地并行全量 `scripts/run_parallel_suite.py` 363 文件 / 7313 用例 **7298 passed / 15 skipped / 0 failed**（201.0s）；`git diff --check` 净。手动 dispatch 单变体验证（`source_ref=e1acdc1`，`upload_artifacts=false`，均 success）：Linux run `50151369679`——主套件 7145 passed / 95 skipped（722.29s），webm lifecycle 40 passed / 1 skipped，`[slim] linux: removed 125 files (11.83 MB), linked 0 duplicates`，zip 只产 `whale-pet-standalone-webm-chat-linux-x86_64.zip` 494,530,837 B，解压后符号链接 71 个、可执行位保留；macOS run `50151381826`——主套件 7152 passed / 88 skipped（722.05s），`[slim] macos: removed 146 files (17.41 MB), linked 0 duplicates`，zip 只产 `whale-pet-standalone-webm-chat-macos-arm64.zip` 348,670,761 B，解压后符号链接 232 个、可执行位保留。
+- **主仓侧**：`AGENTS.md` 打包条改为 `scripts/build_onedir.ps1 -Variant webm-chat`（注明三端只出 Chat 变体、无 Chat 变体与 `pet_entry_no_chat.py` 已删、`gif-chat` 仅本地调试），`docs/pet-suite-changes.md` 追加同日一段（主仓提交 `98da9cf`）。
