@@ -359,7 +359,7 @@ def test_uninstall_cleanup_main_reports_steps_and_records_failure(tmp_path, monk
     monkeypatch.setattr(
         uninstall_cleanup,
         "run_uninstall_cleanup",
-        lambda cfg: {"autostart": True, "claude_hooks": "skipped", "dsh_bridge": False},
+        lambda cfg, **kwargs: {"autostart": True, "claude_hooks": "skipped", "dsh_bridge": False},
     )
 
     exit_code = uninstall_cleanup.main(config=config)
@@ -377,7 +377,7 @@ def test_uninstall_cleanup_main_returns_zero_when_no_step_failed(tmp_path, monke
     monkeypatch.setattr(
         uninstall_cleanup,
         "run_uninstall_cleanup",
-        lambda cfg: {"autostart": True, "claude_hooks": "skipped", "dsh_bridge": True},
+        lambda cfg, **kwargs: {"autostart": True, "claude_hooks": "skipped", "dsh_bridge": True},
     )
 
     assert uninstall_cleanup.main(config=config) == 0
@@ -388,7 +388,7 @@ def test_uninstall_cleanup_main_reports_crash_and_records_it(tmp_path, monkeypat
     """清理实现抛异常时也要有可诊断结果与非零退出码，不能只留 traceback。"""
     config = Config(base=tmp_path)
 
-    def boom(cfg):
+    def boom(cfg, **kwargs):
         raise RuntimeError("bridge uninstall exploded")
 
     monkeypatch.setattr(uninstall_cleanup, "run_uninstall_cleanup", boom)
@@ -436,6 +436,43 @@ def test_iss_uninstall_runs_cleanup_before_removing_files() -> None:
     # Pascal 的 `{ }` 注释不嵌套：注释里再写 `{`（例如把常量名写进注释）会让注释
     # 提前结束，后面的字变成代码 -> 编译失败。
     assert re.search(r"\{[^{}]*\{", code_section) is None, "Pascal 注释里不能再出现 `{`"
+
+
+def test_iss_uninstall_stops_running_app_and_offers_purge() -> None:
+    """卸载脚本四件事：先停运行中的桌宠、问是否保留配置、按选择传 --purge、失败留痕。"""
+    iss = (ROOT / "packaging" / "dsh-pet.iss").read_text(encoding="utf-8")
+    live = "\n".join(
+        line for line in iss.splitlines() if line.strip() and not line.strip().startswith(";")
+    )
+
+    # 1) 卸载初始化时检测进程并结束（按当前变体 exe 名，多开/子进程树一并结束）
+    assert "function InitializeUninstall(): Boolean;" in live
+    assert "InitializeUninstall" in live and "StopRunningApp" in live
+    assert "IsProcessRunning" in live and "tasklist /FI" in live
+    assert "/FO CSV /NH" in live, (
+        "tasklist 默认表格会把过长 exe 名截断到 25 字符，findstr 找不到——必须 CSV 输出"
+    )
+    assert "taskkill" in live and "/F /T /IM" in live
+    assert live.index("function InitializeUninstall") < live.index(
+        "procedure CurUninstallStepChanged"
+    ), "停进程必须在卸载步骤之前接好"
+
+    # 2) 交互式询问是否保留配置；静默/命令行按默认走保留（安全默认），/PURGE=1 才彻底清
+    assert "{param:purge|}" in live
+    assert "Keep your personal settings" in live
+    assert "SuppressibleMsgBox(" in live
+    assert "IDYES" in live and "= IDNO" in live
+    purge_args = "--uninstall-cleanup --purge"
+    assert purge_args in live
+    assert live.index("Keep your personal settings") < live.index(purge_args)
+
+    # 3) 默认保留配置走不带 --purge 的清理
+    assert "'--uninstall-cleanup'" in live
+
+    # 4) ASCII 约束与无嵌套花括号注释仍由既有测试守护；这里钉住版本默认值同步
+    from pet import __version__
+
+    assert f'#define MyAppVersion "{__version__}"' in iss
 
 
 def _code_without_comments(text: str) -> str:

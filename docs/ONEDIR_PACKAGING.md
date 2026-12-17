@@ -34,11 +34,64 @@ powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm-
 产物：
 
 ```
-dist-onedir\dsh-pet-standalone-webm-chat\          ← onedir 目录（绿色版 = 整个文件夹）
-dist-onedir\dsh-pet-standalone-webm-chat-portable.zip
+dist-onedir\whale-pet-standalone-webm-chat\          ← onedir 目录（绿色版 = 整个文件夹）
+dist-onedir\whale-pet-standalone-webm-chat-portable.zip
 ```
 
+> **fork 独立身份（4.4.59 起）**：打包产物、安装目录、exe 名、配置目录、自启项与
+> 凭据服务名都使用 `whale-pet-standalone*` 前缀，与上游 `dsh-pet-standalone*`
+> 完全分开。同一台机器上装过上游版也能并存，互不覆盖安装、互不抢单实例锁、
+> 不共享配置与钥匙串条目；卸载一边不影响另一边。源码运行仍用共享目录
+> `dsh-pet-standalone`。
+
+> **卸载行为（4.4.60 起）**：卸载器启动时（`InitializeUninstall`）先检测当前变体
+> 的 exe 是否在运行（`tasklist /FI` + `findstr`），在运行就 `taskkill /F /T /IM`
+> 结束进程树并等它退出——运行中的桌宠占着安装目录里的文件，不先停会删不干净；
+> 结束失败（例如桌宠以管理员权限运行而卸载器未提权）会提示先退出再中止卸载，
+> 不在占用状态下删出半残目录。确认卸载后 `usUninstall` 询问一次「是否保留个人
+> 配置」（`/PURGE=1` 直接彻底清理、`/PURGE=0` 直接保留；交互式默认「是」=保留；
+> 静默卸载按默认走保留，安全优先不误删数据）：
+> - **保留配置**：照旧删自启项、Claude hooks、DSH 桥接插件（无其他实例用时），
+>   数据目录与凭据保留，重装沿用原设置；
+> - **彻底清理（`--purge`）**：追加删除当前变体数据目录
+>   `%APPDATA%\whale-pet-standalone-<variant>`（配置/会话/角色素材/日志/缓存在内）、
+>   系统钥匙串里本产品命名空间（`whale-pet-standalone`）的凭据（DSH 口令 /
+>   翻译 API Key 等）、产品临时缓存（`%TEMP%` 下 `dsh-pet`、`dsh-pet-thumbs`、
+>   `dsh-pet-updates`），以及无其他实例开启任一联动时的全局
+>   `%APPDATA%\dsh-pet-bridge` 事件目录。只删当前变体自己的数据目录，绝不碰上游
+>   `dsh-pet-standalone*` 与同机其他 fork 变体目录（符号链接/junction 一律不跟随）。
+> - **留痕**：保留配置的结果追加到数据目录 `uninstall-cleanup.log`；彻底清理会把
+>   数据目录整棵删掉，结果改写 `%TEMP%\whale-pet-uninstall-cleanup.log`。
+
 绿色版用法：解压 zip 到任意盘（E:\、D:\、U 盘均可），双击 exe 即用；无安装、无缓存。
+
+### 精简内置素材：core 闭包（4.4.60 起构建脚本自动执行）
+
+**发布形态 = 精简内置（2026-10-22 定）**：发布包只带 core 闭包五类
+（`idle` / `move` / `turn` / `click` / `drag`，共 11 段），`events` / `random`
+由素材包按需安装。CI 在算缓存 key 之前就对源码树做同样裁剪
+（`.github/workflows/build-windows.yml` 的 *Slim bundled assets to core closure*）；
+本地构建此前没有这一步，`--add-data assets/characters` 是整树拷贝，构建机素材树
+完整时 `frameseq/{events,random}`（实测 1.3 GB + 82 MB）与 `videos/{events,random}`
+会一起进包——4.4.60 首轮实测产物 **onedir 2.0 GB / zip 1.7 GB**，当时只能人工
+把素材移走、打完再搬回来。
+
+4.4.60 起固化在脚本里：`scripts/build_onedir.ps1` 在 PyInstaller 之后、瘦身 /
+冒烟 / 压 zip 之前自动调用
+
+```powershell
+python scripts\slim_bundle_assets.py --app-dir dist-onedir\<name>
+```
+
+- 只删**产物**（`<app-dir>\_internal\assets\characters*\*\frameseq\{events,random}`
+  与 `...\videos\{events,random}`），**不碰源码素材树**——不需要也不应该手工移动 /
+  恢复 `assets/characters`；
+- 删除后自检：产物里仍有 `events` / `random` 目录即退出码 1、构建中止，绝不静默
+  产出超重包；符号链接 / junction 不跟随；重复执行幂等（0 删除、退出码 0）；
+- 实测（4.4.60，webm-chat）：精简后 onedir **621 MB**、portable zip **333.7 MB**
+  （349,926,345 B）、setup.exe **286.0 MB**（299,836,600 B）；两个变体均不含
+  `events` / `random`（zip 内条目核对过）。
+- `-KeepExtraAssets` 保留全量素材（仅非发布调试用，**不要拿去出包**）。
 
 ### 语音依赖门禁（4.3.1）
 
@@ -67,7 +120,7 @@ dist-onedir\dsh-pet-standalone-webm-chat-portable.zip
   100 项、违例 0（证据：`.scratch/screen-capture/build_ocr_hidden.out`）。
   产品变体下次出包时应该顺手量一遍并回填这里，而不是继续引用 2026-09 的数字；
 - 后续需要完整 Qt 栈（例如启用 QML 界面）时加 `-SkipSlim`；
-- 冒烟建议：把配置切到 `voice_chime_schedule=every_minute` 启动 exe，确认 `%APPDATA%\dsh-pet-standalone-<variant>\voice_chime_cache` 新增 mp3（edge-tts 合成落盘），验证完恢复配置。
+- 冒烟建议：把配置切到 `voice_chime_schedule=every_minute` 启动 exe，确认 `%APPDATA%\whale-pet-standalone-<variant>\voice_chime_cache` 新增 mp3（edge-tts 合成落盘），验证完恢复配置。
 
 ### 运行期应用图标：`assets/icon.ico`（三端都带）
 
@@ -224,32 +277,57 @@ onedir 里就是 `_internal/`，安装包整目录拷贝即随分发：
 
 ## 二、Inno Setup 安装包（正式分发）
 
-本机已装：`E:\tools\InnoSetup6\ISCC.exe`（便携模式，免管理员）。
+本机已装：`C:\Users\13307\AppData\Local\Programs\Inno Setup 6\ISCC.exe`
+（旧文档里的 `E:\tools\InnoSetup6\ISCC.exe` 是另一台机器的便携路径；按实际安装
+位置调用，或把 ISCC 所在目录加进 PATH）。
 通用脚本 `packaging\dsh-pet.iss` 用 `/D` 定义编译任意变体：
+
+> **版本号同步**：`.iss` 的默认 `MyAppVersion` 必须等于 `pet/__init__.py` 的
+> `__version__`（`tests/test_final_cleanup_boundaries.py` 断言，改版本时两处一起改）；
+> 编译非默认变体时显式传 `/DMyAppVersion=<同版本>`，不要把旧版本号写进安装包。
 
 ```powershell
 # webm-chat（脚本默认值）
 E:\tools\InnoSetup6\ISCC.exe packaging\dsh-pet.iss
 
 # webm
-E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-webm /DMyAppExeName=dsh-pet-standalone-webm.exe /DMyAppDir=..\dist-onedir\dsh-pet-standalone-webm "/DMyAppId={{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}}" "/DMyAppDisplay=dsh-pet-standalone (WebM)" packaging\dsh-pet.iss
+E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-webm /DMyAppExeName=whale-pet-standalone-webm.exe /DMyAppDir=..\dist-onedir\whale-pet-standalone-webm "/DMyAppId={{b68dac08-41b9-49af-9755-787d0de4e6a0}}" "/DMyAppDisplay=Whale Pet (WebM)" packaging\dsh-pet.iss
 
 # gif-chat
-E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-gif-chat /DMyAppExeName=dsh-pet-standalone-gif-chat.exe /DMyAppDir=..\dist-onedir\dsh-pet-standalone-gif-chat "/DMyAppId={{7FE1EEDD-91DB-4F4B-834D-894DFE782256}}" "/DMyAppDisplay=dsh-pet-standalone (GIF Chat)" packaging\dsh-pet.iss
+E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif-chat /DMyAppExeName=whale-pet-standalone-gif-chat.exe /DMyAppDir=..\dist-onedir\whale-pet-standalone-gif-chat "/DMyAppId={{8812b1da-aedf-4de7-9ea0-51dadf65d020}}" "/DMyAppDisplay=Whale Pet (GIF Chat)" packaging\dsh-pet.iss
 
 # gif
-E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-gif /DMyAppExeName=dsh-pet-standalone-gif.exe /DMyAppDir=..\dist-onedir\dsh-pet-standalone-gif "/DMyAppId={{308454BF-3FD5-4A30-B0FF-1D23BF31DCF1}}" "/DMyAppDisplay=dsh-pet-standalone (GIF)" packaging\dsh-pet.iss
+E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif /DMyAppExeName=whale-pet-standalone-gif.exe /DMyAppDir=..\dist-onedir\whale-pet-standalone-gif "/DMyAppId={{cccd5997-5356-451b-b8c5-42de3504b441}}" "/DMyAppDisplay=Whale Pet (GIF)" packaging\dsh-pet.iss
 ```
 
 产物：`dist-onedir\<shortname>-setup.exe`
 
+**AppId 一览（fork 专属，互不冲突）**：
+
+| 变体 | AppId | 显示名 |
+|---|---|---|
+| webm-chat | `{{e35c4f78-1581-45c6-be60-f875cab84a40}}`（`.iss` 默认值） | Whale Pet (WebM Chat) |
+| webm | `{{b68dac08-41b9-49af-9755-787d0de4e6a0}}` | Whale Pet (WebM) |
+| gif-chat | `{{8812b1da-aedf-4de7-9ea0-51dadf65d020}}` | Whale Pet (GIF Chat) |
+| gif | `{{cccd5997-5356-451b-b8c5-42de3504b441}}` | Whale Pet (GIF) |
+
+上游的 `{{3424d6cc-af3c-4383-8797-ab520b923aa6}}` / `{{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}}`
+不再使用：AppId 是 Inno 判断“同一产品升级”的唯一依据，换新值后装 fork 不会覆盖
+上游安装，上游装/卸也不会动 fork。
+
 安装包特性：
 
-- 免管理员（`PrivilegesRequired=lowest`），默认装 `%LOCALAPPDATA%\Programs\...`，向导中**用户可自行选择任意盘符**
+- 免管理员（`PrivilegesRequired=lowest`），默认装 `%LOCALAPPDATA%\Programs\whale-pet-standalone-<variant>`，向导中**用户可自行选择任意盘符**；`AppendDefaultDirName=no`——用户选中的目录就是最终安装目录，不再在所选目录下自动追加一层产品名子目录
 - 创建开始菜单/桌面快捷方式；装完可选立即运行
-- 控制面板可卸载；卸载时在删除 exe **之前**调用 `--uninstall-cleanup`（自启项 /
-  Claude hooks / DSH 桥接插件），退出码与失败记录见 `[Code]` 段与配置目录里的
-  `uninstall-cleanup.log`。安装目录里的 `_MEI*` **不再按名字通配删除**（见第五节）
+- 控制面板可卸载；卸载前先结束正在运行的桌宠进程（`InitializeUninstall`：
+  `tasklist` 检测 + `taskkill /F /T /IM` 进程树，结束后按 `usUninstall` 流程走），
+  再在删除 exe **之前**调用 `--uninstall-cleanup`（可选询问后带 `--purge`）：
+  保留配置只清自启项 / Claude hooks / DSH 桥接插件；彻底清理追加清数据目录 /
+  系统钥匙串凭据 / 产品临时缓存 / 全局桥接事件目录。退出码与失败记录见 `[Code]`
+  段、数据目录的 `uninstall-cleanup.log`（保留配置）或 `%TEMP%` 下的
+  `whale-pet-uninstall-cleanup.log`（彻底清理）。命令行可传 `/PURGE=1`（彻底清理）
+  或 `/PURGE=0`（保留配置）；静默卸载未传时默认保留。安装目录里的 `_MEI*`
+  **不再按名字通配删除**（见第五节）
 - 语言：简体中文 + English
 
 ## 三、冒烟验证清单
@@ -349,9 +427,11 @@ python -m pytest -q tests/test_packaging_keyring_notices.py tests/test_tts_secre
   链接/junction/重解析点不跟随，删除前复核归属与身份（防扫描与删除之间的替换）。
   因此**旧 onefile 版本留下的 `_MEI`（无标记）不会被自动清理**：这是刻意的安全降级，
   要清就人工确认后删。卸载侧同理：ISS 已去掉 `{app}\_MEI*` 通配条目
-- **冻结入口的参数分流**：`--uninstall-cleanup` 与 `--settings` 都在 `import pet.app`
-  之前分流（否则会拉成一只完整桌宠）；卸载清理的退出码非 0 时，卸载日志记录退出码，
-  交互式卸载还会弹提示，结果同时追加到配置目录的 `uninstall-cleanup.log`
+- **冻结入口的参数分流**：`--uninstall-cleanup`（可带 `--purge`）与 `--settings` 都在
+  `import pet.app` 之前分流（否则会拉成一只完整桌宠）；卸载清理的退出码非 0 时，
+  卸载日志记录退出码，交互式卸载还会弹提示，结果追加到配置目录的
+  `uninstall-cleanup.log`（保留配置）或 `%TEMP%` 下的
+  `whale-pet-uninstall-cleanup.log`（`--purge` 彻底清理，数据目录已删故不写回）
 - **本机遗留旧自启项**：注册表 `HKCU\...\Run` 里的 `DesktopPet = E:\software\AI\AI的有用工具\打字统计\dist\DesktopPet.exe` 是 7 月的旧 onefile 构建（无 `start /D`、解压在 C 盘 Temp），建议删除或替换，避免开机双桌宠 + 继续污染 C 盘
 - GIF 变体体积大（800MB+），zip/安装包较慢；WebM 变体约 124MB
 

@@ -3166,7 +3166,11 @@ def other_instances_use_agent(config, agent_key: str) -> bool:
     try:
         candidates.append(config_dir / "config.json")
         candidates.extend(config_dir.glob("config-*.json"))
-        candidates.extend(config_dir.parent.glob("dsh-pet-standalone*/config*.json"))
+        # 扫描同机器上的其他安装点：上游 `dsh-pet-standalone*` 与 fork 独立版
+        # `whale-pet-standalone*` 都要看，避免卸载/关闭联动时误删对方仍在用的
+        # 全局 hooks / DSH 桥接插件。
+        for pattern in ("dsh-pet-standalone*/config*.json", "whale-pet-standalone*/config*.json"):
+            candidates.extend(config_dir.parent.glob(pattern))
     except OSError:
         pass
     # 档案名判据的单一来源在 pet_profiles；这里延迟导入——本函数只在卸载清理 /

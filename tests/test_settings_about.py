@@ -63,17 +63,42 @@ def test_author_section_sits_on_the_updates_page(tmp_path, monkeypatch, include_
         app.processEvents()
         page = dialog.pages.currentWidget()
         before = copy.deepcopy(cfg.data)
-        for platform, handle in [("BiliBili", "@張墨林"), ("BiliBili", "@快乐小咸鱼a"),
-                                 ("抖音", "@Eager"), ("GitHub", "@MerZlin")]:
-            assert any(label.text() == handle for label in page.findChildren(QLabel))
+        expected = [
+            ("BiliBili", "@367752855", "https://space.bilibili.com/367752855"),
+            ("抖音", "@64694387318", None),
+            ("GitHub", "@PangBai-x", "https://github.com/PangBai-x"),
+            ("GitHub", "@MerZlin", "https://github.com/MerZlin"),
+        ]
+        for platform, handle, url in expected:
+            label = next(label for label in page.findChildren(QLabel)
+                         if label.objectName() == "settingLabel" and handle in label.text())
+            if url is None:
+                # 抖音按机主要求不做链接：纯文本账号、无外链按钮，复制按钮仍在。
+                assert label.textFormat() == Qt.TextFormat.PlainText
+                assert label.openExternalLinks() is False
+                assert "<a " not in label.text()
+                assert not [button for button in page.findChildren(QPushButton)
+                            if button.accessibleName() == f"打开 {platform} 主页 {handle}"]
+            else:
+                assert label.openExternalLinks() is True, "账号名必须是可点击链接"
+                assert label.textFormat() == Qt.TextFormat.RichText
+                link = next(button for button in page.findChildren(QPushButton)
+                            if button.accessibleName() == f"打开 {platform} 主页 {handle}")
+                QTest.mouseClick(link, Qt.MouseButton.LeftButton)
+                assert opened[-1] == url
             button = next(button for button in page.findChildren(QPushButton)
                           if button.accessibleName() == f"复制 {platform} 账号 {handle}")
             QTest.mouseClick(button, Qt.MouseButton.LeftButton)
             assert app.clipboard().text() == handle
-        link = next(button for button in page.findChildren(QPushButton)
-                    if button.accessibleName() == "打开 GitHub 主页")
-        QTest.mouseClick(link, Qt.MouseButton.LeftButton)
-        assert opened == ["https://github.com/MerZlin"]
+        assert opened == [url for _platform, _handle, url in expected if url]
+        # 旧上游账号全部替换；第二个 BiliBili 留空不显示；上游只保留原作者 GitHub
+        page_text = " ".join(label.text() for label in page.findChildren(QLabel))
+        for gone in ("張墨林", "快乐小咸鱼", "Eager"):
+            assert gone not in page_text
+        assert "原作者" in page_text, "上游 GitHub 必须明确标注为原作者"
+        author_labels = [label.text() for label in page.findChildren(QLabel)
+                         if label.objectName() == "settingHint"]
+        assert author_labels.count("BiliBili") == 1, "第二个 BiliBili 留空（不占一行）"
         assert cfg.data == before
     finally:
         app.clipboard().setText(previous_clipboard)

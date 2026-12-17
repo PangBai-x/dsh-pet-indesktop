@@ -991,7 +991,7 @@ def test_tts_domain_owns_only_engine_rows(tmp_path, monkeypatch):
 
         # TTS 域：语音总开关 + 引擎/回退 + provider 字段/凭据行。
         tts_keys = (
-            "voice_enabled", "voice_chime_tts_backend", "voice_chime_tts_fallback",
+            "voice_enabled", "voice_chime_tts_backend",
             "tts_credentials",
         )
         for key in tts_keys:

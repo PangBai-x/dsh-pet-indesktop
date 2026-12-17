@@ -3,7 +3,7 @@
 - 日期：2026-12-17
 - 版本：`4.4.58`（不变——本笔只动测试基建、测试与协作文档，产品代码零改动）
 - 基线：工作区同一棵未提交的 v4.4.58 树
-- 台账：工作区 `docs/fork-deltas-archive.md` R27 追加
+- 台账：本仓 `docs/fork-deltas-archive.md` R27 追加
 - 起因：用户口径「桌宠全量测试大概 13 分钟左右，能否进一步缩短时间，尽量缩短一半以上甚至更短」。
 
 ## 一、结论
@@ -28,7 +28,7 @@
 
 主仓库侧（同一笔）：`AGENTS.md` 快照基线 7202→7217（收集 7232）并登记并行入口；
 `docs/DEVELOPMENT.md` §0 快照与「全量 pytest 标准跑法」段补并行跑法、实测耗时、慢头更新；
-`docs/fork-deltas-archive.md` R27 追加，`docs/fork-deltas.md` 由 `tools/ledger_index.py` 重新生成。
+`docs/fork-deltas-archive.md` R27 追加，`docs/fork-deltas.md` 由 `scripts/ledger_index.py` 重新生成。
 
 **未改动**：任何 `pet/` 产品代码；`pytest.ini`；`scripts/run_full_suite.py`；`scripts/ci_shards.py`；
 CI 工作流（CI 仍用四分片顺序跑，本脚本只作本地提速入口）；既有用例的断言。

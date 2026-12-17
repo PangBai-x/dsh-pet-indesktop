@@ -174,18 +174,18 @@ def test_folded_backend_rows_stay_reachable_programmatically(tmp_path):
 
 
 def test_switching_backend_puts_it_on_top_and_folds_the_others(tmp_path):
-    """换后端：它的字段紧跟「失败自动回退」，其余后端折叠且按注册顺序排在后面。"""
+    """换后端：它的字段紧跟引擎下拉，其余后端折叠且按注册顺序排在后面。"""
     page = _page(tmp_path)
     page.backend_select.setCurrentData("sapi")
 
     card = _block_card(page)
     keys = _keys(card)
-    fallback = keys.index("voice_chime_tts_fallback")
+    backend = keys.index("voice_chime_tts_backend")
     plain = [spec.key for spec in tts.get("sapi").fields if spec.kind != "secret"]
-    assert keys[fallback + 1] == "tts_backend_fold_sapi", (
+    assert keys[backend + 1] == "tts_backend_fold_sapi", (
         "当前后端的折叠头只该是隐藏着占位，紧跟其后才是它的字段"
     )
-    start = fallback + 2
+    start = backend + 2
     assert keys[start : start + len(plain)] == plain, "当前后端的字段必须平铺在最上面"
     assert not _fold_header(page, "sapi").isVisibleTo(page)
 
@@ -379,9 +379,10 @@ def test_domain_card_keeps_the_current_backend_on_top(tmp_path, monkeypatch):
         card = _block_card(voice_page)
 
         keys = _keys(card)
-        assert keys[keys.index("voice_chime_tts_backend") + 1] == "voice_chime_tts_fallback"
-        assert keys.index("voice_chime_voice") == keys.index("voice_chime_tts_fallback") + 2, (
-            "默认引擎 edge 的字段必须排在「失败自动回退」之后"
+        backend = keys.index("voice_chime_tts_backend")
+        assert keys[backend + 1] == "tts_backend_fold_edge"
+        assert keys.index("voice_chime_voice") == backend + 2, (
+            "默认引擎 edge 的字段必须紧跟引擎下拉（没有失败自动回退开关）"
         )
         # 展示用的折叠头也得落在「语音」域，不能被「待分类（开发期）」收走
         for key in tuple(f"tts_backend_fold_{provider_id}" for provider_id in BACKEND_IDS):

@@ -5,7 +5,7 @@
     voice_chime_enabled / voice_chime_schedule / voice_chime_custom_times /
     voice_chime_volume / voice_chime_show_bubble / voice_chime_show_quote /
     voice_chime_custom_quotes_zh / voice_chime_custom_quotes_en /
-    voice_chime_tts_backend / voice_chime_tts_fallback
+    voice_chime_tts_backend
     + 各合成后端的字段键（见 ``pet/tts/*.py`` 的 ``fields[].key``）
 
 **合成后端是 provider 驱动的**：本页不写死任何后端——「语音引擎」下拉与每个后端的
@@ -53,7 +53,6 @@ from ..voice_chime import (
     DEFAULT_BACKEND,
     DEFAULT_SHOW_BUBBLE,
     DEFAULT_SHOW_QUOTE,
-    DEFAULT_TTS_FALLBACK,
     DEFAULT_VOICE_ENABLED,
     DEFAULT_VOLUME,
     SCHEDULE_KEYS,
@@ -113,13 +112,6 @@ class VoiceChimeSettingsPage(QWidget):
         )
         self.backend_select.currentIndexChanged.connect(self._refresh_backend_controls)
 
-        self.fallback_check = ToggleSwitch(self)
-        self.fallback_check.setChecked(
-            clean_flag(
-                self.config.get("voice_chime_tts_fallback", DEFAULT_TTS_FALLBACK),
-                DEFAULT_TTS_FALLBACK,
-            )
-        )
         # 语音总开关（D86，取代 D54 的「使用插件的语音合成」）：开 = 插件合成排链首、
         # 失败退本地引擎；关 = 所有 TTS 静音。插件侧没有本地配置面（供应商/凭据/
         # 音色全在插件）。
@@ -209,12 +201,6 @@ class VoiceChimeSettingsPage(QWidget):
                 "语音引擎",
                 "插件合成不可用时的本地兜底；只留 edge（微软在线，免凭据）和 Windows 自带。",
                 self.backend_select,
-            ),
-            SettingRow(
-                "voice_chime_tts_fallback",
-                "失败自动回退",
-                "这套不行就换下一套，都不行只出气泡。",
-                self.fallback_check,
             ),
             *provider_rows,
         ]
@@ -448,7 +434,6 @@ class VoiceChimeSettingsPage(QWidget):
         self.config.set("voice_chime_custom_quotes_zh", self.custom_zh_edit.toPlainText().strip())
         self.config.set("voice_chime_custom_quotes_en", self.custom_en_edit.toPlainText().strip())
         self.config.set("voice_chime_tts_backend", clean_backend(self.backend_select.currentData()))
-        self.config.set("voice_chime_tts_fallback", self.fallback_check.isChecked())
         self.config.set("voice_enabled", self.voice_enabled_check.isChecked())
         for provider in tts.settings_providers():
             for spec in provider.fields:

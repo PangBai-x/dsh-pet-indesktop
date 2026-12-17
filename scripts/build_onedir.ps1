@@ -58,6 +58,18 @@
       assets\sounds\duck are MIT assets whose license text only lives in the notices
       file, so shipping the assets without it ships the material without the license.
 
+    Release form = core closure (2026-10-22, enforced since 4.4.60):
+      The release bundle ships only the core-closure clips (idle/move/turn/click/
+      drag, 11 clips); events/random are installed on demand by the asset pack.
+      CI slims the source tree before building; the local script now runs
+      scripts\slim_bundle_assets.py on the BUILT bundle right after PyInstaller
+      (before slimming / smoke / zip) so a full local material tree no longer
+      yields a 2 GB onedir / 1.7 GB zip (measured 4.4.60 first pass) and nobody
+      has to move assets\characters away and back. The script refuses to follow
+      symlinks/junctions, fails the build if any events/random dir survives, and
+      never touches the source material tree. -KeepExtraAssets keeps the full
+      tree for non-release debugging only.
+
     Examples:
       powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1
       powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm -SkipZip
@@ -69,7 +81,8 @@ param(
     [switch]$SkipZip,
     [switch]$SkipCheck,
     [switch]$SkipSlim,
-    [switch]$Gif
+    [switch]$Gif,
+    [switch]$KeepExtraAssets
 )
 
 $ErrorActionPreference = 'Stop'
@@ -104,10 +117,10 @@ python scripts\verify_bundle_tts.py --environment
 if ($LASTEXITCODE -ne 0) { throw '[tts] upgrade build dependencies with pip install -r requirements.txt' }
 
 $variants = @{
-    'webm-chat' = @{ Name = 'dsh-pet-standalone-webm-chat'; Entry = 'packaging\pet_entry.py' }
-    'webm'      = @{ Name = 'dsh-pet-standalone-webm';      Entry = 'packaging\pet_entry_no_chat.py'; NoChat = $true }
-    'gif-chat'  = @{ Name = 'dsh-pet-standalone-gif-chat';  Entry = 'packaging\pet_entry.py'; Gif = $true }
-    'gif'       = @{ Name = 'dsh-pet-standalone-gif';       Entry = 'packaging\pet_entry_no_chat.py'; Gif = $true; NoChat = $true }
+    'webm-chat' = @{ Name = 'whale-pet-standalone-webm-chat'; Entry = 'packaging\pet_entry.py' }
+    'webm'      = @{ Name = 'whale-pet-standalone-webm';      Entry = 'packaging\pet_entry_no_chat.py'; NoChat = $true }
+    'gif-chat'  = @{ Name = 'whale-pet-standalone-gif-chat';  Entry = 'packaging\pet_entry.py'; Gif = $true }
+    'gif'       = @{ Name = 'whale-pet-standalone-gif';       Entry = 'packaging\pet_entry_no_chat.py'; Gif = $true; NoChat = $true }
 }
 
 if (-not $variants.ContainsKey($Variant)) {
@@ -410,6 +423,22 @@ if (-not $SkipBuild) {
 $appDir = Join-Path $root "dist-onedir\$name"
 if (-not (Test-Path $appDir)) { throw "Build output missing: $appDir" }
 
+# ---------- 精简内置素材（core 闭包，4.4.60 起固化） ----------
+# 发布形态 = 精简内置（2026-10-22 定）：只带 core 闭包五类（idle/move/turn/click/drag，
+# 共 11 段），events/random 由素材包按需安装。上面的 --add-data 对 assets\characters 是
+# 整树拷贝：构建机素材树完整时 frameseq/{events,random}（实测 1.3G+82M）与
+# videos/{events,random} 会一起进包（onedir 2.0 GB / zip 1.7 GB，4.4.60 首轮实测），
+# 以前只能人工移走素材再恢复。这里改为在 PyInstaller 之后只删**产物**里的
+# events/random（源码素材树不动），删除后自检残留，仍在即构建失败；
+# -KeepExtraAssets 才保留全量（非发布形态，仅调试用）。
+# 输出消息保持纯 ASCII——PowerShell 5.1 按 ANSI 码页解析可执行字符串。
+if (-not $KeepExtraAssets) {
+    Write-Host "[assets] slimming bundle to core closure (events/random excluded)..." -ForegroundColor Cyan
+    python scripts\slim_bundle_assets.py --app-dir $appDir
+    if ($LASTEXITCODE -ne 0) { throw "Bundle asset slimming failed: $LASTEXITCODE" }
+    Write-Host "[assets] core-closure bundle OK" -ForegroundColor Green
+}
+
 # ---------- Bridge 零依赖防线（2026-09 事故：缺 @deepseek-ai/dsh-llm 导致
 # 用户整个 dsh 插件树加载失败） ----------
 # 桥接插件必须零外部依赖（package.json 不声明 dependencies）。PyInstaller 的
@@ -686,7 +715,7 @@ try {
     Wait-SmokeWindow -Process $settingsProc -Label '--settings' `
         -EarlyExitHint 'arg routing broken' `
         -NoWindowHint 'no settings window appeared'
-    # 配置目录名随打包变体走（= $name，如 dsh-pet-standalone-webm-chat），
+    # 配置目录名随打包变体走（= $name，如 whale-pet-standalone-webm-chat），
     # 写死基础名会让 webm-chat 等变体误报"没拿到锁"（实机踩过）
     $settingsLock = Join-Path (Join-Path $smokeBase $name) 'settings.lock'
     if (-not (Test-Path $settingsLock)) {

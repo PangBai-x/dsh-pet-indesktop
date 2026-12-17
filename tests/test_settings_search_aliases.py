@@ -556,7 +556,7 @@ def test_author_rows_are_searchable_and_jump_to_the_update_page(tmp_path, monkey
         assert matches, "搜平台名要有命中"
         assert all(isinstance(row, AuthorRow) for row in matches)
 
-        handles = settings_search.find_matches(rows, "快乐小咸鱼")
+        handles = settings_search.find_matches(rows, "367752855")
         assert handles, "搜账号名也要有命中"
 
         dialog._search_settings("bilibili")

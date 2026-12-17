@@ -245,7 +245,8 @@ def select_windows_installer(release: dict, *, include_chat: bool = True) -> dic
     """按当前 Windows 构建变体选择 Inno Setup 安装包。"""
     if os.name != 'nt' or not isinstance(release, dict):
         return None
-    wanted = 'dsh-pet-standalone-webm-chat-setup.exe' if include_chat else 'dsh-pet-standalone-webm-setup.exe'
+    wanted = ('whale-pet-standalone-webm-chat-setup.exe'
+              if include_chat else 'whale-pet-standalone-webm-setup.exe')
     details = (release.get('asset_details') or {}).get(wanted)
     if details is not None:
         return details

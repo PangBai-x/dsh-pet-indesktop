@@ -1,7 +1,7 @@
 # PR 报告 · DSH 原生后端接入（M2.3，fork whale.2）
 
 > **基线**：`2640cdb5`（fork whale.1 = D27 音乐摘除之后）
-> **分支**：`main`（fork 工作树，随 workspace [fork-deltas.md](../../../docs/fork-deltas.md) D28 条目）　**日期**：`2026-11-23`
+> **分支**：`main`（fork 工作树，随 workspace [fork-deltas.md](fork-deltas.md) D28 条目）　**日期**：`2026-11-23`
 > **范围**：14 个文件（pet/ 10 改含新增 1、tests/ 4 含新增 1；+746/−8，`git diff --stat 2640cdb5`）
 > **关联**：设计稿 §14.2（改造表）/ §5（/pet/v1 契约）/ §6（会话与历史）；DEVELOPMENT.md §8 M2.2/M2.3 行与平台事实 33-36
 

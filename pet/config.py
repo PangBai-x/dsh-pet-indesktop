@@ -457,10 +457,17 @@ def _translation_providers_from(raw: dict) -> list[dict]:
     - D92：``providers: ["baidu", "aliyun"]`` + 顶层 ``baidu_appid`` / ``aliyun_access_key_id``
     - D15：``provider`` + ``fallback``（主用 + 是否换另一家）
 
-    未知类型丢弃、id 冲突时重新编号；凭据值只做去空白与长度收敛。
+    4.4.61：**出厂默认是一个供应商都没有**（``providers: []``）；只有旧配置里真的
+    带着迁移来源键（``provider`` / ``fallback`` / ``baidu_appid`` /
+    ``aliyun_access_key_id``）才按 D15/D92 形状迁移。旧版本写下的「两家空账号」
+    默认列表也在这里丢弃——新装与从未配置过的升级用户都看到空列表，由用户自行
+    添加。未知类型丢弃、id 冲突时重新编号；凭据值只做去空白与长度收敛。
     """
     items = raw.get("providers")
     if not isinstance(items, list):
+        legacy_keys = ("provider", "fallback", "baidu_appid", "aliyun_access_key_id")
+        if not any(key in raw for key in legacy_keys):
+            return []
         primary = "aliyun" if str(raw.get("provider", "baidu")).strip().lower() == "aliyun" else "baidu"
         other = "baidu" if primary == "aliyun" else "aliyun"
         fallback = _bool_or_default(raw.get("fallback", True), True)
@@ -473,6 +480,10 @@ def _translation_providers_from(raw: dict) -> list[dict]:
             continue
         taken.add(entry["id"])
         entries.append(entry)
+    # 旧版出厂默认 = 百度通用 + 阿里云各一条空账号（没有任何编号值）。从未配置过的
+    # 升级用户盘上就是这两条，读入即丢；用户自己添加/填过编号的条目不动。
+    if entries == [_default_translation_entry("baidu"), _default_translation_entry("aliyun")]:
+        return []
     return entries
 
 
@@ -493,8 +504,12 @@ def _default_translation_data() -> dict:
     （``translate.<id>.secret``）；这里只存非敏感的应用编号 / 访问密钥编号。
     一家都没配齐（或密钥读不到）= 未配置，截图翻译显式报「要先添加翻译服务」
     （D124 起没有「回退聊天模型」这条路）；已配置但调用失败 = 显式报错，不再换路（D15）。
+
+    4.4.61：出厂默认**空列表**——新安装的截图翻译里一张供应商卡都没有，需要时由
+    用户在设置页自己点「添加」。旧版默认两家空账号的存量配置由
+    :func:`_translation_providers_from` 读入时丢弃。
     """
-    return {"providers": [_default_translation_entry(kind) for kind in TRANSLATION_PROVIDERS]}
+    return {"providers": []}
 
 
 def _merge_translation_data(raw: Any) -> dict:
@@ -532,7 +547,9 @@ def _default_chat_data():
         # include_secrets=False 时不落盘，写了反而让「重置→保存→重载」产生差异。
         "dsh": {
             "enabled": False,
-            "base_url": "http://127.0.0.1:3001",  # D78：项目默认端口（旧默认 3080 让位给桌面端）
+            # 4.4.61：出厂默认留空——设置页「DSH 地址」初次安装是空框（留空=同机默认，
+            # 运行时由 DshSettings 解析成 http://127.0.0.1:3001；旧默认端口 3080 仍迁移）。
+            "base_url": "",
             "entry": "pet-ai",
         },
     }
@@ -554,19 +571,26 @@ def _default_base():
     return Path.home() / ".config"
 
 
+#: fork（鲸鱼娘版）打包产物的数据目录前缀。与上游 `dsh-pet-standalone*` 完全分开：
+#: 配置、会话、单实例锁、日志、自启注册表值名全部按这个前缀隔离，同一台机器上
+#: 与上游版本并存时互不抢锁、不覆盖配置。源码运行仍用共享目录 `dsh-pet-standalone`。
+FORK_APP_DIR_PREFIX = "whale-pet-standalone"
+
+
 def _app_dir_name() -> str:
     """打包变体的独立数据目录名；源码运行时回退到共享目录。
 
-    构建脚本（scripts/build_onedir.ps1）会在打包前生成
-    packaging/build_variant.py（VARIANT = "webm-chat" 等），
-    使 Chat / 无 Chat 等变体各自使用独立的配置目录、会话与自启项。
+    构建脚本（scripts/build_onedir.ps1 / build_linux.sh / build_macos.sh）会在打包前
+    生成 packaging/build_variant.py（VARIANT = "webm-chat" 等），使 Chat / 无 Chat
+    等变体各自使用独立的配置目录、会话与自启项。fork 产物统一带 `whale-` 前缀，
+    与上游（`dsh-pet-standalone-<variant>`）互不干扰。
     """
     try:
         from build_variant import VARIANT  # 仅打包产物中存在
 
         name = str(VARIANT).strip()
         if name:
-            return f"dsh-pet-standalone-{name}"
+            return f"{FORK_APP_DIR_PREFIX}-{name}"
     except Exception:
         pass
     return "dsh-pet-standalone"
@@ -987,7 +1011,6 @@ class Config:
             # 关 = 所有 TTS 静音（报时/朗读/节日/待办/抽签/回复/直播朗读），
             # 音效（点击/Agent 提示音）不受影响。取代 D54 的「只发本地链」语义。
             "voice_enabled": True,
-            "voice_chime_tts_fallback": True,  # 主后端失败自动回退 edge
             "voice_chime_sapi_voice": "",  # SAPI5 本地音色（留空＝自动挑中文音色）
             "voice_chime_sapi_rate": 0,  # SAPI5 语速 −10..10（0 为系统默认）
             # 节日提醒（农历/24 节气/西方节日；命中当日用气泡告知并附氛围匹配文案）。
@@ -1079,6 +1102,10 @@ class Config:
         if self.instance_id:
             return  # 多开实例不参与旧版迁移，避免把单开配置复制给每个实例
         if APP_DIR_NAME == "dsh-pet-standalone" or self.path.exists():
+            return
+        if APP_DIR_NAME.startswith(f"{FORK_APP_DIR_PREFIX}-"):
+            # fork 独立版（4.4.59+）作为单独应用：不继承共享旧目录 / 上游的配置，
+            # 首次启动就是全新配置；旧目录与上游数据原样留在磁盘上不动。
             return
         legacy = base / "dsh-pet-standalone"
         if not (legacy / "config.json").is_file():
@@ -1232,7 +1259,6 @@ class Config:
             "voice_chime_custom_quotes_zh",
             "voice_chime_custom_quotes_en",
             "voice_chime_tts_backend",
-            "voice_chime_tts_fallback",
             "voice_enabled",
             "voice_chime_sapi_voice",
             "voice_chime_sapi_rate",
@@ -1930,7 +1956,7 @@ class Config:
                 payload["version"] = 4
                 for retired in ("chat_api_key", "chat_enabled", "chat_system_prompt",
                                 "chat_api_url", "chat_model", "click_sound_path",
-                                "decode_broker_enabled"):
+                                "decode_broker_enabled", "voice_chime_tts_fallback"):
                     payload.pop(retired, None)
                 # D124：盘上残留的本地 provider 块在这里清掉（合并以盘上那份为底，读入即弃
                 # 的键不清就会被原样写回）——旧 provider 里可能还留着明文 API Key。

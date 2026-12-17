@@ -117,7 +117,7 @@ for variant in "${variant_list[@]}"; do
         gif)        entry="packaging/pet_entry_no_chat.py";    assets="assets/characters_gif";   excludes="pet.chat" ;;
         *) echo "未知变体: $variant" >&2; exit 1 ;;
     esac
-    name="dsh-pet-standalone-$variant"
+    name="whale-pet-standalone-$variant"
     printf "VARIANT = '%s'\n" "$variant" > packaging/build_variant.py
 
     # 运行期图标（窗口/标题栏）也要进包：上面的 --icon 只把图标写进 .app 的**文件

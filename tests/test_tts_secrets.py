@@ -54,7 +54,7 @@ def test_round_trip_through_keyring(monkeypatch):
     assert tts_secrets.set("tts/mimo", "k-1") is True
     assert tts_secrets.get("tts/mimo") == "k-1"
     assert tts_secrets.persisted("tts/mimo") is True, "钥匙串里真的该有这一条"
-    assert fake.store == {("dsh-pet-standalone", "tts/mimo"): "k-1"}
+    assert fake.store == {("whale-pet-standalone", "tts/mimo"): "k-1"}
 
     tts_secrets.clear("tts/mimo")
     assert tts_secrets.get("tts/mimo") == ""
@@ -175,4 +175,4 @@ print(repr(tts_secrets.get("tts/mimo")))
 def test_ref_namespace_convention():
     """ref 取名规则：tts/<backend>（D54 后 MiMo 退役，约定保留给第三方 provider），
     与 chat 的 provider/<id> 同构、天然不冲突。"""
-    assert tts_secrets.SERVICE_NAME == "dsh-pet-standalone"
+    assert tts_secrets.SERVICE_NAME == "whale-pet-standalone"

@@ -278,7 +278,7 @@ def test_dialogue_phrase_box_is_mounted_in_the_agent_domain(tmp_path, monkeypatc
 def test_tts_domain_and_feature_chime_festival_tabs(tmp_path, monkeypatch):
     """D92：「语音」域改名 TTS，只留引擎/凭据；语音报时与节日提醒搬进「功能」域。
 
-    TTS 域 = 语音合成（总开关）+ 本地语音引擎（引擎/回退/音色/凭据）；
+    TTS 域 = 语音合成（总开关）+ 本地语音引擎（引擎/音色/凭据）；
     功能域新增「语音报时」「节日提醒」两个页签，各自的卡片组原样保留。
     """
     dialog = _dialog(tmp_path, monkeypatch)
@@ -291,7 +291,7 @@ def test_tts_domain_and_feature_chime_festival_tabs(tmp_path, monkeypatch):
                 for row in _section(dialog, "TTS", "语音合成").rows] == ["voice_enabled"]
         engine_rows = [row.objectName().replace("settingRow_", "")
                        for row in _section(dialog, "TTS", "本地语音引擎").rows]
-        for key in ("voice_chime_tts_backend", "voice_chime_tts_fallback",
+        for key in ("voice_chime_tts_backend",
                     "voice_chime_voice", "voice_chime_rate", "voice_chime_pitch"):
             assert key in engine_rows, f"TTS 域缺引擎行：{key}"
 
@@ -536,13 +536,12 @@ def test_old_words_still_find_the_rewritten_rows(tmp_path, monkeypatch):
 
 # ---------------------------------------------------- D87：功能页内的截图翻译/文件识别
 def test_feature_tab_rows_are_searchable_and_switch_to_their_tab(tmp_path, monkeypatch):
-    """搜「翻译」「百度翻译」「文件识别」都跳到「功能」，并自动切到对应标签。"""
+    """搜「翻译」「文件识别」都跳到「功能」，并自动切到对应标签（出厂无供应商卡）。"""
     dialog = _dialog(tmp_path, monkeypatch)
     try:
         tabs = _tabs_of(dialog, "功能")
         for query, key, tab_key in (
             ("翻译", "translation_add_provider", "translation"),
-            ("百度翻译", "translation_baidu_appid", "translation"),
             ("文件识别", "file_interpret_enabled", "file_interpret"),
         ):
             tabs.setCurrentKey("modules")

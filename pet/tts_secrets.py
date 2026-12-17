@@ -19,7 +19,9 @@ keyring 不可用（未随包 / 系统拒绝写入）时退化为**写它的那�
 
 from __future__ import annotations
 
-SERVICE_NAME = "dsh-pet-standalone"
+# fork 独立凭据命名空间：与上游 dsh-pet-standalone 分开，两个版本并存时改一边
+# 的口令/API Key 不会覆盖另一边在系统钥匙串里的条目。
+SERVICE_NAME = "whale-pet-standalone"
 
 #: keyring 不可用时的进程内兜底（只活到进程退出，绝不落盘）
 _memory: dict[str, str] = {}

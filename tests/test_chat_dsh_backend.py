@@ -154,6 +154,12 @@ def test_dsh_settings_defaults_and_roundtrip():
     assert DshSettings.from_dict(settings.to_dict()).to_dict() == settings.to_dict()
 
 
+def test_blank_base_url_falls_back_to_local_default_at_runtime():
+    """4.4.61：配置里 base_url 留空（出厂默认）时，运行时按同机默认地址解析。"""
+    settings = DshSettings.from_dict({"base_url": ""})
+    assert settings.base_url == "http://127.0.0.1:3001"
+
+
 def test_dsh_settings_normalizes_url():
     settings = DshSettings.from_dict({"base_url": "http://127.0.0.1:3001/", "entry": "PET-AI"})
     assert settings.base_url == "http://127.0.0.1:3001"

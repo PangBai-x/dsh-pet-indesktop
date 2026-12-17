@@ -3,7 +3,7 @@
 - 日期：2026-12-14
 - 版本：`4.4.0-whale.49`（不变——本笔只动一份工作流的触发条件、它的结构守卫与文档，产品代码零改动）
 - 基线：vendor `74a0c708`（whale.48–.49）
-- 台账：工作区 `docs/fork-deltas-archive.md` R3 / 2026-12-14 追加（测试基建）
+- 台账：本仓 `docs/fork-deltas-archive.md` R3 / 2026-12-14 追加（测试基建）
 - 起因：用户决定把桌宠与 suite 分别发布为 GitHub 私有仓库。发布前体检发现上游的 PR 门禁 `pr-test.yml` 带 `push: branches: [main]`——`main` 一有推送就在 Windows / Linux / macOS 三台托管机上各跑一遍。私有仓库的 Actions 按分钟扣额度（Windows ×2、macOS ×10），而本仓库在 `main` 上只有直接提交、没有 PR 可触发，这等于每推一次白烧一轮三端。用户三选一裁定：**改成推送不触发**（另两个选项是整个关掉仓库的 Actions、或保持上游行为）。
 
 ## 一、改动要点

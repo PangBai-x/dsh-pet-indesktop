@@ -37,7 +37,7 @@ class _AiSettingsPage(QWidget):
         self.setObjectName("aiSettingsContent")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         # No-chat bundles exclude pet.chat and never construct this optional page.
-        from .models import DEFAULT_DSH_BASE_URL, DshSettings
+        from .models import DEFAULT_DSH_BASE_URL, LEGACY_DSH_BASE_URL, DshSettings
 
         self._dsh_settings_type = DshSettings
         self._default_dsh_base_url = DEFAULT_DSH_BASE_URL
@@ -48,7 +48,14 @@ class _AiSettingsPage(QWidget):
         # DSH 原生后端（M2.3 连接区；红线 8：这里只有连接面，模型/记忆配置都在 DSH 插件设置）
         self.dsh_enabled = ToggleSwitch()
         self.dsh_enabled.setChecked(bool(self.settings.dsh.enabled))
-        self.dsh_base_url = _line_edit(self.settings.dsh.base_url)
+        # 4.4.61：输入框显示**配置里的原值**（出厂为空 → 初次安装是空框）；
+        # ``settings.dsh.base_url`` 已把空解析成同机默认，直接用它会让新装显示 3001。
+        raw_chat = config.get("chat") if callable(getattr(config, "get", None)) else None
+        raw_dsh = raw_chat.get("dsh") if isinstance(raw_chat, dict) else None
+        raw_base = str((raw_dsh or {}).get("base_url", "") or "").strip() if isinstance(raw_dsh, dict) else ""
+        if raw_base == LEGACY_DSH_BASE_URL:
+            raw_base = DEFAULT_DSH_BASE_URL
+        self.dsh_base_url = _line_edit(raw_base)
         self.dsh_token = _line_edit(password=True)
         self.dsh_token.setPlaceholderText("与 DSH 插件设置 localToken 一致；空 = 同机开放")
         self.dsh_token.setText(self.settings.dsh.token)
@@ -381,7 +388,7 @@ class _AiSettingsPage(QWidget):
         old_dsh = self.settings.dsh
         self.settings.dsh = self._dsh_settings_type(
             enabled=self.dsh_enabled.isChecked(),
-            base_url=(self.dsh_base_url.text().strip() or self._default_dsh_base_url),
+            base_url=self.dsh_base_url.text().strip(),  # 留空原样存空：运行时按同机默认解析
             token=self.dsh_token.text().strip(),
             entry=old_dsh.entry,
         )

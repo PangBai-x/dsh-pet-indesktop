@@ -73,11 +73,10 @@ BACKEND_LABELS = {p.id: p.label for p in tts.settings_providers()}
 def _local_backend_ids() -> frozenset:
     """当前「设置页可配」的引擎 id 集（动态：含测试运行期注册的假 provider）。"""
     return frozenset(p.id for p in tts.settings_providers())
-# 默认走 edge：它免凭据，陌生人开箱即有声。失败时按 voice_chime_tts_fallback
-# 回退带 is_fallback 的后端。config.py 的 DEFAULTS 与本常量必须一致——它是「配置缺键/
-# 值非法」时的落点，两者分叉会让「默认」出现两种含义。
+# 默认走 edge：它免凭据，陌生人开箱即有声。主后端失败时**总是**回退带 is_fallback
+# 的后端（4.4.61 起不再有「失败自动回退」开关）。config.py 的 DEFAULTS 与本常量必须
+# 一致——它是「配置缺键/值非法」时的落点，两者分叉会让「默认」出现两种含义。
 DEFAULT_BACKEND = BACKEND_EDGE
-DEFAULT_TTS_FALLBACK = True
 #: 语音总开关（D86，取代 D54 的「使用插件的语音合成」）：开 = DSH 已连接时插件
 #: 合成排链首、**连不上**时退本地引擎（插件可达并给出结论——失败或按设置不出声——
 #: 则只出文字，见 ``pet/tts/dsh.py``）；关 = 所有 TTS 静音。默认开。
@@ -189,7 +188,6 @@ def default_chime_config() -> dict:
         "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空用内置库）
         "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空用内置库）
         "voice_chime_tts_backend": DEFAULT_BACKEND,  # 本地引擎（设置页下拉里的 id）
-        "voice_chime_tts_fallback": DEFAULT_TTS_FALLBACK,  # 主后端失败自动回退后备后端
         "voice_enabled": DEFAULT_VOICE_ENABLED,  # 语音总开关（D86）
     }
     for provider in tts.providers():
@@ -234,9 +232,8 @@ def synth_attempts(cfg: dict, secrets: dict | None = None) -> tuple[tts.TtsAttem
     密钥由调用方经 ``secrets[provider_id][字段名]`` 注入，因此单测不需要网络与钥匙串。
     """
     backend = clean_backend(cfg.get("backend", DEFAULT_BACKEND))
-    order = [backend]
-    if clean_flag(cfg.get("fallback", DEFAULT_TTS_FALLBACK), DEFAULT_TTS_FALLBACK):
-        order.extend(tts.fallback_ids(exclude=backend))
+    # 主后端失败总是回退后备后端（4.4.61：不再有开关，旧配置里的 fallback=False 忽略）。
+    order = [backend, *tts.fallback_ids(exclude=backend)]
     values_map = cfg.get("providers") or {}
     secret_map = secrets or {}
     attempts: list[tts.TtsAttempt] = []
@@ -366,9 +363,6 @@ def normalize_chime_config(config) -> dict:
         "custom_quotes_zh": clean_custom_quotes(config.get("voice_chime_custom_quotes_zh", "")),
         "custom_quotes_en": clean_custom_quotes(config.get("voice_chime_custom_quotes_en", "")),
         "backend": clean_backend(config.get("voice_chime_tts_backend", DEFAULT_BACKEND)),
-        "fallback": clean_flag(
-            config.get("voice_chime_tts_fallback", DEFAULT_TTS_FALLBACK), DEFAULT_TTS_FALLBACK
-        ),
         "voice_enabled": clean_flag(
             config.get("voice_enabled", DEFAULT_VOICE_ENABLED),
             DEFAULT_VOICE_ENABLED,

@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Read-only author information shown at the bottom of the Updates page."""
+"""Read-only author information shown at the bottom of the Updates page.
+
+4.4.61：账号换成机主自己的（BiliBili 367752855 / 抖音 64694387318 / GitHub
+PangBai-x），第二个 BiliBili 留空不显示；上游只保留原作者的 GitHub（@MerZlin）
+并明确标注「原作者」。账号都做成可点击链接（点账号名或行尾外链按钮都打开主页）；
+抖音按机主要求**不做链接**——纯文本账号 + 复制按钮，不给外链按钮。
+"""
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt, QUrl
@@ -11,13 +17,15 @@ from PySide6.QtWidgets import (
 from .context_menus.icons import vector_widget_icon
 from .settings_widgets import SettingsSection
 
+#: (平台, 显示账号, 主页链接, 标注)。标注非空时追加在平台名后（如「GitHub（原作者）」）。
+#: 第二个 BiliBili 按机主口径留空——不占一行。链接为空串表示该行不做链接
+#: （抖音：纯文本账号 + 复制按钮，不显示外链按钮）。
 AUTHOR_ACCOUNTS = (
-    ("BiliBili", "@張墨林"),
-    ("BiliBili", "@快乐小咸鱼a"),
-    ("抖音", "@Eager"),
-    ("GitHub", "@MerZlin"),
+    ("BiliBili", "@367752855", "https://space.bilibili.com/367752855", ""),
+    ("抖音", "@64694387318", "", ""),
+    ("GitHub", "@PangBai-x", "https://github.com/PangBai-x", ""),
+    ("GitHub", "@MerZlin", "https://github.com/MerZlin", "原作者"),
 )
-GITHUB_PROFILE = "https://github.com/MerZlin"
 
 
 def build_author_section(parent: QWidget | None = None) -> SettingsSection:
@@ -28,7 +36,10 @@ def build_author_section(parent: QWidget | None = None) -> SettingsSection:
     若在这里钉 ``modernDark``，跟随系统主题就会盖掉设置窗自己选的那一档。
     分区不写入 Config，也不参与重置写回。
     """
-    rows = [_account_row(platform, handle) for platform, handle in AUTHOR_ACCOUNTS]
+    rows = [
+        _account_row(platform, handle, url, note)
+        for platform, handle, url, note in AUTHOR_ACCOUNTS
+    ]
     return SettingsSection("作者账号", rows, parent)
 
 
@@ -41,15 +52,24 @@ class AuthorRow(QWidget):
     就够被索引到，不必为"可搜"改掉这里的排版。
     """
 
-    def __init__(self, platform: str, handle: str, parent=None) -> None:
+    def __init__(self, platform: str, handle: str, url: str, note: str = "", parent=None) -> None:
         super().__init__(parent)
         self.setObjectName(f"authorRow_{platform}")
-        self.label = QLabel(platform, self)
-        self.hint_label = QLabel(handle, self)
+        self.label = QLabel(f"{platform}（{note}）" if note else platform, self)
+        self.hint_label = QLabel(self)
+        self.url = url
+        if url:
+            self.hint_label.setTextFormat(Qt.TextFormat.RichText)
+            self.hint_label.setText(f'<a href="{url}">{handle}</a>')
+            self.hint_label.setOpenExternalLinks(True)
+        else:
+            # 不做链接的行（抖音）：纯文本，仍可选中复制。
+            self.hint_label.setTextFormat(Qt.TextFormat.PlainText)
+            self.hint_label.setText(handle)
 
 
-def _account_row(platform: str, handle: str) -> QWidget:
-    row = AuthorRow(platform, handle)
+def _account_row(platform: str, handle: str, url: str, note: str = "") -> QWidget:
+    row = AuthorRow(platform, handle, url, note)
     layout = QHBoxLayout(row)
     layout.setContentsMargins(16, 10, 16, 10)
     layout.setSpacing(12)
@@ -59,7 +79,8 @@ def _account_row(platform: str, handle: str) -> QWidget:
         label.setObjectName(role)
         label.setWordWrap(True)
         label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
+            Qt.TextInteractionFlag.LinksAccessibleByMouse
+            | Qt.TextInteractionFlag.TextSelectableByMouse
             | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         label.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         text.addWidget(label)
@@ -67,9 +88,9 @@ def _account_row(platform: str, handle: str) -> QWidget:
     copy = _button(row, "copy", f"复制 {platform} 账号 {handle}")
     copy.clicked.connect(lambda: _copy_account(handle, copy))
     layout.addWidget(copy)
-    if platform == "GitHub":
-        link = _button(row, "external_link", "打开 GitHub 主页")
-        link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_PROFILE)))
+    if url:
+        link = _button(row, "external_link", f"打开 {platform} 主页 {handle}")
+        link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
         layout.addWidget(link)
     return row
 

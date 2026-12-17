@@ -203,13 +203,7 @@ CI 反复红的代价极高（每轮 5-10 分钟 + 诊断烧调用额度）。�
   避免重复劳动烧额度。
 
 Run focused tests before the full suite. Run the full suite through
-`python scripts/run_full_suite.py` (or, for a faster local pass, through
-`python scripts/run_parallel_suite.py`: dynamic per-file sharding across
-min(8, cpu count) pytest processes by default (floor 2), each with its own
-isolated APPDATA, a crashed task is split in half and rerun in fresh processes,
-assertion failures are never retried; measured 7235 tests in ~164s vs ~942s
-single-process) — never
-bare `python -m pytest -q` when
+`python scripts/run_full_suite.py` — never bare `python -m pytest -q` when
 something waits for the process to exit: on Windows the suite crashes
 intermittently (see `scripts/ci_shards.py`) and a crashed or hung pytest
 process may never exit — one such run sat silent for 37 minutes on
@@ -218,6 +212,75 @@ instead, and takes the suite with it if the launcher itself is killed. It sets
 `QT_QPA_PLATFORM=offscreen` (set it yourself in other headless runs). A restricted macOS
 sandbox may deny Unix socket creation; rerun QLocalServer tests with local IPC
 permission rather than treating errno 1 as a product failure.
+
+## Fork ledger, upstream policy & status snapshot
+
+- **`UPSTREAM.md`** (repo root) — fork origin, remote layout (`origin` = our
+  repo, only `main`, never tags; `upstream` = MerZlin upstream, fetch only,
+  never merge/push), version scheme `v4.4.N` (N = fork change counter, +1 per
+  merged functional change) and alignment rules.
+- **Fork ledger**: `docs/fork-deltas.md` (generated index: one row per round
+  `R<n>`, one topic per round) + `docs/fork-deltas-archive.md` (archive —
+  authoritative narrative, append-only). D numbers are frozen at D190 and are
+  never issued again. **Every fork change gets one entry**: append to the round
+  it belongs to at the end of that round's entries as
+  `**R<n> / <date> 追加：title**` (no new entry, no new number); only a brand-new
+  topic opens the next round `### ▌R<n> · title` under the matching
+  `## ▌section` (n = max + 1). Then run `python scripts/ledger_index.py` from
+  the repo root to regenerate the index and timeline (`--check` verifies).
+  Never hand-edit either generated block. The archive also holds the full
+  project history up to 2026-12-17, including plugin-side entries of that
+  period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
+  `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
+- **Status snapshot** (update this line in place when the fork changes; do not
+  grow a changelog here): version `v4.4.61` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7268 passed / 15 skipped** (collected 7283, full rerun
+  on 4.4.61, 2026-12-17); next = restart DSH Web + pet at `v4.4.61` and verify
+  on real hardware "all audio output follows its slot's TTS chain" (checklist:
+  `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`), proactive wake-up (R26,
+  archive) and TTS providers audible after configuration.
+- **Full-suite runbook** (moved here from the sibling `dsh-pet-suite` repo's
+  `DEVELOPMENT.md` on 2026-12-17; the launcher wraps this standard command):
+  ```
+  CODEBUDDY_SAFE_DELETE_ENABLED=0 QT_QPA_PLATFORM=offscreen \
+    <venv>/Scripts/python -m pytest -q -o faulthandler_timeout=1800 --durations=20
+  ```
+  The `CODEBUDDY_SAFE_DELETE_ENABLED=0` prefix is only needed when bare-running
+  pytest inside a WorkBuddy/CodeBuddy sandbox with the safe-delete hook (it
+  rewrites deletions into the Windows Recycle Bin, can swallow the final summary
+  with `BULK_GUARD_ERROR`, and the bash `rm` shim ignores the switch — clean
+  big temp trees with Python `shutil.rmtree` under that variable). All three
+  full-suite scripts (`run_full_suite.py`, `run_parallel_suite.py`,
+  `ci_shards.py`) force that variable in their child environments since R28.
+  `faulthandler_timeout=900` (pytest.ini default) is a **per-test** watchdog,
+  not a total limit; `-o faulthandler_timeout=1800` leaves headroom; total time
+  is capped by the launcher's `--limit` (default 2700 s). Do not redirect
+  `--basetemp` into the project tree (it breaks tests relying on `tmp_path`
+  layout). Measured: single process ~774 s (2026-12-06) / ~941.7 s in a
+  safe-delete sandbox (2026-12-17). **Faster local pass**:
+  `python scripts/run_parallel_suite.py` — dynamic per-file sharding across
+  min(8, cpu count) pytest processes by default (floor 2), each with its own
+  isolated APPDATA; a crashed task is split in half down to nodeids and rerun
+  in fresh processes; assertion failures are never retried; measured 7235
+  tests in ~164 s at R27 and 7283 tests in ~176 s on 4.4.61 (2026-12-17) vs
+  ~942 s single-process (`--jobs 12` was ~120 s but 16-way
+  runs flaked one load-sensitive chat streaming test, so the default stays 8).
+  Known slow cases: `test_pack_download` retry stubs (52 s/32 s → 5.5 s/1.5 s,
+  D135); the old 30 s `test_low_priority_warm_interaction_yield` case fixed in
+  R27; remaining slowest are two `test_settings_profile_integration` waits on a
+  real directory lock (~10.2 s / 5.2 s, semantic waits, untouched).
+  Environment facts for a full run: non-elevated shells see occasional
+  load-sensitive flakes (`test_slot0_migration_under_real_concurrency`, one
+  detach child test — green in isolation); an **elevated** shell fails
+  `test_elevation::test_decision_on_when_key_set` by design (returns False when
+  already admin); skipped counts float; **shell proxy variables (`http_proxy`
+  etc.) route loopback requests through the proxy** (fake-server tests fail —
+  clear them before a full run / loopback HTTP test); a restricted macOS
+  sandbox may deny Unix socket creation — rerun QLocalServer tests with local
+  IPC permission rather than treating errno 1 as a product failure.
+  `Temp/pytest-of-<user>/garbage-*` build-up slows teardown (1.06 GB / 220k
+  files on 2026-12-06) — never follow directory junctions when cleaning it.
+  Concurrent-lock tests occasionally fail under load (not a regression).
 
 ## Agent skills
 
@@ -254,12 +317,12 @@ exact breakpoint there; see `docs/agents/handoff.md`.
 
 ## Context pointers
 
-> **fork 阅读纪律（2026-12-04，控 token）**：`docs/` 下 277 份文档（16MB）是上游编年史
+> **fork 阅读纪律（2026-12-04，控 token）**：`docs/` 下约 289 份文件（17MB，绝大多数是上游编年史
 > （PR 报告 / RELEASE 说明 / 截图），**不在自动注入链，但整读会很贵**——遵守三条：
-> ① `docs/INDEX.md`（222KB）只当检索目录用：`grep -n` 定位条目后只读目标文件，**不整读**；
+> ① `docs/INDEX.md`（约 232KB）只当检索目录用：`grep -n` 定位条目后只读目标文件，**不整读**；
 > ② 指向 `PR-REPORT-*` / `RELEASE-*` / `ISSUE-*` 的「when changing」条目：只读**结论段或
 > 目标小节**（`grep -n` 找到再 `Read offset/limit`），不整读；历史报告描述的是上游当时的
-> 决策与事实，**fork 现状以 workspace `docs/fork-deltas.md` 为准，冲突时台账优先**；
+> 决策与事实，**fork 现状以本仓 `docs/fork-deltas.md`（台账目录）为准，冲突时台账优先**；
 > ③ 残留排查 / 口径对齐类全仓 grep 一律加 `--glob '!docs/'`（上游历史文档里的旧口径
 > ——3080、音乐域、灵动岛、本地 LLM 等——会被大量命中，全部不是 fork 现状）。
 > 活规范文档（`ONEDIR_PACKAGING` / `STABLE_BUILDS` / `AGENT_LINK_PROTOCOL` / `ASSET-PIPELINE`）是
@@ -275,7 +338,12 @@ exact breakpoint there; see `docs/agents/handoff.md`.
   scheduling, or anything that runs during Windows shutdown/logoff
   (`session_watcher`, `match_shutdown`, `AppShell._on_session_end`).
 - Read `docs/ONEDIR_PACKAGING.md` when changing PyInstaller specs, bundled
-  resources, or platform build scripts.
+  resources, or platform build scripts. **出包（Windows 安装包 / 绿色包）一律照文档
+  命令走**：`scripts/build_onedir.ps1 -Variant webm-chat|webm` 会自动调用
+  `scripts/slim_bundle_assets.py` 从**产物**剔除 `frameseq/{events,random}` 与
+  `videos/{events,random}`（源码素材树不动，不要手工移走再恢复素材；`-KeepExtraAssets`
+  仅调试用），再用 ISCC 按变体 `/D` 编译 `packaging/dsh-pet.iss`（`MyAppVersion` 与
+  `__version__` 同步），最后记录产物大小 / SHA256。
 - Read `docs/PR-REPORT-FRAMESEQ-ALPHA-FLOOR-2026-10-16.md` when changing the
   frame-sequence encode grade or unblend chain
   (`pet/frameseq_provision.py`: `ENCODER_DESC` / `UNBLEND_MARK` / `unblend_v3` /

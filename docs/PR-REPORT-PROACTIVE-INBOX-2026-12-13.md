@@ -4,7 +4,7 @@
 - 版本：`4.4.0-whale.48`
 - 基线：`0adf366f`（D135 一致性收口，whale.47）
 - 前置：工作区设计稿决策表 **R26**（推翻 D7「主动搭话不做」）；插件侧同轮改动（`pet-suite` 的 `src/proactive.ts`、`POST /pet/v1/proactive/claim`）
-- 台账：工作区 `docs/fork-deltas-archive.md` R26
+- 台账：本仓 `docs/fork-deltas-archive.md` R26
 - 命名辨析：上游说的 `proactive` 是「主动识屏」；本报告的「主动唤醒」是另一回事，桌宠侧文件名带 `proactive_inbox`，不恢复上游的 `pet/proactive/`
 
 ## 一、核心特性

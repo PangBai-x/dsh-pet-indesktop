@@ -100,8 +100,15 @@ class _FakeProvider(tts.TtsProvider):
 
 
 @pytest.fixture
-def fake_tts():
-    """按需注册假后端；用例结束一律注销，避免污染注册表。"""
+def fake_tts(monkeypatch):
+    """按需注册假后端；用例结束一律注销，避免污染注册表。
+
+    回退恒开（4.4.61）后链里总会带 edge：本文件只测假后端行为，把 edge 判成
+    不可用，避免用例真的去联网合成。
+    """
+    edge_provider = tts.get("edge")
+    if edge_provider is not None:
+        monkeypatch.setattr(edge_provider, "availability", lambda values: "test-disabled")
     created: list[_FakeProvider] = []
 
     def make(**kwargs) -> _FakeProvider:
@@ -128,7 +135,6 @@ def _cfg(tmp_path, *, backend: str = "", **extra) -> Config:
     cfg.set("self_talk_voice_precache_enabled", True)
     if backend:
         cfg.set("voice_chime_tts_backend", backend)
-        cfg.set("voice_chime_tts_fallback", False)
     for key, value in extra.items():
         cfg.set(key, value)
     return cfg

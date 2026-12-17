@@ -144,7 +144,7 @@ def _is_placeholder_backend(backend) -> bool:
 
 
 class SecretStore:
-    def __init__(self,service_name='dsh-pet-standalone'):
+    def __init__(self,service_name='whale-pet-standalone'):
         self.service_name=service_name
         try: import keyring
         except Exception: keyring=None

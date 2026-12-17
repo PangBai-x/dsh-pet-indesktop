@@ -11,13 +11,14 @@ D93 起供应商是**可重复的实例列表**：每个实例一条凭据（``t
 那份内存，所以调用方（设置页）必须据 ``set()`` 的返回值与 ``persisted()``
 如实告诉用户「已保存」还是「仅本次运行」——不许把内存值说成已持久化。
 
-服务名与 chat / TTS 共用 ``dsh-pet-standalone``，用户不会在系统凭据管理器里
-看到第二个条目。本模块不依赖 Qt、不依赖 pet.chat（no-chat 变体也能用）。
+服务名与 chat / TTS 共用 ``whale-pet-standalone``（fork 独立命名空间，与上游
+``dsh-pet-standalone`` 分开），两个版本并存时凭据条目互不覆盖。本模块不依赖 Qt、
+不依赖 pet.chat（no-chat 变体也能用）。
 """
 
 from __future__ import annotations
 
-SERVICE_NAME = "dsh-pet-standalone"
+SERVICE_NAME = "whale-pet-standalone"
 
 #: 每个供应商**实例**一条钥匙串条目（D93：同一家可以有多个账号，各存各的密钥）。
 #: 实例 id 来自 ``translation.providers[*].id``（``baidu`` / ``baidu-2`` / …）。

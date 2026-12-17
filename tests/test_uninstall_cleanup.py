@@ -438,3 +438,279 @@ def test_main_returns_shared_entry_failure_code(monkeypatch):
     monkeypatch.setattr(uninstall_cleanup, "run_uninstall_cleanup", lambda *a, **k: {})
 
     assert m._main() != 0
+
+
+# ------------------------------------------- 彻底清理（--purge）：数据/凭据/缓存/桥接
+
+def _make_variant_tree(tmp_path, variant: str = "whale-pet-standalone-webm-chat") -> Config:
+    """合成一个独立版变体的数据目录（配置/会话/角色素材各放一个文件）。"""
+    config = _config(tmp_path)
+    config.dir = tmp_path / variant
+    config.path = config.dir / "config.json"
+    config.dir.mkdir(parents=True, exist_ok=True)
+    _write_json(
+        config.path,
+        {"translation": {"providers": [{"id": "baidu-2"}, {"id": "aliyun"}]}},
+    )
+    (config.dir / "sessions").mkdir()
+    (config.dir / "sessions" / "s1.json").write_text("{}", encoding="utf-8")
+    (config.dir / "characters").mkdir()
+    (config.dir / "characters" / "c.txt").write_text("asset", encoding="utf-8")
+    config.data["translation"] = {"providers": [{"id": "baidu-2"}, {"id": "aliyun"}]}
+    return config
+
+
+def _spy_base_cleanup(monkeypatch, removed=None) -> None:
+    removed = removed if removed is not None else []
+
+    def record(name, value):
+        removed.append(name)
+        return value
+
+    monkeypatch.setattr("pet.autostart.disable", lambda: record("autostart", True))
+    monkeypatch.setattr(
+        "pet.agent_link.ClaudeCodeMonitor.uninstall_hooks",
+        classmethod(lambda cls: record("claude", True)),
+    )
+    monkeypatch.setattr(
+        "pet.agent_link.DshMonitor.uninstall_bridge",
+        classmethod(lambda cls: record("dsh", True)),
+    )
+
+
+class _FakeKeyring:
+    def __init__(self, missing=(), fail=()):
+        self.deleted = []
+        self.missing = set(missing)
+        self.fail = set(fail)
+
+    def delete_password(self, service, ref):
+        if ref in self.missing:
+            raise PasswordDeleteError("not found")
+        if ref in self.fail:
+            raise OSError("vault locked")
+        self.deleted.append((service, ref))
+
+
+class PasswordDeleteError(Exception):
+    """名字对齐 keyring.errors.PasswordDeleteError（按类型名判「本来就不存在」）。"""
+
+
+def test_uninstall_cleanup_purge_removes_data_credentials_cache_and_bridge(tmp_path, monkeypatch):
+    config = _make_variant_tree(tmp_path)
+    # 同机上游/其他变体的数据目录绝不能被连带删除（正对照）
+    upstream = tmp_path / "dsh-pet-standalone-webm-chat"
+    _write_json(upstream / "config.json", {"keep": True})
+    sibling = tmp_path / "whale-pet-standalone-webm"
+    _write_json(sibling / "config.json", {"keep": True})
+
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    for name in uninstall_cleanup.TEMP_CACHE_DIR_NAMES:
+        cache = temp_root / name
+        cache.mkdir()
+        (cache / "x.bin").write_text("x", encoding="utf-8")
+    (temp_root / "other-app-cache").mkdir()
+    (temp_root / "other-app-cache" / "keep.txt").write_text("keep", encoding="utf-8")
+
+    bridge = tmp_path / uninstall_cleanup.BRIDGE_DIR_NAME
+    bridge.mkdir()
+    (bridge / "dsh.jsonl").write_text("{}\n", encoding="utf-8")
+
+    fake = _FakeKeyring(missing=("dsh/token",))
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: fake)
+    monkeypatch.setattr(uninstall_cleanup.tempfile, "gettempdir", lambda: str(temp_root))
+    _spy_base_cleanup(monkeypatch)
+    monkeypatch.setattr(uninstall_cleanup, "other_instances_use_agent", lambda cfg, key: False)
+
+    results = uninstall_cleanup.run_uninstall_cleanup(config, purge=True)
+
+    assert results == {
+        "autostart": True,
+        "claude_hooks": True,
+        "dsh_bridge": True,
+        "credentials": True,
+        "temp_cache": True,
+        "bridge_events": True,
+        "config_dir": True,
+    }
+    assert not config.dir.exists(), "数据目录（配置/会话/角色素材/日志）必须整棵清掉"
+    assert not bridge.exists(), "无其他实例时全局桥接事件目录也要清掉"
+    for name in uninstall_cleanup.TEMP_CACHE_DIR_NAMES:
+        assert not (temp_root / name).exists(), f"临时缓存 {name} 应清掉"
+    assert (temp_root / "other-app-cache" / "keep.txt").is_file(), "别人家的缓存不许动"
+    assert (upstream / "config.json").is_file(), "上游数据目录不在清理范围"
+    assert (sibling / "config.json").is_file(), "同机其他 fork 变体目录不在清理范围"
+    deleted_refs = {ref for service, ref in fake.deleted}
+    assert {service for service, _ in fake.deleted} == {uninstall_cleanup.CREDENTIAL_SERVICE}
+    assert "translate.baidu-2.secret" in deleted_refs
+    assert "translate.aliyun.secret" in deleted_refs
+
+
+def test_uninstall_cleanup_keep_mode_leaves_data_credentials_cache_and_bridge(tmp_path, monkeypatch):
+    config = _make_variant_tree(tmp_path)
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    for name in uninstall_cleanup.TEMP_CACHE_DIR_NAMES:
+        (temp_root / name).mkdir()
+    bridge = tmp_path / uninstall_cleanup.BRIDGE_DIR_NAME
+    bridge.mkdir()
+    fake = _FakeKeyring()
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: fake)
+    monkeypatch.setattr(uninstall_cleanup.tempfile, "gettempdir", lambda: str(temp_root))
+    _spy_base_cleanup(monkeypatch)
+    monkeypatch.setattr(uninstall_cleanup, "other_instances_use_agent", lambda cfg, key: False)
+
+    results = uninstall_cleanup.run_uninstall_cleanup(config, purge=False)
+
+    assert results == {"autostart": True, "claude_hooks": True, "dsh_bridge": True}
+    assert config.dir.is_dir() and config.path.is_file()
+    assert bridge.is_dir()
+    for name in uninstall_cleanup.TEMP_CACHE_DIR_NAMES:
+        assert (temp_root / name).is_dir()
+    assert fake.deleted == [], "保留配置模式不许动系统钥匙串凭据"
+
+
+def test_uninstall_cleanup_purge_skips_bridge_events_when_other_instance_uses_agent(tmp_path, monkeypatch):
+    config = _make_variant_tree(tmp_path)
+    bridge = tmp_path / uninstall_cleanup.BRIDGE_DIR_NAME
+    bridge.mkdir()
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: None)
+    monkeypatch.setattr(uninstall_cleanup.tempfile, "gettempdir", lambda: str(tmp_path))
+    _spy_base_cleanup(monkeypatch)
+    monkeypatch.setattr(
+        uninstall_cleanup, "other_instances_use_agent", lambda cfg, key: key == "claude"
+    )
+
+    results = uninstall_cleanup.run_uninstall_cleanup(config, purge=True)
+
+    assert results["claude_hooks"] == "skipped"
+    assert results["dsh_bridge"] is True
+    assert results["bridge_events"] == "skipped", "其他实例仍开着联动时桥接目录保留"
+    assert bridge.is_dir()
+    assert results["config_dir"] is True and not config.dir.exists()
+
+
+def test_uninstall_cleanup_purge_refuses_foreign_config_dir(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    foreign = tmp_path / "ImportantDocs"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_text("important", encoding="utf-8")
+    config.dir = foreign
+    config.path = foreign / "config.json"
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: None)
+    monkeypatch.setattr(uninstall_cleanup.tempfile, "gettempdir", lambda: str(tmp_path))
+    _spy_base_cleanup(monkeypatch)
+    monkeypatch.setattr(uninstall_cleanup, "other_instances_use_agent", lambda cfg, key: False)
+
+    results = uninstall_cleanup.run_uninstall_cleanup(config, purge=True)
+
+    assert results["config_dir"] is False
+    assert (foreign / "keep.txt").is_file(), "名字不属于本产品的目录拒绝清理"
+
+
+def test_uninstall_cleanup_purge_refuses_link_like_config_dir(tmp_path, monkeypatch):
+    config = _make_variant_tree(tmp_path)
+    real_is_link_like = uninstall_cleanup._is_link_like
+    monkeypatch.setattr(
+        uninstall_cleanup,
+        "_is_link_like",
+        lambda path: str(path) == str(config.dir) or real_is_link_like(path),
+    )
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: None)
+    monkeypatch.setattr(uninstall_cleanup.tempfile, "gettempdir", lambda: str(tmp_path))
+    _spy_base_cleanup(monkeypatch)
+    monkeypatch.setattr(uninstall_cleanup, "other_instances_use_agent", lambda cfg, key: False)
+
+    results = uninstall_cleanup.run_uninstall_cleanup(config, purge=True)
+
+    assert results["config_dir"] is False
+    assert config.path.is_file(), "符号链接/junction 形态的数据目录一律不跟随删除"
+
+
+def test_credential_refs_cover_static_configured_and_tts_secret_fields(tmp_path):
+    config = _config(tmp_path)
+    config.data["translation"] = {"providers": [{"id": "baidu-2"}, {"id": "aliyun"}, {"id": ""}]}
+    refs = uninstall_cleanup.credential_refs(config)
+
+    assert refs[: len(uninstall_cleanup.STATIC_CREDENTIAL_REFS)] == list(
+        uninstall_cleanup.STATIC_CREDENTIAL_REFS
+    )
+    assert "translate.baidu-2.secret" in refs
+    assert len(refs) == len(set(refs)), "refs 必须去重"
+
+
+def test_purge_credential_constants_match_product_namespaces():
+    from pet import tts_secrets
+    from pet.chat.models import DSH_TOKEN_REF, SecretStore
+    from pet.screen_capture import translation_secrets
+
+    assert uninstall_cleanup.CREDENTIAL_SERVICE == tts_secrets.SERVICE_NAME
+    assert uninstall_cleanup.CREDENTIAL_SERVICE == translation_secrets.SERVICE_NAME
+    assert SecretStore().service_name == uninstall_cleanup.CREDENTIAL_SERVICE
+    assert DSH_TOKEN_REF in uninstall_cleanup.STATIC_CREDENTIAL_REFS
+    assert translation_secrets.REF_BAIDU in uninstall_cleanup.STATIC_CREDENTIAL_REFS
+    assert translation_secrets.REF_ALIYUN in uninstall_cleanup.STATIC_CREDENTIAL_REFS
+
+
+def test_purge_credentials_treats_missing_as_ok_and_reports_failures(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    fake = _FakeKeyring(missing=("translate.baidu.secret",), fail=("dsh/token",))
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: fake)
+
+    assert uninstall_cleanup.purge_credentials(config) is False
+    assert {service for service, _ in fake.deleted} == {uninstall_cleanup.CREDENTIAL_SERVICE}
+
+
+def test_purge_credentials_without_keyring_is_success(tmp_path, monkeypatch):
+    config = _config(tmp_path)
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: None)
+    assert uninstall_cleanup.purge_credentials(config) is True
+
+
+def test_main_purge_flag_cleans_and_logs_to_temp(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(uninstall_cleanup.tempfile, "gettempdir", lambda: str(tmp_path))
+    config = _make_variant_tree(tmp_path)
+    for name in uninstall_cleanup.TEMP_CACHE_DIR_NAMES:
+        cache = tmp_path / name
+        cache.mkdir()
+        (cache / "x.bin").write_text("x", encoding="utf-8")
+    bridge = tmp_path / uninstall_cleanup.BRIDGE_DIR_NAME
+    bridge.mkdir()
+    monkeypatch.setattr(uninstall_cleanup, "_usable_keyring", lambda: None)
+    _spy_base_cleanup(monkeypatch)
+    monkeypatch.setattr(uninstall_cleanup, "other_instances_use_agent", lambda cfg, key: False)
+
+    code = uninstall_cleanup.main(config=config, argv=["--uninstall-cleanup", "--purge"])
+
+    assert code == 0
+    assert not config.dir.exists(), "彻底清理后数据目录不得复活（留痕不写回配置目录）"
+    assert not bridge.exists()
+    log = tmp_path / uninstall_cleanup.PURGE_RESULT_LOG_NAME
+    assert log.is_file(), "彻底清理的留痕写到系统临时目录"
+    text = log.read_text(encoding="utf-8")
+    assert "彻底清理" in text and "config_dir = ok" in text
+    assert "config_dir" in capsys.readouterr().out
+
+
+def test_main_reads_purge_flag_from_sys_argv_and_defaults_to_keep(tmp_path, monkeypatch):
+    monkeypatch.setattr(uninstall_cleanup.tempfile, "gettempdir", lambda: str(tmp_path))
+    calls = []
+
+    def fake_run(cfg, *, purge=False):
+        calls.append(purge)
+        return {"autostart": True, "claude_hooks": True, "dsh_bridge": True}
+
+    monkeypatch.setattr(uninstall_cleanup, "run_uninstall_cleanup", fake_run)
+
+    keep_config = _make_variant_tree(tmp_path, "whale-pet-standalone-webm")
+    monkeypatch.setattr(sys, "argv", ["pet", "--uninstall-cleanup"])
+    assert uninstall_cleanup.main(config=keep_config) == 0
+    assert calls == [False], "没有 --purge 时默认保留配置"
+    assert (keep_config.dir / uninstall_cleanup.RESULT_LOG_NAME).is_file()
+
+    purge_config = _make_variant_tree(tmp_path, "whale-pet-standalone-gif")
+    monkeypatch.setattr(sys, "argv", ["pet", "--uninstall-cleanup", "--purge"])
+    assert uninstall_cleanup.main(config=purge_config) == 0
+    assert calls == [False, True]
+    assert (tmp_path / uninstall_cleanup.PURGE_RESULT_LOG_NAME).is_file()

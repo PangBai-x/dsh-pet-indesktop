@@ -176,14 +176,15 @@ jobs:
           & ISCC.exe @chat
           if ($LASTEXITCODE -ne 0) { throw "ISCC webm-chat failed" }
           # webm 用与 webm-chat 不同的 AppId（docs/ONEDIR_PACKAGING.md 记载的
-          # {{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}}）：两个安装包共用 AppId 会
-          # 互装覆盖对方的卸载登记。
+          # {{b68dac08-41b9-49af-9755-787d0de4e6a0}}）：两个安装包共用 AppId 会
+          # 互装覆盖对方的卸载登记。fork 的两个 AppId 都是独立于上游的新值，
+          # 与上游安装互不覆盖（4.4.59 起）。
           $webm = @(
-            '/DMyAppShortName=dsh-pet-standalone-webm',
-            '/DMyAppExeName=dsh-pet-standalone-webm.exe',
-            '/DMyAppDir=..\dist-onedir\dsh-pet-standalone-webm',
-            '/DMyAppId={{ED2590E4-A968-4E8D-B7C4-75DFE012D0E9}',
-            '/DMyAppDisplay=dsh-pet-standalone (WebM)',
+            '/DMyAppShortName=whale-pet-standalone-webm',
+            '/DMyAppExeName=whale-pet-standalone-webm.exe',
+            '/DMyAppDir=..\dist-onedir\whale-pet-standalone-webm',
+            '/DMyAppId={{b68dac08-41b9-49af-9755-787d0de4e6a0}',
+            '/DMyAppDisplay=Whale Pet (WebM)',
             "/DMyAppVersion=$version",
             'packaging\dsh-pet.iss'
           )
@@ -200,7 +201,7 @@ jobs:
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event.inputs.upload_artifacts == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-pet-standalone-windows-x86_64
+          name: whale-pet-standalone-windows-x86_64
           path: |
             dist-onedir/*-portable.zip
             dist-onedir/*-setup.exe

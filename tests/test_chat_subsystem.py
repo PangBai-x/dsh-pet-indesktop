@@ -2183,6 +2183,28 @@ def test_config_shared_dir_when_no_variant_marker(tmp_path):
     assert cfg.dir == tmp_path / "dsh-pet-standalone"
 
 
+def test_fresh_install_dsh_url_is_blank_in_settings_and_config(tmp_path):
+    """4.4.61：DSH 连接地址出厂留空——初次安装设置页是空框，保存也不写回默认地址。"""
+    from PySide6.QtWidgets import QApplication
+
+    import pet.chat.ai_settings_page as page_mod
+    from pet.config import Config
+
+    app = QApplication.instance() or QApplication([])
+    cfg = Config(tmp_path)
+    assert cfg.get("chat")["dsh"]["base_url"] == ""
+    page = page_mod._AiSettingsPage(cfg)
+    try:
+        assert page.dsh_base_url.text() == "", "初次安装 DSH 地址必须为空"
+        page.save()
+        assert cfg.get("chat")["dsh"]["base_url"] == "", "留空保存仍存空，不写回默认地址"
+        # 运行时仍解析到同机默认（留空=同机默认，连接行为不变）
+        assert cfg.chat_settings().dsh.base_url == "http://127.0.0.1:3001"
+    finally:
+        page.close()
+        app.processEvents()
+
+
 def test_ai_settings_page_writes_no_local_model_keys(tmp_path, monkeypatch):
     """D83/D124：AI 设置页只写连接面与对话外观——桌宠配置里没有本地模型 / 视觉字段可写。"""
     from PySide6.QtWidgets import QApplication

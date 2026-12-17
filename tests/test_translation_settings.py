@@ -9,8 +9,9 @@ D93 形态：供应商是**可以重复添加的实例列表**——「添加供
 
 钉住：添加不消耗下拉选项、可重复添加同类型、顺序只改内存、保存写
 ``translation.providers``（实例列表；旧 ``provider``/``fallback``/顶层编号键不再
-写回）、密钥只进钥匙串（不进 config）且框里预填已存值（眼镜按钮可明文）、
-「填新值 = 替换 / 清空 = 删除 / 没动过 = 不碰」、移除的实例在保存那一刻才清密钥。
+写回）、密钥只进钥匙串（不进 config）且设置页**不显示已存 key**（输入框永远空框
+开始、只打码、不预填不提供明文查看）、「填新值 = 替换 / 留空 = 不碰」、移除的
+实例在保存那一刻才清密钥、出厂默认**一个供应商都没有**（4.4.61）。
 """
 
 from __future__ import annotations
@@ -99,37 +100,57 @@ def test_cards_are_numbered_by_position(host):
     assert "第 1 优先" in _card(widget, "baidu")["order_row"].hint_label.text()
     assert "最后一家" in _card(widget, "aliyun")["order_row"].hint_label.text()
     assert _card(widget, "baidu")["cred_edit"].text() == "baidu-app"
-    # 密钥框预填已存值（默认打码），所以「清空后保存」才是显式删除
-    assert _card(widget, "baidu")["secret_edit"].text() == "old-baidu"
-    assert _card(widget, "baidu")["secret_edit"].echoMode() == QLineEdit.EchoMode.Password
+    # 4.4.61：已存密钥不显示——输入框空框开始、只打码，占位文案说明「已保存」
+    secret = _card(widget, "baidu")["secret_edit"]
+    assert secret.text() == "", "密钥框不能预填已存 key"
+    assert secret.echoMode() == QLineEdit.EchoMode.Password
+    assert "已保存" in secret.placeholderText()
     assert _card(widget, "aliyun")["cred_edit"].text() == "aliyun-ak"
     # 密钥行的状态只在该提醒时占一行（已持久化 → 留白，不打扰）
     assert _card(widget, "baidu")["secret_row"].hint_label.text() == ""
 
 
-def test_default_config_offers_one_card_per_service(tmp_path, monkeypatch):
-    """出厂默认：两家各一条空账号（填编号+密钥即可用，也可以移除）。"""
+def test_default_config_has_no_provider_cards(tmp_path, monkeypatch):
+    """4.4.61：新安装一个供应商都没有（旧版默认两家空账号已废弃）。"""
     monkeypatch.setattr(translation_secrets, "persisted", lambda ref: False)
     monkeypatch.setattr(translation_secrets, "get", lambda ref: "")
     widget = QWidget()
     widget.config = Config(base=tmp_path)
     translation_settings.create_translation_controls(widget)
     try:
-        assert _ids(widget) == ["baidu", "aliyun"]
-        assert _title(widget, "baidu") == "供应商 1 · 百度通用文本翻译"
+        assert _ids(widget) == []
+        assert widget.translation_provider_cards == {}
+        assert widget.translation_empty_hint.isHidden() is False
         assert widget.translation_add_provider_select.count() == 3
     finally:
         widget.close()
 
 
+def test_old_factory_default_empty_pair_is_dropped_on_load(tmp_path, monkeypatch):
+    """从未配置过的升级用户盘上是旧默认「两家空账号」：读入即丢，不显示两张空卡。"""
+    monkeypatch.setattr(translation_secrets, "persisted", lambda ref: False)
+    monkeypatch.setattr(translation_secrets, "get", lambda ref: "")
+    config = Config(base=tmp_path)
+    config.set("translation", {"providers": [
+        {"id": "baidu", "type": "baidu", "appid": ""},
+        {"id": "aliyun", "type": "aliyun", "access_key_id": ""},
+    ]})
+    widget = QWidget()
+    widget.config = config
+    translation_settings.create_translation_controls(widget)
+    try:
+        assert _ids(widget) == []
+        assert widget.translation_empty_hint.isHidden() is False
+    finally:
+        widget.close()
+
+
 # ---------------------------------------------------------------- 增删移
-def test_config_accepts_baidu_llm_but_default_stays_two_cards(tmp_path):
-    """R20 追加：可选类型多了大模型版，出厂默认仍是通用版 + 阿里云两张卡。"""
+def test_config_accepts_baidu_llm_but_default_has_no_cards(tmp_path):
+    """R20 追加：可选类型多了大模型版；4.4.61 起出厂默认空列表。"""
     from pet.config import _default_translation_data
 
-    assert [item["type"] for item in _default_translation_data()["providers"]] == [
-        "baidu", "aliyun"
-    ]
+    assert _default_translation_data()["providers"] == []
     config = Config(base=tmp_path)
     config.set("translation", {"providers": [
         {"id": "baidu_llm", "type": "baidu_llm", "appid": "llm-app"},
@@ -243,9 +264,10 @@ def test_save_writes_the_instance_list_and_keeps_secrets_out_of_config(host):
     assert "new-aliyun-secret" not in dumped
     assert ("set", translation_secrets.ref_for("baidu-2"), "second-secret") in calls
     assert ("set", translation_secrets.ref_for("aliyun"), "new-aliyun-secret") in calls
-    # 框里留的就是当前生效值（预填语义：再保存一次不会再写一遍）
-    assert _card(widget, "baidu-2")["secret_edit"].text() == "second-secret"
-    assert _card(widget, "aliyun")["secret_edit"].text() == "new-aliyun-secret"
+    # 4.4.61：保存后清空输入框（不把 key 留在界面上），占位文案变为已保存
+    assert _card(widget, "baidu-2")["secret_edit"].text() == ""
+    assert _card(widget, "aliyun")["secret_edit"].text() == ""
+    assert "已保存" in _card(widget, "baidu-2")["secret_edit"].placeholderText()
     calls.clear()
     translation_settings.save_translation_settings(widget)
     assert calls == [], "没动过的密钥框不该产生任何钥匙串写入"
@@ -285,15 +307,11 @@ def test_removed_id_is_not_reused_by_a_new_account(host):
 
 
 # ---------------------------------------------------------------- 密钥纪律
-def test_emptying_the_key_field_deletes_it_on_save(host):
-    """删掉框里的内容再保存 = 清除（机主口径：不再有「清除」按钮）。"""
+def test_blank_key_field_keeps_saved_secret(host):
+    """4.4.61：输入框不预填，留空保存 = 不改动已保存的密钥（要删就移除供应商）。"""
     widget, _config, _stored, calls = host
-    _card(widget, "baidu")["secret_edit"].clear()
     translation_settings.save_translation_settings(widget)
-    assert ("clear", translation_secrets.ref_for("baidu"), "") in calls
-    # 没动过的那一家一个字节都不碰
-    assert ("clear", translation_secrets.ref_for("aliyun"), "") not in calls
-    assert ("set", translation_secrets.ref_for("aliyun"), "") not in calls
+    assert calls == [], "空框保存不得清除或写入任何密钥"
 
 
 def test_untouched_key_field_is_not_written_even_when_keyring_is_empty(tmp_path, monkeypatch):
@@ -319,27 +337,23 @@ def test_untouched_key_field_is_not_written_even_when_keyring_is_empty(tmp_path,
         widget.close()
 
 
-def test_eye_button_toggles_plaintext_for_that_card_only(host):
-    """眼镜按钮把密钥明文显示（默认打码），只影响自己那张卡。
-
-    D95：按钮是输入框内的 trailing action（行内，不占额外宽度），所以两行控件同宽、
-    右对齐后上下对齐。
-    """
+def test_key_is_never_prefilled_or_revealable(host):
+    """4.4.61：截图翻译里不显示 key——不预填、没有明文查看按钮、保存后即清空。"""
     widget, _config, _stored, _calls = host
-    card = _card(widget, "baidu")
-    eye = card["secret_action"]
-    assert eye is not None and eye.isCheckable()
-    assert eye.objectName() == "translationSecretReveal"
-    field = card["secret_edit"]
-    assert field.echoMode() == QLineEdit.EchoMode.Password
-
-    eye.trigger()  # 点一下 = 切到明文
-    assert field.echoMode() == QLineEdit.EchoMode.Normal
-    assert "隐藏" in eye.toolTip()
-    assert _card(widget, "aliyun")["secret_edit"].echoMode() == QLineEdit.EchoMode.Password
-
-    eye.trigger()
-    assert field.echoMode() == QLineEdit.EchoMode.Password
+    for entry_id in ("baidu", "aliyun"):
+        card = _card(widget, entry_id)
+        field = card["secret_edit"]
+        assert field.text() == ""
+        assert field.echoMode() == QLineEdit.EchoMode.Password
+        assert "secret_action" not in card
+        assert not field.actions()
+    _add(widget, "baidu_llm")
+    fresh = _card(widget, "baidu_llm")["secret_edit"]
+    assert fresh.text() == ""
+    assert fresh.placeholderText() == "key"
+    fresh.setText("typed-secret")
+    translation_settings.save_translation_settings(widget)
+    assert fresh.text() == "", "保存后输入框必须清空，不在界面上留 key"
 
 
 def test_appid_and_key_rows_are_built_the_same_way(host):

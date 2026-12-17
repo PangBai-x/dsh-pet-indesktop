@@ -46,11 +46,22 @@ from pet.voice_chime import (
     normalize_chime_config,
     pick_quote,
     quote_day_order,
+    synth_attempts,
 )
 from pet.voice_chime_quotes import CHINESE_QUOTES, ENGLISH_QUOTES
 
 
 # ---------------------------------------------------------------- 配置默认值与清洗
+
+
+def test_fallback_is_always_on_and_old_switch_is_gone():
+    """4.4.61：删除「失败自动回退」开关——主后端失败总是回退后备后端。"""
+    assert "voice_chime_tts_fallback" not in default_chime_config()
+    assert "voice_chime_tts_fallback" not in normalize_chime_config({})
+    # 旧配置里残留的 fallback=False 被忽略，链里仍带后备 edge
+    ids = [attempt.provider for attempt in synth_attempts({"backend": "sapi", "fallback": False})]
+    assert ids[0] == "sapi"
+    assert "edge" in ids, "主后端失败必须自动回退 edge（开关已删除）"
 
 
 def test_default_chime_config_has_all_flat_keys():
@@ -66,7 +77,6 @@ def test_default_chime_config_has_all_flat_keys():
         "voice_chime_custom_quotes_zh",
         "voice_chime_custom_quotes_en",
         "voice_chime_tts_backend",
-        "voice_chime_tts_fallback",
         "voice_chime_voice",
         "voice_chime_rate",
         "voice_chime_pitch",

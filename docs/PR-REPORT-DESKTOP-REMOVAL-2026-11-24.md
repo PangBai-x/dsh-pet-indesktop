@@ -64,7 +64,7 @@ desktop profile 桥接安装、设置页桌面端选项与菜单入口全部删�
 | `docs/INDEX.md` | +1 / −0 | PR 报告存档登记。 |
 
 工作区侧另有：设计稿 D14/§17-17/D26、`docs/DEVELOPMENT.md`、`docs/服务器部署教程.md` v0.3、
-`AGENTS.md`、`docs/fork-deltas.md` D41、`docs/INDEX.md` 登记（不在 vendor git）。
+`AGENTS.md`、`docs/fork-deltas.md` D41、`docs/INDEX.md` 登记（2026-12-17 起台账与桌宠文档均在本仓内）。
 
 ## 三、性能分析
 

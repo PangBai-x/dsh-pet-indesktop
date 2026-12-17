@@ -3,7 +3,7 @@
 > **基线**：`34d810b1`（上游 v4.4.0 main，fork 起点）
 > **分支**：`main`（fork 工作树，随 `docs/fork-deltas.md` D27 条目）　**日期**：`2026-11-23`
 > **范围**：80 个文件（pet 源码 25 改 + 9 删、测试 39 = 15 删 + 24 改、依赖 1、清理 1（bench 脚本）、docs 4（README/AGENTS/DEV-HANDOVER/INDEX + 本报告））
-> **关联**：[fork-deltas.md（workspace 文档）D27 条目](../../../docs/fork-deltas.md)；
+> **关联**：[fork-deltas.md（本仓台账）D27 条目](fork-deltas.md)；
 > 设计稿 §14.4 D27（workspace：docs/DSH原生人格与多通道-设计稿-v1.0.md）
 
 ## 一、核心特性
