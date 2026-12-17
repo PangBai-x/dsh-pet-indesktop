@@ -202,6 +202,99 @@ def test_passthrough_armed_immediately_when_already_fullscreen():
     assert host.mouse_through is True
 
 
+def test_fs_watch_loop_probes_when_only_passthrough_on():
+    """4.4.62 回归：隐藏关 + 穿透开也必须探测。
+
+    旧写法探测门只看 ``auto_hide_fullscreen``，穿透档（隐藏必须关）永远
+    不探测 → 全屏穿透不生效。
+    """
+
+    class _Stop:
+        def __init__(self):
+            self.waits = 0
+
+        def wait(self, _t):
+            self.waits += 1
+            return self.waits > 4
+
+        def is_set(self):
+            return self.waits > 4
+
+    class _Signal:
+        def __init__(self):
+            self.hits = []
+
+        def emit(self, hit):
+            self.hits.append(hit)
+
+    class _WatchHost:
+        def __init__(self, *, auto_hide, passthrough):
+            self.auto_hide_fullscreen = auto_hide
+            self.fullscreen_passthrough = passthrough
+            self._fs_stop = _Stop()
+            self._fs_last = False
+            self.fullscreen_changed = _Signal()
+            self.probes = 0
+
+        def _fg_fullscreen_probe(self):
+            self.probes += 1
+            return True, "fake"
+
+    def _ticks():
+        yield 0.0
+        base = 1.5
+        while True:
+            yield base
+            base += 1.0
+
+    host = _WatchHost(auto_hide=False, passthrough=True)
+    window_screen.fs_watch_loop(host, monotonic=_ticks().__next__)
+    assert host.probes >= 1, "穿透档必须探测全屏"
+    assert host.fullscreen_changed.hits == [True]
+
+    off = _WatchHost(auto_hide=False, passthrough=False)
+    window_screen.fs_watch_loop(off, monotonic=_ticks().__next__)
+    assert off.probes == 0, "两项全关不探测"
+    assert off.fullscreen_changed.hits == []
+
+
+def test_hide_branch_clears_stale_passthrough_flag():
+    """从穿透态切回隐藏态：必须先清自动穿透标志，防「隐藏了仍穿透」。"""
+    host = _FakeHost(auto_hide=True, passthrough=True)
+    host._auto_fullscreen_passthrough = True
+    window_screen.on_fullscreen_changed(host, True)
+
+    assert host.hidden_calls == 1
+    assert host._auto_fullscreen_passthrough is False
+    assert host.mouse_through is False
+
+
+def test_set_auto_hide_off_while_fullscreen_switches_to_passthrough():
+    """4.4.62 回归：已全屏时关掉自动隐藏 → 立即从隐藏切到穿透。"""
+    host = _FakeHost(auto_hide=True, passthrough=True)
+    host._fs_last = True
+    window_screen.on_fullscreen_changed(host, True)
+    assert host._auto_hidden is True and host.mouse_through is False
+
+    window_screen.set_auto_hide_fullscreen(host, False)
+    assert host._auto_hidden is False
+    assert host._auto_fullscreen_passthrough is True
+    assert host.mouse_through is True
+
+
+def test_set_auto_hide_on_while_fullscreen_switches_back_to_hide():
+    """反向：已全屏穿透时打开自动隐藏 → 隐藏优先，清穿透。"""
+    host = _FakeHost(auto_hide=False, passthrough=True)
+    host._fs_last = True
+    window_screen.on_fullscreen_changed(host, True)
+    assert host.mouse_through is True and host._auto_hidden is False
+
+    window_screen.set_auto_hide_fullscreen(host, True)
+    assert host._auto_hidden is True
+    assert host._auto_fullscreen_passthrough is False
+    assert host.mouse_through is False
+
+
 def test_set_fullscreen_passthrough_persists_and_clears_flag():
     host = _FakeHost(auto_hide=False, passthrough=True)
     host._auto_fullscreen_passthrough = True

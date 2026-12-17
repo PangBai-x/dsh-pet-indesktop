@@ -53,12 +53,10 @@ from ..voice_chime import (
     DEFAULT_BACKEND,
     DEFAULT_SHOW_BUBBLE,
     DEFAULT_SHOW_QUOTE,
-    DEFAULT_VOICE_ENABLED,
     DEFAULT_VOLUME,
     SCHEDULE_KEYS,
     SCHEDULE_LABELS,
     clean_backend,
-    clean_flag,
     clean_schedule,
     clean_volume,
 )
@@ -104,7 +102,7 @@ class VoiceChimeSettingsPage(QWidget):
         # ---- 合成后端（provider 驱动）----
         self.backend_select = ModernSelect(self, width=230)
         # D54：设置页只出现「设置页可配」的本地引擎（edge / sapi）；插件合成不占
-        # 引擎下拉（in_settings=False），由上面的语音总开关（voice_enabled）安排。
+        # 引擎下拉（in_settings=False，插件合成由链序逻辑安排）。
         for provider in tts.settings_providers():
             self.backend_select.addItem(provider.label, provider.id)
         self.backend_select.setCurrentData(
@@ -112,16 +110,8 @@ class VoiceChimeSettingsPage(QWidget):
         )
         self.backend_select.currentIndexChanged.connect(self._refresh_backend_controls)
 
-        # 语音总开关（D86，取代 D54 的「使用插件的语音合成」）：开 = 插件合成排链首、
-        # 失败退本地引擎；关 = 所有 TTS 静音。插件侧没有本地配置面（供应商/凭据/
-        # 音色全在插件）。
-        self.voice_enabled_check = ToggleSwitch(self)
-        self.voice_enabled_check.setChecked(
-            clean_flag(
-                self.config.get("voice_enabled", DEFAULT_VOICE_ENABLED),
-                DEFAULT_VOICE_ENABLED,
-            )
-        )
+        # 4.4.62：语音总开关（D86）删除——每个发声功能各自有语音播报开关，
+        # TTS 域只剩引擎选择与引擎参数（本地兜底）。
 
         provider_rows: list[SettingRow] = []
         # 后端参数行按后端分块交给折叠编排：当前后端平铺在最上面，其余后端各自折叠
@@ -181,8 +171,8 @@ class VoiceChimeSettingsPage(QWidget):
         self.preview_btn.clicked.connect(self._on_preview_clicked)
 
         # ---- Layout ----
-        # D92：行分两套归属——TTS 域只留「语音总开关 + 本地引擎/凭据」；报时
-        # （基础设置 / 报时音与气泡 / 台词歌词）整组归「功能 · 语音报时」。
+        # 行分两套归属——TTS 域只留本地引擎/凭据；报时（基础设置 / 报时音与气泡 /
+        # 台词歌词）整组归「功能 · 语音报时」。
         # 本页自身不显示（行会被域装配搬走），这里保留分区只为控件持有与显隐编排。
         base_rows = [
             SettingRow("voice_chime_enabled", "启用语音报时", "到点念一句时间。免打扰期间不出声，气泡照旧攒着。", self.enabled_check),
@@ -241,19 +231,8 @@ class VoiceChimeSettingsPage(QWidget):
         ]
         root.addWidget(SettingsSection("台词/歌词", quote_rows, self))
 
-        #: TTS 域行（总开关 + 本地引擎/凭据）：D92 起「语音」域改名 TTS，只留这些。
-        self.tts_rows = [
-            SettingRow(
-                "voice_enabled",
-                "语音",
-                "开启后所有语音都优先用鲸鱼娘插件的语音合成（音色在插件里配），"
-                "连不上或插件没配供应商时自动退回下面的本地引擎；关闭后所有语音"
-                "都不发声。",
-                self.voice_enabled_check,
-                parent=self,
-            ),
-            *local_engine_rows,
-        ]
+        #: TTS 域行（本地引擎/凭据）：4.4.62 起总开关删除，只留引擎配置。
+        self.tts_rows = [*local_engine_rows]
         #: 报时功能行：归「功能 · 语音报时」。
         self.chime_rows = [*base_rows, *sound_rows, *quote_rows]
 
@@ -434,7 +413,6 @@ class VoiceChimeSettingsPage(QWidget):
         self.config.set("voice_chime_custom_quotes_zh", self.custom_zh_edit.toPlainText().strip())
         self.config.set("voice_chime_custom_quotes_en", self.custom_en_edit.toPlainText().strip())
         self.config.set("voice_chime_tts_backend", clean_backend(self.backend_select.currentData()))
-        self.config.set("voice_enabled", self.voice_enabled_check.isChecked())
         for provider in tts.settings_providers():
             for spec in provider.fields:
                 if spec.kind == "secret":

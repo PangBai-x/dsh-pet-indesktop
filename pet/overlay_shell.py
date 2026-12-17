@@ -4190,17 +4190,31 @@ class OverlayShell(QObject):
         设置只在主屏生效）。
         """
         self._user_mouse_through = bool(self._config.get("mouse_through", False))
-        # D48（2026-11-26）：全屏穿透（优先于全屏隐藏）与捕获排除都是整窗键
-        self._fullscreen_passthrough = bool(self._config.get("fullscreen_passthrough", False))
+        # D48（2026-11-26）：全屏穿透 / 全屏隐藏（D50 隐藏优先）与捕获排除都是整窗键。
+        # 4.4.62：_auto_hide_fullscreen 也必须随配置刷新——此前只刷新了穿透侧，
+        # 运行期关掉「全屏时自动隐藏」后回调仍按旧值走隐藏，穿透永远不生效。
+        old_passthrough = bool(getattr(self, "_fullscreen_passthrough", False))
+        old_auto_hide = bool(getattr(self, "_auto_hide_fullscreen", True))
+        new_passthrough = bool(self._config.get("fullscreen_passthrough", False))
+        new_auto_hide = bool(self._config.get("auto_hide_fullscreen", True))
+        fs_flags_changed = (new_passthrough != old_passthrough
+                            or new_auto_hide != old_auto_hide)
+        self._fullscreen_passthrough = new_passthrough
+        self._auto_hide_fullscreen = new_auto_hide
         self._hide_from_capture = bool(self._config.get("hide_from_capture", False))
         self._apply_effective_mouse_through()
         self.set_on_top(bool(self._config.get("on_top", True)), persist=False)
         for host in self._hosts:
             self._apply_host_window_caps(host)
         self._sync_sprite_settings()
-        self._watcher.set_fullscreen_enabled(
-            bool(self._config.get("auto_hide_fullscreen", True))
-            or bool(self._config.get("fullscreen_passthrough", False)))
+        self._watcher.set_fullscreen_enabled(new_auto_hide or new_passthrough)
+        # 开关变了且此刻正处于全屏：按新口径立即收敛（隐藏优先；穿透需隐藏关）。
+        # set_fullscreen_enabled(False) 自己会补发 False 回调，这里只在仍启用时补。
+        if fs_flags_changed and getattr(self._watcher, "_fs_last", False):
+            if new_auto_hide or new_passthrough:
+                self._on_fullscreen_changed(True)
+            else:
+                self._on_fullscreen_changed(False)
         # 预测预热提前量（config predict_prewarm_lead_ms，范围 200-600，0=关）
         try:
             lead_ms = int(self._config.get("predict_prewarm_lead_ms", 350) or 350)
@@ -4510,6 +4524,10 @@ class OverlayShell(QObject):
                     self._apply_effective_mouse_through()
                     self._note_sprite_visibility_changed()
                 return
+            # 隐藏优先：从穿透档切回隐藏档时先清掉自动穿透，防「隐藏了仍穿透」
+            if getattr(self, "_auto_fullscreen_passthrough", False):
+                self._auto_fullscreen_passthrough = False
+                self._apply_effective_mouse_through()
             if not self._auto_hidden and self._any_host_visible():
                 self._auto_hidden = True
                 self._hide_bubble_for_visibility()

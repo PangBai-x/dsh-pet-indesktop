@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 213 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 214 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -226,6 +226,7 @@
 | R30 / 12-18 · 交叉审查修正（Linux/macOS 发布） | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 | R30 / 12-18 · 落实复审建议——主套件重试只限 exit 139 + Linux/macOS 产物瘦身（`scripts/slim_bundle_posix.py`） | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 | R30 / 12-18 · 三端只保留 Chat 变体——删除无 Chat 变体 webm/gif 与 `packaging/pet_entry_no_chat.py`，CI 只构建 `webm-chat` | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
+| R31 / 12-18 · TTS 总开关删除（各功能用自己的语音播报开关）+ 未配 DSH 时 edge 失败落 SAPI 兜底 + 全屏自动鼠标穿透修复（4.4.62） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.62 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4079,3 +4080,18 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **Release `v4.4.61` 清理**：删 4 个非 chat 资产（`whale-pet-standalone-webm-linux-x86_64.zip` id 896646676、`webm-macos-arm64.zip` 896822759、`webm-portable.zip` 895748397、`webm-setup.exe` 895752698，均 204）；PATCH 正文删「无 AI 对话」下载行与 4 行 SHA-256 表，末尾追加「2026-12-18 起三端只提供 Chat 变体（`webm-chat`）；无 AI 对话的 WebM 变体已删除，不再构建或发布」；现资产 4 个（webm-chat 的 linux / macos / portable / setup）。
 - **验证**：受影响 17 个测试文件 731 passed / 1 skipped、ruff 净；本地并行全量 `scripts/run_parallel_suite.py` 363 文件 / 7313 用例 **7298 passed / 15 skipped / 0 failed**（201.0s）；`git diff --check` 净。手动 dispatch 单变体验证（`source_ref=e1acdc1`，`upload_artifacts=false`，均 success）：Linux run `50151369679`——主套件 7145 passed / 95 skipped（722.29s），webm lifecycle 40 passed / 1 skipped，`[slim] linux: removed 125 files (11.83 MB), linked 0 duplicates`，zip 只产 `whale-pet-standalone-webm-chat-linux-x86_64.zip` 494,530,837 B，解压后符号链接 71 个、可执行位保留；macOS run `50151381826`——主套件 7152 passed / 88 skipped（722.05s），`[slim] macos: removed 146 files (17.41 MB), linked 0 duplicates`，zip 只产 `whale-pet-standalone-webm-chat-macos-arm64.zip` 348,670,761 B，解压后符号链接 232 个、可执行位保留。
 - **主仓侧**：`AGENTS.md` 打包条改为 `scripts/build_onedir.ps1 -Variant webm-chat`（注明三端只出 Chat 变体、无 Chat 变体与 `pet_entry_no_chat.py` 已删、`gif-chat` 仅本地调试），`docs/pet-suite-changes.md` 追加同日一段（主仓提交 `98da9cf`）。
+
+---
+
+### ▌R31 · TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62）
+
+---
+
+**R31 / 2026-12-18 追加：TTS 总开关删除（各功能用自己的语音播报开关）+ 未配 DSH 时 edge 失败落 SAPI 兜底 + 全屏自动鼠标穿透修复（4.4.62）**。用户口径：「TTS-语音开关可以删了。好像所有发声的功能都有语音播报的开关，你看下是不是，如果是的话，这个总开关就删了吧，用每个功能的开关来控制。我另一台电脑安装桌宠后，没有配置dsh，点击桌宠时提示语音合成失败，好像并没有使用桌宠自带的edga」「而且我全屏时，全屏自动鼠标穿透也没生效」。
+
+- **核实总开关冗余**：六个发声功能都有各自开关——报时 `voice_chime_enabled`、节日提醒 `festival_reminder_speak`、抽签 `divination_speak`、待办提醒 `todo_reminder_speak`、点击台词 `self_talk_speak_enabled`（并需 `click_show_self_talk`）、助手回复朗读 `chat_reply_voice_enabled`（语音输入回复复用此门），确认 D86 的 `voice_enabled` 总开关无独立职责。
+- **总开关删除（`voice_enabled` 退役）**：`pet/app.py` 删 `_voice_master_enabled` 与 8 处门控条件（`_festival_speak_wanted` / `_self_talk_speak_wanted` / `_divination_speak_wanted` / `_todo_speak_wanted` / `_chime_wanted` / `_chat_reply_voice_wanted` / `ensure_audio_channel` / `precache_self_talk_voice`）；`pet/voice_chime.py` 删 `DEFAULT_VOICE_ENABLED`，默认值/归一化不再输出该键；`pet/voice/chime_service.py` 删 5 处总开关闸（`say_now` / `speak` / `precache` / `_maybe_precache` / `_fire`）；`pet/voice/chime_settings.py` 删总开关 `SettingRow`、`voice_enabled_check` 与保存写入；`pet/config.py` 默认值 / reload 白名单删键，`save()` 退役键列表加入 `voice_enabled`（旧配置残留值保存时清掉，残留键运行期不再生效）；`pet/features.py` / `settings_search.py`（`tts` / `语音合成` 别名改指 `voice_chime_tts_backend`）/ `settings_page_guide.py` / `modern_settings_dialog.py` / `tts/dsh.py` / `chat/widgets.py` / `settings_pet_controls.py` 同步；TTS 域只剩「本地语音引擎」一组（`tests/test_settings_sidebar_and_chrome.py` 的 `DOMAINS_WITH_ONE_GROUP` 快照加 `TTS`，`test_desktop_pet_features.py` 分区标题去掉「语音合成」）。
+- **「没配 DSH 时点击提示语音合成失败」排查**：本机实测 4.4.61 构建产物含完整 edge-tts（`verify_bundle_tts.py` 1907 frozen / 27 required / 无缺失），未配置 DSH 时 `synth_attempts` 跳过未注册的 dsh、默认链为 `['edge', 'sapi']`，本机 edge 合成成功（9216 B wav）、sapi 可用；代码层不存在「未配 DSH 阻断本地 edge」的路径。用户另一台机器的具体失败日志未拿到，外部网络 / 被拦无法本机复现。**兜底加固**：`pet/tts/sapi.py` `SapiTtsProvider.is_fallback` 由 `False` 改 `True`——edge 失败（断网 / 被拦等）时自动落 Windows 原生 SAPI 兜底，不再直接报「语音合成失败」。
+- **全屏自动穿透不生效（三处根因）**：① `pet/overlay_shell.py` `_apply_window_capabilities` 只刷新 `_fullscreen_passthrough` 未刷新 `_auto_hide_fullscreen`，运行期关掉「全屏时自动隐藏」后回调仍按旧值走隐藏 → 补同步两键，且开关变化而当前已全屏时立即 `_on_fullscreen_changed` 收敛（新开→True，全关→False）；② `pet/window_screen.py` `fs_watch_loop` 探测门、`pet/multi_window_shared.py` `SharedFullscreenWatcher._any_fullscreen_wants`、`pet/app.py` `_on_shared_fullscreen` 逐窗过滤都只看 `auto_hide_fullscreen`——隐藏关 + 穿透开时根本不探测 / 不扇出 → 三处均改为 `auto_hide_fullscreen or fullscreen_passthrough`；③ 隐藏分支前清 `_auto_fullscreen_passthrough` 并重算有效穿透，`set_auto_hide_fullscreen` / `set_fullscreen_passthrough` 在全屏中切换时按最后一次探测结果立即调用 `on_fullscreen_changed(True)` 收敛；`FULLSCREEN_PASSTHROUGH_HINT` 文案改为「隐藏优先：同时开着『全屏时自动隐藏』时先按隐藏处理，要用穿透请关闭那一项」（D50 口径，旧文案写「本项优先」误导）。
+- **测试**：改写 `tests/test_voice_chime.py`（默认键不含 `voice_enabled` + 断言不存在、新增 edge 失败回退 sapi 链）、`test_voice_chime_settings_layout.py`（总开关控件已删 + `sapi.is_fallback is True`）、`test_voice_chime_service.py`（残留键不再静音 / 不挡试听）、`test_tts_dsh.py`、`test_config_schema.py`（白名单删键）、`test_menu_layout.py`、`test_settings_page_guide.py`、`test_feature_modules_gating.py`（5 条改为无总开关下各功能自门控）、`test_self_talk_voice_precache.py`（夹具把 sapi 一并判不可用，防兜底掩盖失败分支）；新增全屏穿透回归 7 条——`test_window_privacy.py` 4 条（`fs_watch_loop` 仅穿透也探测、隐藏分支清残留穿透、全屏中切自动隐藏/穿透双向收敛）、`test_overlay_window_capabilities.py` 1 条（刷新同步 `_auto_hide_fullscreen` 并按穿透收敛）、`test_single_process_shared.py` 2 条（共享广播到仅穿透窗、`_any_fullscreen_wants` 认穿透）。
+- **验证**：受影响切片 97 passed / 59 passed；ruff 净；全量并行 `scripts/run_parallel_suite.py` 363 文件 / 7321 用例 **7306 passed / 15 skipped / 0 failed / 0 errors**；版本号 `4.4.61` → `4.4.62`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步；未打包、未发 Release）。

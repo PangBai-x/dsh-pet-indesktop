@@ -105,9 +105,10 @@ ROW_ALIASES: dict[str, tuple[str, ...]] = {
     #    DSH 连接（D91 新一级域，原「AI 与对话」）= 「启用 DSH 原生后端」+
     #    对话窗口（对话外观也在这域）。键写小写：查询在 ``find_matches`` 里已
     #    lowered，别名表按小写比对（同 ``dry-run``）。
-    #    TTS（D92 起「语音」域改名）：照侧栏念 TTS 的人落到语音总开关。
-    "tts": ("voice_enabled",),
-    "语音合成": ("voice_enabled",),
+    #    TTS（D92 起「语音」域改名）：照侧栏念 TTS / 语音合成的人落到语音引擎行
+    #    （4.4.62 起总开关已删，域里只剩本地引擎）。
+    "tts": ("voice_chime_tts_backend",),
+    "语音合成": ("voice_chime_tts_backend",),
     "dsh 连接": ("dsh_enabled", "chat_ui_style"),
     "dsh连接": ("dsh_enabled", "chat_ui_style"),
     #    旧域名「AI 与对话」（D91 已退役，内容并入 DSH 连接）：老用户照旧念法搜，

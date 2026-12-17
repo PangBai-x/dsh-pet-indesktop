@@ -66,7 +66,13 @@ def fs_watch_loop(host, *, monotonic=None) -> None:
         if shiboken6.isValid(host) is False:
             return
         now = clock()
-        if not host.auto_hide_fullscreen or now < next_fullscreen:
+        # 4.4.62：全屏探测门必须同时认「全屏穿透」——D50 隐藏优先，想用穿透
+        # 必须关掉「全屏时自动隐藏」，旧写法只看 auto_hide_fullscreen 会让
+        # 穿透档永远不探测（全屏穿透不生效）。
+        if not (host.auto_hide_fullscreen
+                or bool(getattr(host, 'fullscreen_passthrough', False))):
+            continue
+        if now < next_fullscreen:
             continue
         next_fullscreen = now + 1.0
         try:
@@ -118,6 +124,12 @@ def on_fullscreen_changed(host, hit: bool) -> None:
             host._auto_fullscreen_passthrough = True
             host._apply_effective_mouse_through()
             return
+        # 隐藏档（或两项都关）：清掉上一次的自动穿透，防「隐藏了但仍是穿透」
+        if getattr(host, '_auto_fullscreen_passthrough', False):
+            host._auto_fullscreen_passthrough = False
+            host._apply_effective_mouse_through()
+        if not host.auto_hide_fullscreen:
+            return
         if not host._auto_hidden and host.isVisible():
             host._auto_hidden = True
             host._speech_bubble.hide()
@@ -132,7 +144,7 @@ def on_fullscreen_changed(host, hit: bool) -> None:
 
 
 def set_fullscreen_passthrough(host, on: bool) -> None:
-    """全屏时鼠标穿透开关（D48；与「全屏时自动隐藏」同时开时本项优先）。"""
+    """全屏时鼠标穿透开关（D48；D50 隐藏优先——需关闭「全屏时自动隐藏」）。"""
     on = bool(on)
     host.fullscreen_passthrough = on
     host.cfg.set('fullscreen_passthrough', on)
@@ -140,11 +152,10 @@ def set_fullscreen_passthrough(host, on: bool) -> None:
     if not on:
         host._auto_fullscreen_passthrough = False
         host._apply_effective_mouse_through()
-    elif (not host.auto_hide_fullscreen and getattr(host, "_fs_last", False)
-          and not host._auto_fullscreen_passthrough):
-        # 打开开关时已处于全屏：按最后一次探测结果立即生效（探测只在翻转时发信号）
-        host._auto_fullscreen_passthrough = True
-        host._apply_effective_mouse_through()
+    if getattr(host, "_fs_last", False):
+        # 开关变化时已处于全屏：按最后一次探测结果立即收敛（穿透开且隐藏关→穿透；
+        # 否则按隐藏优先处理）
+        on_fullscreen_changed(host, True)
     if host._watch_required():
         host._start_fs_watch()
     else:
@@ -183,7 +194,9 @@ def set_auto_hide_fullscreen(host, on: bool) -> None:
         host._start_fs_watch()
     else:
         host._stop_fs_watch()
-    if not host.auto_hide_fullscreen and host._auto_hidden:
+    if getattr(host, "_fs_last", False):
+        on_fullscreen_changed(host, True)
+    elif not host.auto_hide_fullscreen and host._auto_hidden:
         host._auto_hidden = False
         host.show()
 

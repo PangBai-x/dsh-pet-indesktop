@@ -857,7 +857,8 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     assert owner("menu_theme") == "菜单"
     assert owner("dsh_base_url") == "DSH 连接"  # D91：DSH 连接升为一级域
     # D92：「语音」域改名 TTS，只留引擎/凭据；报时功能归「功能」域。
-    assert owner("voice_enabled") == "TTS"
+    # 4.4.62：总开关行删除。
+    assert dialog.findChild(SettingRow, "settingRow_voice_enabled") is None
     assert owner("voice_chime_tts_backend") == "TTS"
     assert owner("voice_chime_enabled") == "功能"
     assert owner("file_interpret_enabled") == "功能"
@@ -968,8 +969,8 @@ def _section_title(section) -> str:
 
 
 def test_tts_domain_owns_only_engine_rows(tmp_path, monkeypatch):
-    """D92：「TTS」域（原「语音」）只收 TTS 自身的配置——语音总开关 + 本地引擎/凭据；
-    报时与节日提醒整组归「功能」域。
+    """D92：「TTS」域（原「语音」）只收 TTS 自身的配置——本地引擎/凭据（4.4.62
+    起总开关删除）；报时与节日提醒整组归「功能」域。
 
     音效类不属此域：点击音效回「互动 · 点击反馈」、碰撞音效回「桌宠」碰撞组
     （见下面两个用例）；Agent 提示音效已随 D91 整体退役。
@@ -989,9 +990,9 @@ def test_tts_domain_owns_only_engine_rows(tmp_path, monkeypatch):
         features_page = dialog.pages.widget(labels.index("功能"))
         automation_page = dialog.pages.widget(labels.index("Agent 联动"))
 
-        # TTS 域：语音总开关 + 引擎/回退 + provider 字段/凭据行。
+        # TTS 域：引擎 + provider 字段/凭据行（总开关行已删）。
         tts_keys = (
-            "voice_enabled", "voice_chime_tts_backend",
+            "voice_chime_tts_backend",
             "tts_credentials",
         )
         for key in tts_keys:
@@ -1043,9 +1044,10 @@ def test_tts_domain_owns_only_engine_rows(tmp_path, monkeypatch):
             "你的生日",
             "少用项",
         ]
-        # TTS 域是两个分区：语音合成 + 本地语音引擎。
+        # TTS 域只剩一个分区：本地语音引擎（4.4.62 起总开关分区删除）。
         assert [label.text() for label in tts_page.findChildren(
-            settings_mod.QLabel, "sectionTitle")] == ["语音合成", "本地语音引擎"]
+            settings_mod.QLabel, "sectionTitle")] == ["本地语音引擎"]
+        assert dialog.findChild(SettingRow, "settingRow_voice_enabled") is None
 
         # 音效类三组都不在 TTS 域（各自回原功能分组，行本身仍照常存在）。
         for setting_id in (

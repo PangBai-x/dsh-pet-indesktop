@@ -1310,9 +1310,9 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
         "显示", "菜单外观", "对话窗口", "内容与布局",
         # D83：视觉能力组退役，视觉模型配置归 DSH 插件设置
         "DSH 连接",
-        # D92：「语音」域改名 TTS，只留引擎/凭据（语音合成 + 本地语音引擎）；
+        # D92：「语音」域改名 TTS，只留引擎/凭据；4.4.62 总开关删除后只剩「本地语音引擎」；
         # 语音报时与节日提醒搬进「功能」域，各自成页（报时一张平卡 + 节日五张卡）。
-        "语音合成", "本地语音引擎", "语音报时",
+        "本地语音引擎", "语音报时",
         "何时提醒", "提醒哪些日子", "怎么提醒", "你的生日", "少用项",
     }.issubset(set(section_titles))
     if hasattr(dialog, "pro_enabled_check"):

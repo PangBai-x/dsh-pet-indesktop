@@ -64,6 +64,13 @@ def test_fallback_is_always_on_and_old_switch_is_gone():
     assert "edge" in ids, "主后端失败必须自动回退 edge（开关已删除）"
 
 
+def test_default_chain_falls_back_to_sapi_when_edge_fails():
+    """4.4.62：默认 edge 主链失败时自动回退 Windows 本地 SAPI（断网/被拦兜底）。"""
+    ids = [attempt.provider for attempt in synth_attempts({"backend": "edge"})]
+    assert ids[0] == "edge"
+    assert "sapi" in ids, "edge 失败必须能回退 SAPI 本地语音"
+
+
 def test_default_chime_config_has_all_flat_keys():
     """默认配置与 config.py 平铺键一一对应，且调度模式合法。"""
     cfg = default_chime_config()
@@ -82,9 +89,9 @@ def test_default_chime_config_has_all_flat_keys():
         "voice_chime_pitch",
         "voice_chime_sapi_rate",
         "voice_chime_sapi_voice",
-        # D86：语音总开关（取代 D54 的插件合成开关；供应商/凭据/音色全在 DSH 插件）
-        "voice_enabled",
+        # 4.4.62：语音总开关 voice_enabled 删除，各功能用自己的语音播报开关。
     }
+    assert "voice_enabled" not in cfg
     assert cfg["voice_chime_schedule"] in SCHEDULE_KEYS
     assert cfg["voice_chime_enabled"] is False  # 默认关闭：主动打扰型功能，用户显式开启
     assert cfg["voice_chime_tts_backend"] == DEFAULT_BACKEND  # 默认后端免凭据，开箱即有声

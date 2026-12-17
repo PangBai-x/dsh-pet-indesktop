@@ -168,7 +168,10 @@ def find_voice(description: str):
 class SapiTtsProvider(TtsProvider):
     id = PROVIDER_ID
     label = LABEL
-    is_fallback = False
+    # 4.4.62：SAPI 是 edge 的后备（同模块 docstring：断网 / 代理异常 / 服务端
+    # 抖动时的兜底）。此前 is_fallback=False，默认 edge 主链失败时链里只剩自己，
+    # 从没走到 SAPI；打开后 edge → sapi 自动回退。
+    is_fallback = True
     availability_code = AVAILABILITY_CODE
     unavailable_message = MISSING_MESSAGE
     fields = (

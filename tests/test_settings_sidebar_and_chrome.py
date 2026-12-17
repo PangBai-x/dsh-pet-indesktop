@@ -457,10 +457,11 @@ def test_save_and_exit_button_asks_for_the_save_icon(tmp_path, monkeypatch):
 
 
 #: 一级能力域的准入判据（`docs/SETTINGS-CHANGE-GATES.md`「准入记录」末段）：新增一级域须
-#: "代表长期独立用户目标、预计包含**至少两个**稳定设置组"。下面这两个域是该判据落地之前
+#: "代表长期独立用户目标、预计包含**至少两个**稳定设置组"。下面这些域是该判据落地之前
 #: 就在的既成事实，作为快照豁免；它们现在是 1 组就写 1 组——将来变多，这条断言会逼你更新
 #: 快照，免得豁免名单悄悄扩大成垃圾桶。
-DOMAINS_WITH_ONE_GROUP = {"更新"}
+#: 4.4.62：TTS 域删除语音总开关（voice_enabled）后只剩「本地语音引擎」一组（既成事实）。
+DOMAINS_WITH_ONE_GROUP = {"更新", "TTS"}
 
 
 def test_new_top_level_domain_must_own_at_least_two_setting_groups(tmp_path, monkeypatch):

@@ -196,18 +196,15 @@ def test_switching_backend_puts_it_on_top_and_folds_the_others(tmp_path):
         assert keys[header_at + 1 : header_at + 1 + len(own)] == own
 
 
-def test_voice_master_switch_is_present_and_persisted(tmp_path):
-    """D86：语音总开关在语音卡上（行名「语音」），关掉会随保存落盘。"""
+def test_voice_master_switch_is_gone(tmp_path):
+    """4.4.62：语音总开关删除——TTS 域只剩本地引擎配置，不再有总开关控件/行。"""
     page = _page(tmp_path)
-    assert page.voice_enabled_check.isChecked() is True
-
-    page.voice_enabled_check.setChecked(False)
+    assert not hasattr(page, "voice_enabled_check")
+    keys = [row.objectName() for row in page.tts_rows]
+    assert "settingRow_voice_enabled" not in keys
+    assert "settingRow_voice_chime_tts_backend" in keys
     page.apply_to_config()
-    assert page.config.get("voice_enabled") is False
-
-    page.voice_enabled_check.setChecked(True)
-    page.apply_to_config()
-    assert page.config.get("voice_enabled") is True
+    assert page.config.get("voice_enabled") is None
 
 
 # ============================================================ 凭据组（假引擎代位）
@@ -358,6 +355,7 @@ def test_default_backend_is_edge_and_free_of_credentials(tmp_path):
     assert clean_backend("dsh") == "edge", "插件合成不是本地引擎选项（D54）"
     assert clean_backend("sapi") == "sapi"
     assert tts.get("edge").is_fallback is True, "edge 必须仍是后备后端"
+    assert tts.get("sapi").is_fallback is True, "sapi 必须能接住 edge 失败（本地兜底）"
     assert not tts.secret_fields(tts.get("edge")), "默认后端不得要求任何凭据"
 
 

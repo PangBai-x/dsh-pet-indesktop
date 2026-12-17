@@ -278,19 +278,18 @@ def test_dialogue_phrase_box_is_mounted_in_the_agent_domain(tmp_path, monkeypatc
 def test_tts_domain_and_feature_chime_festival_tabs(tmp_path, monkeypatch):
     """D92：「语音」域改名 TTS，只留引擎/凭据；语音报时与节日提醒搬进「功能」域。
 
-    TTS 域 = 语音合成（总开关）+ 本地语音引擎（引擎/音色/凭据）；
+    TTS 域 = 本地语音引擎（引擎/音色/凭据；4.4.62 起总开关分区删除）；
     功能域新增「语音报时」「节日提醒」两个页签，各自的卡片组原样保留。
     """
     dialog = _dialog(tmp_path, monkeypatch)
     try:
-        # TTS 域：两个分区，行一个不少。
+        # TTS 域：只剩本地语音引擎一个分区，行一个不少。
         tts_titles = [title for title, _rows in settings_page_guide.sections_in_layout_order(
             _content(dialog, "TTS"))]
-        assert tts_titles == ["语音合成", "本地语音引擎"]
-        assert [row.objectName().replace("settingRow_", "")
-                for row in _section(dialog, "TTS", "语音合成").rows] == ["voice_enabled"]
+        assert tts_titles == ["本地语音引擎"]
         engine_rows = [row.objectName().replace("settingRow_", "")
                        for row in _section(dialog, "TTS", "本地语音引擎").rows]
+        assert "voice_enabled" not in engine_rows
         for key in ("voice_chime_tts_backend",
                     "voice_chime_voice", "voice_chime_rate", "voice_chime_pitch"):
             assert key in engine_rows, f"TTS 域缺引擎行：{key}"

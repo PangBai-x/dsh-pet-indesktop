@@ -449,8 +449,11 @@ class SharedFullscreenWatcher(QObject):
             for w in self._windows())
 
     def _any_fullscreen_wants(self) -> bool:
+        # 4.4.62：全屏穿透（隐藏关时生效）同样需要探测，不能只看 auto_hide_fullscreen。
         return any(
-            getattr(w, "auto_hide_fullscreen", False) for w in self._windows())
+            getattr(w, "auto_hide_fullscreen", False)
+            or bool(getattr(w, "fullscreen_passthrough", False))
+            for w in self._windows())
 
     def _probe_fullscreen(self) -> bool:
         try:

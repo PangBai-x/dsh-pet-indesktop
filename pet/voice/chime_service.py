@@ -690,11 +690,6 @@ class VoiceChimeService:
         不占用调度槽位（与自动报时允许同分钟并存，由用户主动发起）。
         """
         self.apply_config()
-        if not self._cfg.get("voice_enabled", True):
-            # D86 语音总开关关闭：手动试听/立即报时也**不发声**，但要给可见反馈，
-            # 不能让按钮看起来没反应（红线 7）。
-            self._bubble("语音已关闭：设置 → TTS 里打开「语音」")
-            return
         now = datetime.now()
         stripped = text.strip()
         if stripped:
@@ -741,11 +736,6 @@ class VoiceChimeService:
         stripped = (text or "").strip()
         if not stripped:
             return False
-        if not self._cfg.get("voice_enabled", True):
-            # D86 语音总开关：关 = 所有 TTS 静音。返回 True（已受理但按用户意愿静音），
-            # 调用方的气泡/文字照常，不会被当成失败去重试。
-            logger.debug("%s：语音总开关关闭，静音本次播报：%s", log_tag, stripped[:20])
-            return True
         # 唯一占用判据（通道真空闲 = 无合成在飞 ∧ 播放器未接管）：不空闲就排队。
         if not self._channel_idle():
             if self._recording_pause or (respect_quiet and self._quiet_muted()):
@@ -794,11 +784,6 @@ class VoiceChimeService:
         stripped = (text or "").strip()
         if not stripped:
             return False
-        if not self._cfg.get("voice_enabled", True):
-            # 总开关关闭：不合成、不缓存。返回 True 表示「这条不用再试」，
-            # 免得调用方以为通道忙而挂重试链（合成出来也不会出声）。
-            logger.debug("%s：语音总开关关闭，跳过预合成", log_tag)
-            return True
         if self._quiet_muted():
             return False
         # 可用后端＝provider 自己跑过 ``preflight()`` 的尝试序列（音色下架会在那里换成
@@ -894,8 +879,6 @@ class VoiceChimeService:
 
     def _maybe_precache(self, now: datetime) -> None:
         """距下一报时点 ≤ 60s 时，提前在后台合成该次报时音频并写缓存。"""
-        if not self._cfg.get("voice_enabled", True):
-            return  # D86：总开关关着，合成出来也不会出声
         # 过期清理：预合成目标槽位已过（如配置变更/服务长时间暂停后恢复）。
         if self._precache_slot is not None:
             slot_time = self._precache_slot[:16]  # YYYY-MM-DDTHH:MM
@@ -1084,11 +1067,6 @@ class VoiceChimeService:
         排队入口另有一道**同语义**的闸（免打扰期间不入队，免得免打扰结束后补播一条
         过期提醒），出队时仍走本方法再判一次——免打扰状态是现读的，不是入队快照。
         """
-        if not self._cfg.get("voice_enabled", True):
-            # D86 语音总开关：关 = 一声不出（连缓存都不查）。手动试听的可见反馈
-            # 由 say_now 负责；调度路径在 _chime_wanted 一层就不会建服务。
-            logger.debug("语音总开关关闭，丢弃本次播报：%s", str(sentence)[:20])
-            return
         attempts = self._usable_attempts()
         if not attempts:
             self._notify_missing_tts()

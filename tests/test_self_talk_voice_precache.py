@@ -104,11 +104,14 @@ def fake_tts(monkeypatch):
     """按需注册假后端；用例结束一律注销，避免污染注册表。
 
     回退恒开（4.4.61）后链里总会带 edge：本文件只测假后端行为，把 edge 判成
-    不可用，避免用例真的去联网合成。
+    不可用，避免用例真的去联网合成；4.4.62 起 sapi 也进了 fallback 链，
+    同样判不可用（否则假后端失败会被本机 SAPI 兜底合成，掩盖失败分支）。
     """
-    edge_provider = tts.get("edge")
-    if edge_provider is not None:
-        monkeypatch.setattr(edge_provider, "availability", lambda values: "test-disabled")
+    for builtin_id in ("edge", "sapi"):
+        builtin = tts.get(builtin_id)
+        if builtin is not None:
+            monkeypatch.setattr(builtin, "availability",
+                                lambda values: "test-disabled")
     created: list[_FakeProvider] = []
 
     def make(**kwargs) -> _FakeProvider:

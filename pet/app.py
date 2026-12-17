@@ -1122,26 +1122,6 @@ class PetInstance:
         shell._on_window_exit_requested(self)
 
 
-def _voice_master_enabled(config) -> bool:
-    """语音总开关（D86）：关 = 所有 TTS 静音，音效不受影响。
-
-    读取口径与 `normalize_chime_config` 同源（缺键/非法回落默认开）。
-    独立成模块级函数，供只有 ``config`` 的鸭子壳（测试/门控判据）共用——
-    这些判据不依赖 AppShell 实例方法。
-    """
-    try:
-        value = config.get("voice_enabled", True)
-    except Exception:
-        logging.exception("读取语音总开关失败，按开启处理")
-        return True
-    if isinstance(value, bool):
-        return value
-    text = str(value or "").strip().lower()
-    if text in ("0", "false", "no", "off", "关", "关闭"):
-        return False
-    return True
-
-
 class AppShell:
     """进程级外壳 —— 托盘、dock 菜单、更新、系统通知、碰撞会话、broker。
 
@@ -1542,8 +1522,7 @@ class AppShell:
         否则模块停用后光凭 speak 键就能把报时服务拉起来。
         """
         return bool(
-            _voice_master_enabled(self.config)
-            and self._festival_wanted()
+            self._festival_wanted()
             and self.config.get("festival_reminder_speak", False)
         )
 
@@ -1558,8 +1537,6 @@ class AppShell:
         """
         # 语音模块未激活：朗读是语音提供的增强，文字台词不受影响
         if not feature_activation_mod.is_active("voice"):
-            return False
-        if not _voice_master_enabled(self.config):
             return False
         for cfg in self._self_talk_voice_configs():
             try:
@@ -1583,8 +1560,6 @@ class AppShell:
         """
         if not feature_activation_mod.is_active("divination"):
             return False
-        if not _voice_master_enabled(self.config):
-            return False
         from .divination import normalize_divination_config
 
         cfg = normalize_divination_config(self.config)
@@ -1599,8 +1574,7 @@ class AppShell:
         VoiceChimeService（20s tick + edge-tts 线程）拉起来（`_todo_wanted` 已含模块闸）。
         """
         return bool(
-            _voice_master_enabled(self.config)
-            and self._todo_wanted()
+            self._todo_wanted()
             and self.config.get("todo_reminder_speak", False)
         )
 
@@ -1611,9 +1585,6 @@ class AppShell:
         # 语音模块未激活：整条通道不建——其它模块的「念出来」是语音提供的可选
         # 增强，模块没了增强自然失效（文字照出）。
         if not feature_activation_mod.is_active("voice"):
-            return False
-        # D86：总开关关 = 通道不存在，所有发声路径随之静音。
-        if not _voice_master_enabled(self.config):
             return False
         return (
             bool(self.config.get("voice_chime_enabled", False))
@@ -1651,8 +1622,6 @@ class AppShell:
         # 层的 ensure_audio_channel 另有一闸）。
         if not (feature_activation_mod.is_active("voice")
                 and feature_activation_mod.is_active("chat")):
-            return False
-        if not _voice_master_enabled(self.config):
             return False
         return bool(self.config.get("chat_reply_voice_enabled", False))
 
@@ -1938,10 +1907,6 @@ class AppShell:
         if not feature_activation_mod.is_active("voice"):
             # 语音模块未激活：通道不存在（调用方全部按 None 降级：只出文字/气泡）
             return None
-        if not _voice_master_enabled(self.config):
-            # D86 语音总开关：关 = 一切 TTS 静音；调用方（节日/待办/抽签/朗读）
-            # 全部按 None 降级成文字/气泡，不合成、不出声。
-            return None
         channel = self._ensure_chime_service()
         if channel is not None and not channel.is_running():
             channel.apply_config()
@@ -2029,9 +1994,6 @@ class AppShell:
             return False
         if not feature_activation_mod.is_active("voice"):
             # 语音模块未激活：不发起任何后台合成
-            return False
-        if not _voice_master_enabled(self.config):
-            # D86：语音总开关关着，预合成出来也不会播——一个请求都不发。
             return False
         try:
             started = self_talk_voice.start_precache(
@@ -3022,7 +2984,7 @@ class AppShell:
         """回复朗读：跟「助手回复朗读」的门（默认关），共用音频通道不新起。"""
         if not self._chat_reply_voice_wanted():
             return
-        # ensure_audio_channel 含语音总开关（D86）：关着时返回 None，直接静音。
+        # ensure_audio_channel 在语音模块未激活时返回 None，直接静音。
         service = self.ensure_audio_channel()
         speak = getattr(service, "speak", None)
         if callable(speak):
@@ -3449,9 +3411,10 @@ class AppShell:
             win = inst.win
             if win is None or not shiboken6.isValid(win):
                 continue
-            # 复审 P1-2：全屏广播按每窗配置过滤——关掉「全屏自动隐藏」的窗
-            # 不得被无关广播隐藏/恢复。
-            if not getattr(win, "auto_hide_fullscreen", False):
+            # 复审 P1-2：全屏广播按每窗配置过滤——两项全关的窗不得被无关广播
+            # 隐藏/恢复；4.4.62：开着全屏穿透（隐藏关）的窗也必须收到广播。
+            if not (getattr(win, "auto_hide_fullscreen", False)
+                    or bool(getattr(win, "fullscreen_passthrough", False))):
                 continue
             try:
                 win.fullscreen_changed.emit(hit)

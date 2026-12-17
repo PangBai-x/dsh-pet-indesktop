@@ -347,6 +347,63 @@ def test_shared_fullscreen_broadcast_respects_per_window_config(tmp_path, app):
         app.processEvents()
 
 
+def test_shared_fullscreen_broadcast_reaches_passthrough_only_window(tmp_path, app):
+    """4.4.62 回归：只开全屏穿透（自动隐藏关）的窗必须收到全屏广播。"""
+    shell, config, _ = _make_shared_shell(tmp_path)
+    try:
+        class _Sig:
+            def __init__(self):
+                self.hits = []
+
+            def emit(self, hit):
+                self.hits.append(hit)
+
+        class _Win:
+            def __init__(self, auto_hide, passthrough):
+                self.auto_hide_fullscreen = auto_hide
+                self.fullscreen_passthrough = passthrough
+                self.fullscreen_changed = _Sig()
+
+        class _Inst:
+            def __init__(self, win):
+                self.win = win
+
+        passthrough_only = _Win(auto_hide=False, passthrough=True)
+        off = _Win(auto_hide=False, passthrough=False)
+        shell._instances.append(_Inst(passthrough_only))
+        shell._instances.append(_Inst(off))
+
+        shell._on_shared_fullscreen(True)
+        assert passthrough_only.fullscreen_changed.hits == [True]
+        assert off.fullscreen_changed.hits == [], "两项全关的窗不接收广播"
+    finally:
+        if getattr(shell, "_shared", None) is not None:
+            shell._shared.stop_all()
+
+
+def test_shared_fs_watcher_wants_probe_for_passthrough_only_window(app):
+    """4.4.62 回归：共享全屏 watcher 的探测意图也要认穿透档。"""
+    from pet.multi_window_shared import SharedFullscreenWatcher
+
+    class _W:
+        def __init__(self, auto_hide, passthrough):
+            self.auto_hide_fullscreen = auto_hide
+            self.fullscreen_passthrough = passthrough
+
+    class _Inst:
+        def __init__(self, win):
+            self.win = win
+
+    class _Shell:
+        _overlay_shell = None
+
+        def __init__(self, wins):
+            self.instances = [_Inst(w) for w in wins]
+
+    assert SharedFullscreenWatcher(_Shell([_W(False, True)]))._any_fullscreen_wants() is True
+    assert SharedFullscreenWatcher(_Shell([_W(False, False)]))._any_fullscreen_wants() is False
+
+
 # ======================================================================
 # PR57 根因修复：共享 AgentLinkManager 的 win 是 MultiWindowProxy，
 # 但它缺 show_alert / resolve_alert，导致单进程多窗下所有交互式提醒

@@ -452,20 +452,20 @@ def test_trigger_festival_now_active_lazy_creates_service(monkeypatch):
     assert events == ["new", "remind_now"]
 
 
-def test_voice_master_off_does_not_keep_the_shared_chime_channel_alive():
-    """D86：语音总开关关 = 所有 speak 键都失效，不许再把共用报时通道拉起来。
+def test_feature_voice_switches_gate_without_master_switch():
+    """4.4.62：语音总开关删除——各功能用自己的语音播报开关，残留 voice_enabled 不生效。
 
-    这取代了旧「模块停用」门（pinned 后不再有模块停用态）；行为层的三个
-    speak 键仍各自独立，总开关一关全部让位。
+    模块停用门仍是最高闸（pinned 后不会走到未激活态）；行为层三个 speak 键各自
+    独立：关着的功能不拉通道，开着的一律照常。
     """
     off = _Cfg(
         voice_enabled=False,
         festival_reminder_enabled=True,
-        festival_reminder_speak=True,
+        festival_reminder_speak=False,
         todo_reminder_enabled=True,
-        todo_reminder_speak=True,
+        todo_reminder_speak=False,
         divination_enabled=True,
-        divination_speak=True,
+        divination_speak=False,
     )
     app_mod, shell = _shell(config=off)
     assert app_mod.AppShell._festival_speak_wanted(shell) is False
@@ -473,7 +473,7 @@ def test_voice_master_off_does_not_keep_the_shared_chime_channel_alive():
     assert app_mod.AppShell._divination_speak_wanted(shell) is False
 
     on = _Cfg(
-        voice_enabled=True,
+        voice_enabled=False,  # 残留旧键：不再有任何总开关语义
         festival_reminder_enabled=True,
         festival_reminder_speak=True,
         todo_reminder_enabled=True,
@@ -601,48 +601,66 @@ def _voice_shell(config):
     return shell
 
 
-def test_chime_wanted_off_when_voice_master_disabled(tmp_path):
+def test_chime_wanted_ignores_removed_voice_master_key(tmp_path):
+    """4.4.62：报时通道只看报时自己的开关（残留 voice_enabled=False 不再让位）。"""
     import pet.app as app_mod
     from pet.config import Config
 
     cfg = Config(tmp_path)
-    cfg.set("voice_chime_enabled", True)
+    cfg.set("voice_chime_enabled", False)
     cfg.set("voice_enabled", False)
     shell = _voice_shell(cfg)
     assert app_mod.AppShell._chime_wanted(shell) is False
-    cfg.set("voice_enabled", True)
+    cfg.set("voice_chime_enabled", True)
     assert app_mod.AppShell._chime_wanted(shell) is True
 
 
-def test_ensure_audio_channel_returns_none_when_voice_master_disabled(tmp_path):
+def test_ensure_audio_channel_does_not_read_removed_voice_master(tmp_path, monkeypatch):
+    """4.4.62：通道懒创建不再读语音总开关（残留 voice_enabled=False 也照常返回）。"""
     import pet.app as app_mod
     from pet.config import Config
 
     cfg = Config(tmp_path)
     cfg.set("voice_enabled", False)
     shell = _voice_shell(cfg)
-    assert app_mod.AppShell.ensure_audio_channel(shell) is None
+    class _Channel:
+        def is_running(self):
+            return True
+
+    sentinel = _Channel()
+    monkeypatch.setattr(app_mod.AppShell, "_ensure_chime_service",
+                        lambda _self: sentinel)
+    assert app_mod.AppShell.ensure_audio_channel(shell) is sentinel
 
 
-def test_self_talk_speak_wanted_off_when_voice_master_disabled(tmp_path, monkeypatch):
+def test_self_talk_speak_wanted_follows_own_switches(tmp_path, monkeypatch):
+    """4.4.62：点击朗读只看自己的 speak 开关（残留 voice_enabled 不生效）。"""
     import pet.app as app_mod
     from pet.config import Config
 
     class _Cfg:
+        def __init__(self, speaks=True, shows=True):
+            self._values = {
+                "self_talk_speak_enabled": speaks,
+                "click_show_self_talk": shows,
+            }
+
         def get(self, key, default=None):
-            return True  # 两键都开（仅本测试的鸭子视图）
+            return self._values.get(key, default)
 
     cfg = Config(tmp_path)
+    cfg.set("voice_enabled", False)
     shell = _voice_shell(cfg)
     monkeypatch.setattr(app_mod.AppShell, "_self_talk_voice_configs",
-                        lambda _self: [_Cfg()])
-    cfg.set("voice_enabled", False)
+                        lambda _self: [_Cfg(speaks=False, shows=True)])
     assert app_mod.AppShell._self_talk_speak_wanted(shell) is False
-    cfg.set("voice_enabled", True)
+    monkeypatch.setattr(app_mod.AppShell, "_self_talk_voice_configs",
+                        lambda _self: [_Cfg(speaks=True, shows=True)])
     assert app_mod.AppShell._self_talk_speak_wanted(shell) is True
 
 
-def test_precache_not_started_when_voice_master_disabled(tmp_path, monkeypatch):
+def test_precache_ignores_removed_voice_master_key(tmp_path, monkeypatch):
+    """4.4.62：台词预缓存不再读语音总开关（残留 voice_enabled=False 不拦）。"""
     import pet.app as app_mod
     from pet.config import Config
     from pet.voice import self_talk
@@ -654,15 +672,15 @@ def test_precache_not_started_when_voice_master_disabled(tmp_path, monkeypatch):
     cfg = Config(tmp_path)
     cfg.set("voice_enabled", False)
     shell = _voice_shell(cfg)
-    assert app_mod.AppShell.precache_self_talk_voice(shell, "test") is False
-    assert started == []
+    assert app_mod.AppShell.precache_self_talk_voice(shell, "test") is True
+    assert started == [1]
 
 
 def test_pinned_voice_settings_pages_present_even_when_snapshot_excludes(
         tmp_path, monkeypatch):
     """D86：语音/节日 pinned 恒激活——快照里没有也构造页、朗读行照常挂载。
 
-    「关掉语音」现在由页内总开关（voice_enabled）负责，不再走模块停用。
+    4.4.62 起总开关已删，各功能用各自的语音播报开关。
     """
     _freeze_all_but("voice", "festival")
     app, dlg = _build_dialog(tmp_path, monkeypatch)

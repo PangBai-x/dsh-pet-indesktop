@@ -330,6 +330,36 @@ def test_fullscreen_hides_and_restores(tmp_path):
     shell._delete_runtime_marker()
 
 
+def test_refresh_settings_syncs_auto_hide_fullscreen(tmp_path):
+    """4.4.62 回归：刷新设置必须同步 ``_auto_hide_fullscreen``。
+
+    旧实现只刷新穿透侧，运行期关掉「全屏时自动隐藏」后回调仍按旧值走隐藏，
+    全屏穿透永远不生效。
+    """
+    shell = _make_shell(tmp_path, {
+        "auto_hide_fullscreen": True, "fullscreen_passthrough": False})
+    try:
+        assert shell._auto_hide_fullscreen is True
+        shell.overlay.show()
+        shell._config.set("auto_hide_fullscreen", False)
+        shell._config.set("fullscreen_passthrough", True)
+        shell.refresh_settings()
+
+        assert shell._auto_hide_fullscreen is False
+        assert shell._fullscreen_passthrough is True
+        assert shell._watcher._fs_timer.isActive(), "穿透档必须启用全屏探测"
+
+        # 已全屏：按新口径走穿透（不隐藏、整窗穿透），而不是旧值的隐藏
+        shell._watcher._fs_last = True
+        shell._on_fullscreen_changed(True)
+        assert shell._auto_hidden is False
+        assert shell._auto_fullscreen_passthrough is True
+        assert shell.overlay.mouse_through is True
+    finally:
+        shell.overlay.close()
+        shell._delete_runtime_marker()
+
+
 def test_fullscreen_hidden_stays_when_config_off(tmp_path):
     shell = _make_shell(tmp_path, {"auto_hide_fullscreen": False})
     # 配置关 → watcher 全屏门未启用（计时器未开）

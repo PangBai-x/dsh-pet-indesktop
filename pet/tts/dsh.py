@@ -108,8 +108,8 @@ class DshTtsProvider(TtsProvider):
     #: 不是「后备」：链序由 ``pet/voice_chime.synth_attempts`` 决定（DSH 在前）。
     is_fallback = False
     #: 不进设置页（D54 用户口径）：供应商 / 凭据 / 音色全在 DSH 插件 tts row
-    #: （红线 8），桌宠对它没有任何本地参数——语音总开关（voice_enabled）是
-    #: 唯一的控制面。
+    #: （红线 8），桌宠对它没有任何本地参数；是否出声由各功能自己的语音播报
+    #: 开关决定（4.4.62 起总开关删除）。
     in_settings = False
     availability_code = AVAILABILITY_CODE
     unavailable_message = UNAVAILABLE_MESSAGE

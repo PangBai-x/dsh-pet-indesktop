@@ -77,10 +77,9 @@ def _local_backend_ids() -> frozenset:
 # 的后端（4.4.61 起不再有「失败自动回退」开关）。config.py 的 DEFAULTS 与本常量必须
 # 一致——它是「配置缺键/值非法」时的落点，两者分叉会让「默认」出现两种含义。
 DEFAULT_BACKEND = BACKEND_EDGE
-#: 语音总开关（D86，取代 D54 的「使用插件的语音合成」）：开 = DSH 已连接时插件
-#: 合成排链首、**连不上**时退本地引擎（插件可达并给出结论——失败或按设置不出声——
-#: 则只出文字，见 ``pet/tts/dsh.py``）；关 = 所有 TTS 静音。默认开。
-DEFAULT_VOICE_ENABLED = True
+# 4.4.62：语音总开关（D86 `voice_enabled`）删除——每个会发声的功能都有自己的
+# 语音播报开关（报时 / 节日 / 抽签 / 待办 / 点击朗读 / 回复朗读），通道是否存在
+# 就看这些功能开关；DSH 已连接时插件合成仍排链首、连不上退本地引擎。
 
 # edge-tts 中英文音色下拉列表（value=音色名，label=友好中文标签）。
 # 2026-09-22 按微软在线音色表（``edge_tts.list_voices()``，322 款）重建：老清单里
@@ -188,7 +187,6 @@ def default_chime_config() -> dict:
         "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空用内置库）
         "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空用内置库）
         "voice_chime_tts_backend": DEFAULT_BACKEND,  # 本地引擎（设置页下拉里的 id）
-        "voice_enabled": DEFAULT_VOICE_ENABLED,  # 语音总开关（D86）
     }
     for provider in tts.providers():
         for spec in provider.fields:
@@ -215,9 +213,8 @@ def clean_flag(value, default: bool = True) -> bool:
 def clean_backend(value) -> str:
     """清洗合成后端 id：必须是设置页可配的本地引擎（edge / sapi），非法回落默认。
 
-    dsh（插件链路）不在本地引擎之列：它由语音总开关（voice_enabled）与链序逻辑
-    安排（``synth_attempts``），用户配置里出现 "dsh" 也回落默认——引擎下拉里
-    根本没有它（D54）。
+    dsh（插件链路）不在本地引擎之列：它由链序逻辑（``synth_attempts``）安排，
+    用户配置里出现 "dsh" 也回落默认——引擎下拉里根本没有它（D54）。
     """
     text = str(value or "").strip().lower()
     return text if text in _local_backend_ids() else DEFAULT_BACKEND
@@ -237,10 +234,9 @@ def synth_attempts(cfg: dict, secrets: dict | None = None) -> tuple[tts.TtsAttem
     values_map = cfg.get("providers") or {}
     secret_map = secrets or {}
     attempts: list[tts.TtsAttempt] = []
-    # 插件合成优先（D86 语音总开关的「开」语义）：DSH 已连接时把 dsh 放链首，
-    # **连不上**由本地链兜底（插件给出结论时服务层停链、不退本地，R24 追加）。
-    # 总开关关着时服务层根本不会走到这里（全部静音）。
-    # 配置只在 DSH 插件（红线 8）。
+    # 插件合成优先：DSH 已连接时把 dsh 放链首，**连不上**由本地链兜底（插件给出
+    # 结论时服务层停链、不退本地，R24 追加）。配置只在 DSH 插件（红线 8）。
+    # 4.4.62：总开关已删——是否出声由各功能自己的语音开关决定，走到这里就会合成。
     if tts.dsh.ready() and backend != "dsh":
         order = ["dsh", *order]
     for provider_id in order:
@@ -363,10 +359,6 @@ def normalize_chime_config(config) -> dict:
         "custom_quotes_zh": clean_custom_quotes(config.get("voice_chime_custom_quotes_zh", "")),
         "custom_quotes_en": clean_custom_quotes(config.get("voice_chime_custom_quotes_en", "")),
         "backend": clean_backend(config.get("voice_chime_tts_backend", DEFAULT_BACKEND)),
-        "voice_enabled": clean_flag(
-            config.get("voice_enabled", DEFAULT_VOICE_ENABLED),
-            DEFAULT_VOICE_ENABLED,
-        ),
         "providers": providers,
         # —— 历史平铺键（兼容既有调用点）——
         "voice": edge_values.get("voice", DEFAULT_VOICE),

@@ -139,7 +139,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "voice_chime_custom_quotes_zh",
         "voice_chime_custom_times",
         "voice_chime_enabled",
-        "voice_enabled",
         "voice_chime_pitch",
         "voice_chime_rate",
         "voice_chime_sapi_rate",
@@ -218,6 +217,7 @@ SPECIAL_CASED_KEYS = frozenset({"version", "proactive_screen", "agent_link", "ch
 # 新增 voice_chime_use_plugin_tts 1 键（插件合成开关，默认开）。
 # 2026-12-02 D86：该键升格为语音总开关并改名 voice_enabled（默认开；关=全部 TTS
 # 静音），键数不变。
+# 2026-12-18 4.4.62：voice_enabled 删除（各功能用各自的语音播报开关），白名单少 1 键。
 # 2026-11-28 D56 加 1 键（run_elevated，默认关：以管理员权限运行，重启生效）。
 DEFAULTS_SNAPSHOT = RELOAD_WHITELIST_SNAPSHOT | SPECIAL_CASED_KEYS
 

@@ -417,7 +417,7 @@ class ModernSettingsDialog(QDialog):
                                "普通提醒先攒着，退出全屏后统一汇报；审批、提问、报错这类"
                                "要你回应的提示不受影响，任何时候都会冒出来。",
                                self.auto_hide_fullscreen_check),
-                    # D48（2026-11-26）：全屏时穿透（与上一项同时开时本项优先）
+                    # D48/D50：全屏时穿透（隐藏优先，需关闭上一项）
                     SettingRow("fullscreen_passthrough", "全屏时鼠标穿透", settings_pet_controls.FULLSCREEN_PASSTHROUGH_HINT, self.fullscreen_passthrough_check),
                     # D48：不出现在截屏/录屏（与直播捕获共存只警告，不互斥）
                     SettingRow("hide_from_capture", "不出现在截屏/录屏",
@@ -1605,8 +1605,8 @@ class ModernSettingsDialog(QDialog):
             ("主动识屏 · 细调（高级）", claim("proactive_dry_run", "proactive_dwell", "proactive_cooldown",
                                        "proactive_min_interval", "proactive_daily_cap"), True),
         ]
-        # D92：语音页的行拆两套归属——TTS 域只留「语音总开关 + 本地引擎/凭据」，
-        # 报时（基础设置/报时音与气泡/台词歌词）整组归「功能 · 语音报时」。
+        # 语音页的行拆两套归属——TTS 域只留本地引擎/凭据，报时（基础设置/
+        # 报时音与气泡/台词歌词）整组归「功能 · 语音报时」。
         voice_tts_rows: list[SettingRow] = []
         voice_chime_rows: list[SettingRow] = []
         if self.voice_chime_page is not None:
@@ -1652,16 +1652,13 @@ class ModernSettingsDialog(QDialog):
             phrases_box,
         ])
 
-        # 「TTS」总域（D92 改名 + 收口）：只留 TTS 自身的配置——语音总开关 +
-        # 本地引擎/凭据；报时与节日提醒整组已搬进「功能」域。引擎参数行仍由
-        # TtsBackendPanel 折叠编排（当前引擎平铺、其余折叠），域构建后重排一次。
+        # 「TTS」总域（D92 改名 + 收口）：4.4.62 起总开关删除，只留本地引擎/凭据；
+        # 报时与节日提醒整组已搬进「功能」域。引擎参数行仍由 TtsBackendPanel
+        # 折叠编排（当前引擎平铺、其余折叠），域构建后重排一次。
         tts_sections = None
         if voice_tts_rows:
             tts_sections = page_content([
-                ("语音合成", [row for row in voice_tts_rows
-                             if row.objectName() == "settingRow_voice_enabled"]),
-                ("本地语音引擎", [row for row in voice_tts_rows
-                                 if row.objectName() != "settingRow_voice_enabled"]),
+                ("本地语音引擎", list(voice_tts_rows)),
             ])
 
         # 「文件识别」（D87 从独立侧栏域移入功能页）：拖文件解读的两行设置。

@@ -1428,29 +1428,28 @@ def test_speech_finished_reports_on_player_error(tmp_path, monkeypatch):
     assert reports == ["你好"]
 
 
-def test_speak_is_silent_when_voice_master_off(tmp_path, monkeypatch):
-    """D86：总开关关 = 所有 TTS 静音；speak 受理但不合成、不排队。"""
+def test_removed_voice_master_key_no_longer_silences_speak(tmp_path, monkeypatch):
+    """4.4.62：语音总开关已删——旧配置残留 voice_enabled=False 被忽略，仍照常播。"""
     service, app, cfg = _service(tmp_path, monkeypatch)
     cfg.set("voice_enabled", False)
     service.apply_config()
+    fired = []
+    monkeypatch.setattr(service, "_fire", lambda *a, **k: fired.append((a, k)))
 
     assert service.speak("你好") is True
-    assert service._busy is False
-    assert service._pending_speech is None
-    assert service._player.plays == 0
+    assert len(fired) == 1
 
 
-def test_say_now_shows_notice_when_voice_master_off(tmp_path, monkeypatch):
-    """手动试听不能静默无反应：总开关关着时明确提示去哪儿打开。"""
+def test_removed_voice_master_key_no_longer_blocks_say_now(tmp_path, monkeypatch):
+    """4.4.62：手动试听不再读总开关（残留 voice_enabled=False 也不拦）。"""
     service, app, cfg = _service(tmp_path, monkeypatch)
     cfg.set("voice_enabled", False)
-    bubbles = []
-    service._bubble = bubbles.append
+    fired = []
+    monkeypatch.setattr(service, "_fire", lambda *a, **k: fired.append((a, k)))
 
     service.say_now()
 
-    assert bubbles and "语音已关闭" in bubbles[-1]
-    assert service._player.plays == 0
+    assert len(fired) == 1
 
 
 def test_speak_ignores_blank_text(tmp_path, monkeypatch):

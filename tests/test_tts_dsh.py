@@ -330,8 +330,9 @@ def test_chain_always_prefers_plugin_when_connected():
         assert "edge" in [a.provider for a in attempts]
 
 
-def test_normalize_carries_voice_master_default_on():
+def test_normalize_has_no_voice_master_key():
+    """4.4.62：语音总开关删除，旧配置里的 voice_enabled 不再进入归一化结果。"""
     from pet.voice_chime import normalize_chime_config
 
-    assert normalize_chime_config({})["voice_enabled"] is True
-    assert normalize_chime_config({"voice_enabled": False})["voice_enabled"] is False
+    assert "voice_enabled" not in normalize_chime_config({})
+    assert "voice_enabled" not in normalize_chime_config({"voice_enabled": False})

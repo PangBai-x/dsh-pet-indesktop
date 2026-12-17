@@ -925,7 +925,8 @@ class Config:
             "anim_menu_stay_open": False,
             "auto_hide_fullscreen": True,  # 全屏应用自动隐藏（Windows）
             # 全屏应用出现时**不隐藏、改为整窗鼠标穿透**（D48，2026-11-26）：
-            # 与 auto_hide_fullscreen 同时开时本项优先；两项都关 = 全屏时什么都不做。
+            # 隐藏优先（D50）：与 auto_hide_fullscreen 同时开时按隐藏处理，要穿透
+            # 请关掉那一项；两项都关 = 全屏时什么都不做。
             "fullscreen_passthrough": False,
             # 不出现在截屏/录屏（D48，Windows）：SetWindowDisplayAffinity
             # WDA_EXCLUDEFROMCAPTURE。**OBS 窗口捕获也会看不到**，与
@@ -1003,14 +1004,11 @@ class Config:
             "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空回退内置库）
             "chat_reply_voice_enabled": False,  # 助手回复朗读（默认关：主动打扰型；复用报时服务的音频通道）
             # 合成后端（D54 用户口径收窄）：本地引擎只留 edge（edge-tts，免 Key）与
-            # sapi（Windows 本地语音）；插件侧合成（dsh）不占引擎下拉，由下面的开关
-            # 与链序逻辑安排——供应商/凭据/音色全在 DSH 插件 tts row（红线 8）。
+            # sapi（Windows 本地语音）；插件侧合成（dsh）不占引擎下拉，由链序逻辑
+            # 安排——供应商/凭据/音色全在 DSH 插件 tts row（红线 8）。
+            # 4.4.62：语音总开关 voice_enabled 删除，各功能用各自的语音播报开关。
             # 默认 edge：免凭据，陌生人开箱即有声；失败照走既有自动回退。
             "voice_chime_tts_backend": "edge",  # edge / sapi
-            # 语音总开关（D86）：开 = DSH 已连接时优先插件合成、失败退本地引擎；
-            # 关 = 所有 TTS 静音（报时/朗读/节日/待办/抽签/回复/直播朗读），
-            # 音效（点击/Agent 提示音）不受影响。取代 D54 的「只发本地链」语义。
-            "voice_enabled": True,
             "voice_chime_sapi_voice": "",  # SAPI5 本地音色（留空＝自动挑中文音色）
             "voice_chime_sapi_rate": 0,  # SAPI5 语速 −10..10（0 为系统默认）
             # 节日提醒（农历/24 节气/西方节日；命中当日用气泡告知并附氛围匹配文案）。
@@ -1259,7 +1257,6 @@ class Config:
             "voice_chime_custom_quotes_zh",
             "voice_chime_custom_quotes_en",
             "voice_chime_tts_backend",
-            "voice_enabled",
             "voice_chime_sapi_voice",
             "voice_chime_sapi_rate",
             "festival_reminder_enabled",
@@ -1956,7 +1953,8 @@ class Config:
                 payload["version"] = 4
                 for retired in ("chat_api_key", "chat_enabled", "chat_system_prompt",
                                 "chat_api_url", "chat_model", "click_sound_path",
-                                "decode_broker_enabled", "voice_chime_tts_fallback"):
+                                "decode_broker_enabled", "voice_chime_tts_fallback",
+                                "voice_enabled"):
                     payload.pop(retired, None)
                 # D124：盘上残留的本地 provider 块在这里清掉（合并以盘上那份为底，读入即弃
                 # 的键不清就会被原样写回）——旧 provider 里可能还留着明文 API Key。

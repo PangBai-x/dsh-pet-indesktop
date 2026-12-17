@@ -98,7 +98,7 @@ class FeatureSpec:
     needs_brain: bool = False
     #: 功能页是否隐藏这张卡（D86/D88/D89/D96）。pinned 模块**恒激活**（`is_active`
     #: 直接返回 True），开关归各自设置页或入口本身：天气→互动·天气、抽签→互动·趣味、
-    #: 节日→语音·节日提醒、语音→语音·总开关、待办→功能·待办提醒
+    #: 节日→语音·节日提醒、语音→功能·语音报时、待办→功能·待办提醒
     #: （`todo_reminder_enabled`）、AI 对话→构建能力（`enable_chat`）、语音输入→
     #: 热键有没有绑（`hotkey_voice_*`）、系统工具→入口本身（右键「回收内存」，
     #: 只剩一个入口时模块卡没有可停用的东西）。
@@ -287,7 +287,6 @@ FEATURES: dict[str, FeatureSpec] = {
             "voice_chime_pitch",
             "voice_chime_sapi_voice",
             "voice_chime_sapi_rate",
-            "voice_enabled",
             "self_talk_speak_enabled",
             "click_show_self_talk",
             "self_talk_voice_precache_enabled",
@@ -299,7 +298,8 @@ FEATURES: dict[str, FeatureSpec] = {
         needs_external_process=False,
         batch=BATCH_SECOND,
         entry_names=("「语音报时」「点击台词朗读」「助手回复朗读」",),
-        # D86：开关在「语音 · 语音」总开关（voice_enabled）。
+        # 4.4.62：语音总开关已删——各功能用自己的语音播报开关（报时/节日/抽签/
+        # 待办/点击朗读/念出回复）。
         pinned=True,
     ),
     # 语音输入 voice_input —— ENTRY-INVENTORY §语音输入（M3.3，设计稿 D17）

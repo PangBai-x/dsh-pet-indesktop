@@ -1279,7 +1279,7 @@ class ChatWindow(QDialog):
         self._auth_callback = auth_callback
         # D97：朗读与语音输入的能力由宿主注入（聊天窗不自己建音频通道，也不自己
         # 拼 DSH 请求——红线 8：配置与协议都在 DSH 侧）。三个都可能为 None：
-        # 无聊天构建 / 语音总开关关闭 / 未连 DSH 时对应按钮不出现或点了显式报错。
+        # 无聊天构建 / 语音模块未激活 / 未连 DSH 时对应按钮不出现或点了显式报错。
         self._speak = speak
         self._channel_idle = channel_idle
         self._stop_speaking = stop_speaking
