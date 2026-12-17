@@ -428,6 +428,27 @@ class TestBuildWorkflowStructure:
     """三条 build-*.yml 的共用契约（参数化，逐端跑同一套断言）。"""
 
     @pytest.mark.parametrize("name", sorted(BUILDS))
+    def test_tag_push_trigger_only_on_windows(self, name):
+        """fork 已 Windows-only：v* tag 只触发 Windows；其余两端仅留手动入口。
+
+        4.4.61 发布时 Release API 建的 tag 仍触发三端 push-tag Actions：Windows
+        被取消、macOS 被取消、Linux 在收集期因 ctypes.WINFUNCTYPE 失败（123 errors）。
+        此后发版不应再让这两端开跑，故把触发范围钉成「仅 Windows」。
+        """
+        events = _on_block(_text(BUILDS[name]))
+        has_push = re.search(r"^\s*push\s*:", events, re.M) is not None
+        assert has_push is (name == "windows"), (
+            f"{name}: tag 推送触发={has_push}，fork 只允许 Windows 随 tag 开跑"
+        )
+        assert re.search(r"^\s*workflow_dispatch\s*:", events, re.M), (
+            f"{name}: 停用 tag 触发后必须仍保留手动入口"
+        )
+        if has_push:
+            assert re.search(r"tags:\s*\n\s*-\s*['\"]?v\*", events), (
+                "Windows 的 push 必须限定 v* tag，不能是任意分支推送"
+            )
+
+    @pytest.mark.parametrize("name", sorted(BUILDS))
     def test_has_source_ref_and_upload_switch_off_by_default(self, name):
         text = _text(BUILDS[name])
         dispatch = _block(text, "workflow_dispatch:")
@@ -636,8 +657,8 @@ class TestWorkflowYamlShape:
             assert "pull_request" in events
             assert "push" not in events
         else:
-            # 三条 build-*.yml 照旧：打 tag 才自动构建并发布 Release
-            assert "push" in events
+            # fork 4.4.61 起：仅 Windows 保留 tag 推送；Linux/macOS 只有手动入口
+            assert ("push" in events) is (path == BUILDS["windows"])
 
     @pytest.mark.parametrize("path", [PR_TEST, *BUILDS.values()], ids=lambda p: Path(p).name)
     def test_raw_on_key_is_not_quoted_away(self, path):

@@ -441,7 +441,15 @@ python -m pytest -q tests/test_packaging_keyring_notices.py tests/test_tts_secre
 
 ## 六、CI 验证与三端手动构建（2026-10-11）
 
-### 手动运行三条构建工作流
+> **fork 4.4.61 起只有 `build-windows.yml` 随 `v*` tag 自动开跑**：Release 由本地
+> 打包 + API 上传（见上文出包规范），tag 触发的 Windows 构建会被立刻取消。
+> `build-linux.yml` / `build-macos.yml` 已删掉 `push: tags: v*`，只留手动
+> *Run workflow* 入口——本 fork 已 Windows-only（`pet/` 有 66 个文件直接依赖
+> Win32 API，Linux 主套件在收集期就有 123 个 `ctypes.WINFUNCTYPE` 错误），
+> 让这两端随 tag 开跑只会失败并污染发布记录。守卫见
+> `tests/test_ci_workflows.py::TestBuildWorkflowStructure::test_tag_push_trigger_only_on_windows`。
+
+### 手动运行构建工作流
 
 `build-windows.yml` / `build-macos.yml` / `build-linux.yml` 都支持
 Actions → *Run workflow* 手动运行，两个输入：
@@ -449,10 +457,12 @@ Actions → *Run workflow* 手动运行，两个输入：
 | 输入 | 默认 | 作用 |
 |---|---|---|
 | `source_ref` | 空 | 要构建的 ref/SHA。留空 = 触发本 workflow 的 ref（事件默认检出）。三端对齐同一棵树时三端填**同一个提交** |
-| `upload_artifacts` | `false` | 是否把产物上传为 Actions artifact。手动默认**不上传**（不往公共仓库堆大产物）；`v*` tag 推送始终上传 |
+| `upload_artifacts` | `false` | 是否把产物上传为 Actions artifact。手动默认**不上传**（不往公共仓库堆大产物）；显式打开才上传（仅 Windows 另有 `v*` tag 触发） |
 
 手动运行**不会**创建或改写 Release：`Publish Release` 只在 `push` + `refs/tags/` 时执行，
-tag 推送的既有发布行为不变。每个工作流会把「这次构建的是哪棵树 + 装了什么」写进 run
+而 Linux/macOS 已无 `push` 事件，这一步在两端实际不可达（保留条件是纵深防御；
+将来若恢复 tag 触发也不会被手动 dispatch 绕过）。Windows 仍是 `v*` tag 推送才构建。
+每个工作流会把「这次构建的是哪棵树 + 装了什么」写进 run
 summary（`git rev-parse HEAD`、`github.sha`、`python --version`、`node --version`、
 `pip freeze`）——三端 artifact 对不对得上，看这一步的 SHA。
 
