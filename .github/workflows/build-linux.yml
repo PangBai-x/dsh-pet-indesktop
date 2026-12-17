@@ -196,9 +196,10 @@ jobs:
         run: |
           cd dist
           for VARIANT in webm-chat webm; do
-            # -y：符号链接按链接存（slim_bundle_posix.py 把重复共享库换成相对
-            # 符号链接，不加 -y 会跟随链接把内容再存一份，去重白做）
+            # -y：符号链接按链接存（PyInstaller 的重复共享库 / slim_bundle_posix.py
+            # 的去重链接都以符号链接存在；不加 -y 会跟随链接把内容再存一份，去重白做）
             zip -r -y "whale-pet-standalone-$VARIANT-linux-x86_64.zip" "whale-pet-standalone-$VARIANT"
+            ls -l "whale-pet-standalone-$VARIANT-linux-x86_64.zip"
           done
 
       - name: Verify zip preserves executable permission

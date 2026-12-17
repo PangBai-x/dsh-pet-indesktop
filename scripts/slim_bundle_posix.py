@@ -254,7 +254,12 @@ def scan_elf_needed(path: Path) -> set[str]:
 
 
 def scan_macho_deps(path: Path) -> set[str]:
-    """``otool -L`` 读 Mach-O 的依赖列表（保留原始路径，供 framework 段匹配）。"""
+    """``otool -L`` 读 Mach-O 的依赖列表（保留原始路径，供 framework 段匹配）。
+
+    dylib / framework 的 ``otool -L`` 第一条「依赖」其实是它自己的 install name
+    （ID，如 ``@rpath/QtPdf``）——必须剔除，否则同名不同副本会被误判成
+    「保留文件还在引用被删文件」。用 ``otool -D`` 取 ID。
+    """
     out = _run_tool(["otool", "-L", str(path)])
     deps: set[str] = set()
     lines = out.splitlines()
@@ -265,6 +270,13 @@ def scan_macho_deps(path: Path) -> set[str]:
         dep = text.split(" (compatibility", 1)[0].strip()
         if dep:
             deps.add(dep)
+    try:
+        id_out = _run_tool(["otool", "-D", str(path)])
+        id_lines = [line.strip() for line in id_out.splitlines()[1:] if line.strip()]
+        if id_lines:
+            deps.discard(id_lines[0])
+    except RuntimeError:
+        pass  # 取不到 ID（如可执行文件）：otool -L 里本来就没有自引用行
     return deps
 
 
@@ -276,10 +288,44 @@ def _is_binary(path: Path, platform: str) -> bool:
     return is_elf(path) if platform == "linux" else is_macho(path)
 
 
+def _is_link(path: Path) -> bool:
+    """是否符号链接（单独成函数便于单测注入）。"""
+    return os.path.islink(path)
+
+
+def _realpath(path: Path) -> str:
+    return os.path.realpath(path)
+
+
+def expand_symlink_removals(app_dir: Path, rel_paths, removals) -> list[str]:
+    """符号链接展开：指向待移除文件的链接也一并移除（避免留下悬空链接）。
+
+    macOS .app 里 PyInstaller 在 ``Contents/Frameworks`` / ``Contents/Resources``
+    下放了指向 ``PySide6/Qt/lib/QtX.framework/...`` 的顶层符号链接；框架本体被删后
+    这些链接会悬空，必须跟着删。
+    """
+    removed_real = {
+        os.path.normcase(_realpath(app_dir / _norm(r))) for r in removals
+    }
+    extra: list[str] = []
+    for rel in rel_paths:
+        item = _norm(rel)
+        if item in removals:
+            continue
+        path = app_dir / item
+        if not _is_link(path):
+            continue
+        if os.path.normcase(_realpath(path)) in removed_real:
+            extra.append(item)
+    return extra
+
+
 def verify_closure(remaining, app_dir: Path, removals, platform: str, scanner=None):
     """返回 [(保留文件, [被它引用的待移除项]), ...]；空列表 = 通过。
 
     任何依赖读取失败向上抛出（调用方按「校验不可用」中止，不静默放行）。
+    符号链接不是独立二进制（目标文件另扫；指向待移除文件的链接由
+    :func:`expand_symlink_removals` 一并删掉），扫描时跳过。
     """
     scanner = scanner or default_dep_scanner(platform)
     removal_set = {_norm(r).lower() for r in removals}
@@ -292,6 +338,8 @@ def verify_closure(remaining, app_dir: Path, removals, platform: str, scanner=No
         if _norm(rel).lower() in removal_set:
             continue
         path = app_dir / _norm(rel)
+        if _is_link(path):
+            continue
         if not _is_binary(path, platform):
             continue
         deps = scanner(path)
@@ -393,6 +441,30 @@ def prune_empty_dirs(app_dir: Path) -> int:
     return removed
 
 
+def _entry_paths(app_dir: Path) -> list[str]:
+    """bundle 内全部条目（普通文件 + 符号链接，含指向目录的链接）。"""
+    return [
+        _rel(app_dir, p) for p in app_dir.rglob("*")
+        if p.is_file() or _is_link(p)
+    ]
+
+
+def _dangling_links(app_dir: Path, rel_paths) -> list[str]:
+    """目标已不存在的符号链接（含指向空目录/被删目录的目录链接）。"""
+    out: list[str] = []
+    for rel in rel_paths:
+        path = app_dir / _norm(rel)
+        if not _is_link(path):
+            continue
+        try:
+            exists = path.exists()
+        except OSError:
+            exists = False
+        if not exists:
+            out.append(_norm(rel))
+    return out
+
+
 def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
         scanner=None, symlinker=None, out=print) -> tuple[int, dict]:
     """执行瘦身；返回 (退出码, JSON 摘要)。"""
@@ -406,7 +478,7 @@ def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
         return 2, {}
     symlinker = symlinker or _make_symlink
 
-    before = [_rel(app_dir, p) for p in app_dir.rglob("*") if p.is_file()]
+    before = _entry_paths(app_dir)
     forbidden = find_forbidden(before)
     if forbidden:
         print(
@@ -422,6 +494,8 @@ def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
         return 3, {}
 
     removals, skipped = plan_removals(before, platform)
+    # 指向待移除文件的符号链接跟着删（macOS .app 的顶层框架链接会因此悬空）
+    removals = removals + expand_symlink_removals(app_dir, before, removals)
     removal_set = set(removals)
     remaining = [rel for rel in before if rel not in removal_set]
     try:
@@ -439,8 +513,9 @@ def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
     removed: list[str] = []
     for rel in removals:
         path = app_dir / rel
+        is_link = _is_link(path)
         try:
-            size = path.stat().st_size
+            size = 0 if is_link else path.stat().st_size
         except OSError:
             continue
         freed += size
@@ -473,12 +548,25 @@ def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
         linked.append(dup_rel)
 
     if not dry_run:
+        # 悬空链接清理 + 空目录清理，交替几轮（删目录可能让目录链接变悬空）
+        for _ in range(3):
+            dangling = _dangling_links(app_dir, _entry_paths(app_dir))
+            if not dangling:
+                break
+            for rel in dangling:
+                try:
+                    (app_dir / rel).unlink()
+                except OSError:
+                    pass
+                else:
+                    removed.append(rel)
+            prune_empty_dirs(app_dir)
         prune_empty_dirs(app_dir)
 
     if dry_run:
         after = remaining
     else:
-        after = [_rel(app_dir, p) for p in app_dir.rglob("*") if p.is_file()]
+        after = _entry_paths(app_dir)
     missing_after = verify_required(after, platform)
     if missing_after:
         print("[slim] FAIL required files missing after slimming: " + ", ".join(missing_after),

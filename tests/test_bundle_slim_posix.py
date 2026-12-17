@@ -324,3 +324,49 @@ def test_dry_run_changes_nothing(slim, tmp_path):
     assert summary["freed_bytes"] > 0
     assert summary["linked_count"] == 0
     assert (root / "_internal/PySide6/Qt/lib/libQt6Pdf.so.6").exists()
+
+
+def test_expand_symlink_removals_follows_framework_links(slim, tmp_path, monkeypatch):
+    """macOS 顶层符号链接（Contents/Frameworks/QtPdf）指向被删的框架二进制 → 跟着删。"""
+    root = tmp_path / "app.app"
+    target = root / "Contents/Frameworks/PySide6/Qt/lib/QtPdf.framework/Versions/A/QtPdf"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(MACHO)
+    link = root / "Contents/Frameworks/QtPdf"
+    link.write_text("fake-link")
+    other = root / "Contents/Frameworks/keep.dylib"
+    other.write_bytes(MACHO)
+
+    real_link = link.resolve()
+    real_target = target.resolve()
+    monkeypatch.setattr(slim, "_is_link", lambda p: Path(p).resolve() == real_link)
+    monkeypatch.setattr(
+        slim, "_realpath",
+        lambda p: str(real_target) if Path(p).resolve() == real_link else str(Path(p).resolve()))
+
+    rels = [
+        "Contents/Frameworks/PySide6/Qt/lib/QtPdf.framework/Versions/A/QtPdf",
+        "Contents/Frameworks/QtPdf",
+        "Contents/Frameworks/keep.dylib",
+    ]
+    extra = slim.expand_symlink_removals(root, rels, [rels[0]])
+    assert extra == ["Contents/Frameworks/QtPdf"]
+
+
+def test_closure_skips_symlinks(slim, tmp_path, monkeypatch):
+    """符号链接不是独立二进制：扫描跳过，不因链接目标的自引用 ID 误报冲突。"""
+    root = tmp_path / "app.app"
+    target = root / "Contents/Frameworks/QtPdf"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(MACHO)
+    link = root / "Contents/Frameworks/QtPdf"
+    monkeypatch.setattr(slim, "_is_link", lambda p: Path(p).resolve() == link.resolve())
+
+    def boom(_path):
+        raise AssertionError("符号链接不应被送进依赖扫描")
+
+    conflicts = slim.verify_closure(
+        ["Contents/Frameworks/QtPdf"], root,
+        ["Contents/Frameworks/PySide6/Qt/lib/QtPdf.framework/Versions/A/QtPdf"],
+        "macos", scanner=boom)
+    assert conflicts == []

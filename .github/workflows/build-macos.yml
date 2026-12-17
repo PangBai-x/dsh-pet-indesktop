@@ -185,6 +185,7 @@ jobs:
           for VARIANT in webm-chat webm; do
             ditto -c -k --keepParent "whale-pet-standalone-$VARIANT.app" \
               "whale-pet-standalone-$VARIANT-macos-arm64.zip"
+            ls -l "whale-pet-standalone-$VARIANT-macos-arm64.zip"
           done
 
       - name: Verify zip preserves executable permission

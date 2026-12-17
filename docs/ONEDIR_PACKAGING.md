@@ -133,19 +133,28 @@ python scripts\slim_bundle_assets.py --app-dir dist-onedir\<name>
 `python scripts/slim_bundle_posix.py --app-dir <产物> --platform linux|macos`；macOS 必须在
 `codesign --force --deep --sign -` **之前**（删完再签，签名覆盖最终文件集）。
 
-- **移除白名单**（依据与 Windows 相同：全仓无 QtQuick/QML/QVirtualKeyboard/QtPdf 使用）：
-  Linux 的 `libQt6{Quick*,Qml*,QuickWidgets*,VirtualKeyboard*,OpenGL*,Pdf*}.so*`，macOS 的
-  `Qt*.framework`（同模块）与 `libQt6*.dylib`；PySide6 的 `qml/` 目录；`translations/` 只留
+- **移除白名单**（依据：全仓无 QVirtualKeyboard / QtPdf 使用，与 Windows 同一事实）：
+  Linux 的 `libQt6{VirtualKeyboard*,Pdf*}.so*`，macOS 的 `Qt{VirtualKeyboard,Pdf}*.framework`
+  与 `libQt6*.dylib`；对应插件 `plugins/platforminputcontexts/*virtualkeyboard*` 与
+  `plugins/imageformats/libqpdf.*`；PySide6 的 `qml/` 数据目录；`translations/` 只留
   zh_CN / zh_TW / en；PIL 的 avif 插件；OpenCV 的 videoio ffmpeg 后端。
+- **Linux 不删 Qt Quick / Qml / OpenGL 库（与 Windows 有意不同，2026-12-18 Linux 实跑
+  50122937518 闭包校验实测）**：Linux 的 `libffmpegmediaplugin.so`（音频播放必需）NEEDED
+  里带着 `libQt6OpenGL/Qml/Quick.so.6`，EglFS / wayland 插件也依赖 OpenGL——闭包校验会
+  拒绝；Windows 的 `ffmpegmediaplugin.dll` 不链这几个 DLL，所以 Windows 侧照删。Linux 的
+  `plugins/platforminputcontexts/` 除虚拟键盘插件外一律不动（Fcitx5 中文输入插件在那里）；
+  macOS 无 `opengl32sw` 项。
 - **安全校验**：移除前做依赖闭包校验（Linux `readelf -dW` 读 NEEDED，macOS `otool -L` 读依赖；
   保留的二进制若仍引用待移除项即中止；工具缺失/解析失败也中止，不静默放行）与必需清单校验
   （Qt 核心库 + PySide6 绑定 + 平台/多媒体插件，瘦身前/后都要齐）。任一不过即非零退出、构建判红。
-- **与 Windows 有意不同**：Linux 的 `plugins/platforminputcontexts/` **一律不动**（Fcitx5
-  中文输入插件在那里）；macOS 无 `opengl32sw` 项。
-- **未做**：Linux 产物里同名共享库在 `_internal/` 根与 `<pkg>.libs/`/`PySide6/Qt/lib` 各有一份
-  （libopenblasp / libscipy_openblas / libicudata 等，约 100 MB），去重需要按 RPATH 解析加载路径，
-  无法在 Windows 本机验证，暂不动；Linux 包体的大头是平台 wheel 自带物（ffmpeg-linux 172 MB、
-  cv2 82 MB）——上游 v4.4.0 的 Linux zip 本就是 544.6 MB（macOS 376.1 / Windows 349.3）。
+- **重复共享库符号链接去重**：Linux 产物里同名共享库常在 `_internal/` 根与 `<pkg>.libs/` /
+  `PySide6/Qt/lib/` 各有一份（实测 libopenblasp 39 MB ×2、libscipy_openblas64 25 MB ×2、
+  libicudata 32 MB ×2）。内容 sha256 完全相同才处理：保留包内 libs 目录那份为规范副本，
+  其余**替换为指向它的相对符号链接**（两个路径照旧都能加载，不做 RPATH 推断）；
+  `build-linux.yml` 的打包命令相应改 `zip -r -y`（不加 `-y` 会跟随链接把内容再存一份），
+  macOS 的 `ditto -c -k` 原生保留符号链接。
+- **量级说明**：Linux 包体的大头是平台 wheel 自带物（ffmpeg-linux 172 MB、cv2 82 MB）——
+  上游 v4.4.0 的 Linux zip 本就是 544.6 MB（macOS 376.1 / Windows 349.3）。
 - **验证**：见 [三端发布分工报告](PR-REPORT-CI-TAG-WINDOWS-ONLY-2026-12-17.md) 的「复审追加」节
   （Linux / macOS 原生 runner 上手动 dispatch 实测瘦身字节数与全绿记录）。
 
