@@ -215,6 +215,13 @@ jobs:
               echo "::error::$ZIP 解压后二进制丢失可执行权限"; exit 1
             fi
             echo "$ZIP 可执行权限保留"
+            # zip -y 必须真的按链接存：PyInstaller 的重复共享库是符号链接，
+            # 若打包退回 zip -r（跟随链接），去重白做、包体会回到 ~590 MB。
+            LINK_COUNT="$(find "$DIR" -type l | wc -l)"
+            if [ "$LINK_COUNT" -lt 1 ]; then
+              echo "::error::$ZIP 解压后没有符号链接（打包未用 zip -y？）"; exit 1
+            fi
+            echo "$ZIP 符号链接保留（$LINK_COUNT 个）"
             cd "$GITHUB_WORKSPACE"
           done
 

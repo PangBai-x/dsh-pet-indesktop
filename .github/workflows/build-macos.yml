@@ -201,6 +201,12 @@ jobs:
               echo "::error::$ZIP 解压后二进制丢失可执行权限"; exit 1
             fi
             echo "$ZIP 可执行权限保留"
+            # 符号链接（PyInstaller 的顶层框架链接 / 去重链接）必须原样保留
+            LINK_COUNT="$(find "$APP" -type l | wc -l)"
+            if [ "$LINK_COUNT" -lt 1 ]; then
+              echo "::error::$ZIP 解压后没有符号链接（ditto 未保留链接？）"; exit 1
+            fi
+            echo "$ZIP 符号链接保留（$LINK_COUNT 个）"
             cd "$GITHUB_WORKSPACE"
           done
 
