@@ -234,8 +234,8 @@ permission rather than treating errno 1 as a product failure.
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
   grow a changelog here): version `v4.4.61` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7282 passed / 15 skipped** (collected 7297, full rerun
-  on 4.4.61, 2026-12-18); next = restart DSH Web + pet at `v4.4.61` and verify
+  full pytest baseline **7300 passed / 15 skipped** (collected 7315, full rerun
+  on 4.4.61 + R30 POSIX slim / retry-gate branch, 2026-12-18); next = restart DSH Web + pet at `v4.4.61` and verify
   on real hardware "all audio output follows its slot's TTS chain" (checklist:
   `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`), proactive wake-up (R26,
   archive) and TTS providers audible after configuration.

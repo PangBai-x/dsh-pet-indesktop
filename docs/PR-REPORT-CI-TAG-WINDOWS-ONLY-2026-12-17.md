@@ -84,3 +84,44 @@ cd vendor/dsh-pet-indesktop
 ```
 
 中途的失败 run 保留在 Actions 页作为收敛证据（123 errors → 17/18 条平台断言 → 1 条热键搜索 → TTS 模块名 → SIGSEGV）。补挂时 macOS arm64 托管 runner 两次因容量不足未在 15 分钟内被获取而取消（`The job was not acquired by Runner of type hosted`），第三次拿到 runner 成功；不是代码/测试失败。以后推 `v*` tag 时两端会自动构建并把 4 个平台 zip 挂到同一个 Release；Windows 产物仍由本地打包 + API 上传。
+
+## 复审追加（2026-12-18：交叉审查修正 + 落实两条建议）
+
+复审先核对了另一会话的三端发布改动（`_HOOKPROC` 平台守卫、`verify_bundle_tts.minimum_modules`、截图翻译 key 回填 + 眼镜明文、非 Windows 测试门槛、工作流触发分工、Release 8 资产与 4 条 run 引用均无误），只修非功能瑕疵；随后按机主「把建议落实吧，除了真机验收之外」落实了留下的两条建议。
+
+**一、复审修正（`bbe8a33`）**：归档卷 blob 行尾 CRLF→LF 归一（GitHub API 提交时把工作树 CRLF 原样写成 blob，整文件重写、blame 全断）；`tests/test_harness_launcher.py` 改用正斜杠全路径恢复 `Path(image).name` 覆盖；`softprops/action-gh-release@v2` 复用已有 Release 时 `draft: existingRelease.draft`（`draft` 输入只在新建分支生效），工作流注释、守卫 docstring 与文档口径同步；`AGENTS.md` 快照基线校正。
+
+**二、主套件重试只限 exit 139**：`build-linux.yml` / `build-macos.yml` 的 `Pytest (main suite)` 去掉 `|| python -m pytest`（原写法任意失败都会重跑一轮，真实失败多跑、flaky 被掩盖），改为 `set +e` 跑主套件取 `rc`，仅 `[ "$rc" -eq 139 ]` 时原样重试一次，最后 `exit $rc`。`tests/test_ci_workflows.py::test_native_main_suite_retries_once_on_sigsegv` 改断言两次 `python -m pytest -q`、无 `|| python -m pytest`、含 `[ "$rc" -eq 139 ]` 与 `exit $rc`。
+
+**三、Linux / macOS 产物瘦身（`scripts/slim_bundle_posix.py`）**：与 Windows `slim_bundle.py` 同口径——`build_linux.sh` / `build_macos.sh`（本地与 CI 共用入口）在 `verify_bundle_tts.py` 之后、中文编码自检之前自动调用；macOS 在 `codesign --force --deep --sign -` 之前（删完再签）。规则与实测收敛：
+
+- **白名单移除**：`Qt{VirtualKeyboard,Pdf}*` 模块 / framework、对应插件（`platforminputcontexts/*virtualkeyboard*`、`imageformats/libqpdf*`）、PySide6 `qml/`、translations 只留 zh_CN / zh_TW / en、PIL avif、OpenCV videoio ffmpeg 后端。
+- **Linux 闭包实测（run `50122937518` 拒绝 → 收窄）**：`libffmpegmediaplugin.so`（音频播放必需）NEEDED 链着 `libQt6OpenGL/Qml/Quick.so.6`，EglFS/wayland 插件也依赖 OpenGL → **Linux 不删 Quick/Qml/OpenGL**（Windows 的 `ffmpegmediaplugin.dll` 不链它们，Windows 照删）；`platforminputcontexts/` 除虚拟键盘外一律保留（Fcitx5 中文输入）。
+- **macOS 符号链接修复（run `50127949735` 拒绝 → 修正）**：`.app` 内 PyInstaller 放了大量顶层符号链接（249 个），被当成真实文件扫描导致 `QtPdf still links: @rpath/QtPdf` 误报；且 `otool -L` 第一行是 dylib/framework 自身 install name。现 `verify_closure` 跳过符号链接、`scan_macho_deps` 用 `otool -D` 剔除自引用 ID、`expand_symlink_removals` 让指向被删文件的链接随删、瘦身后清理悬空链接与空目录。
+- **安全校验**：`readelf -dW` / `otool -L` 依赖闭包（保留的二进制仍引用待移除项即中止；工具缺失也中止）+ 必需清单（Qt 核心库 + PySide6 绑定 + 平台/多媒体插件，前后各查一次）+ 违禁包（django / hypothesis）检查；退出码 2–8 区分缺目录、缺必需、闭包不可用、闭包冲突、违禁、瘦身后缺必需、建链接失败。
+- **重复共享库去重**：同名共享库在 `_internal/` 根与 `<pkg>.libs/` / `PySide6/Qt/lib/` 各有一份时，sha256 相同才保留包内 libs 目录那份、其余替换为相对符号链接（本次 Linux 实测 `linked 0 duplicates`——PyInstaller 已建好链接，包体从 593 MB 降到 494 MB 主要来自 `zip -r -y` 按链接存）。
+- **打包与守卫**：`build-linux.yml` 改 `zip -r -y` 并打印 zip 体积；两端解压校验追加「符号链接数 ≥1」断言（防打包退回跟随链接）；新增 `tests/test_bundle_slim_posix.py`（16 条：白名单/闭包冲突/符号链接/去重/拒删/干跑）与 `test_ci_workflows.py::test_build_scripts_slim_the_bundle`（断言两端脚本调用瘦身且 macOS 在 codesign 之前）。
+- **纪律写入**：`AGENTS.md` 出包段改为「三端出包一律照脚本走，不要手写 PyInstaller 命令」+ POSIX 瘦身 + 重试只限 139；`docs/ONEDIR_PACKAGING.md` 新增瘦身节。
+
+**四、最终实测（`source_ref=7fd27fd6`，手动 dispatch，`upload_artifacts=false`）**
+
+```
+Linux  run 50141952643  success
+  Pytest (main suite)          7147 passed / 95 skipped（544.61s，首跑即过）
+  Pytest (webm lifecycle)      40 passed / 1 skipped
+  [slim] linux: removed 125 files (11.83 MB), linked 0 duplicates (0.0 MB saved)  ×2 变体
+  zip  whale-pet-standalone-webm-chat-linux-x86_64.zip  494,531,723 B（瘦身前 593,680,032 B）
+  zip  whale-pet-standalone-webm-linux-x86_64.zip       494,251,503 B（瘦身前 593,398,562 B）
+  解压校验：可执行位保留；符号链接保留（71 个）
+macOS  run 50142156056  success
+  Pytest (main suite)          7154 passed / 88 skipped（805.28s，首跑即过）
+  Pytest (webm lifecycle)      40 passed / 1 skipped
+  [slim] macos: removed 146 files (17.41 MB), linked 0 duplicates (0.0 MB saved)  ×2 变体
+  zip  whale-pet-standalone-webm-chat-macos-arm64.zip   348,670,193 B（瘦身前 356,348,562 B）
+  zip  whale-pet-standalone-webm-macos-arm64.zip        348,388,089 B（瘦身前 356,065,078 B）
+  解压校验：可执行位保留；符号链接保留（232 个）
+本地  run_parallel_suite.py   363 文件 / 7315 用例：7300 passed / 15 skipped / 0 failed（181.0s）
+      test_bundle_slim_posix 16 passed；test_ci_workflows 74 passed；ruff 净
+```
+
+本轮验证未推 tag、未改 Release `v4.4.61` 的 8 个资产（macOS 托管 runner 多次排队被取消后由 `50142156056` 拿到并跑通）。**仍留待真机验收**：Linux / macOS GUI 实际启动与功能冒烟（README 仍标「预览」）。

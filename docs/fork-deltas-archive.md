@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 211 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 212 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -224,6 +224,7 @@
 | R29 / 12-17 · 两仓整体排查（分仓后首轮）——文档计数口径与并行实测数字校准 | 2026-12-17 | R29 桌宠与插件文档分仓（台账随桌宠仓，主仓另立插件变更记录） | — |
 | R30 / 12-17 · TTS 回退开关删除 + 截图翻译不显示 key / 出厂空供应商 + 作者账号换机主 + DSH 地址初次安装留空（4.4.61） | 2026-12-17 | R30 界面默认值与账号收口（4.4.61） | v4.4.61 |
 | R30 / 12-18 · 交叉审查修正（Linux/macOS 发布） | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
+| R30 / 12-18 · 落实复审建议——主套件重试只限 exit 139 + Linux/macOS 产物瘦身（`scripts/slim_bundle_posix.py`） | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4057,3 +4058,12 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **工作流 `draft: false` 注释校正**：核对 `softprops/action-gh-release` v2 源码（`src/github.ts`：`draft: existingRelease.draft`）——已有 Release 时 `draft` 输入不生效，不会把已发布 Release 改回草稿；`draft: false` 真正作用在「tag 先于 Release 推送、由 action 新建」分支：新建默认草稿，输入 false 才会被 `finalizeRelease` 自动发布（输入 true 则停在草稿）。两端工作流注释、`tests/test_ci_workflows.py` docstring、`docs/INDEX.md`、`docs/ONEDIR_PACKAGING.md`、PR 报告口径同步。
 - **文档同步**：`AGENTS.md` 快照基线 7270/7285 → **7282 passed / 15 skipped**（收集 7297；`8c48114` 新增两条 CI 守卫用例后未再本地全量，复审在 HEAD 复跑并行全量 180.0s 得此数）；`docs/INDEX.md` 里「只有 `build-windows.yml` 仍是打 `v*` 标签才构建」的过时句改按现行分工。
 - **未改（留作建议）**：两端主套件 `||` 重试是任意失败都重试（不止 exit 139）——真实失败会多跑一轮、偶发 flaky 会被重试掩盖，可改成只在 `rc==139` 时重试；Linux/macOS GUI 仍未经真机启动验收（README 已注明「预览」）。
+
+**R30 / 2026-12-18 追加：落实复审建议——主套件重试只限 exit 139 + Linux/macOS 产物瘦身（`scripts/slim_bundle_posix.py`）**。用户口径「把建议落实吧，除了真机验收之外」「落实之后其他agent工作时会按新的规定打包吧」；真机验收不做。分支 `ci/posix-slim-retry-gate`（基于 `bbe8a33`，提交 `085aca6` → `01bc4de0` → `af7002d` → `7fd27fd`）。
+
+- **重试只限 exit 139**：`build-linux.yml` / `build-macos.yml` 主套件去掉 `|| python -m pytest`，改 `set +e` 取 `rc`，仅 `[ "$rc" -eq 139 ]` 时原样重试一次，`exit $rc`；守卫 `test_native_main_suite_retries_once_on_sigsegv` 改断言两次调用、无 `||`、含 `[ "$rc" -eq 139 ]` 与 `exit $rc`。
+- **POSIX 瘦身与 Windows 同口径**：新增 `scripts/slim_bundle_posix.py`（`plan_removals` 白名单：Qt VirtualKeyboard/Pdf 模块与插件、PySide6 `qml/`、translations 只留 zh_CN/zh_TW/en、PIL avif、OpenCV videoio ffmpeg；`verify_closure` 用 `readelf -dW` / `otool -L` 做依赖闭包校验 + 必需清单前后校验 + 违禁包检查；`plan_symlink_dedup` 同名共享库 sha256 相同才替换为相对符号链接；退出码 2–8）；`build_linux.sh` / `build_macos.sh` 自动调用（macOS 在 `codesign` 之前）。新增 `tests/test_bundle_slim_posix.py` 16 条 + `test_ci_workflows.py::test_build_scripts_slim_the_bundle`。
+- **两轮实测收敛**：Linux run `50122937518` 闭包校验拒绝（`libffmpegmediaplugin.so` NEEDED 链 `libQt6OpenGL/Qml/Quick.so.6`，EglFS/wayland 也依赖 OpenGL）→ 收窄 Linux 白名单：**不删 Quick/Qml/OpenGL**、`platforminputcontexts/` 除虚拟键盘外一律保留（Fcitx5 中文输入）；macOS run `50127949735` 拒绝（`.app` 内 249 个顶层符号链接被当文件扫描 + `otool -L` 第一行是自身 install name）→ `verify_closure` 跳过符号链接、`scan_macho_deps` 用 `otool -D` 剔除 ID、`expand_symlink_removals` 随删指向被删文件的链接、清理悬空链接与空目录。`build-linux.yml` 打包改 `zip -r -y` 并打印 zip 体积；两端解压校验追加符号链接数 ≥1 断言。
+- **最终实测（`source_ref=7fd27fd6`，手动 dispatch，`upload_artifacts=false`）**：Linux run `50141952643` success——主套件 7147 passed / 95 skipped（544.61s），webm lifecycle 40 passed / 1 skipped，`[slim] linux: removed 125 files (11.83 MB), linked 0 duplicates (0.0 MB saved)` ×2，zip chat 494,531,723 B / webm 494,251,503 B（瘦身前 593,680,032 / 593,398,562），解压后符号链接 71 个、可执行位保留；macOS run `50142156056` success——主套件 7154 passed / 88 skipped（805.28s），`[slim] macos: removed 146 files (17.41 MB), linked 0 duplicates (0.0 MB saved)` ×2，zip chat 348,670,193 B / webm 348,388,089 B（瘦身前 356,348,562 / 356,065,078），解压后符号链接 232 个、可执行位保留。本地 `run_parallel_suite.py` 363 文件 / 7315 用例 **7300 passed / 15 skipped / 0 failed**（181.0s）；ruff 净。未推 tag、未动 Release `v4.4.61` 的 8 个资产。
+- **纪律写入**：`AGENTS.md` 出包段改为「三端出包一律照脚本走，不要手写 PyInstaller 命令」——Windows `build_onedir.ps1` 自动 `slim_bundle_assets.py` + `slim_bundle.py`；Linux/macOS `build_linux.sh` / `build_macos.sh` 自动 `slim_bundle_posix.py`（闭包 + 必需清单硬校验，macOS 在 codesign 之前）；主套件重试只限 exit 139；快照基线 7282/7297 → **7300 passed / 15 skipped（收集 7315）**。`docs/ONEDIR_PACKAGING.md` 新增瘦身节，PR 报告追加「复审追加」节。
+- **未做**：Linux/macOS GUI 真机启动验收（仍按 README 标注「预览」）。
