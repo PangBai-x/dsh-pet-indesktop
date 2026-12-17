@@ -41,9 +41,9 @@
 
 ## 性能分析
 
-- **产品运行期**：零影响。`pet/` 一行没动；没有新增进程、网络、磁盘或线程。
-- **CI 用量**：此后每推一次 `v*` tag，只触发一条 Windows 构建（发布时照例取消），不再有 Linux 失败腿与 macOS 取消腿。按 GitHub 私有仓库计费，macOS 是 10× 分钟，省下的是这两条腿全程（安装依赖 → 主套件 → 构建）的额度；本笔是 CI 配置调整，本地无法给出实际分钟数，故不编数。
-- **本地测试耗时**：`tests/test_ci_workflows.py` 68 passed in 2.19s（改前 65 passed；新增 3 条参数化守卫）。
+- **产品运行期**：截图翻译 key 的显示链路恢复了已存值读取与一个 QAction 图标切换；没有新增线程/网络/常驻定时器。`_HOOKPROC` 从模块级挪进 Windows 分支，Windows 行为不变，非 Windows 少一次 ctypes 类型构造。
+- **CI 用量**：每推一次 `v*` tag 只跑 Linux + macOS 两条原生构建（Windows 本地打包），比三端齐跑省掉 Windows leg；macOS 仍按 10× 分钟计费，这是远端产物的必要成本。手动 dispatch 只在验证时开 `upload_artifacts`，默认不堆产物。
+- **本地测试耗时**：CI 结构守卫 70 passed in 1.85s（改前 65 passed）；受影响 11 份测试切片 472 passed in 36.02s；最终全量并行 362 文件 / 7294 用例 **7279 passed / 15 skipped / 0 failed / 0 errors**（205.9s）。
 
 ## 实机运行记录
 

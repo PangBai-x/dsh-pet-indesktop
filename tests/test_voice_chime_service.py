@@ -771,6 +771,9 @@ def test_build_scripts_and_requirements_declare_edge_tts():
                  "scripts/build_onedir.ps1"):
         text = (repo / name).read_text(encoding="utf-8")
         assert "--collect-all edge_tts" in text, f"{name} 必须收集 edge_tts"
+        # edge-tts 7.4.x 的 util 子模块在 Linux PyInstaller 上没被 --collect-all
+        # 带进包，产物门禁会判缺（verify_bundle_tts.py exit 4）——显式钉住。
+        assert "--hidden-import=edge_tts.util" in text, f"{name} 必须显式收 edge_tts.util"
     requirements = (repo / "requirements.txt").read_text(encoding="utf-8")
     assert re.search(r"^edge-tts>=", requirements, re.M), \
         "requirements.txt 必须声明 edge-tts（CI 与打包都按它装依赖）"
