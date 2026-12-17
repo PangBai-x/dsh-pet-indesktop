@@ -1,7 +1,7 @@
 # PR 报告 · 三端发布分工：Windows 本地 + Linux/macOS 交给 GitHub（4.4.61，当日两次更正）
 
 - 日期：2026-12-17
-- 版本：`4.4.61`（不变——CI 触发条件、跨平台测试门槛与文档调整，外加撤销 4.4.61 对截图翻译 key 的误解；已发 Release 的四个 Windows 资产不受影响）
+- 版本：`4.4.61`（不变——CI 触发条件、跨平台测试门槛与文档调整，外加撤销 4.4.61 对截图翻译 key 的误解；四个 Windows 资产始终未动，收尾后 Release 已补齐 Linux/macOS 共 8 资产）
 - **最终口径（覆盖下文旧结论）**：v4.4.61 发布时先把两端 tag 触发停掉止血；机主确认分工后，已恢复 `build-linux.yml` / `build-macos.yml` 的 `push: tags: v*`，并停掉 `build-windows.yml` 的 tag 触发。以后 **Windows 本地打包 + API 建 Release，GitHub 只在 tag 推送时构建 Linux/macOS 两个平台并把 zip 挂到同一个 Release**。两端的原始失败已修，详见「最终分工」节。
 - 起因：用户「提交并打包发布 Releases」后追问「下面 linux 和 macos 要怎么办」。Release API 建 `v4.4.61` tag 仍触发三端 `push` tag Actions：Windows `50053046417` 与 macOS `50053046287` 已取消，Linux `50053046358` 失败。核查 Linux 日志：`Pytest (main suite)` 收集期 **123 errors**，全部是 `AttributeError: module 'ctypes' has no attribute 'WINFUNCTYPE'`（`pet/` 有 66 个文件直接依赖 Win32 API），后续构建步骤全部 skipped，`Publish Release` 未执行；Release 仍只有 4 个 Windows 资产，正文未被覆盖。
 - 结论：这次的失败/取消是历史记录，无需补包；根治办法是把 Linux/macOS 的 `push: tags: v*` 去掉，保留手动入口。**不是平台能力缺失**：失败根因是 fork 自身的一处回归（见下），上游同一 tag 机制三端全绿。
@@ -37,7 +37,8 @@
 | `tests/test_elevation.py` 等 7 份平台门槛测试 + `test_runtime_dependencies.py` | 各 +1~8 | Windows 专属断言按平台跳过/分流；PySide6 多发行包族按 umbrella 声明认定 |
 | `scripts/verify_bundle_tts.py` | +18 / −2 | 兜底模块清单按 edge-tts 版本换名：7.3.x 要 `edge_tts.util`，7.4.x 要 `edge_tts.text`（wheel 实测 7.4.2 已无 util.py）；产物门禁不再拿旧名判新包缺模块 |
 | `tests/test_verify_bundle_tts.py` | +9 | 钉住 7.3/7.4 两个版本清单的换名关系 |
-| `docs/ONEDIR_PACKAGING.md` / `docs/INDEX.md` / `docs/fork-deltas-archive.md` / `README.md` | 多处 | 同步最终发布分工、key 口径更正与验证结果 |
+| `docs/ONEDIR_PACKAGING.md` / `docs/INDEX.md` / `docs/fork-deltas-archive.md` / `README.md` | 多处 | 同步最终发布分工、key 口径更正、验证结果与 Release 8 资产补挂 |
+| GitHub Release `v4.4.61`（远端，非仓库文件） | 正文 +4 资产 | 正文 key 口径修正、下载表补 Linux/macOS 四行、SHA-256 表补四项；Linux/macOS zip 由手动 dispatch 的 artifact 下载后经 API 挂到同一 Release |
 | `docs/PR-REPORT-CI-TAG-WINDOWS-ONLY-2026-12-17.md` | 大改 | 本报告（标题与正文改为最终分工） |
 
 **未改动**：三条构建脚本本体、Release 正文与已上传的四个 Windows 资产、TTS 回退功能（只删开关，链恒开）。手动 dispatch 仍不会创建/改写 Release。
@@ -75,7 +76,11 @@ cd vendor/dsh-pet-indesktop
   两主套件 step 均含一次 SIGSEGV 原样重试；本轮首跑即过。
 
 # 4. Release 现状（GitHub API 核对）
-  v4.4.61 assets = 4 个 Windows 产物，全部 uploaded；draft=false（未改动）
+  v4.4.61 assets = 8 个，全部 uploaded；draft=false / prerelease=false
+  Windows 4（本地打包 + API 上传，自始未动）+ Linux 2 + macOS 2（本次补挂）
+  Linux  run 50093561651 success → chat 593,680,032 B / 3d76cda1…、webm 593,398,562 B / 6e175bf8…
+  macOS  run 50100729008 success → chat 356,348,562 B / 8e217a29…、webm 356,065,078 B / 7a3ebeb4…
+  正文同步修正：key 改为「已保存的 Key 以密文回填 + 眼镜按钮切明文」；下载表与 SHA-256 表列全 8 项
 ```
 
-中途的失败 run 保留在 Actions 页作为收敛证据（123 errors → 17/18 条平台断言 → 1 条热键搜索 → TTS 模块名 → SIGSEGV）。下一次推 `v*` tag 时两端会自动构建并把 4 个平台 zip 挂到同一个 Release；Windows 产物仍由本地打包 + API 上传。
+中途的失败 run 保留在 Actions 页作为收敛证据（123 errors → 17/18 条平台断言 → 1 条热键搜索 → TTS 模块名 → SIGSEGV）。补挂时 macOS arm64 托管 runner 两次因容量不足未在 15 分钟内被获取而取消（`The job was not acquired by Runner of type hosted`），第三次拿到 runner 成功；不是代码/测试失败。以后推 `v*` tag 时两端会自动构建并把 4 个平台 zip 挂到同一个 Release；Windows 产物仍由本地打包 + API 上传。
