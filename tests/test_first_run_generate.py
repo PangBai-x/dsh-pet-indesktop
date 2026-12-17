@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -205,3 +206,20 @@ def test_legacy_single_window_exit_quits_and_keeps_active_set(tmp_path, monkeypa
     finally:
         shell._shared.stop_all()
         overlay_settings_command.reset_topology_snapshot()
+
+
+def test_packaging_smoke_seeds_active_set_for_fresh_default_no_pet():
+    """打包主窗冒烟必须在隔离 APPDATA 预置活跃集合。
+
+    4.4.56 起全新安装默认无桌宠（只有托盘、不建主窗）：空配置下启动 exe 永远等不到
+    主窗，干净 CI runner / 没跑过该变体的本机都会假红（2026-12-17 本机打包实踩）。
+    """
+    script = (Path(__file__).resolve().parent.parent
+              / "scripts" / "build_onedir.ps1").read_text(encoding="utf-8-sig")
+    marker = '[smoke] Launching $exePath ...'
+    assert marker in script
+    start = script.index(marker)
+    block = script[start:script.index('[smoke] exe started OK', start)]
+    assert 'dsh-main-smoke' in block and '$env:APPDATA = $smokeBase' in block
+    assert 'overlay-active-pets.json' in block
+    assert '{"version": 2, "slots": [0]}' in block

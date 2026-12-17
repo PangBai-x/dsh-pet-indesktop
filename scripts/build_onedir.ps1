@@ -651,11 +651,24 @@ if ($LASTEXITCODE -ne 0) { throw "[smoke] bundle DLL chain verification failed" 
 Write-Host "[smoke] bundle DLL chain OK" -ForegroundColor Green
 
 Write-Host "[smoke] Launching $exePath ..." -ForegroundColor Cyan
-$proc = Start-Process -FilePath $exePath -PassThru
+# 4.4.56 起全新安装默认无桌宠（只有托盘、不建主窗）：主窗冒烟用隔离 APPDATA 并预置
+# 活跃集合 = [0]（模拟已有桌宠的用户配置），否则空配置下进程只会常驻托盘、永远等不到
+# 主窗而假红（干净 CI runner 与没跑过该变体的本机都必现）。顺带不再依赖构建机上
+# 用户自己的 APPDATA。真实全新安装的托盘路径由 tests/test_first_run_generate.py 覆盖。
+$smokeBase = Join-Path $env:TEMP ("dsh-main-smoke-" + [guid]::NewGuid().ToString('N'))
+$smokeConfigDir = Join-Path $smokeBase $name
+New-Item -ItemType Directory -Path $smokeConfigDir -Force | Out-Null
+Set-Content -Path (Join-Path $smokeConfigDir 'overlay-active-pets.json') -Value '{"version": 2, "slots": [0]}' -Encoding ASCII
+$oldAppData = $env:APPDATA
+$env:APPDATA = $smokeBase
+$proc = $null
 try {
+    $proc = Start-Process -FilePath $exePath -PassThru
     Wait-SmokeWindow -Process $proc -Label 'exe'
 } finally {
-    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    $env:APPDATA = $oldAppData
+    Remove-Item $smokeBase -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Host "[smoke] exe started OK" -ForegroundColor Green
 
