@@ -46,37 +46,36 @@
 
 - **产品运行期**：截图翻译 key 的显示链路恢复了已存值读取与一个 QAction 图标切换；没有新增线程/网络/常驻定时器。`_HOOKPROC` 从模块级挪进 Windows 分支，Windows 行为不变，非 Windows 少一次 ctypes 类型构造。
 - **CI 用量**：每推一次 `v*` tag 只跑 Linux + macOS 两条原生构建（Windows 本地打包），比三端齐跑省掉 Windows leg；macOS 仍按 10× 分钟计费，这是远端产物的必要成本。手动 dispatch 只在验证时开 `upload_artifacts`，默认不堆产物。
-- **本地测试耗时**：CI 结构守卫 70 passed in 1.85s（改前 65 passed）；受影响 11 份测试切片 472 passed in 36.02s；最终全量并行 362 文件 / 7294 用例 **7279 passed / 15 skipped / 0 failed / 0 errors**（205.9s）。
+- **本地测试耗时**：CI 结构守卫 70 passed in 1.85s（改前 65 passed）；受影响 11 份测试切片 472 passed in 36.02s；最终全量并行 362 文件 / 7295 用例 **7280 passed / 15 skipped / 0 failed / 0 errors**（177.4s）。
 
 ## 实机运行记录
 
-环境：Windows 10（10.0.26300）x64 / Python 3.11.9 / 工作区 `.venv`（含 PyYAML，所以 YAML 事件表用例是真跑的）。
+环境：本机 Windows 10（10.0.26300）x64 / Python 3.11.9 / `.venv`；远端 GitHub Actions `ubuntu-latest` 与 `macos-latest`（手动 dispatch，`source_ref=93dc6b3cbea48b5a2b13c4575177a2fba127a2d1`，`upload_artifacts=false`，验证用不上传产物）。
 
 ```
 cd vendor/dsh-pet-indesktop
 
-# 1. 工作流事件表（YAML 实读）：Windows 有 push，Linux/macOS 只有 workflow_dispatch
-<venv>/Scripts/python -c "import yaml; ..."
-  build-windows.yml ['workflow_dispatch', 'push']
-  build-macos.yml   ['workflow_dispatch']
-  build-linux.yml   ['workflow_dispatch']
-
-# 2. CI 结构守卫 + ruff
-<venv>/Scripts/python -m pytest tests/test_ci_workflows.py -q
-  68 passed in 2.19s
-<venv>/Scripts/python -m ruff check tests/test_ci_workflows.py
-  All checks passed!
-
-# 3. 变异复核：临时把 push/tags/v* 加回 build-linux.yml，跑两条守卫
-  F.....F   2 failed（其余 4 passed）
-  按字节还原后 SHA-256 与改前一致
-
-# 4. 全量并行回归（最终树）
+# 1. 本地守卫与全量
+<venv>/Scripts/python -m pytest tests/test_ci_workflows.py -q       70 passed in 1.85s
+<venv>/Scripts/python -m pytest tests/test_translation_settings.py -q 21 passed
+<venv>/Scripts/python -m ruff check pet/ tests/ scripts/           All checks passed!
 <venv>/Scripts/python scripts/run_parallel_suite.py
-  362 文件 / 7290 用例；7275 passed, 0 failed, 15 skipped, 0 errors（195.5s）
+  362 文件 / 7295 用例；7280 passed, 0 failed, 15 skipped, 0 errors（177.4s）
 
-# 5. 远端现状（GitHub API 核对，Release 未受影响）
-  v4.4.61 assets = 4 个 Windows 产物，全部 uploaded；draft=false
+# 2. 工作流事件表（YAML 实读，最终分工）
+  build-windows.yml ['workflow_dispatch']
+  build-linux.yml   ['workflow_dispatch', 'push']
+  build-macos.yml   ['workflow_dispatch', 'push']
+
+# 3. GitHub Actions 原生验证（最终树）
+  Linux  run 50082536969  success  7129 passed / 95 skipped（13m58s）
+    产物 whale-pet-standalone-{webm-chat,webm}-linux-x86_64.zip，可执行位保留
+  macOS  run 50082543844  success  7136 passed / 88 skipped（14m17s）
+    产物 whale-pet-standalone-{webm-chat,webm}-macos-arm64.zip，可执行位保留
+  两主套件 step 均含一次 SIGSEGV 原样重试；本轮首跑即过。
+
+# 4. Release 现状（GitHub API 核对）
+  v4.4.61 assets = 4 个 Windows 产物，全部 uploaded；draft=false（未改动）
 ```
 
-发布后历史 run 保留在 Actions 页（Linux 红、macOS/Windows 取消），不删除——它们是这次核查的证据；下一次 tag 只会看到 Windows 一条。
+中途的失败 run 保留在 Actions 页作为收敛证据（123 errors → 17/18 条平台断言 → 1 条热键搜索 → TTS 模块名 → SIGSEGV）。下一次推 `v*` tag 时两端会自动构建并把 4 个平台 zip 挂到同一个 Release；Windows 产物仍由本地打包 + API 上传。
