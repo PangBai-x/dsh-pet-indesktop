@@ -30,7 +30,8 @@
 | `.github/workflows/build-linux.yml` / `build-macos.yml` | 各 +8 / −10 | 恢复 `push: tags: v*`；`Publish Release` 改 `draft: false`（复用已发布 Release 不改回草稿）+ 不传 body + notes 关；注释写明与本地 API 发版的配合 |
 | `pet/context_menus/menu_styles/common.py` | +7 / −3 | `_HOOKPROC` 只在 `sys.platform == "win32"` 构造，修掉 Linux 收集期 123 errors |
 | `pet/screen_capture/translation_settings.py` | +40 / −18 | 撤销 key 误解：恢复密文回填 + 眼镜按钮切明文、所见即所得保存语义 |
-| `tests/test_ci_workflows.py` | +40 / −3 | 守卫改为「仅 Linux/macOS 有 tag 推送」+ `draft: false`/无 body 断言；YAML 事件表按平台分流 |
+| `.github/workflows/build-linux.yml` / `build-macos.yml` 主套件步骤 | 各 +3 / −1 | 偶发 PySide6/Qt SIGSEGV（exit 139，实测崩在 `test_memory_trim` 非 Windows 线程路径）原样重试一次，两次都崩仍红 |
+| `tests/test_ci_workflows.py` | +46 / −3 | 守卫改为「仅 Linux/macOS 有 tag 推送」+ `draft: false`/无 body + 主套件仅一次重试断言；YAML 事件表按平台分流 |
 | `tests/test_menu_outside_dismiss.py` | +30 | AST 守卫 `_HOOKPROC` 不得模块级无条件构造 |
 | `tests/test_translation_settings.py` | +35 / −18 | 改为密文回填/眼镜切明文/清空=删除/没动过不写（21 passed） |
 | `tests/test_elevation.py` 等 7 份平台门槛测试 + `test_runtime_dependencies.py` | 各 +1~8 | Windows 专属断言按平台跳过/分流；PySide6 多发行包族按 umbrella 声明认定 |
