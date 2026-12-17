@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import ast
 import ctypes
 import sys
 from pathlib import Path
@@ -21,6 +22,34 @@ import pytest
 pytest.importorskip("PySide6.QtWidgets")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+def test_hookproc_type_is_guarded_for_non_windows_import():
+    """Linux 没有 ctypes.WINFUNCTYPE；模块级构造会让全仓收集期 123 errors。
+
+    实测 4.4.61 的 Linux tag run：所有失败调用链都收敛到 common.py 那一处
+    模块级 `_HOOKPROC = ctypes.WINFUNCTYPE(...)`。这里用 AST 钉住「必须放在
+    sys.platform == 'win32' 分支里」，Windows 上也能守住这条跨平台约束。
+    """
+    source = (Path(__file__).resolve().parents[1]
+              / "pet" / "context_menus" / "menu_styles" / "common.py").read_text(
+                  encoding="utf-8")
+    tree = ast.parse(source)
+    guarded = []
+    for node in tree.body:
+        if isinstance(node, ast.If) and "win32" in ast.unparse(node.test):
+            for stmt in node.body:
+                if isinstance(stmt, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "_HOOKPROC"
+                    for t in stmt.targets
+                ):
+                    guarded.append(stmt)
+    assert guarded, "_HOOKPROC 必须在 sys.platform == 'win32' 分支中构造"
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "_HOOKPROC" for t in node.targets
+        ):
+            pytest.fail("_HOOKPROC 不得在模块顶层无条件构造（Linux 无 WINFUNCTYPE）")
 
 
 def _qapp():

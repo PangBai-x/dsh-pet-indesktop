@@ -215,9 +215,15 @@ class _MSLLHOOKSTRUCT(ctypes.Structure):
     ]
 
 
-_HOOKPROC = ctypes.WINFUNCTYPE(
-    ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM
-)
+# Linux 的 ctypes 没有 WINFUNCTYPE：模块级构造会让任何 import 到右键菜单的
+# 测试在收集期整体炸掉（4.4.61 的 Linux tag run 就是 123 errors）。回调原型
+# 只在 Windows 建，且只有 _user32()/装钩子路径会用到。
+if sys.platform == "win32":
+    _HOOKPROC = ctypes.WINFUNCTYPE(
+        ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM
+    )
+else:
+    _HOOKPROC = None
 
 _user32_cached = None
 
