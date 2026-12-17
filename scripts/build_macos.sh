@@ -184,6 +184,11 @@ for variant in "${variant_list[@]}"; do
     # 与 rapidocr 的两份配置数据。三者缺一「截图提取文字」都不可用，所以一并判。
     "$PYTHON_BIN" scripts/verify_rapidocr_models.py --app-dir "$DIST_DIR/$name.app"
     "$PYTHON_BIN" scripts/verify_bundle_tts.py --app-dir "$DIST_DIR/$name.app"
+    # 产物瘦身（与 Windows 的 build_onedir.ps1 → scripts/slim_bundle.py 同口径）：
+    # 移除产品零引用的 Qt Quick/QML/Pdf 等 framework 与多余翻译包；先过依赖闭包
+    # 校验（otool -L）与必需清单校验，任一不过即中止。必须在 codesign 之前——
+    # 删完再签，签名覆盖最终文件集。
+    "$PYTHON_BIN" scripts/slim_bundle_posix.py --app-dir "$DIST_DIR/$name.app" --platform macos
     # 中文编码自检（issue #26）：字节码/资源/文件名被编码污染即中止。
     "$PYTHON_BIN" scripts/check_bundle_encoding.py --dir "$DIST_DIR/$name.app"
     # Bridge 零依赖防线（2026-09 事故：缺 @deepseek-ai/dsh-llm 导致用户整个

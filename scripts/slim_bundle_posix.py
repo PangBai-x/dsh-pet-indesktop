@@ -1,0 +1,402 @@
+# -*- coding: utf-8 -*-
+"""Linux / macOS onedir 产物瘦身（构建期调用，见 scripts/build_linux.sh / build_macos.sh）。
+
+与 Windows 侧 ``scripts/slim_bundle.py`` 同口径：**只移除白名单里的「产品零引用」文件**，
+且移除前必须通过两道硬校验（任一不过即中止构建，绝不静默产出残缺包）：
+
+1. 依赖闭包校验：仍保留的原生二进制（Linux 用 ``readelf -d`` 读 NEEDED，macOS 用
+   ``otool -L`` 读依赖列表）若引用了待移除文件，立即中止——说明该模块仍在运行链上；
+2. 必需清单校验：瘦身前/后核心运行文件（Qt 核心库、Python 绑定、平台插件、多媒体
+   插件）必须齐全，缺一个即中止。
+
+白名单依据与 Windows 完全相同（同一份源码、同样的零引用事实）：
+
+- Qt Quick / QML / QuickWidgets / VirtualKeyboard / OpenGL / Pdf：桌宠为纯
+  QtWidgets + QtMultimedia 应用，全仓无 QtQuick/QtQml/QVirtualKeyboard 使用；
+  Linux 形态是 ``libQt6*.so*``，macOS 形态是 ``Qt*.framework`` / ``libQt6*.dylib``。
+- PySide6 的 ``qml/`` 目录。
+- Qt 翻译：只留 zh_CN / zh_TW / en（界面为中文）。
+- PIL 的 avif 插件（全仓无 AVIF 图片）。
+- OpenCV 的 videoio ffmpeg 后端（本地 OCR 只用 cv2 图像算子，不碰视频 I/O）。
+
+**与 Windows 有意不同的两处**：
+
+- Linux 的 ``plugins/platforminputcontexts/`` **一律不动**：Fcitx5 插件在那里，中文输入
+  必需（见 build_linux.sh 的 Fcitx 硬门）。
+- macOS 没有 ``opengl32sw.dll`` 这类 Mesa 后备，白名单里没有该项。
+
+stdout 最后一行打印 JSON 摘要（removed_count / freed_bytes / removed / skipped），所有
+日志为 ASCII，避免控制台编码差异。
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TRANSLATION_KEEP = ("_zh_CN", "_zh_TW", "_en")
+QT_TRANSLATION_DIR = "translations"
+
+#: 构建机环境污染（产品零引用）一旦被连带收集直接判失败（与 Windows 同清单）。
+FORBIDDEN_SEGMENTS = ("django", "hypothesis")
+
+#: Linux：libQt6{Quick*,Qml*,QuickWidgets*,VirtualKeyboard*,OpenGL*,Pdf*}.so[.N]
+_LINUX_QT_MODULE_RE = re.compile(
+    r"^libqt6(?:quick|qml|virtualkeyboard|opengl|pdf)[^/]*\.so(?:\.[0-9]+)*$"
+)
+#: macOS：Qt*.framework 目录段（或 dylib 形态）
+_MAC_QT_FRAMEWORK_PREFIXES = (
+    "qtquick", "qtqml", "qtvirtualkeyboard", "qtopengl", "qtpdf",
+    "libqt6quick", "libqt6qml", "libqt6virtualkeyboard", "libqt6opengl", "libqt6pdf",
+)
+_MAC_QT_DYLIB_RE = re.compile(
+    r"^libqt6(?:quick|qml|virtualkeyboard|opengl|pdf)[^/]*\.dylib$"
+)
+
+#: 瘦身后必须仍然存在（glob，路径统一小写；`*` 吃掉布局前缀差异）。
+REQUIRED_GLOBS = {
+    "linux": (
+        "*_internal/pyside6/qtcore.abi3.so",
+        "*_internal/pyside6/qtgui.abi3.so",
+        "*_internal/pyside6/qtwidgets.abi3.so",
+        "*_internal/pyside6/qtmultimedia.abi3.so",
+        "*_internal/pyside6/qt/lib/libqt6core.so*",
+        "*_internal/pyside6/qt/lib/libqt6gui.so*",
+        "*_internal/pyside6/qt/lib/libqt6widgets.so*",
+        "*_internal/pyside6/qt/lib/libqt6multimedia.so*",
+        "*_internal/pyside6/qt/plugins/platforms/libqxcb.so",
+        "*_internal/pyside6/qt/plugins/multimedia/*",
+    ),
+    "macos": (
+        "*contents/frameworks/pyside6/qtcore.abi3.so",
+        "*contents/frameworks/pyside6/qtgui.abi3.so",
+        "*contents/frameworks/pyside6/qtwidgets.abi3.so",
+        "*contents/frameworks/pyside6/qtmultimedia.abi3.so",
+        "*contents/frameworks/pyside6/qt/lib/qtcore.framework*",
+        "*contents/frameworks/pyside6/qt/lib/qtgui.framework*",
+        "*contents/frameworks/pyside6/qt/lib/qtwidgets.framework*",
+        "*contents/frameworks/pyside6/qt/lib/qtmultimedia.framework*",
+    ),
+}
+
+_ELF_MAGIC = b"\x7fELF"
+_MACHO_MAGICS = (
+    b"\xcf\xfa\xed\xfe",  # 64-bit little endian
+    b"\xce\xfa\xed\xfe",  # 32-bit little endian
+    b"\xfe\xed\xfa\xcf",  # 64-bit big endian
+    b"\xfe\xed\xfa\xce",  # 32-bit big endian
+    b"\xca\xfe\xba\xbe",  # fat binary
+)
+
+
+def _norm(rel: str) -> str:
+    return rel.replace("\\", "/")
+
+
+def _rel(app_dir: Path, path: Path) -> str:
+    return _norm(os.path.relpath(str(path), str(app_dir)))
+
+
+def _segments(rel: str) -> list[str]:
+    return [seg.lower() for seg in _norm(rel).split("/") if seg]
+
+
+def detect_platform(app_dir: Path) -> str:
+    """按产物形态判定平台：``*.app`` 目录（含 ``Contents/``）→ macos，其余 → linux。"""
+    if str(app_dir).lower().endswith(".app") or (app_dir / "Contents").is_dir():
+        return "macos"
+    return "linux"
+
+
+def find_forbidden(rel_paths) -> list[str]:
+    """命中违禁清单（django / hypothesis 整目录）的相对路径。"""
+    hits: list[str] = []
+    for rel in rel_paths:
+        if any(seg in FORBIDDEN_SEGMENTS for seg in _segments(rel)):
+            hits.append(_norm(rel))
+    return hits
+
+
+def _is_qt_module_path(rel: str, platform: str) -> bool:
+    segs = _segments(rel)
+    if not segs:
+        return False
+    name = segs[-1]
+    if platform == "linux":
+        return bool(_LINUX_QT_MODULE_RE.match(name))
+    if _MAC_QT_DYLIB_RE.match(name):
+        return True
+    for seg in segs:
+        if seg.endswith(".framework"):
+            stem = seg[: -len(".framework")]
+            if any(stem.startswith(prefix) for prefix in _MAC_QT_FRAMEWORK_PREFIXES):
+                return True
+    return False
+
+
+def plan_removals(rel_paths, platform: str):
+    """纯函数：bundle 内相对路径列表 → (待移除列表, 显式跳过列表)。
+
+    Linux 下 ``platforminputcontexts`` 里的任何文件一律跳过（Fcitx5 输入法插件）。
+    """
+    removals: list[str] = []
+    skipped: list[str] = []
+    for rel in rel_paths:
+        item = _norm(rel)
+        segs = _segments(item)
+        if not segs:
+            continue
+        name = segs[-1]
+        if platform == "linux" and "platforminputcontexts" in segs:
+            skipped.append(item)
+            continue
+        if _is_qt_module_path(item, platform):
+            removals.append(item)
+            continue
+        # PySide6 的 qml/ 目录（整个目录树）
+        if "qml" in segs and "pyside6" in segs:
+            removals.append(item)
+            continue
+        # Qt 翻译：只留 zh_CN / zh_TW / en
+        if (
+            len(segs) >= 2
+            and segs[-2] == QT_TRANSLATION_DIR
+            and "pyside6" in segs
+            and not any(key.lower() in name for key in TRANSLATION_KEEP)
+        ):
+            removals.append(item)
+            continue
+        # PIL 的 avif 插件
+        if "pil" in segs and "avif" in name:
+            removals.append(item)
+            continue
+        # OpenCV 的 videoio ffmpeg 后端
+        if "opencv_videoio_ffmpeg" in name:
+            removals.append(item)
+            continue
+    return removals, skipped
+
+
+def verify_required(rel_paths, platform: str) -> list[str]:
+    """必需清单里缺失的模式（空 = 齐全）。"""
+    lows = [_norm(r).lower() for r in rel_paths]
+    missing: list[str] = []
+    for pat in REQUIRED_GLOBS[platform]:
+        if not any(fnmatch.fnmatch(rel, pat) for rel in lows):
+            missing.append(pat)
+    return missing
+
+
+def is_elf(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) == _ELF_MAGIC
+    except OSError:
+        return False
+
+
+def is_macho(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) in _MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def _run_tool(cmd: list[str]) -> str:
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"{cmd[0]} failed (exit {proc.returncode}): {proc.stderr.strip()[:200]}"
+        )
+    return proc.stdout
+
+
+def scan_elf_needed(path: Path) -> set[str]:
+    """``readelf -d`` 读 ELF 的 NEEDED soname 集合。"""
+    out = _run_tool(["readelf", "-dW", str(path)])
+    deps: set[str] = set()
+    for line in out.splitlines():
+        if "(NEEDED)" not in line:
+            continue
+        match = re.search(r"\[([^\]]+)\]", line)
+        if match:
+            deps.add(match.group(1))
+    return deps
+
+
+def scan_macho_deps(path: Path) -> set[str]:
+    """``otool -L`` 读 Mach-O 的依赖列表（保留原始路径，供 framework 段匹配）。"""
+    out = _run_tool(["otool", "-L", str(path)])
+    deps: set[str] = set()
+    lines = out.splitlines()
+    for line in lines[1:]:  # 第一行是文件自身
+        text = line.strip()
+        if not text:
+            continue
+        dep = text.split(" (compatibility", 1)[0].strip()
+        if dep:
+            deps.add(dep)
+    return deps
+
+
+def default_dep_scanner(platform: str):
+    return scan_elf_needed if platform == "linux" else scan_macho_deps
+
+
+def _is_binary(path: Path, platform: str) -> bool:
+    return is_elf(path) if platform == "linux" else is_macho(path)
+
+
+def verify_closure(remaining, app_dir: Path, removals, platform: str, scanner=None):
+    """返回 [(保留文件, [被它引用的待移除项]), ...]；空列表 = 通过。
+
+    任何依赖读取失败向上抛出（调用方按「校验不可用」中止，不静默放行）。
+    """
+    scanner = scanner or default_dep_scanner(platform)
+    removal_set = {_norm(r).lower() for r in removals}
+    removed_names = {_norm(r).rsplit("/", 1)[-1].lower() for r in removals}
+    removed_frameworks = {
+        seg for rel in removals for seg in _segments(rel) if seg.endswith(".framework")
+    }
+    conflicts = []
+    for rel in remaining:
+        if _norm(rel).lower() in removal_set:
+            continue
+        path = app_dir / _norm(rel)
+        if not _is_binary(path, platform):
+            continue
+        deps = scanner(path)
+        hit: set[str] = set()
+        for dep in deps:
+            dep_segs = _segments(dep)
+            base = dep_segs[-1] if dep_segs else ""
+            if base in removed_names:
+                hit.add(dep)
+                continue
+            if any(seg in removed_frameworks for seg in dep_segs if seg.endswith(".framework")):
+                hit.add(dep)
+        if hit:
+            conflicts.append((_norm(rel), sorted(hit)))
+    return conflicts
+
+
+def prune_empty_dirs(app_dir: Path) -> int:
+    """清理瘦身后留下的空目录（仅 app_dir 内部，不越界）。"""
+    removed = 0
+    for root, dirs, _files in os.walk(app_dir, topdown=False):
+        for name in dirs:
+            target = Path(root) / name
+            try:
+                if not any(target.iterdir()):
+                    target.rmdir()
+                    removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def run(app_dir: Path, *, platform: str | None = None, dry_run: bool = False,
+        scanner=None, out=print) -> tuple[int, dict]:
+    """执行瘦身；返回 (退出码, JSON 摘要)。"""
+    app_dir = Path(app_dir).resolve()
+    if not app_dir.is_dir():
+        print(f"[slim] FAIL app dir missing: {app_dir}", file=sys.stderr)
+        return 2, {}
+    platform = platform or detect_platform(app_dir)
+    if platform not in REQUIRED_GLOBS:
+        print(f"[slim] FAIL unknown platform: {platform}", file=sys.stderr)
+        return 2, {}
+
+    before = [_rel(app_dir, p) for p in app_dir.rglob("*") if p.is_file()]
+    forbidden = find_forbidden(before)
+    if forbidden:
+        print(
+            "[slim] FAIL bundle contains build-env pollution (product has zero imports; "
+            "fix the build env or the exclude list): " + ", ".join(forbidden[:10]),
+            file=sys.stderr,
+        )
+        return 6, {}
+    missing_before = verify_required(before, platform)
+    if missing_before:
+        print("[slim] FAIL bundle incomplete before slimming: " + ", ".join(missing_before),
+              file=sys.stderr)
+        return 3, {}
+
+    removals, skipped = plan_removals(before, platform)
+    removal_set = set(removals)
+    remaining = [rel for rel in before if rel not in removal_set]
+    try:
+        conflicts = verify_closure(remaining, app_dir, removals, platform, scanner=scanner)
+    except Exception as exc:  # noqa: BLE001 - 校验能力缺失必须中止，不得静默放行
+        print(f"[slim] FAIL dependency closure check unavailable: {exc}", file=sys.stderr)
+        return 4, {}
+    if conflicts:
+        for rel, hit in conflicts[:10]:
+            print(f"[slim] REFUSED {rel} still links: {', '.join(hit)}", file=sys.stderr)
+        print("[slim] FAIL dependency closure check - nothing removed", file=sys.stderr)
+        return 5, {}
+
+    freed = 0
+    removed: list[str] = []
+    for rel in removals:
+        path = app_dir / rel
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        freed += size
+        if not dry_run:
+            try:
+                path.unlink()
+            except OSError as exc:
+                print(f"[slim] FAIL remove {rel}: {exc}", file=sys.stderr)
+                return 6, {}
+        removed.append(rel)
+
+    if not dry_run:
+        prune_empty_dirs(app_dir)
+
+    after = remaining if dry_run else [
+        _rel(app_dir, p) for p in app_dir.rglob("*") if p.is_file()
+    ]
+    missing_after = verify_required(after, platform)
+    if missing_after:
+        print("[slim] FAIL required files missing after slimming: " + ", ".join(missing_after),
+              file=sys.stderr)
+        return 7, {}
+
+    summary = {
+        "platform": platform,
+        "mode": "dry-run" if dry_run else "applied",
+        "removed_count": len(removed),
+        "freed_bytes": freed,
+        "freed_mb": round(freed / 1048576, 2),
+        "skipped_count": len(skipped),
+        "removed": sorted(removed),
+        "skipped": sorted(skipped),
+    }
+    text = json.dumps(summary, ensure_ascii=True)
+    out(f"[slim] {platform}: removed {summary['removed_count']} files, freed {summary['freed_mb']} MB")
+    out(text)
+    return 0, summary
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Slim a PyInstaller Linux/macOS bundle.")
+    parser.add_argument("--app-dir", required=True)
+    parser.add_argument("--platform", choices=sorted(REQUIRED_GLOBS), default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    code, _summary = run(Path(args.app_dir), platform=args.platform, dry_run=args.dry_run)
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

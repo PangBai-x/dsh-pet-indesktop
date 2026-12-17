@@ -465,10 +465,29 @@ class TestBuildWorkflowStructure:
 
     @pytest.mark.parametrize("name", ["linux", "macos"])
     def test_native_main_suite_retries_once_on_sigsegv(self, name):
-        """两端主套件偶发 PySide6/Qt SIGSEGV（exit 139），原样重试一次再判红。"""
+        """两端主套件偶发 PySide6/Qt SIGSEGV（exit 139）：只在 139 时原样重试一次。
+
+        真实失败（exit 1）不得触发重试（否则掩盖 flaky、白跑一轮）；两次都崩仍判红。
+        """
         step = _step_block(_text(BUILDS[name]), "Pytest (main suite)")
         assert step.count("python -m pytest -q") == 2, "必须且只能重试一次"
-        assert " || " in step
+        assert " || python -m pytest" not in step, "不得用 || 对任意失败无条件重试"
+        assert re.search(r'\[ "\$rc" -eq 139 \]', step), "重试必须限定退出码 139"
+        assert "exit $rc" in step, "非 139 的失败必须原样判红"
+
+    @pytest.mark.parametrize("name", ["linux", "macos"])
+    def test_build_scripts_slim_the_bundle(self, name):
+        """三端同口径：Linux/macOS 构建脚本必须调 POSIX 瘦身（与 Windows slim_bundle 对齐）。
+
+        macOS 必须在 codesign 之前——删完再签，签名覆盖最终文件集。
+        """
+        script = _text(ROOT / BUILD_MARKERS[name]).replace("\\", "/")
+        assert "scripts/slim_bundle_posix.py" in script
+        assert f"--platform {name}" in script
+        if name == "macos":
+            assert script.index("scripts/slim_bundle_posix.py --app-dir") < script.index("codesign --force"), (
+                "macOS 瘦身必须在 codesign 之前（否则签名与文件集不一致）"
+            )
 
     @pytest.mark.parametrize("name", sorted(BUILDS))
     def test_records_resolved_sha_and_toolchain(self, name):
