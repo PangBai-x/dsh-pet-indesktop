@@ -84,15 +84,17 @@ def test_passes_the_exit_code_through(tmp_path):
 
 
 def test_suite_env_matches_the_documented_command(monkeypatch):
-    """清空本机代理变量、无界面：与 pytest.ini / DEVELOPMENT.md 写明的全量命令一致。"""
+    """清空本机代理变量、无界面、关闭 safe-delete 回收站改写：与全量命令一致。"""
     suite = _load()
     for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.setenv("CODEBUDDY_SAFE_DELETE_ENABLED", "1")  # 沙箱注入值必须被覆盖
 
     env = suite.suite_env()
 
     assert not {"http_proxy", "https_proxy", "all_proxy"} & {key.lower() for key in env}
     assert env["QT_QPA_PLATFORM"] == "offscreen"
+    assert env["CODEBUDDY_SAFE_DELETE_ENABLED"] == "0"
 
 
 def test_default_command_is_the_documented_one(tmp_path, monkeypatch):

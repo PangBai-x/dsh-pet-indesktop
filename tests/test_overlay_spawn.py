@@ -53,6 +53,10 @@ def _make_persistent_shell(base, values=None):
     for key, value in (values or {}).items():
         config.set(key, value)
     config.save()
+    # 全新安装默认无桌宠；既有测试夹具显式落 slot0 活跃（与改动前"默认有一只"同形态）。
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(config.dir).exists():
+        pet_profiles.save_active_set(config.dir, [0])
     instance = cap.CapInstance(config)
     screen = cap.FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040))
     shell = OverlayShell(

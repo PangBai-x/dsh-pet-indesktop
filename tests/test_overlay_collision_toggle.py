@@ -154,6 +154,10 @@ def _make_slot_shell(tmp_path, **config_values):
     for key, value in config_values.items():
         cfg.set(key, value)
     cfg.save()
+    # 全新安装默认无桌宠；既有夹具显式落 slot0 活跃（与改动前默认同形态）。
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(cfg.dir).exists():
+        pet_profiles.save_active_set(cfg.dir, [0])
     shell = OverlayShell(
         app, _SlotInstance(cfg),
         screen=FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040)),

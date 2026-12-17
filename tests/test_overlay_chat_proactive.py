@@ -87,6 +87,11 @@ class _NoChatInstance(cap.CapInstance):
 def _make_shell(tmp_path, values=None, *, real_config=False,
                 watcher=None, manager=None, instance=None):
     config = Config(base=tmp_path) if real_config else cap.CapConfig(tmp_path, values)
+    if real_config:
+        # 全新安装默认无桌宠；既有夹具显式落 slot0 活跃（与改动前默认同形态）。
+        from pet import pet_profiles
+        if not pet_profiles.active_set_path(config.dir).exists():
+            pet_profiles.save_active_set(config.dir, [0])
     if instance is None:
         instance = cap.CapInstance(config)
     else:

@@ -681,3 +681,14 @@ class TestWindowsShardRunner:
         for path in mod.IGNORES:
             assert f"--ignore={path}" in run, f"主套件步骤缺 {path}"
         assert len(mod.IGNORES) == 4 and len(set(mod.IGNORES)) == 4
+
+    def test_shard_script_forces_safe_delete_off_for_child_processes(self, monkeypatch):
+        # WorkBuddy 沙箱注入 CODEBUDDY_SAFE_DELETE_ENABLED=1 时，分片 pytest
+        # 清理临时目录会被改写成移入回收站——子进程必须强制覆盖成 "0"
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "ci_shards_env", ROOT / "scripts" / "ci_shards.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        monkeypatch.setenv("CODEBUDDY_SAFE_DELETE_ENABLED", "1")
+        assert mod.child_env()["CODEBUDDY_SAFE_DELETE_ENABLED"] == "0"

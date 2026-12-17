@@ -3935,7 +3935,7 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         cid = str(self.cfg.get('character', catalog.DEFAULT_CHARACTER))
         current = self.cfg.character_display_name(cid)
         name, ok = QInputDialog.getText(
-            self, '重命名角色', f'给 {cid} 起个名字（留空恢复默认）：', text=current,
+            self, '重命名角色', '给桌宠起个名字（留空恢复默认）：', text=current,
         )
         if not ok:
             return

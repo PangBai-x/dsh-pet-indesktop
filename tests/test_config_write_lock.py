@@ -494,6 +494,30 @@ def test_lock_primitive_configwriteerror_also_releases_fd(tmp_path, monkeypatch)
     assert cwl._HOLDERS == {}
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows 首次建锁文件的瞬时 EACCES 竞态")
+def test_lock_file_create_race_permission_error_is_retried(tmp_path, monkeypatch):
+    """Windows 并发首次创建锁文件：os.open 偶发 EACCES 是竞态而非无锁原语。
+
+    真实现场（test_pet_profiles 真并发迁移）3 进程同时 O_CREAT 时会有一个瞬时
+    Permission denied；不得翻成 lock-unavailable 让写类 API 失败，重试后应拿到锁。
+    """
+    real_open = os.open
+    lock_path = str(cwl.write_lock_path(tmp_path))
+    calls: list[str] = []
+
+    def flaky_open(path, flags, mode=0o777):
+        calls.append(str(path))
+        if len(calls) == 1 and os.path.abspath(str(path)) == os.path.abspath(lock_path):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(cwl.os, "open", flaky_open)
+    with cwl.config_write_lock(tmp_path, timeout=2.0):
+        pass
+    assert len(calls) >= 2, calls
+    assert cwl._HOLDERS == {}
+
+
 def test_child_wait_helpers_are_bounded_and_kill_the_child(tmp_path):
     """P8：测试自己的等待必须有界——子进程不说话时，helper 要在 deadline 内失败。
 

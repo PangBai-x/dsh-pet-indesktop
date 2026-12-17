@@ -37,7 +37,8 @@ def test_active_list_write_is_atomic(tmp_path):
 
 
 def test_active_list_missing_file_is_first_run(tmp_path):
-    assert ovs.load_active_slots(tmp_path) == [0]
+    """全新安装默认无桌宠（托盘右键生成并起名后才有）。"""
+    assert ovs.load_active_slots(tmp_path) == []
 
 
 @pytest.mark.parametrize("text", [

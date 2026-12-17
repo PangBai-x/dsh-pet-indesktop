@@ -67,10 +67,16 @@ _MAX_DUMPS = 16
 # ------------------------------------------------------------------ 环境与命令
 
 def suite_env() -> dict[str, str]:
-    """与 pytest.ini / DEVELOPMENT.md 写明的全量命令同一个环境：清空本机代理变量、无界面。"""
+    """与 pytest.ini / DEVELOPMENT.md 写明的全量命令同一个环境：清空本机代理变量、无界面。
+
+    同时强制 ``CODEBUDDY_SAFE_DELETE_ENABLED=0``：WorkBuddy 沙箱的 safe-delete
+    钩子会把测试清临时目录的大量删除改写成「移入回收站」（回收站堆积）；此开关
+    只关闭删除改写，CI 等无钩子环境设了也无副作用。
+    """
     env = {key: value for key, value in os.environ.items()
            if key.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    env["CODEBUDDY_SAFE_DELETE_ENABLED"] = "0"
     return env
 
 

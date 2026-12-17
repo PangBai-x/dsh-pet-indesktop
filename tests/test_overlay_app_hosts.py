@@ -78,6 +78,10 @@ def _make_overlay_app(tmp_path, *, chat_ui_style: str | None = None):
     config = Config(base=tmp_path)
     if chat_ui_style is not None:
         config.set("chat_ui_style", chat_ui_style)
+    # 全新安装默认无桌宠；既有夹具显式落 slot0 活跃（与改动前默认同形态）。
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(config.dir).exists():
+        pet_profiles.save_active_set(config.dir, [0])
     shell = AppShell(app, config)
     inst = _HostInstance(shell, config)
     shell.instance = inst
@@ -191,6 +195,10 @@ def _make_capture_app(tmp_path, monkeypatch):
     """真 AppShell + 真 PetInstance + 捕获模式窗替身（窗口构造是素材库边界，用替身）。"""
     config = Config(base=tmp_path)
     config.save()
+    # 全新安装默认无桌宠；既有夹具显式落 slot0 活跃（与改动前默认同形态）。
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(config.dir).exists():
+        pet_profiles.save_active_set(config.dir, [0])
     shell = AppShell(app, config)
     inst = _HostInstance(shell, config)
     shell.instance = inst

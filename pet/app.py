@@ -1106,10 +1106,20 @@ class PetInstance:
         )
 
     def _request_exit_window(self) -> None:
-        """窗级「退出这只」：委托 AppShell 收口本窗资源（批5.2）。"""
+        """窗级「退出这只」：委托 AppShell 收口本窗资源（批5.2）。
+
+        单窗（只有主宠、没有其它窗）时右键「退出」= **退出应用**：保留活跃集合，
+        下次启动照常自动复活桌宠（不再要求重新生成/起名）；多窗时仍只收口本窗。
+        """
         if self.win is None:
             return
-        self.shell._on_window_exit_requested(self)
+        shell = self.shell
+        instances = getattr(shell, "instances", None)
+        quit_app = getattr(shell, "request_app_quit", None)
+        if callable(quit_app) and instances is not None and len(instances) <= 1:
+            quit_app()
+            return
+        shell._on_window_exit_requested(self)
 
 
 def _voice_master_enabled(config) -> bool:
@@ -3567,11 +3577,30 @@ class AppShell:
         threading.Thread(target=worker, daemon=True, name="pet-update-check").start()
 
     # ------------------------------------------------------------ 单宠恢复
+    def _ask_pet_name(self) -> str | None:
+        """legacy 托盘「生成 / 恢复 slot0」的起名步骤：取消返回 None。"""
+        from PySide6.QtWidgets import QInputDialog
+
+        cfg = self.instance.config
+        cid = str(cfg.get("character", catalog.DEFAULT_CHARACTER))
+        getter = getattr(cfg, "character_display_name", None)
+        current = str(getter(cid) if callable(getter) else cid) or cid
+        parent = getattr(getattr(self, "instance", None), "win", None)
+        name, ok = QInputDialog.getText(
+            parent, "生成桌宠", "给桌宠起个名字：", text=current)
+        if not ok:
+            return None
+        cleaned = (name or "").strip()[:24]
+        return cleaned or current
+
     def spawn_pet(self) -> None:
         """恢复主宠物（slot0）。D51 单宠化：不再生成子肥鱼。
 
         主宠已在屏上时什么都不做。多窗 spawn 入口已随「生小肥鱼」退役，
         slot0 与配置路由保留（主宠仍走同一套身份与档案）。
+
+        全新安装默认无桌宠（活跃集合缺失 → 空），托盘右键生成时先起名（写进
+        ``character_aliases``），取消则不上屏。
 
         slot0 档案**不可用**（``target-corrupt`` 降级）时这条"恢复 slot0"也要拒绝
         （2026-10-10 ops D2-新）：旧链会 ``begin_slot_generation`` → 用**默认视图**
@@ -3587,6 +3616,22 @@ class AppShell:
                                 self.slot0_profile_diagnosis())
                 self._notify_slot0_profile_unusable("恢复 slot0")
                 return
+            cid = str(self.instance.config.get("character", catalog.DEFAULT_CHARACTER))
+            getter = getattr(self.instance.config, "character_alias", None)
+            existing = str(getter(cid) or "").strip() if callable(getter) else ""
+            if existing:
+                # 起过名就用已保存的名字，不再每次重复询问
+                name = existing
+            else:
+                name = self._ask_pet_name()
+                if name is None:
+                    return
+                setter = getattr(self.instance.config, "set_character_alias", None)
+                if callable(setter):
+                    try:
+                        setter(cid, name)
+                    except Exception:
+                        logging.exception("生成桌宠：写入名字失败（仍继续生成）")
             from . import pet_profiles
 
             generation = pet_profiles.begin_slot_generation(self.config.dir, 0)

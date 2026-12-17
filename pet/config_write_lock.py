@@ -175,9 +175,21 @@ def _lock_key(directory: Path) -> str:
 def _open_lock_fd(path: Path) -> int:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        return os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as exc:
-        raise ConfigWriteError(f"无法打开写锁文件 {path}: {exc}") from exc
+        raise ConfigWriteError(f"无法建写锁目录 {path.parent}: {exc}") from exc
+    for attempt in range(4):
+        try:
+            return os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+        except PermissionError as exc:
+            # Windows：锁文件首次创建时多个进程同时 O_CREAT，可能瞬时返回
+            # EACCES（另一方刚建好文件）。重试几次即可；真实权限问题（只读盘）
+            # 会一直失败，仍在最后一次按原样上报 ConfigWriteError。
+            if os.name != "nt" or attempt == 3:
+                raise ConfigWriteError(f"无法打开写锁文件 {path}: {exc}") from exc
+            time.sleep(0.005)
+        except OSError as exc:
+            raise ConfigWriteError(f"无法打开写锁文件 {path}: {exc}") from exc
+    raise ConfigWriteError(f"无法打开写锁文件 {path}")  # pragma: no cover - 循环必返回/抛
 
 
 def _close_fd(fd: int) -> None:

@@ -471,6 +471,10 @@ def _make_real_shell(tmp_path, dirs):
     config = Config(str(tmp_path / "cfg"))
     config.set("character", catalog.DEFAULT_CHARACTER)
     config.save()
+    # 全新安装默认无桌宠；既有夹具显式落 slot0 活跃（与改动前默认同形态）。
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(config.dir).exists():
+        pet_profiles.save_active_set(config.dir, [0])
     instance = _RealLibraryInstance(config, dirs)
     screen = cap.FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040))
     shell = OverlayShell(

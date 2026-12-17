@@ -203,7 +203,13 @@ CI 反复红的代价极高（每轮 5-10 分钟 + 诊断烧调用额度）。�
   避免重复劳动烧额度。
 
 Run focused tests before the full suite. Run the full suite through
-`python scripts/run_full_suite.py` — never bare `python -m pytest -q` when
+`python scripts/run_full_suite.py` (or, for a faster local pass, through
+`python scripts/run_parallel_suite.py`: dynamic per-file sharding across
+min(8, cpu count) pytest processes by default (floor 2), each with its own
+isolated APPDATA, a crashed task is split in half and rerun in fresh processes,
+assertion failures are never retried; measured 7235 tests in ~164s vs ~942s
+single-process) — never
+bare `python -m pytest -q` when
 something waits for the process to exit: on Windows the suite crashes
 intermittently (see `scripts/ci_shards.py`) and a crashed or hung pytest
 process may never exit — one such run sat silent for 37 minutes on

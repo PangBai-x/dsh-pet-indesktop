@@ -120,6 +120,7 @@ def test_single_pet_close_then_restore_then_quit(tmp_path, monkeypatch):
     shell, _made = _make_persistent_shell(tmp_path)
     quits: list = []
     monkeypatch.setattr(shell.app, "quit", lambda *a, **k: quits.append(1))
+    monkeypatch.setattr(shell, "_ask_pet_name", lambda: "小鲸")
     try:
         assert shell.sprite is not None, "前提：单宠（slot0）在"
         shell.overlay.show()

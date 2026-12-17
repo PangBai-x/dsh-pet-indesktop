@@ -130,6 +130,7 @@ def test_capture_empty_zero_restores_only_zero(tmp_path, monkeypatch):
         shell.instance.win.show_bubble = lambda *args, **kwargs: None
     monkeypatch.setattr(shell, '_create_ui_with_character_fallback', create)
     monkeypatch.setattr(shell, '_refresh_tray_menu', lambda: None)
+    monkeypatch.setattr(shell, '_ask_pet_name', lambda: '小鲸')
     assert shell.instance.win is None
     shell.spawn_pet()
     assert len(made) == 1

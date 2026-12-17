@@ -134,6 +134,11 @@ class CapConfig:
         self.instance_id = ""
         self.saved = 0
         self._write_slot_values(self._values)
+        # 全新安装默认无桌宠；既有壳测试夹具显式落 slot0 活跃（显式空/坏文件测试
+        # 先写盘，这里只在文件缺失时补种，不会覆盖它们的场景）。
+        from pet import pet_profiles
+        if not pet_profiles.active_set_path(self.dir).exists():
+            pet_profiles.save_active_set(self.dir, [0])
 
     def _write_slot_values(self, values) -> None:
         from pet import pet_profiles

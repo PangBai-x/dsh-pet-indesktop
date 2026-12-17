@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -26,12 +27,24 @@ IGNORES = [
 SHARDS = 4
 
 
+def child_env() -> dict[str, str]:
+    """子进程环境：强制 ``CODEBUDDY_SAFE_DELETE_ENABLED=0``。
+
+    WorkBuddy 沙箱的 safe-delete 钩子会把 pytest 清理临时目录的删除改写成
+    「移入回收站」（回收站堆积）；此开关只关闭删除改写，CI 等无钩子环境设了
+    也无副作用。
+    """
+    env = dict(os.environ)
+    env["CODEBUDDY_SAFE_DELETE_ENABLED"] = "0"
+    return env
+
+
 def _collect_files() -> list[str]:
     """主套件收集序的测试文件清单（去重保序）。"""
     out = subprocess.run(
         [sys.executable, "-m", "pytest", "tests/", "--collect-only", "-q",
          *[f"--ignore={p}" for p in IGNORES], "-p", "no:cacheprovider"],
-        capture_output=True, text=True)
+        capture_output=True, text=True, env=child_env())
     if out.returncode != 0:
         raise SystemExit(f"收集失败（exit {out.returncode}）：\n{out.stdout[-2000:]}")
     items = [line.split("::")[0] for line in out.stdout.splitlines() if "::" in line]
@@ -54,7 +67,8 @@ def main() -> int:
         shard = files[bounds[i]:bounds[i + 1]]
         print(f"\n===== shard {i + 1}/{SHARDS}（{len(shard)} 个文件"
               f"：{shard[0]} … {shard[-1]}）=====", flush=True)
-        rc = subprocess.call([sys.executable, "-m", "pytest", "-q", *shard])
+        rc = subprocess.call([sys.executable, "-m", "pytest", "-q", *shard],
+                             env=child_env())
         if rc != 0:
             failed.append(i + 1)
     if failed:

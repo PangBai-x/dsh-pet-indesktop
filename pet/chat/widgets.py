@@ -47,6 +47,7 @@ from .pet_link import PetChatLink
 from . import themes as chat_themes
 from .service import ChatService
 from .dsh_backend import chat_provider_for
+from .dsh_sync import PrefetchedDshProvider, prefetch_slot_check, prefetch_sync
 from .session_store import SessionStore
 from .utils import _short_title
 from ..catalog import load_character_manifest
@@ -1265,6 +1266,8 @@ class ChatWindow(QDialog):
     #: D97：语音识别结果回 GUI 线程（worker 里只发信号，不碰控件）
     _voice_text_ready = Signal(str)
     _voice_failed = Signal(str)
+    #: 4.4.58：DSH 元数据后台预取完成（token, payload）→ GUI 线程应用
+    _dsh_prefetch_done = Signal(int, object)
 
     def __init__(self, config, character_id: str, parent=None, pet_window=None, notifier=None,
                  auth_callback=None, *, speak=None, channel_idle=None,
@@ -1332,6 +1335,17 @@ class ChatWindow(QDialog):
         self._dsh_live_ids: set[str] = set()
         #: 投影模式下复用的 DSH 后端（会话 id 缓存在实例上，不能每次新建）
         self._dsh_provider_cache = None
+        #: 4.4.58：DSH 同步状态。真实 HTTP 后端在后台线程预取（GUI 零网络），
+        #: 未完成/失败期间界面显式空态，不拿本地旧缓存充数（地址换了/连不上）。
+        self._dsh_pending = False
+        self._dsh_offline_hint = None
+        self._dsh_sync_token = 0
+        self._slot_check_token = 0
+        self._dsh_sync_inflight = False
+        self._dsh_sync_inflight_provider = None
+        self._dsh_sync_provider_override = None
+        self._dsh_net_lock = threading.Lock()
+        self._slot_check_send_pending = False
         self.pet_link = PetChatLink(pet_window)
         self._bubble: MessageBubble | None = None
         self._bubbles: list[MessageBubble] = []
@@ -1383,8 +1397,10 @@ class ChatWindow(QDialog):
         self._connect()
         self._setup_voice()
         self._apply_character_theme()
+        self._dsh_prefetch_done.connect(self._on_dsh_prefetch_done)
         # D103：先对齐 DSH（侧栏 = 四入口会话投影，当前会话 = 插件当前绑定的档），
         # 再刷侧栏与消息区 —— 首帧就是 DSH 的会话名与记录，不是本地缓存残影。
+        # 4.4.58：真实 HTTP 后端改为后台线程预取，开窗本身立即返回不卡界面。
         self._sync_from_dsh()
         self._refresh_sessions()
         self._load()
@@ -1478,6 +1494,15 @@ class ChatWindow(QDialog):
 
     def _get_session(self):
         sessions = self.store.list(self.character_id)
+        if self._dsh_enabled():
+            sessions = self._dsh_scoped_cached(sessions)
+            if sessions:
+                return sessions[0]
+            # 当前地址没有缓存对话：返回内存占位会话（不落盘空文件，免得
+            # 侧栏凭空多出一条“对话”）；首次发送时会随 append 正常落盘。
+            placeholder = self.store.create(self.character_id)
+            placeholder.dsh_base_url = self._dsh_scope()
+            return placeholder
         return sessions[0] if sessions else self._new_session()
 
     # ------------------------------------------------- DSH 会话投影（D103）
@@ -1492,6 +1517,10 @@ class ChatWindow(QDialog):
 
         if dsh_settings_if_enabled(self.settings) is None:
             return None
+        override = getattr(self, "_dsh_sync_provider_override", None)
+        if override is not None:
+            # 后台预取结果回放：原同步逻辑照跑，但所有网络调用都命中预取缓存
+            return override
         provider = getattr(self.service, "provider", None)
         if isinstance(provider, DshProvider):
             return provider
@@ -1499,18 +1528,213 @@ class ChatWindow(QDialog):
             self._dsh_provider_cache = chat_provider_for(self.settings)
         return self._dsh_provider_cache if isinstance(self._dsh_provider_cache, DshProvider) else None
 
+    @staticmethod
+    def _dsh_connection_changed(old_settings, new_settings) -> bool:
+        """DSH 连接面（启用/地址/口令/入口）是否变了（不回显口令值）。"""
+        def fingerprint(settings):
+            dsh = getattr(settings, "dsh", None)
+            if dsh is None:
+                return None
+            return (
+                bool(getattr(dsh, "enabled", False)),
+                str(getattr(dsh, "base_url", "") or ""),
+                str(getattr(dsh, "token", "") or ""),
+                str(getattr(dsh, "entry", "") or ""),
+            )
+
+        return fingerprint(old_settings) != fingerprint(new_settings)
+
     def _chat_entry(self) -> str:
         """聊天窗自己绑的那个入口（配置里的 ``dsh.entry``，出厂 pet-ai）。"""
         dsh = getattr(self.settings, "dsh", None)
         entry = str(getattr(dsh, "entry", "") or "").strip()
         return entry or _DSH_CHAT_ENTRY
 
+    def _dsh_enabled(self) -> bool:
+        """当前聊天设置是否启用了 DSH（唯一判据走 dsh_settings_if_enabled）。"""
+        from .dsh_backend import dsh_settings_if_enabled
+
+        return dsh_settings_if_enabled(self.settings) is not None
+
+    def _dsh_degraded(self) -> bool:
+        """DSH 启用但投影尚未成功（连接中 / 连不上）：按同地址缓存降级展示。"""
+        return self._dsh_enabled() and not self._dsh_projection
+
+    def _dsh_scope(self) -> str:
+        """当前配置的 DSH 地址（缓存归属键）；未启用 DSH 时为空。"""
+        dsh = getattr(self.settings, "dsh", None)
+        if dsh is None or not bool(getattr(dsh, "enabled", False)):
+            return ""
+        return str(getattr(dsh, "base_url", "") or "").strip().rstrip("/")
+
+    def _dsh_scoped_cached(self, sessions):
+        """DSH 启用时的本地缓存视图：只认同地址且非空占位的行。
+
+        旧地址的缓存绝不拿来充当前地址的对话；同地址连不上时保留上次对话
+        （红线 7 离线降级），但空占位行不算“对话”。
+        """
+        scope = self._dsh_scope()
+        kept = [
+            session for session in sessions
+            if getattr(session, "dsh_base_url", "") == scope
+            and (getattr(session, "dsh_session_id", "") or session.messages)
+        ]
+        return _dedupe_local_copies(kept)
+
+    def _dsh_gate_text(self) -> str:
+        if self._dsh_pending:
+            return "正在连接 DSH…"
+        hint = getattr(self, "_dsh_offline_hint", None)
+        if hint:
+            return f"DSH 未连接，暂时没有对话\n{hint}"
+        return "DSH 未连接，暂时没有对话"
+
+    def _show_dsh_unavailable(self) -> None:
+        """DSH 连不上：清屏 + 显式说明；只清界面，不删本地缓存文件。"""
+        self._dsh_projection = False
+        self._dsh_live_ids = set()
+        self._clear_message_rows()
+        self._set_empty_state(True)
+        self.empty_state.setText(self._dsh_gate_text())
+        self.title_label.setText("暂无会话")
+
     def _sync_from_dsh(self) -> None:
-        """开窗对齐 DSH：列表 = 四入口会话投影，当前会话 = 插件当前绑定的档。"""
+        """对齐 DSH：真实 HTTP 后端走后台阶梯（GUI 线程零网络）。
+
+        测试/本地替身（无 ``uses_network`` 标记）仍同步执行，行为与旧版一致。
+        """
+        if getattr(self, "_dsh_sync_provider_override", None) is not None:
+            self._sync_from_dsh_now()
+            return
+        provider = self._dsh_provider()
+        if provider is None or not bool(getattr(provider, "uses_network", False)):
+            self._invalidate_pending_sync()
+            self._dsh_pending = False
+            self._sync_from_dsh_now()
+            return
+        self._schedule_dsh_sync(provider)
+
+    def _invalidate_pending_sync(self) -> None:
+        self._dsh_sync_token += 1
+        self._dsh_sync_inflight = False
+        self._dsh_sync_inflight_provider = None
+
+    def _schedule_dsh_sync(self, provider) -> None:
+        """后台线程预取 ``_sync_from_dsh_now`` 需要的全部 DSH 调用。"""
+        if self._dsh_sync_inflight and self._dsh_sync_inflight_provider is provider:
+            return  # 同一后端已有一轮在飞：复用结果，不叠加请求
+        self._dsh_sync_token += 1
+        token = self._dsh_sync_token
+        self._dsh_sync_inflight = True
+        self._dsh_sync_inflight_provider = provider
+        self._dsh_pending = True
+        entry = self._chat_entry()
+        allowed = frozenset(_DSH_ENTRY_LABEL_MAP)
+        page = _PAGE_SIZE
+        lock = self._dsh_net_lock
+        signal_obj = self._dsh_prefetch_done
+
+        def work() -> None:
+            payload = {"kind": "sync", "prefetch": None}
+            with lock:
+                try:
+                    payload["prefetch"] = prefetch_sync(
+                        provider, entry, allowed_entries=allowed, page_size=page,
+                    )
+                except Exception as exc:  # noqa: BLE001 - 兜底也要回 GUI 复用失败路径
+                    payload["error"] = str(exc)
+            try:
+                signal_obj.emit(token, payload)
+            except RuntimeError:
+                pass  # 窗口已销毁
+
+        threading.Thread(target=work, daemon=True, name="chat-dsh-sync").start()
+
+    def _schedule_slot_check(self, provider) -> None:
+        """后台预取换档探测（resolve(force=True) + 换档后的绑定/历史/投影）。"""
+        self._slot_check_token += 1
+        token = self._slot_check_token
+        entry = str(getattr(self.session, "dsh_entry", "") or self._chat_entry())
+        current_id = str(getattr(self.session, "dsh_session_id", "") or "")
+        page = _PAGE_SIZE
+        lock = self._dsh_net_lock
+        signal_obj = self._dsh_prefetch_done
+
+        def work() -> None:
+            payload = {"kind": "slot_check", "prefetch": None}
+            with lock:
+                try:
+                    payload["prefetch"] = prefetch_slot_check(
+                        provider, entry, current_id, page_size=page,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    payload["error"] = str(exc)
+            try:
+                signal_obj.emit(token, payload)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=work, daemon=True, name="chat-dsh-slot-check").start()
+
+    def _on_dsh_prefetch_done(self, token: int, payload) -> None:
+        """后台预取完成（GUI 线程）：原同步逻辑在预取代理上回放，零网络。"""
+        if not isinstance(payload, dict):
+            return
+        kind = payload.get("kind")
+        if kind == "sync":
+            if token != self._dsh_sync_token:
+                return
+            self._dsh_sync_inflight = False
+            self._dsh_sync_inflight_provider = None
+            self._dsh_pending = False
+            provider = self._dsh_provider()
+            if provider is None or payload.get("prefetch") is None:
+                if provider is not None and payload.get("error"):
+                    self._dsh_offline_hint = str(payload["error"])
+                    self._show_dsh_unavailable()
+                    self._refresh_sessions()
+                    self._load()
+                    self._apply_session_controls()
+                return
+            self._dsh_sync_provider_override = PrefetchedDshProvider(provider, payload["prefetch"])
+            try:
+                self._sync_from_dsh_now()
+            finally:
+                self._dsh_sync_provider_override = None
+            self._refresh_sessions()
+            self._load()
+            self._apply_session_controls()
+            return
+        if kind == "slot_check":
+            if token != self._slot_check_token:
+                return
+            pending_send = self._slot_check_send_pending
+            self._slot_check_send_pending = False
+            provider = self._dsh_provider()
+            if provider is not None and payload.get("prefetch") is not None:
+                self._dsh_sync_provider_override = PrefetchedDshProvider(
+                    provider, payload["prefetch"],
+                )
+                try:
+                    self._check_slot_change_now()
+                finally:
+                    self._dsh_sync_provider_override = None
+            if pending_send:
+                self._send_message_now()
+
+    def _sync_from_dsh_now(self) -> None:
+        """对齐 DSH：列表 = 四入口会话投影，当前会话 = 插件当前绑定的档。"""
         self._dsh_projection = self._sync_sessions_from_dsh()
         if not self._dsh_projection:
-            # 旧路径（DSH 未连 / 映射拉不到）：行为与 D103 之前完全一致
-            self._refresh_history_from_dsh()
+            if self._dsh_enabled():
+                # 4.4.58：DSH 启用却拉不到映射（地址错/没启动/超时）。切到
+                # **当前地址**的缓存视图：同地址缓存过就离线展示上次对话，
+                # 新地址/错地址没有任何缓存 → 显式空态（不拿旧地址缓存充数）。
+                self.session = self._get_session()
+                self._show_dsh_unavailable()
+            else:
+                # 未启用 DSH：行为与 D103 之前一致（本地会话照常）
+                self._refresh_history_from_dsh()
             return
         self._bind_chat_session()
         if not self._current_session_live():
@@ -1555,14 +1779,16 @@ class ChatWindow(QDialog):
         try:
             rows = provider.list_sessions()
         except Exception as exc:  # noqa: BLE001 - DshBackendError / 拼壳替身缺方法
-            log.warning("DSH 会话映射拉取失败，回退本地会话列表：%s", exc)
+            log.warning("DSH 会话映射拉取失败：%s", exc)
             self._dsh_offline_hint = str(exc)
             return False
         self._dsh_offline_hint = None
+        scope = self._dsh_scope()
         known = {
             session.dsh_session_id: session
             for session in self.store.list(self.character_id)
             if getattr(session, "dsh_session_id", "")
+            and getattr(session, "dsh_base_url", "") in ("", scope)
         }
         live_ids: set[str] = set()
         for row in rows:
@@ -1586,6 +1812,9 @@ class ChatWindow(QDialog):
                         session.created_at = datetime.fromisoformat(created).isoformat()
                     except (TypeError, ValueError):
                         pass
+            if scope and getattr(session, "dsh_base_url", "") != scope:
+                session.dsh_base_url = scope
+                dirty = True
             if session.dsh_entry != entry:
                 session.dsh_entry = entry
                 dirty = True
@@ -1611,16 +1840,27 @@ class ChatWindow(QDialog):
             self.session = fresh
 
     def _session_for_dsh(self, dsh_session_id: str, entry: str = ""):
-        """取（或建）某条 DSH 会话的本地副本行。"""
+        """取（或建）某条 DSH 会话的本地副本行（按当前 DSH 地址隔离缓存）。"""
+        scope = self._dsh_scope()
         for session in self.store.list(self.character_id):
-            if getattr(session, "dsh_session_id", "") == dsh_session_id:
+            if (
+                getattr(session, "dsh_session_id", "") == dsh_session_id
+                and getattr(session, "dsh_base_url", "") in ("", scope)
+            ):
+                dirty = False
+                if scope and getattr(session, "dsh_base_url", "") != scope:
+                    session.dsh_base_url = scope
+                    dirty = True
                 if entry and session.dsh_entry != entry:
                     session.dsh_entry = entry
+                    dirty = True
+                if dirty:
                     self.store.save(session)
                 return session
         session = self.store.create(self.character_id)
         session.dsh_session_id = dsh_session_id
         session.dsh_entry = entry
+        session.dsh_base_url = scope
         self.store.save(session)
         return session
 
@@ -1695,7 +1935,25 @@ class ChatWindow(QDialog):
             log.debug("后端不支持指定会话，按默认会话发送", exc_info=True)
 
     def _check_slot_change(self) -> bool:
-        """发送前对一次当前绑定档：插件里换了档，这条消息就该进新档。"""
+        """发送前/窗口重新激活时对一次当前绑定档。
+
+        4.4.58：真实 HTTP 后端的换档探测改走后台线程预取（GUI 零网络）；
+        测试/本地替身仍同步执行，返回值语义不变。
+        """
+        if getattr(self, "_dsh_sync_provider_override", None) is not None:
+            return self._check_slot_change_now()
+        provider = self._dsh_provider()
+        if (
+            provider is not None
+            and bool(getattr(provider, "uses_network", False))
+            and self._dsh_projection
+        ):
+            self._schedule_slot_check(provider)
+            return False
+        return self._check_slot_change_now()
+
+    def _check_slot_change_now(self) -> bool:
+        """换档探测的实际逻辑（在后台预取结果上回放时不联网）。"""
         if not self._dsh_projection:
             # 降级期间（DSH 重启 / 网络抖动）开窗那次投影可能失败：窗口重新激活
             # 或再次发送时补一次。不补的话会一直列着本地缓存里的旧会话，直到
@@ -1735,6 +1993,12 @@ class ChatWindow(QDialog):
         可聊性**不按入口区分**（D103 修正）：点开「看看屏幕」那条也能直接接着聊，
         消息发进那条会话本身——拉过来看却不能说话，等于只是只读预览。
         """
+        if self._dsh_degraded():
+            # 连接中 / 连不上：DSH 会话面不可用，也不允许新建本地会话误入缓存
+            self.new_session_button.setVisible(False)
+            self.delete_session_button.setEnabled(False)
+            self.clear_button.setEnabled(False)
+            return
         self.new_session_button.setVisible(not self._dsh_projection)
         self.delete_session_button.setEnabled(not self._dsh_projection)
         self.clear_button.setEnabled(not self._dsh_projection)
@@ -2461,6 +2725,14 @@ class ChatWindow(QDialog):
 
     def _load(self) -> None:
         self._clear_message_rows()
+        if self._dsh_degraded() and not self.session.messages:
+            # DSH 启用但尚未连上（连接中/连不上），且当前地址没有可展示的缓存：
+            # 显式空态（不拿旧地址缓存充数）
+            self._set_empty_state(True)
+            self.empty_state.setText(self._dsh_gate_text())
+            self._update_bubble_widths()
+            self._bottom()
+            return
         messages = self.session.messages
         self._hidden_count = max(0, len(messages) - _PAGE_SIZE)
         self._bulk_loading += 1
@@ -2477,7 +2749,7 @@ class ChatWindow(QDialog):
         # M2.3：DSH 历史拉取失败且本地缓存为空 → 空态显式标注（红线 7，不静默）
         hint = getattr(self, "_dsh_offline_hint", None)
         if not messages and hint:
-            self.empty_state.setText(f"DSH 未连接，历史不可用（已显示本地缓存）\n{hint}")
+            self.empty_state.setText(self._dsh_gate_text())
         else:
             self.empty_state.setText("有什么可以帮你的吗？\n和桌宠开始一段新的对话")
         # 批量结束统一一次全量宽度刷新（批量期间每条只设自己的宽度，消 O(n²)）
@@ -2693,18 +2965,41 @@ class ChatWindow(QDialog):
             self._bubble = None
         self._set_empty_state(not self._bubbles)
 
+    def _clear_session_list(self) -> None:
+        """清空侧栏行控件（QListWidget.clear 不销毁 setItemWidget 挂上的行控件）。"""
+        self.session_list.blockSignals(True)
+        for old_row in range(self.session_list.count()):
+            old_item = self.session_list.item(old_row)
+            old_widget = self.session_list.itemWidget(old_item)
+            if old_widget is not None:
+                self.session_list.removeItemWidget(old_item)
+                old_widget.deleteLater()
+        self.session_list.clear()
+        self.session_list.setCurrentRow(-1)
+        self.session_list.blockSignals(False)
+
     def _refresh_sessions(self) -> None:
         sessions = self.store.list(self.character_id)
         projection = self._dsh_projection
-        if projection:
+        if self._dsh_degraded():
+            # 连接中 / 连不上：只列**当前地址**缓存过的对话；没有就空着
+            # （地址填错/换地址后不会把旧地址的对话继续摆出来）。
+            sessions = self._dsh_scoped_cached(sessions)
+            if not sessions:
+                self._clear_session_list()
+                self.title_label.setText("暂无会话")
+                return
+        elif projection:
             # 只列 DSH 四入口的**真会话**：本地文件是缓存，映射里已经没有的
             # （档被删 / 会话被删）不再出现在列表里——文件留在磁盘不删，只是
             # 不再是「会话列表」的一部分（D103；用户口径：必须和 DSH 一致）。
+            scope = self._dsh_scope()
             sessions = [
                 session
                 for session in sessions
                 if getattr(session, "dsh_session_id", "") in self._dsh_live_ids
                 and getattr(session, "dsh_entry", "") in _DSH_ENTRY_LABEL_MAP
+                and getattr(session, "dsh_base_url", "") in ("", scope)
             ]
         else:
             sessions = _dedupe_local_copies(sessions)
@@ -2712,16 +3007,7 @@ class ChatWindow(QDialog):
         if not sessions and projection:
             # 投影成功但一条存活会话都没有（档被删光 / 入口全解绑）：侧栏就空着，
             # 不拿本地旧缓存充数（D103 修的就是「DSH 删了桌宠还留着」）。
-            self.session_list.blockSignals(True)
-            for old_row in range(self.session_list.count()):
-                old_item = self.session_list.item(old_row)
-                old_widget = self.session_list.itemWidget(old_item)
-                if old_widget is not None:
-                    self.session_list.removeItemWidget(old_item)
-                    old_widget.deleteLater()
-            self.session_list.clear()
-            self.session_list.setCurrentRow(-1)
-            self.session_list.blockSignals(False)
+            self._clear_session_list()
             self.title_label.setText("暂无会话")
             self._show_no_live_session()
             return
@@ -3034,11 +3320,24 @@ class ChatWindow(QDialog):
             self._bottom()
 
     def refresh_settings(self) -> None:
+        old_settings = self.settings
         self.settings = self.config.chat_settings()
         # DSH 连接可能刚改过（地址/口令/开关）：换掉服务里的 provider 让下一次发送
         # 立刻走新配置。在飞 worker 自己持有旧 provider 引用，不受影响。
         self.service.provider = chat_provider_for(self.settings)
         self._dsh_provider_cache = None
+        if self._dsh_connection_changed(old_settings, self.settings):
+            # 4.4.58：地址/口令/开关变了 = 换了真相源：旧地址的投影与在飞同步
+            # 立即作废（否则新地址连不上时还会短暂展示旧地址缓存/旧结果回写）。
+            self._invalidate_pending_sync()
+            self._slot_check_token += 1
+            self._slot_check_send_pending = False
+            self._dsh_projection = False
+            self._dsh_live_ids = set()
+            self._dsh_offline_hint = None
+            self._dsh_pending = False
+            # 立即丢掉旧地址的当前会话对象，避免连接新地址期间把旧对话留在屏上
+            self.session = self._get_session()
         self._apply_character_theme()
         self._style()
         # D103：连接/档绑定可能刚变过 —— 重新对齐会话投影（断开则退回本地会话）
@@ -3075,8 +3374,27 @@ class ChatWindow(QDialog):
         if self.service.busy:
             self.service.stop()
             return
+        if self._slot_check_send_pending:
+            return  # 正在后台确认当前会话（换档探测），完成后自动发送
+        provider = self._dsh_provider()
+        if (
+            provider is not None
+            and bool(getattr(provider, "uses_network", False))
+            and self._dsh_projection
+        ):
+            # 4.4.58：发送前换档探测不再堵 GUI —— 先确认，再续发
+            self._slot_check_send_pending = True
+            self.composer.show_voice_status("正在确认当前会话…", restore_ms=3000)
+            self._schedule_slot_check(provider)
+            return
         # D103：插件里刚换过档的话，这条消息必须进新档的会话（先切再发）
         self._check_slot_change()
+        self._send_message_now()
+
+    def _send_message_now(self) -> None:
+        if self.service.busy:
+            self.service.stop()
+            return
         text = self.input.toPlainText().strip()
         if not text and not self.composer.attachment_paths:
             return

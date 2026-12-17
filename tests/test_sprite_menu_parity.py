@@ -171,6 +171,9 @@ class _NoChatInstance(_StubInstance):
 # ---------------------------------------------------------------- 装配
 def _make_overlay(tmp_path, *, chat=True, values=None):
     config = Config(base=tmp_path)
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(config.dir).exists():
+        pet_profiles.save_active_set(config.dir, [0])
     for key, value in (values or {}).items():
         config.set(key, value)
     instance = _StubInstance(config, chat=chat)

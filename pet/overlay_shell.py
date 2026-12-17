@@ -1350,7 +1350,7 @@ class OverlayShell(QObject):
             return diagnosis
         active = list(getattr(self, "_remembered_active", ()) or ())
         if not active:
-            return "活跃宠物清单为空（overlay-active-pets.json 里没有有效身份）"
+            return "尚未生成桌宠（托盘右键「生成 / 恢复 slot0」起名后出现）"
         return f"活跃清单 {active} 里的宠物都没能建起来（原因见日志）"
 
     def _create_host(self, screen):
@@ -4970,14 +4970,51 @@ class OverlayShell(QObject):
         except RuntimeError:                      # 窗口已随进程销毁
             logging.debug("overlay: 恢复窗诊断标签已失效", exc_info=True)
 
+    def _ask_pet_name(self) -> str | None:
+        """托盘「生成 / 恢复 slot0」的起名步骤：返回名字；取消返回 None。
+
+        全新安装默认无桌宠（活跃集合缺失 → 空），由托盘右键生成并在此起名。
+        名字写进 ``character_aliases``（角色显示名别名，最长 24 字）；留空沿用
+        当前显示名。单独拆方法给测试留打桩点（headless 下模态弹窗会阻塞）。
+        """
+        from PySide6.QtWidgets import QInputDialog
+
+        cid = str(self._config.get("character", catalog.DEFAULT_CHARACTER))
+        getter = getattr(self._config, "character_display_name", None)
+        current = str(getter(cid) if callable(getter) else cid) or cid
+        name, ok = QInputDialog.getText(
+            getattr(self, "overlay", None), "生成桌宠",
+            "给桌宠起个名字：", text=current)
+        if not ok:
+            return None
+        cleaned = (name or "").strip()[:24]
+        return cleaned or current
+
     def _restore_slot0(self) -> None:
         """托盘「生成 / 恢复 slot0」：只恢复主宠（D51 单宠化）。
 
-        主宠在屏上时什么都不做；slot0 档案损坏时按既有取舍失败并可见告知（坏
-        文件不覆盖）。子宠的生成入口已退役，本方法绝不分配新 slot。
+        主宠在屏上时什么都不做；不在时先弹「起名」对话框（取消 = 不生成），再按
+        既有路径生成。slot0 档案损坏时按既有取舍失败并可见告知（坏文件不覆盖）。
+        子宠的生成入口已退役，本方法绝不分配新 slot。
         """
         if 0 in self._active_slots():
             return
+        cid = str(self._config.get("character", catalog.DEFAULT_CHARACTER))
+        getter = getattr(self._config, "character_alias", None)
+        existing = str(getter(cid) or "").strip() if callable(getter) else ""
+        if existing:
+            # 起过名就用已保存的名字，不再每次重复询问
+            name = existing
+        else:
+            name = self._ask_pet_name()
+            if name is None:
+                return
+            setter = getattr(self._config, "set_character_alias", None)
+            if callable(setter):
+                try:
+                    setter(cid, name)
+                except Exception:
+                    logging.exception("overlay: 写入桌宠名字失败（仍继续生成）")
         try:
             self._spawn_slot(0)
         except Exception as exc:

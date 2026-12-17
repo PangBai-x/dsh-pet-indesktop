@@ -270,6 +270,10 @@ class DshProvider:
     """HTTP+SSE 后端。stream() 在 ChatService 的 worker QThread 里跑，
     cancel_event 置位即停。"""
 
+    #: 真实 HTTP 后端：聊天窗的元数据同步据此走后台线程（4.4.58）；
+    #: 测试/本地替身没有这个标记，沿用同步路径。
+    uses_network = True
+
     def __init__(self, settings: DshSettings, opener: Any = None) -> None:
         self.settings = settings
         self._opener = opener or urlrequest.urlopen

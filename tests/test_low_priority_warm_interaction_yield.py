@@ -538,6 +538,10 @@ def test_high_priority_warm_aborts_mid_batch_when_paused(tmp_path, monkeypatch):
     assert len(skipped) >= 2, "高优池必须留有真实排队项（否则 skipped 断言空洞）"
 
     # 恢复后新代次批次可完整跑完（门控不误伤）
+    # 第二批里排队夹甲/乙等 clip 也会走 BlockableClip.warm_meta；先放行，避免
+    # 没人放行时靠 30s 防挂死超时兜底（此前这一条实测要 30.05s）。
+    for clip in lib._movies.values():
+        clip.meta_release.set()
     lib.resume_warm()
     lib._warm_all_meta_background()
     assert lib._movies[catalog.CLICKS[0]].warmed_frame is True

@@ -559,7 +559,10 @@ def test_app_start_default_path_does_not_touch_overlay_shell(tmp_path, monkeypat
     monkeypatch.setattr(AppShell, "_create_ui_with_character_fallback",
                         lambda self, cid: ui_calls.append(cid))
 
-    shell = AppShell(app, Config(tmp_path))
+    from pet import pet_profiles
+    cfg = Config(tmp_path)
+    pet_profiles.save_active_set(cfg.dir, [0])
+    shell = AppShell(app, cfg)
     _stub_shell_start(shell, monkeypatch)
     shell.start()
 
@@ -795,6 +798,10 @@ def _make_slot0_close_shell(tmp_path, main_character, child_character):
     config = Config(base=tmp_path)
     config.set("character", main_character)
     config.save()
+    # 全新安装默认无桌宠；既有夹具显式落 slot0 活跃（与改动前默认同形态）。
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(config.dir).exists():
+        pet_profiles.save_active_set(config.dir, [0])
     instance = _Slot0CloseInstance(config)
     shell = OverlayShell(
         app, instance,

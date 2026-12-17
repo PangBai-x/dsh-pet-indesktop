@@ -3,7 +3,7 @@
 
 判据来源：``docs/PRODUCT-NEXT-STEPS-SPEC-2026-10-09.md`` §一/§五/§八 G1。
 本文件覆盖：槽档案路径（含 0）、身份空间与最小非活跃分配（0..128 = 129 个）、
-v2 活跃集合读写（缺失=[0]、v2 空=空、v1 一律补 0、坏文件不当新装）、
+v2 活跃集合读写（缺失=[]、v2 空=空、v1 一律补 0、坏文件不当新装）、
 slot0 幂等备份迁移（已有档案绝不覆盖）、同源默认（缺键不继承全局主宠）、
 代次（迟到几何写拒绝）、本宠 reset（保身份 + 保位置 rx/ry/screen_name、
 朝向属偏好）。
@@ -285,10 +285,11 @@ def test_allocate_keeps_top_identity_and_reports_capacity(tmp_path):
 
 
 # ---------------------------------------------------------------- 活跃集合 v2
-def test_active_set_missing_file_is_fresh_install_default_zero(tmp_path):
+def test_active_set_missing_file_is_fresh_install_default_empty(tmp_path):
+    """全新安装默认无桌宠（托盘右键生成并起名后才出现）。"""
     state = pp.load_active_set(tmp_path)
     assert state.status == "missing"
-    assert state.slots == (0,)
+    assert state.slots == ()
     assert state.raw_version is None
     assert state.path == tmp_path / pp.ACTIVE_SET_FILENAME
 
@@ -406,7 +407,7 @@ def test_migrate_active_set_v1_empty_becomes_zero(tmp_path):
 def test_migrate_active_set_never_touches_broken_or_missing_file(tmp_path):
     path = pp.active_set_path(tmp_path)
     assert pp.migrate_active_set(tmp_path).status == "no-file"
-    assert not path.exists(), "缺失 = 新装默认 [0]，不需要凭空创建文件"
+    assert not path.exists(), "缺失 = 全新安装默认无桌宠，不需要凭空创建文件"
 
     _write(path, "{ not json")
     result = pp.migrate_active_set(tmp_path)

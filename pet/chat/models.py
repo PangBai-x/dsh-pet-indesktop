@@ -86,6 +86,9 @@ class ChatSession:
     # 分组、组内按功能名列；`dsh_session_id` = 插件会话映射里的 sessionId）。
     # 空 = DSH 接入前的老本地会话，投影模式下不再列出（文件保留，不删）。
     dsh_session_id: str=''; dsh_entry: str=''; dsh_slot: str=''
+    # 4.4.58：本地缓存副本所属的 DSH 地址（多地址隔离：换地址后旧地址的缓存
+    # 不再冒充当前地址的会话；连不上时只展示同地址缓存过的对话）。
+    dsh_base_url: str=''
     # ``provider_id`` / ``system_prompt`` 是上游本地模型时代的字段（D124 起恒为空串）：
     # 留着只为新旧会话缓存文件形状一致，读旧文件不报错。
     @classmethod
@@ -97,9 +100,11 @@ class ChatSession:
             data['dsh_session_id'] = self.dsh_session_id
             data['dsh_entry'] = self.dsh_entry
             data['dsh_slot'] = self.dsh_slot
+        if self.dsh_base_url:
+            data['dsh_base_url'] = self.dsh_base_url
         return data
     @classmethod
-    def from_dict(cls,raw): return cls(str(raw['session_id']),str(raw['character_id']),str(raw.get('provider_id','')),str(raw.get('system_prompt','')),[ChatMessage.from_dict(x) for x in raw.get('messages',[]) if isinstance(x,dict)],str(raw.get('created_at',utc_now())),str(raw.get('updated_at',utc_now())),str(raw.get('title',raw.get('custom_title',''))),bool(raw.get('pinned',False)),str(raw.get('dsh_session_id','') or ''),str(raw.get('dsh_entry','') or ''),str(raw.get('dsh_slot','') or ''))
+    def from_dict(cls,raw): return cls(str(raw['session_id']),str(raw['character_id']),str(raw.get('provider_id','')),str(raw.get('system_prompt','')),[ChatMessage.from_dict(x) for x in raw.get('messages',[]) if isinstance(x,dict)],str(raw.get('created_at',utc_now())),str(raw.get('updated_at',utc_now())),str(raw.get('title',raw.get('custom_title',''))),bool(raw.get('pinned',False)),str(raw.get('dsh_session_id','') or ''),str(raw.get('dsh_entry','') or ''),str(raw.get('dsh_slot','') or ''),str(raw.get('dsh_base_url','') or ''))
 
     @property
     def title(self):

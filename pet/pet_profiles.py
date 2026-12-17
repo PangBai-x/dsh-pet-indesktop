@@ -29,7 +29,7 @@ overlay、legacy与设置路由共同使用本模块的固定身份档案、活�
 
 | 盘上状态 | 视图 | 说明 |
 |---|---|---|
-| 文件缺失 | ``(0,)`` | 新安装默认只有主宠；**不**因此创建文件 |
+| 文件缺失 | ``()`` | 全新安装默认无桌宠（托盘右键「生成」并起名后才出现）；**不**因此创建文件 |
 | v2（含空列表） | 原样 | 空集合是合法状态，绝不静默补一只 |
 | v1（含空列表） | ``0`` + 旧集合 | v1 的 0 是隐式主宠，任何旧列表都要补 0 |
 | 损坏 / 未知版本 | ``()`` + 诊断 | **不**当新装（不带 0）、**不**覆盖文件 |
@@ -515,8 +515,9 @@ def same_source_default(key: str, default=None):
 def load_active_set(config_dir: Path | str) -> ActiveSet:
     """读活跃集合（**只读**，绝不创建/覆盖文件）。
 
-    ``status``：``"missing"``（文件不在 → 新装默认 ``(0,)``）、``"ok"``（v2，可能
-    为空）、``"migrated-v1"``（v1 视图 = 0 + 旧集合，**含旧空列表 → ``(0,)``**）、
+    ``status``：``"missing"``（文件不在 → 全新安装默认 ``()``，托盘生成后才有
+    桌宠）、``"ok"``（v2，可能为空）、``"migrated-v1"``（v1 视图 = 0 + 旧集合，
+    **含旧空列表 → ``(0,)``**）、
     ``"corrupt"``（非法 JSON / 非对象 / 结构不对）、``"unsupported-version"``
     （版本不认识）、``"unreadable"``（OSError）。
 
@@ -527,8 +528,8 @@ def load_active_set(config_dir: Path | str) -> ActiveSet:
     path = active_set_path(config_dir)
     data, status = cwl.read_json_dict(path)
     if status == "missing":
-        return ActiveSet(slots=(SLOT_MIN,), status="missing", path=path,
-                         reason="活跃集合文件不在：新安装默认只有 slot0")
+        return ActiveSet(slots=(), status="missing", path=path,
+                         reason="活跃集合文件不在：全新安装默认无桌宠（托盘生成后出现）")
     if status == "ok":
         raw_version = data.get("version") if data else None
         if isinstance(raw_version, bool) or not isinstance(raw_version, int):

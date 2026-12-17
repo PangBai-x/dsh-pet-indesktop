@@ -826,6 +826,10 @@ def test_clear_spawned_pets_chain_consumed_by_overlay_shell(tmp_path, monkeypatc
     from pet.config import Config as RealConfig
 
     config = RealConfig(base=tmp_path)
+    # 全新安装默认无桌宠；既有夹具显式落 slot0 活跃（与改动前默认同形态）。
+    from pet import pet_profiles
+    if not pet_profiles.active_set_path(config.dir).exists():
+        pet_profiles.save_active_set(config.dir, [0])
     instance = cap.CapInstance(config)
     screen = cap.FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040))
     shell = OverlayShell(
