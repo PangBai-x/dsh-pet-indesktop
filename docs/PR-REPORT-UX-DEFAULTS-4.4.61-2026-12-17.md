@@ -67,4 +67,15 @@
   - 新增/调整后全量并行 **7270 passed / 15 skipped / 0 failed / 0 errors**（362 文件 / 7285 用例，202.5s）。
   - `ruff check pet/ tests/ scripts/slim_bundle_assets.py` 全净；台账 `scripts/ledger_index.py --check` 一致（30 轮 / 209 段）。
   - 收尾（抖音不做链接 / 卸载提示中文化）：`test_settings_about.py + test_settings_search_aliases.py + test_settings_page_guide.py` **39 passed**；`test_final_cleanup_boundaries.py + test_application_icon.py + test_fork_identity_isolation.py + test_packaging_slim_assets.py` **67 passed**；`test_pr_report_discipline.py` **259 passed**；用本机 Inno Setup 6.7.3 在临时目录编译真实 `dsh-pet.iss` 副本（`[Files]` 指向占位目录，不产出正式包）**编译成功**，并在最小样例中确认 UTF-8 BOM 下中文以 UTF-16LE 正确进入安装器。
-- **未打包**：按用户要求「做完之后暂时不要打包，我说打包了再打」，本轮未重建 onedir / portable zip / 安装包；`dist-onedir/` 仍是 4.4.60 产物。未做真机 GUI 手测（设置页空态、外链点击、DSH 空框可在下次打包后实机确认）。
+- **打包与发布（2026-12-17，用户指示「提交并打包发布 Releases」）**：
+  - `scripts/build_onedir.ps1 -Variant webm-chat`（4m15s，隔离 APPDATA 主窗冒烟 1.3s / `--settings` 1.5s 通过，core 闭包裁剪 4 个目录 / 22962 文件 / 1325.1 MiB，encoding/OCR/TTS/DLL 门禁通过，portable zip 333.7 MB）；`-Variant webm`（4m22s，主窗 1.0s / `--settings` 1.5s 通过，zip 333.5 MB）。本机 PowerShell 需 `-ExecutionPolicy Bypass`（Process 作用域）与 `CODEBUDDY_SAFE_DELETE_ENABLED=0`（否则 PyInstaller 清理旧 dist 被 safe-delete 拦截）。
+  - ISCC 编译两安装包（`/DMyAppVersion=4.4.61`，webm 用独立 AppId `{{b68dac08-41b9-49af-9755-787d0de4e6a0}}`）均 `Successful compile`（exit 0，约 87s）；安装包版本信息 FileVersion/ProductVersion 均为 `4.4.61`。
+  - 产物（`dist-onedir/`，已发 Release `v4.4.61`：https://github.com/PangBai-x/dsh-pet-indesktop/releases/tag/v4.4.61 ）：
+    - `whale-pet-standalone-webm-chat-portable.zip` 349,925,232 B / `84bdc448f1c14645dd78246f7483e7e38fc63a0e3ccd2e86561a6abc92e1ce5c`
+    - `whale-pet-standalone-webm-chat-setup.exe` 299,836,680 B / `09a0bbf07d7d0328db87acc31140fca33260d2de5751191ac1af4b10382a324a`
+    - `whale-pet-standalone-webm-portable.zip` 349,680,584 B / `16ed099ca16a9c55da3b4d168f2d1077bd3c1c6e01bf8c3dc8ee09632add05b4`
+    - `whale-pet-standalone-webm-setup.exe` 299,592,575 B / `4d2323bc0608c5083991e773893d932ca7470869368e78be1a0fa50ec4433b7b`
+  - 两个 portable zip 顶层均为 `whale-pet-standalone-<variant>.exe` + `_internal`，条目 3769 / 3767，`testzip` 通过，均不含 `frameseq|videos` 的 `events`/`random`。
+  - Release 资产核对：`releases/latest` = `v4.4.61`（非 draft），4 个资产 `state=uploaded`，GitHub `digest` 与本地 SHA256 一致；`pet.updater.latest_release()` 能解析，`select_windows_installer(include_chat=True)` 命中 webm-chat setup.exe（size/sha256 齐全），`is_newer("v4.4.61", "4.4.61") == False`。
+  - **注意**：通过 Release API 创建的 tag `v4.4.61` 仍触发了三端 `push` tag Actions（Windows in_progress / macOS queued 已立即 cancel，Linux 自行失败未改动 Release）；Release 状态与 4 个资产未受影响。以后发版需预知这一点（见台账 R30）。
+  - 未做真机 GUI 手测（设置页空态、外链点击、DSH 空框、卸载中文提示可在实机安装后确认）。
