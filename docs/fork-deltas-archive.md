@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 215 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 216 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -228,6 +228,7 @@
 | R30 / 12-18 · 三端只保留 Chat 变体——删除无 Chat 变体 webm/gif 与 `packaging/pet_entry_no_chat.py`，CI 只构建 `webm-chat` | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 | R31 / 12-18 · TTS 总开关删除（各功能用自己的语音播报开关）+ 未配 DSH 时 edge 失败落 SAPI 兜底 + 全屏自动鼠标穿透修复（4.4.62） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.62 |
 | R31 / 12-18 · DSH 非结论 HTTP 错误（405）改回退本地 TTS + 台词语音预缓存线程 SAPI COM 收口（4.4.63） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.63 |
+| R31 / 12-18 · 删除 Windows 本地语音 SAPI + 点击互动门禁 + 删 AI 对话热键 + 关闭彩蛋真隐藏菜单项（4.4.64） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.64 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4103,3 +4104,12 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **台词语音预缓存崩溃加固**：`pet/voice/self_talk.py` `_run_quietly` 末尾 `finally` 调 `tts.sapi.release_thread_com()`（与该流程同源的 `_TTSWorker` 收尾同纪律）；`pet/tts/sapi.py` `synth()` 在 `finally` 里显式置空 `stream / target / voice` 当场释放 COM 引用（异常 traceback 会保留帧 locals 给 GC 延后回收，STA COM 代理在别的线程释放可能原生崩溃）。**如实登记**：未拿到该机崩溃转储/模块名，无法确认这就是唯一崩溃点；4.4.62 起 sapi 进入回退链后预缓存线程会走 SAPI，这是该流程里唯一新增的原生 COM 路径。
 - **测试**：`tests/test_tts_dsh.py` 新增 4 条参数化（405 插件包 / 405 空体 / 404 / 非插件 502 文本）均不进 `TtsRefused` 且报错含状态码 + 1 条端到端（真实 `DshTtsProvider` 回 405 → `_TTSWorker` 回退本地替身 provider 成功出声）；`tests/test_tts_sapi_thread.py` 新增 1 条（预缓存线程退出前配对释放 COM）。版本 `4.4.62` → `4.4.63`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步）。
 - **验证**：`test_tts_dsh.py` / `test_tts_sapi_thread.py` / `test_voice_chime_service.py` / `test_self_talk_voice_precache.py` 212 passed；ruff 净；全量并行 363 文件 / 7327 用例 **7312 passed / 15 skipped / 0 failed / 0 errors**（191.9s）；未打包、未发 Release。
+
+**R31 / 2026-12-18 追加：删除 Windows 本地语音 SAPI + 点击互动门禁 + 删 AI 对话热键 + 关闭彩蛋真隐藏菜单项（4.4.64）**。用户口径：「本地兜底你调成了windows本地语音吗？你这样调会出现连续两次或多次点击过快时，偶尔edga，偶尔windows本地语音，直接把本地语音这个删了吧，不要了，edga失败就直接文字。同时排查dsh正确链接时下点击过快会不会导致插件的tts合成也会出现这样的情况，比如偶尔可能是插件侧链首偶尔其他，偶尔本地」「删除ai对话热建」「关闭显示菜单后，桌宠右键菜单还有“厉害了我的鲸”这一项」「把点击宠物时，语音什么时候生成读完，什么时候此条消息气泡消失，之间再点击桌宠不产生新互动，可以极大降低点击过快导致的问题」。
+
+- **SAPI 彻底删除**：`git rm pet/tts/sapi.py` 与 `tests/test_tts_sapi_thread.py`；`pet/tts/__init__.py` 不再 import/导出 sapi；`pet/config.py` 删默认值与 reload 白名单 `voice_chime_sapi_voice` / `voice_chime_sapi_rate` 并加入保存期退役键；`pet/features.py` 配置键清单移除两键、文案改「本地引擎只留 edge」；`requirements.txt` 移除 `comtypes`（仅 SAPI 使用）；`pet/voice/chime_settings.py` 引擎行只剩 edge、提示改「插件合成不可用时只剩 edge」；`pet/voice/chime_service.py` 删 worker 收尾 `tts.sapi.release_thread_com()`；`pet/voice/self_talk.py` 删预缓存线程 `finally` 的 SAPI COM 释放（对象已不存在）。`clean_backend("sapi")` 回落 edge；`synth_attempts` 默认链只剩 `edge`（DSH 连接时 `[dsh, edge]`），edge 失败由服务层冒「语音合成失败」气泡、只出文字。**为什么**：快速连点时 edge 偶发失败会掉到 SAPI，下一句又回 edge → 同一只宠一会 edge 一会 Windows 本地语音。
+- **点击互动门禁**：`pet/window_alerts.py` 新增 `click_interaction_active` / `begin_click_interaction` / 80ms 轮询（安全上限 600s）；门禁结束条件 = 点击气泡不可见（`isVisible`）且宿主 `on_self_talk_speaking` 探针返回不忙。`show_click_self_talk` 在门禁期间直接返回 False；显示成功才开启门禁（`speak_click_self_talk` 改为返回是否被音频通道接受）。`PetWindow._on_click` 与 overlay `ShellOverlayWindow.mouseReleaseEvent` 点击分支都先查门禁，命中则整次点击忽略（不触发点击动画/点击音/彩蛋/气泡/朗读）；overlay 另把 `_click_gate_host` 注入两张合成窗（主宠=壳，子宠=各自 `_SpriteSelfTalkHost`，其 `on_self_talk_speaking` 取壳属性）。`pet/app.py` 新增 `AppShell.self_talk_speaking()`（`voice_chime_service.channel_idle` 取反），legacy `_wire_window` 接 `win.on_self_talk_speaking`、overlay 启动接 `overlay_shell.on_self_talk_speaking`。**DSH 正确连接排查结论**：音频通道本身单飞（`_busy` 单 worker + 待播槽), 点击过快不会再并发多个 DSH 合成请求；链首固定 dsh（插件结论码停链只出文字，405 等非结论错误回退 edge），插件侧链首/其他由插件自己的 TTS 链配置决定、桌宠不另做选择；门禁后连点期间根本不再发起新请求。
+- **删除 AI 对话热键**：`pet/hotkeys.py` 删 `open_chat` 动作/标签（六个动作 → 五个）；`pet/settings_hotkeys.py` 删说明与提示；`pet/app.py` 删 `_hotkey_open_chat` 与回调表项；`pet/config.py` 删 `hotkey_open_chat` 默认值/白名单/归一化并加入保存期退役键；`pet/features.py` / `pet/settings_search.py` 别名去引用（「快捷键/热键」只指「看看屏幕/截图提问」）；右键菜单/托盘「AI 对话」入口保留。
+- **关闭「显示彩蛋」→ 菜单项消失**：`pet/context_menus/registry.py` 的 `ojingjing` 规格改为 `available` 也看 `menu_easter_egg.enabled`（不可用则不渲染，不再只是置灰）；`pet/settings_menu_layout_editor.py` 新增 `set_preview_available_actions`（预览可用集，树仍保留该行可重新开启）；`pet/modern_settings_dialog._sync_menu_action_states` 同时把 `ojingjing` 从预览可用集剔除。
+- **测试**：`test_voice_chime.py`（链只剩 edge / sapi 删除 / 默认键去 sapi）、`test_voice_chime_settings_layout.py`（sapi 行/折叠头删除、下拉只剩 edge、旧值回落）、`test_voice_chime_service.py`（SAPI 用例改「旧 sapi 回落 edge、无 SAPI 兜底」）、`test_config_schema.py`、`test_hotkeys.py`（热键用例改用 look_screen/screen_capture + 新增 AI 对话热键已删）、`test_feature_modules_gating.py`、`test_settings_interaction_tabs.py`、`test_settings_search_aliases.py`、`test_settings_copy_lint.py`、`test_self_talk_voice_precache.py`、`test_click_self_talk_speech.py` 新增 3 条门禁用例、`test_menu_layout.py` 新增彩蛋关闭隐藏用例；`test_voice_chime_settings_layout.py` 同步删两条折叠切换用例。版本 `4.4.63` → `4.4.64`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步）。
+- **验证**：受影响切片 612 passed + 136 passed + 20 passed；ruff 净；全量并行 362 文件 / 7325 用例 **7310 passed / 15 skipped / 0 failed / 0 errors**（183.1s）；未打包、未发 Release。

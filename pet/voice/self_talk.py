@@ -27,7 +27,7 @@
   flavor，仍按纯文本命中（``cache_path`` 的老算法），**不能**因升级作废；但它也
   不能凌驾于当前配置生成的产物之上（否则换了音色仍旧播老声音）。
 
-扩展名由产出它的后端决定（edge → mp3，sapi 与外部脚本 → wav）；
+扩展名由产出它的后端决定（edge → mp3，外部脚本 → wav）；
 经典缓存的查找按 ``<md5>.*`` 枚举，不认死扩展名，外部脚本那份 wav 照样命中。
 
 
@@ -568,23 +568,14 @@ def start_precache(config, *, configs=None, server: str | None = None) -> bool:
 def _run_quietly(config, configs, server) -> None:
     """跑完当前批后，若期间又收到请求（最新快照）就按它补跑一轮。"""
     global _active, _pending_run
-    try:
-        while True:
-            try:
-                run_precache(config, configs=configs, server=server)
-            except Exception:
-                logger.exception("台词语音预缓存线程异常（不影响点击）")
-            with _lock:
-                next_run, _pending_run = _pending_run, None
-                if next_run is None or not enabled(next_run[0]):
-                    _active = None
-                    return
-                config, configs, server = next_run
-    finally:
-        # 本线程若走过 SAPI（COM STA），退出前配对释放——与 _TTSWorker 收尾同纪律，
-        # 否则线程带着未释放的 COM 初始化退出，长跑/退出路径可能原生崩溃。
+    while True:
         try:
-            from .. import tts
-            tts.sapi.release_thread_com()
-        except Exception:  # pragma: no cover - 非 Windows / 库缺失
-            pass
+            run_precache(config, configs=configs, server=server)
+        except Exception:
+            logger.exception("台词语音预缓存线程异常（不影响点击）")
+        with _lock:
+            next_run, _pending_run = _pending_run, None
+            if next_run is None or not enabled(next_run[0]):
+                _active = None
+                return
+            config, configs, server = next_run

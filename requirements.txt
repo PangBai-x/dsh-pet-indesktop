@@ -36,12 +36,6 @@ edge-tts>=7.3.1,<8
 # 开发工具，不在打包面，开发环境按需自装）。pet/ 若再 import 它，
 # test_runtime_dependencies 的一般守卫会红灯。
 
-# SAPI 语音报时（pet/tts/sapi.py）：Windows 系统语音经 comtypes 走 COM 调用。
-# 函数内延迟 import（provider 红线：顶层不引重依赖），但打包版必须带上——
-# 此前它作为 pycaw 的传递依赖被声明覆盖；fork D27 摘除音乐模块后 pycaw 退场，
-# comtypes 改为这里的**直接**运行时依赖（PyInstaller 字节码扫描收得到函数内 import）。
-comtypes>=1.4; platform_system == "Windows"
-
 # —— 快速识屏：本地 OCR（pet/screen_capture/ocr.py + ocr_worker.py）——
 # RapidOCR（PP-OCR 模型 + ONNXRuntime 推理），全靠本地、断网可用：模型文件随包
 # 放在 resources/rapidocr_models/（检出后 31.6 MB，见 pet/screen_capture/ocr_models.py

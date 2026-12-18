@@ -61,6 +61,9 @@ class MenuLayoutEditor(QWidget):
         self.enabled_actions = frozenset(
             enabled_actions if enabled_actions is not None else self.available_actions
         )
+        #: 预览使用的可用集（默认同 available_actions；弹窗里「显示彩蛋」关掉时
+        #: 运行时菜单会整项过滤掉 ojingjing，预览同步隐藏以保持所见即所得）。
+        self.preview_available_actions = frozenset(self.available_actions)
         self.tree = QTreeWidget(self)
         self.tree.setObjectName("menuLayoutTree")
         self.tree.setHeaderLabels(["菜单项", "状态", "位置"])
@@ -445,6 +448,11 @@ class MenuLayoutEditor(QWidget):
         root = self.tree.invisibleRootItem()
         return {"schema_version": 1, "layout_id": "user", "nodes": [encode(root.child(i)) for i in range(root.childCount())]}
 
+    def set_preview_available_actions(self, available_actions) -> None:
+        """只改预览的可用集（树里的节点/可勾选区保持不动，仍可重新打开开关）。"""
+        self.preview_available_actions = frozenset(available_actions)
+        self._on_changed()
+
     def set_enabled_actions(self, enabled_actions) -> None:
         """Refresh runtime state styling without mutating the layout tree."""
         self.enabled_actions = frozenset(enabled_actions)
@@ -776,7 +784,7 @@ class MenuLayoutEditor(QWidget):
         resolved = resolve_menu_layout(
             self.value(),
             registered_actions=MENU_ACTIONS.ids,
-            available_actions=self.available_actions,
+            available_actions=self.preview_available_actions,
         )
         def add_preview(nodes, target):
             for node in nodes:

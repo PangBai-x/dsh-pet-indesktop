@@ -63,8 +63,8 @@ _MAX_CUSTOM_QUOTE_LEN = 120  # 自定义单条台词长度上限（超长截断�
 # 本模块仍是纯逻辑层：只看「后端名 + 参数 + 合成计划」，不 import 任何网络或 TTS 库——
 # 真正的合成在 provider.synth() 里，由 pet/voice_chime_service.py 的后台线程调用。
 BACKEND_EDGE = _edge_provider.PROVIDER.id
-# 设置页可配的本地引擎（D54 用户口径：只留 edge / Windows 本地两个）。
-# dsh（插件链路，in_settings=False）与本地引擎同在一个注册表里，但用户不直接选它。
+# 设置页可配的本地引擎（4.4.64：Windows 本地语音 SAPI 已删，只剩 edge）。
+# dsh（插件链路，in_settings=False）与 edge 同在一个注册表里，但用户不直接选它。
 # 判定**每次现查**注册表：测试会动态注册假 provider（旧实现用静态元组会把它们
 # 挡在外面，backend 全被回落成 edge，预缓存用例整批假绿失败）。
 BACKEND_LABELS = {p.id: p.label for p in tts.settings_providers()}
@@ -211,10 +211,11 @@ def clean_flag(value, default: bool = True) -> bool:
 
 
 def clean_backend(value) -> str:
-    """清洗合成后端 id：必须是设置页可配的本地引擎（edge / sapi），非法回落默认。
+    """清洗合成后端 id：必须是设置页可配的本地引擎（只剩 edge），非法回落默认。
 
     dsh（插件链路）不在本地引擎之列：它由链序逻辑（``synth_attempts``）安排，
     用户配置里出现 "dsh" 也回落默认——引擎下拉里根本没有它（D54）。
+    4.4.64 起 SAPI 已删，旧配置残留的 "sapi" 同样回落 edge。
     """
     text = str(value or "").strip().lower()
     return text if text in _local_backend_ids() else DEFAULT_BACKEND

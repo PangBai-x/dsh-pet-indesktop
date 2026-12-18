@@ -125,7 +125,7 @@ class TtsProvider:
     is_fallback: bool = False
     #: 是否出现在设置页的「语音引擎」下拉与参数区里。False = 内部链路用的
     #: 供应者（如 DSH 插件合成）：不占引擎下拉、不带本地参数行，由链序逻辑
-    #: 自行安排（D54：桌宠只留 edge / Windows 本地两个可配引擎）。
+    #: 自行安排（4.4.64：Windows 本地语音 SAPI 已删，本地引擎只留 edge）。
     in_settings: bool = True
     #: ``synth()`` 的返回值是「最终缓存文件路径」（见 :meth:`synth`）。True = 这段音频
     #: 叫什么名字由**上游**决定（DSH 插件按档的 TTS 配置算内容哈希键），调用方问过

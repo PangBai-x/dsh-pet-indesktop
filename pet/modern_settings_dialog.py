@@ -786,10 +786,14 @@ class ModernSettingsDialog(QDialog):
 
     def _sync_menu_action_states(self, *_args) -> None:
         enabled = set(self.menu_available_actions)
+        preview_available = set(self.menu_available_actions)
         if not self.egg_enabled_check.isChecked():
             enabled.discard("ojingjing")
+            # 关闭「显示彩蛋」= 右击菜单里整项消失（不再只是置灰）；预览同步隐藏。
+            preview_available.discard("ojingjing")
         if not self.network_info_menu_check.isChecked():
             enabled.discard("network_info")
+        self.menu_layout_editor.set_preview_available_actions(preview_available)
         self.menu_layout_editor.set_enabled_actions(enabled)
 
     def _build_pet_controls(self) -> None:

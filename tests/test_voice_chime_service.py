@@ -2762,14 +2762,14 @@ def test_audio_channel_survives_on_divination_speak_alone(tmp_path):
 
 
 def test_divination_speak_uses_the_user_backend_on_a_lazily_created_channel(tmp_path, monkeypatch):
-    """只开抽签语音：**懒创建**的通道也必须按用户配置合成（SAPI 优先 / 自动回退 / 音量 0）。
+    """只开抽签语音：**懒创建**的通道也必须按用户配置合成（4.4.64 起只剩 edge / 音量 0）。
 
     产品阻断①：``AppShell._chime_wanted()`` 不含抽签 → 通道随时被释放；抽签取通道
-    那一刻新建的 ``VoiceChimeService`` 的 ``_cfg`` 还是模块默认（edge 后端 + 默认
-    音量），于是"选了本机 SAPI、音量 0"的主人点抽签时照旧
-    **联网 edge 合成**、按默认音量出声——三个设置项一个都不生效。
+    那一刻新建的 ``VoiceChimeService`` 的 ``_cfg`` 还是模块默认（默认音量），于是
+    "音量 0"的主人点抽签时照旧按默认音量出声。4.4.64 起 SAPI 删除：旧配置残留的
+    ``voice_chime_tts_backend="sapi"`` 必须回落 edge，链里也不再有任何 SAPI 兜底。
 
-    只替两个边界：合成线程（网络 / COM）与播放器（音频设备）；服务本身是真的。
+    只替两个边界：合成线程与播放器（音频设备）；服务本身是真的。
     """
     import datetime as _dt
 
@@ -2805,9 +2805,8 @@ def test_divination_speak_uses_the_user_backend_on_a_lazily_created_channel(tmp_
 
     assert _WorkerSpy.instances, "抽签语音必须提交一次合成"
     used = [a.provider for worker in _WorkerSpy.instances for a in worker.attempts]
-    assert used and used[0] == "sapi", f"主后端必须是用户选的 sapi，实际 {used}"
-    assert set(used) == {"sapi", "edge"}, (
-        f"主后端失败总是自动回退 edge（4.4.61 起没有回退开关），实际 {sorted(set(used))}"
+    assert set(used) == {"edge"}, (
+        f"SAPI 已删除：旧 sapi 配置回落 edge 且不再有 SAPI 兜底，实际 {sorted(set(used))}"
     )
 
     # 预合成回来 → 排队的「抽签中...」进合成；再回来 → 交给播放器（音量必须真为 0）

@@ -29,7 +29,7 @@
 且兜底未开）——抛 :class:`TtsRefused`，服务层停掉尝试链、只出文字；连不上
 （未启用 / 拒绝连接 / 超时）以及**非插件结论的 HTTP 错误**（405 路由不存在 /
 404 / 401 / 网关 5xx 等「DSH 这一环现在用不了」）都是普通异常，服务层照常回退到
-本地 edge / sapi。4.4.62 用户反馈：填了 DSH 地址但服务端回 405 合成失败时，桌宠
+本地 edge（4.4.64 起 SAPI 已删；edge 再失败只出文字）。4.4.62 用户反馈：填了 DSH 地址但服务端回 405 合成失败时，桌宠
 不再回退本地 TTS、只出文字——根因是这里把所有 HTTPError 都当成了插件结论。
 
 本模块顶层不 import Qt、不 import `pet.chat`：连接参数通过 :func:`configure` 注入
@@ -178,7 +178,7 @@ class DshTtsProvider(TtsProvider):
             # 只有插件明确结论（VERDICT_CODES）才停链：档关了语音生成、整条链连
             # Edge 兜底都失败……那是用户在插件里的设置，退到本地引擎出声等于绕过它
             # （R24 追加）。405 路由不存在 / 404 / 网关 5xx 等非结论错误 = DSH 这一环
-            # 现在用不了，抛普通异常让服务层照常回退本地 edge / sapi（4.4.63）。
+            # 现在用不了，抛普通异常让服务层照常回退本地 edge（4.4.63）。
             code, message = _classify_http_error(exc)
             if code in VERDICT_CODES:
                 raise TtsRefused(code, message or f"HTTP {exc.code}") from exc

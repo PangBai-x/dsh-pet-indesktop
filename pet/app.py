@@ -322,7 +322,7 @@ def _read_spawn_offset_env() -> int:
 
 
 #: 归「手动视觉 vision」模块的全局快捷键动作（注册与回调双守的共用清单）。
-#: ``hotkey_open_chat`` 不在此列：chat 的闸在 enable_chat 单源上。
+#: 4.4.64 起「AI 对话」热键已删；其余动作的闸看各自模块激活状态。
 _VISION_HOTKEY_ACTIONS = frozenset({"look_screen", "screen_capture"})
 
 #: 归「语音输入 voice_input」模块的全局快捷键动作（M3.3，D17；双守同上）。
@@ -469,6 +469,7 @@ class PetInstance:
         win.on_toggle_voice_chime = self._slot_wrap(self.shell.toggle_voice_chime)
         # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）。
         win.on_self_talk_speak = self._slot_wrap(self.shell.speak_self_talk)
+        win.on_self_talk_speaking = self._slot_wrap(self.shell.self_talk_speaking)
         win.on_festival_now = self._slot_wrap(self.shell.trigger_festival_now)
         win.on_toggle_festival = self._slot_wrap(self.shell.toggle_festival_reminder)
         # 每日一签：菜单「抽支签」→ 出当天的签；on_user_interaction 供
@@ -1898,7 +1899,7 @@ class AppShell:
         通道可能是**为本次调用才懒创建**的（报时、节日语音、点击朗读都关着，只有
         抽签语音一路要用它），此时服务里的 ``_cfg`` 还是模块默认值——合成后端、
         回退开关、音量都按默认走，用户选的本地后端与音量被无视（真事故：只开抽签
-        语音 + 选 SAPI + 关回退 + 音量 0，抽签语音照旧联网 edge 合成、按默认音量出声）。
+        语音 + 音量 0，抽签语音照旧按默认音量出声）。
 
         未在运行就先补读一次用户配置（与 ``speak_self_talk`` 同一条做法），收在这一
         处是为了不必让每个调用方各自补读。运行中的通道由 ``_sync_chime_service`` 在
@@ -1974,6 +1975,21 @@ class AppShell:
             logging.exception("点击自言自语语音播报失败")
             return False
         return True
+
+    def self_talk_speaking(self) -> bool:
+        """点击朗读是否仍在生成/播放（点击互动门禁探针，4.4.64）。
+
+        以进程内唯一音频通道是否空闲为准：``speak()``/``play_file()`` 被接受后
+        通道在合成、排队或播放期间都不空闲；通道不存在/已停 = 不忙。读不到内部
+        属性时按不忙处理（宁可放行点击，不能永久锁死）。
+        """
+        channel = getattr(self, "voice_chime_service", None)
+        if channel is None:
+            return False
+        try:
+            return bool(not channel.channel_idle)
+        except Exception:  # noqa: BLE001
+            return False
 
     def precache_self_talk_voice(self, reason: str = "") -> bool:
         """把还没有本地音频的点击台词（含点击动画绑定台词）交给后台补齐。
@@ -2679,6 +2695,7 @@ class AppShell:
             # AppShell，故直接取 self.speak_self_talk——写 self.shell 会
             # AttributeError（见 _precache 段同款注释）。
             self._overlay_shell.on_self_talk_speak = self.speak_self_talk
+            self._overlay_shell.on_self_talk_speaking = self.self_talk_speaking
             self._overlay_shell.start()
             selector = getattr(self._overlay_shell, "select_slot", None)
             if self._slot_id is not None and callable(selector):
@@ -2835,7 +2852,6 @@ class AppShell:
             if action not in inactive and self.config.get(key)
         }
         callbacks = {
-            "open_chat": self._hotkey_open_chat,
             "look_screen": self._hotkey_look_screen,
             "screen_capture": self._hotkey_screen_capture,
             "voice_record": self._hotkey_voice_record,
@@ -2874,16 +2890,6 @@ class AppShell:
         if callable(getattr(host, "show_bubble", None)):
             return host
         return None
-
-    def _hotkey_open_chat(self) -> None:
-        """AI 对话：与右键「AI 对话」同一条入口（内部已处理 overlay 拓扑的回退）。"""
-        opener = getattr(self.instance, "open_chat", None)
-        if callable(opener):
-            opener()
-            return
-        quick = getattr(self._hotkey_overlay(), "open_quick_chat", None)
-        if callable(quick):
-            quick()
 
     def _hotkey_look_screen(self) -> None:
         """看看屏幕：与右键「看看屏幕」同一条入口（不传 sprite = 主宠）。

@@ -320,3 +320,89 @@ def test_click_speech_judges_each_pet_own_slot_view():
     assert AppShell._self_talk_speak_wanted(
         _Shell(silent_main, [pet_off, pet_on])) is True, "任一只开着就要通道"
     assert AppShell._self_talk_speak_wanted(_Shell(silent_main, [])) is False
+
+
+# --------------------------------------------------------------- 点击互动门禁（4.4.64）
+
+
+class _GateBubble:
+    def __init__(self):
+        self.visible = True
+
+    def isVisible(self):
+        return self.visible
+
+
+def test_reclick_ignored_until_bubble_hidden_and_speech_finished():
+    """一次点击回应期间（语音未读完或气泡未消失）再点不产生新互动。"""
+    from pet import window_alerts
+
+    host = _Host(texts=["今天也要好好吃饭。"])
+    bubble = _GateBubble()
+    host._speech_bubble = bubble
+    host.speech_busy = True
+    host.on_self_talk_speaking = lambda: host.speech_busy
+
+    def speaker(text):
+        host.spoken.append(text)
+        return True
+
+    host.on_self_talk_speak = speaker
+
+    assert window_alerts.show_click_self_talk(host, "click-1") is True
+    assert window_alerts.click_interaction_active(host) is True
+    assert host.shown == ["今天也要好好吃饭。"] and len(host.spoken) == 1
+
+    # 气泡还在、语音还在进行：再点完全忽略（不弹新气泡、不再发起朗读）
+    assert window_alerts.show_click_self_talk(host, "click-1") is False
+    assert host.shown == ["今天也要好好吃饭。"] and len(host.spoken) == 1
+
+    # 气泡消失但语音还没读完：仍不放行
+    bubble.visible = False
+    window_alerts._poll_click_interaction(host)
+    assert window_alerts.click_interaction_active(host) is True
+    assert window_alerts.show_click_self_talk(host, "click-1") is False
+
+    # 语音读完：门禁放行，下一次点击正常产生新互动
+    host.speech_busy = False
+    window_alerts._poll_click_interaction(host)
+    assert window_alerts.click_interaction_active(host) is False
+    assert window_alerts.show_click_self_talk(host, "click-1") is True
+    assert len(host.spoken) == 2
+
+
+def test_gate_waits_for_bubble_when_speech_is_off():
+    """只出气泡不朗读：门禁持续到气泡消失为止。"""
+    from pet import window_alerts
+
+    host = _Host(texts=["今天也要好好吃饭。"], speak_enabled=False)
+    bubble = _GateBubble()
+    host._speech_bubble = bubble
+    host.on_self_talk_speak = lambda text: (_ for _ in ()).throw(AssertionError("不该朗读"))
+
+    assert window_alerts.show_click_self_talk(host, "click-1") is True
+    assert window_alerts.click_interaction_active(host) is True
+    window_alerts._poll_click_interaction(host)
+    assert window_alerts.click_interaction_active(host) is True, "气泡还在就不放行"
+    bubble.visible = False
+    window_alerts._poll_click_interaction(host)
+    assert window_alerts.click_interaction_active(host) is False
+
+
+def test_second_click_on_pet_is_ignored_while_gate_active():
+    """真实点击入口：门禁期间再点桌宠不产生新气泡/朗读/点击动画。"""
+    from pet import window_alerts
+    from pet.window import PetWindow
+
+    pet = _click_once(click_self_talk=True, periodic=False)
+    assert pet.shown == ["再陪你一会儿。"]
+    first_shown = list(pet.shown)
+    first_spoken = list(pet.spoken)
+
+    PetWindow._on_click(pet)
+    assert pet.shown == first_shown and pet.spoken == first_spoken
+
+    window_alerts._clear_click_interaction(pet)
+    PetWindow._on_click(pet)
+    assert len(pet.shown) == len(first_shown) + 1
+    assert len(pet.spoken) == len(first_spoken) + 1

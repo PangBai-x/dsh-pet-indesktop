@@ -488,6 +488,11 @@ class _SpriteSelfTalkHost:
         """朗读通道（与主宠共用同一条：旧架构都是 ``win.on_self_talk_speak``）。"""
         return getattr(self._shell, "on_self_talk_speak", None)
 
+    @property
+    def on_self_talk_speaking(self):
+        """朗读是否仍在进行（点击互动门禁探针；与主宠共用同一条音频通道）。"""
+        return getattr(self._shell, "on_self_talk_speaking", None)
+
     # ``window_alerts`` 的 host 形函数直接读这些私有属性（同 PetWindow 口径）
     @property
     def _bubble_suppressed(self) -> bool:
@@ -790,6 +795,12 @@ class ShellOverlayWindow(OverlayWindow):
             # 边缘探头消费点击（PEEKING 拉直/STRAIGHTENED 重置倒计时）时，
             # 抑制点击反应与点击音效——拉直本身就是反馈
             if probe is not None and probe.on_sprite_clicked(grab):
+                return
+            # 4.4.64：上一次点击回应（语音读完 + 气泡消失）未结束前，点击不产生
+            # 任何新互动（动画/音效/气泡/朗读全部忽略），防快速连点错乱。
+            gate_getter = getattr(self, "_click_gate_host", None)
+            gate_host = gate_getter(grab) if callable(gate_getter) else None
+            if gate_host is not None and window_alerts.click_interaction_active(gate_host):
                 return
             clicked = behavior.on_sprite_clicked(grab)
             squash = getattr(grab, "squash", None)
@@ -1418,6 +1429,7 @@ class OverlayShell(QObject):
         overlay.click_feedback = self._click_feedback
         # 点击气泡族（点击台词/自言自语）+ 点击音效：与 click_feedback 同位置注入
         overlay._on_sprite_click = self._on_sprite_click
+        overlay._click_gate_host = self._click_gate_host
         # 4.1c 弹弓：controller 壳内一份，这里只接 config
         # （slingshot_enabled 热读，设置页即改即生效）。单窗下会话与绘制天然
         # 同源（同一张窗、同一套局部坐标）。
@@ -3075,6 +3087,12 @@ class OverlayShell(QObject):
         # = 无并发 + 无雪崩；换代戳逐图复查，作废批次零成本跳过。
         _start_self_talk_loader()
         _SELF_TALK_LOAD_Q.put((cache, pending, edge, gen, self._self_talk_gen_now))
+
+    def _click_gate_host(self, sprite):
+        """点击互动门禁状态所在的宿主（主宠=壳本身，子宠=各自自言自语宿主）。"""
+        if sprite is None or sprite is getattr(self, "sprite", None):
+            return self
+        return self._self_talk_hosts.get(sprite)
 
     def _show_click_self_talk(self, click_name: str = "", sprite=None) -> bool:
         """点击自言自语（``window_alerts.show_click_self_talk`` host 形转发）。
@@ -5591,6 +5609,7 @@ class OverlayShell(QObject):
         self._bind_bubble()
         # 点击气泡族：主身份提升后回调仍指本壳（overlay 未变，重挂=幂等对齐）
         host.overlay._on_sprite_click = self._on_sprite_click
+        host.overlay._click_gate_host = self._click_gate_host
         self._sync_runtime_marker()
 
     # ---------------------------------------------------------------- D7 设置进程避让标记

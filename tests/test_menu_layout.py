@@ -2651,3 +2651,53 @@ def test_screen_capture_menu_entry_keeps_shared_vector_icon():
     bare = QMenu()
     assert add_screen_capture_menu(bare, _Pet(), icons=False).icon().isNull()
     bare.deleteLater()
+
+
+
+
+def test_egg_disabled_hides_ojingjing_from_the_runtime_menu():
+    """4.4.64：关闭「显示彩蛋」后右键菜单不再有「厉害了我的鲸」（原先只是置灰）。"""
+    from types import SimpleNamespace
+
+    from pet.context_menus.registry import MENU_ACTIONS
+
+    class _Cfg:
+        def __init__(self, egg_enabled):
+            self.egg_enabled = egg_enabled
+
+        def get(self, key, default=None):
+            if key == "menu_easter_egg":
+                return {"enabled": self.egg_enabled}
+            return default
+
+    on_pet = SimpleNamespace(cfg=_Cfg(True))
+    off_pet = SimpleNamespace(cfg=_Cfg(False))
+    assert "ojingjing" in MENU_ACTIONS.available_ids(on_pet)
+    assert "ojingjing" not in MENU_ACTIONS.available_ids(off_pet), (
+        "关闭显示彩蛋后该项必须从可用动作里剔除，右键菜单才会整项消失"
+    )
+
+    layout = {
+        "schema_version": 1,
+        "layout_id": "user",
+        "nodes": [
+            {"type": "action", "id": "ojingjing", "visible": True},
+            {"type": "action", "id": "modern_settings", "visible": True},
+            {"type": "action", "id": "quit", "visible": True},
+        ],
+    }
+    resolved_off = resolve_menu_layout(
+        layout,
+        registered_actions=MENU_ACTIONS.ids,
+        available_actions=MENU_ACTIONS.available_ids(off_pet),
+    )
+    ids_off = [n.get("id") for n in resolved_off.nodes if n.get("type") == "action"]
+    assert "ojingjing" not in ids_off
+
+    resolved_on = resolve_menu_layout(
+        layout,
+        registered_actions=MENU_ACTIONS.ids,
+        available_actions=MENU_ACTIONS.available_ids(on_pet),
+    )
+    ids_on = [n.get("id") for n in resolved_on.nodes if n.get("type") == "action"]
+    assert "ojingjing" in ids_on

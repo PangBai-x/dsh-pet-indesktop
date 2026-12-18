@@ -1026,7 +1026,6 @@ def test_vision_hotkeys_not_registered_when_inactive():
 
     service = _FakeHotkeyService()
     shell = _hotkey_shell(_cfg_obj(
-        hotkey_open_chat="ctrl+alt+c",
         hotkey_look_screen="ctrl+alt+l",
         hotkey_screen_capture="ctrl+alt+s",
     ), service)
@@ -1036,14 +1035,14 @@ def test_vision_hotkeys_not_registered_when_inactive():
     bindings, callbacks = service.calls[-1]
     # 视觉两条不在绑定表；语音三条未配置（空值不进表，M3.3 起口径）但回调在
     # （voice_input 模块此时是激活的）
-    assert bindings == {"open_chat": "ctrl+alt+c"}
-    assert set(callbacks) == {"open_chat"} | _VOICE_HOTKEY_ACTIONS
+    assert bindings == {}
+    assert set(callbacks) == _VOICE_HOTKEY_ACTIONS
 
     fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     app_mod.AppShell._apply_global_hotkeys(shell)
     bindings, callbacks = service.calls[-1]
-    assert set(bindings) == {"open_chat", "look_screen", "screen_capture"}
-    assert set(callbacks) == {"open_chat", "look_screen", "screen_capture"} | _VOICE_HOTKEY_ACTIONS
+    assert set(bindings) == {"look_screen", "screen_capture"}
+    assert set(callbacks) == {"look_screen", "screen_capture"} | _VOICE_HOTKEY_ACTIONS
 
 
 def test_voice_hotkeys_registered_when_pinned():
@@ -1052,7 +1051,6 @@ def test_voice_hotkeys_registered_when_pinned():
 
     service = _FakeHotkeyService()
     shell = _hotkey_shell(_cfg_obj(
-        hotkey_open_chat="ctrl+alt+c",
         hotkey_voice_record="F9",
         hotkey_voice_send="F10",
         hotkey_voice_capture="F11",
@@ -1062,16 +1060,16 @@ def test_voice_hotkeys_registered_when_pinned():
     app_mod.AppShell._apply_global_hotkeys(shell)
     bindings, callbacks = service.calls[-1]
     assert bindings == {
-        "open_chat": "ctrl+alt+c", "voice_record": "F9", "voice_send": "F10", "voice_capture_send": "F11",
+        "voice_record": "F9", "voice_send": "F10", "voice_capture_send": "F11",
     }
-    assert set(callbacks) == {"open_chat"} | _VOICE_HOTKEY_ACTIONS
+    assert set(callbacks) == _VOICE_HOTKEY_ACTIONS
 
     fa.freeze_snapshot_for_tests(MIGRATION_BASELINE)
     app_mod.AppShell._apply_global_hotkeys(shell)
     bindings, callbacks = service.calls[-1]
-    assert set(bindings) == {"open_chat", "voice_record", "voice_send", "voice_capture_send"}
-    # 全模块激活：六个动作的回调都在（视觉两条此时也回来了，与 voice 无关）
-    assert set(callbacks) == {"open_chat", "look_screen", "screen_capture"} | _VOICE_HOTKEY_ACTIONS
+    assert set(bindings) == {"voice_record", "voice_send", "voice_capture_send"}
+    # 全模块激活：五个动作的回调都在（视觉两条此时也回来了，与 voice 无关）
+    assert set(callbacks) == {"look_screen", "screen_capture"} | _VOICE_HOTKEY_ACTIONS
 
 
 def test_vision_hotkey_callbacks_do_nothing_when_inactive():

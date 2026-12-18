@@ -101,7 +101,7 @@ class VoiceChimeSettingsPage(QWidget):
 
         # ---- 合成后端（provider 驱动）----
         self.backend_select = ModernSelect(self, width=230)
-        # D54：设置页只出现「设置页可配」的本地引擎（edge / sapi）；插件合成不占
+        # 设置页只出现「设置页可配」的本地引擎（4.4.64 起只剩 edge）；插件合成不占
         # 引擎下拉（in_settings=False，插件合成由链序逻辑安排）。
         for provider in tts.settings_providers():
             self.backend_select.addItem(provider.label, provider.id)
@@ -124,7 +124,7 @@ class VoiceChimeSettingsPage(QWidget):
                 self._field_rows[(provider.id, spec.name)] = row
                 self._tts_panel.add_field_row(provider.id, row, secret=spec.kind == "secret")
                 provider_rows.append(row)
-        # 凭据组只在真有钥匙串字段时出现（D54 后本地引擎 edge/sapi 都免凭据）。
+        # 凭据组只在真有钥匙串字段时出现（内置本地引擎 edge 免凭据）。
         self.credential_group_row = (
             notice_row("tts_credentials", CREDENTIAL_TITLE, CREDENTIAL_HINT)
             if any(tts.secret_fields(provider) for provider in tts.settings_providers())
@@ -189,7 +189,7 @@ class VoiceChimeSettingsPage(QWidget):
             SettingRow(
                 "voice_chime_tts_backend",
                 "语音引擎",
-                "插件合成不可用时的本地兜底；只留 edge（微软在线，免凭据）和 Windows 自带。",
+                "插件合成不可用时的本地兜底；只剩 edge（微软在线，免凭据）。",
                 self.backend_select,
             ),
             *provider_rows,
@@ -258,7 +258,7 @@ class VoiceChimeSettingsPage(QWidget):
             if str(current or "") and select.findData(current) < 0 and spec.allow_custom:
                 # 配置值不在清单里（手改配置、或清单里那项已被厂家下架）：
                 # 明确标出来，别让用户以为它还是有效选项（provider 的提示会说清后果）。
-                # 空值不算「不在清单里」：那是「留空＝自动挑」的合法默认（SAPI 本地音色）。
+                # 空值不算「不在清单里」：provider 可能把空值当合法默认（如自动挑选项）。
                 select.addItem(f"不在清单里：{current}", current)
             select.setCurrentData(current)
             select.currentIndexChanged.connect(self._refresh_backend_controls)

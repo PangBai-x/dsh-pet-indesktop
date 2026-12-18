@@ -228,9 +228,14 @@ class MenuActionRegistry:
 
     def __init__(self) -> None:
         self._specs = {
+            # 4.4.64：关闭「显示彩蛋」时整项从右键菜单消失（原先只是置灰，用户仍看到
+            # 「厉害了我的鲸」）。编辑器侧仍保留该行（「已停用」），重新打开开关即恢复。
             "ojingjing": MenuActionSpec(
                 lambda menu, pet: add_ojingjing_entry(
                     menu, pet.cfg.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG)
+                ),
+                available=lambda pet: bool(
+                    pet.cfg.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG).get("enabled", True)
                 ),
                 enabled=lambda pet: bool(
                     pet.cfg.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG).get("enabled", True)

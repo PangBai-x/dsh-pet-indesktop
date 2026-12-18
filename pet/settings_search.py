@@ -93,8 +93,8 @@ ROW_ALIASES: dict[str, tuple[str, ...]] = {
     # ① 新功能的叫法：行标题只写「AI 对话 / 看看屏幕 / 截图提问」，说明里写「组合键」，
     #    用户张口就是「快捷键」「热键」——整个设置页文本里没有这两个词。三个动作是三
     #    行，别名必须**全指**：只指一行等于替用户挑了一个动作。
-    "快捷键": ("hotkey_open_chat", "hotkey_look_screen", "hotkey_screen_capture"),
-    "热键": ("hotkey_open_chat", "hotkey_look_screen", "hotkey_screen_capture"),
+    "快捷键": ("hotkey_look_screen", "hotkey_screen_capture"),
+    "热键": ("hotkey_look_screen", "hotkey_screen_capture"),
     # ② 「跨屏」说明里的词是「显示器 / 那块屏」，用户说的是「副屏」「多屏」——单字
     #    「屏」在不收之列（会把「屏幕」类行全灌进来），两个词都指向唯一那张跨屏开关。
     "副屏": ("cross_screen",),

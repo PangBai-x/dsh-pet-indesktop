@@ -3304,8 +3304,14 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         return True
 
     def _on_click(self) -> None:
-        """真点击 → 随机一个点击回应动画，并重置当前动画（可连续点击打断）。"""
+        """真点击 → 随机一个点击回应动画，并重置当前动画（可连续点击打断）。
+
+        4.4.64：上一次点击回应（消息气泡消失 + 朗读读完）未结束前，再点不产生
+        新互动（不动画、不响点击音、不弹新气泡/不重新合成）。
+        """
         if self._just_dragged:
+            return
+        if window_alerts.click_interaction_active(self):
             return
         consume_click = getattr(self, '_effects_consume_click', None)
         if callable(consume_click) and consume_click():

@@ -260,13 +260,13 @@ FEATURES: dict[str, FeatureSpec] = {
     #   点击朗读的「使能半边」click_show_self_talk 本体属互动域的核心行为，
     #   朗读部分归本模块（SPEC §5.2 点名的那类拆行）；预缓存名单第二来源是
     #   character_profiles.<角色>.click_talk_bindings（每宠嵌套，不登记为配置键）。
-    #   needs_paid：D54/dsh 收口后引擎只剩 dsh（DSH 插件链）/ edge / sapi，全部
-    #   不需要本机 API Key（dsh 的凭据在 DSH 侧，edge 免费，sapi 系统自带）。
+    #   needs_paid：D54/dsh 收口后本地引擎只剩 edge（4.4.64 起 SAPI 已删），
+    #   不需要本机 API Key（dsh 的凭据在 DSH 侧，edge 免费）。
     #   按主路径记 False。
     "voice": FeatureSpec(
         id="voice",
         name="语音",
-        desc="语音报时与台词朗读：优先用插件合成（音色在插件里配），本地引擎只留 edge 与 Windows 自带。",
+        desc="语音报时与台词朗读：优先用插件合成（音色在插件里配），本地引擎只留 edge。",
         category=CATEGORY_VOICE,
         search_aliases=("语音", "报时", "朗读", "朗读台词", "音色", "TTS", "voice", "speech"),
         requires=(),
@@ -285,8 +285,6 @@ FEATURES: dict[str, FeatureSpec] = {
             "voice_chime_voice",
             "voice_chime_rate",
             "voice_chime_pitch",
-            "voice_chime_sapi_voice",
-            "voice_chime_sapi_rate",
             "self_talk_speak_enabled",
             "click_show_self_talk",
             "self_talk_voice_precache_enabled",
@@ -364,7 +362,6 @@ FEATURES: dict[str, FeatureSpec] = {
             "chat_follow_pet",
             "chat_always_on_top",
             "system_notifications_enabled",
-            "hotkey_open_chat",
         ),
         needs_network=True,
         needs_brain=True,

@@ -32,7 +32,7 @@ EXPECTED_TABS = (("click", "点击与音效"), ("position", "定位"), ("self_ta
 
 # 每组行各自应该落在哪个标签
 ROWS_BY_TAB = {
-    "hotkeys": ("hotkey_open_chat", "hotkey_look_screen", "hotkey_screen_capture"),
+    "hotkeys": ("hotkey_look_screen", "hotkey_screen_capture"),
     "click": (
         "click_sound", "click_sound_pack", "click_sound_volume",
         "click_sound_preview", "click_self_talk", "click_self_talk_speak",

@@ -26,7 +26,7 @@ from .base import (
     secret_fields,
     unregister,
 )
-from . import dsh, edge, sapi  # noqa: F401 —— import 即注册（dsh = DSH 主链，见 voice_chime.synth_attempts；edge 为默认后备；sapi 离线本地）
+from . import dsh, edge  # noqa: F401 —— import 即注册（dsh = DSH 主链，见 voice_chime.synth_attempts；edge 为唯一本地引擎）
 
 __all__ = [
     "FIELD_KINDS",
@@ -45,7 +45,6 @@ __all__ = [
     "provider_ids",
     "providers",
     "register",
-    "sapi",
     "secret_fields",
     "settings_providers",
     "unregister",

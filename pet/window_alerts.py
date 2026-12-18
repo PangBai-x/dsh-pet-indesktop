@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import random
+import time
 from collections import deque
 
 
@@ -704,6 +705,119 @@ def show_random_self_talk(host) -> bool:
     return host._show_self_talk_text(value)
 
 
+# --------------------------------------------------------------- 点击互动门禁
+# 用户口径（2026-12-18）：点击宠物触发语音/气泡后，从点击那一刻到「语音生成并读完」
+# 且「这条消息气泡消失」之间，再点桌宠不产生新互动——避免连续快点在 edge 回退/多段
+# 排队之间出现音色与气泡错乱。状态挂在 host 上（legacy PetWindow / overlay 壳 /
+# 子宠自言自语宿主各一只），点击入口先查 :func:`click_interaction_active`。
+_CLICK_GATE_POLL_MS = 80
+#: 安全上限：气泡允许最长 300s + 合成/播放，超过就当门禁失效避免永远点不动。
+_CLICK_GATE_MAX_SECONDS = 600.0
+
+
+def click_interaction_active(host) -> bool:
+    """该宿主是否正处于一次点击回应（语音未读完或气泡未消失）。"""
+    return bool(getattr(host, "_click_interaction_active", False))
+
+
+def _click_bubble_widget(host):
+    """点击回应气泡控件（legacy ``_speech_bubble`` / overlay 按 sprite 取跟随器气泡）。"""
+    try:
+        shell = getattr(host, "_shell", None)
+        sprite = getattr(host, "_sprite", None)
+        if shell is not None and sprite is not None:
+            getter = getattr(shell, "_bubble_for", None)
+            if callable(getter):
+                follower = getter(sprite)
+                bubble = getattr(follower, "bubble", None)
+                if bubble is not None:
+                    return bubble
+        getter = getattr(host, "_bubble_for", None)
+        if callable(getter):
+            follower = getter(getattr(host, "sprite", None))
+            bubble = getattr(follower, "bubble", None)
+            if bubble is not None:
+                return bubble
+        return getattr(host, "_speech_bubble", None)
+    except Exception:  # noqa: BLE001 —— 取不到就按无气泡处理（门禁仍等语音）
+        return None
+
+
+def _click_speech_busy(host) -> bool:
+    """点击语音是否仍在生成/播放（宿主提供 ``on_self_talk_speaking`` 探针）。"""
+    probe = getattr(host, "on_self_talk_speaking", None)
+    if not callable(probe):
+        return False
+    try:
+        return bool(probe())
+    except Exception:  # noqa: BLE001 —— 探针异常按不忙处理（不锁死点击）
+        return False
+
+
+def _click_bubble_visible(host) -> bool:
+    bubble = getattr(host, "_click_interaction_bubble", None)
+    if bubble is None:
+        return False
+    try:
+        return bool(bubble.isVisible())
+    except RuntimeError:
+        return False
+
+
+def _click_interaction_done(host) -> bool:
+    if getattr(host, "_click_interaction_speech_pending", False) and _click_speech_busy(host):
+        return False
+    return not _click_bubble_visible(host)
+
+
+def _clear_click_interaction(host) -> None:
+    try:
+        host._click_interaction_active = False
+        host._click_interaction_speech_pending = False
+        host._click_interaction_bubble = None
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _poll_click_interaction(host) -> None:
+    """轮询门禁是否结束（气泡已隐藏且语音已读完）→ 放行下一次点击。"""
+    try:
+        if not click_interaction_active(host):
+            return
+        if _click_interaction_done(host):
+            _clear_click_interaction(host)
+            return
+        since = float(getattr(host, "_click_interaction_since", 0.0) or 0.0)
+        if since and (time.monotonic() - since) >= _CLICK_GATE_MAX_SECONDS:
+            _clear_click_interaction(host)
+            return
+    except RuntimeError:
+        # Qt 对象已被销毁（窗口关闭）：清状态后放弃轮询
+        _clear_click_interaction(host)
+        return
+    _schedule_click_poll(host)
+
+
+def _schedule_click_poll(host) -> None:
+    try:
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(_CLICK_GATE_POLL_MS, lambda: _poll_click_interaction(host))
+    except Exception:  # noqa: BLE001 —— 无 Qt 事件循环（纯逻辑测试）时由调用方手动刷新
+        pass
+
+
+def begin_click_interaction(host, *, speech_pending: bool = False) -> None:
+    """开始一次点击回应门禁：气泡显示 + 语音（若已请求）读完之前挡住新点击。"""
+    try:
+        host._click_interaction_active = True
+        host._click_interaction_speech_pending = bool(speech_pending)
+        host._click_interaction_bubble = _click_bubble_widget(host)
+        host._click_interaction_since = time.monotonic()
+    except Exception:  # noqa: BLE001
+        return
+    _schedule_click_poll(host)
+
+
 def self_talk_speak_enabled(host) -> bool:
     """点击自言自语是否朗读（缺配置或配置损坏时按默认关闭，与 config.py 一致）。"""
     cfg = getattr(host, "cfg", None)
@@ -726,14 +840,15 @@ def speak_click_self_talk(host, text: str) -> None:
     """
     stripped = str(text or "").strip()
     if not stripped or not self_talk_speak_enabled(host):
-        return
+        return False
     speaker = getattr(host, "on_self_talk_speak", None)
     if not callable(speaker):
-        return
+        return False
     try:
-        speaker(stripped)
+        return bool(speaker(stripped))
     except Exception:
         logging.getLogger("dsh-pet-standalone").exception("点击自言自语语音播报失败")
+        return False
 
 
 def show_click_self_talk(host, click_name: str) -> bool:
@@ -741,7 +856,12 @@ def show_click_self_talk(host, click_name: str) -> bool:
 
     显示成功后把实际显示的文本一并朗读（图片气泡没有文本，自然不出声），
     使"听到的"与"看到的"永远是同一句。
+
+    4.4.64：一次点击回应期间（气泡未消失 或 语音还在生成/朗读）再次点击直接
+    忽略——不弹新气泡也不发起新合成，避免快速连点造成音色/气泡错乱。
     """
+    if click_interaction_active(host):
+        return False
     character_id = str(host.cfg.get('character', catalog.DEFAULT_CHARACTER))
     texts = host.cfg.click_talk_texts_for(character_id, click_name)
     if texts:
@@ -751,8 +871,11 @@ def show_click_self_talk(host, click_name: str) -> bool:
         host._last_self_talk_text = None
         shown = host._show_random_self_talk()
         value = getattr(host, "_last_self_talk_text", None)
+    speech_started = False
     if shown and value:
-        speak_click_self_talk(host, value)
+        speech_started = speak_click_self_talk(host, value)
+    if shown:
+        begin_click_interaction(host, speech_pending=speech_started)
     return shown
 
 

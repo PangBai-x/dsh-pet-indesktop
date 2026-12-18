@@ -268,7 +268,7 @@ class _TTSWorker(threading.Thread):
 
     ``attempts`` 是本模块外的纯逻辑产物（``voice_chime.synth_attempts``），已排好
     主/备顺序；``paths`` 与之等长——每个后端各自的缓存路径（扩展名由 provider 的
-    合成计划给出：edge mp3、sapi wav）。
+    合成计划给出：edge mp3）。
 
     真正的合成本体在 ``TtsProvider.synth()`` 里（provider 自己惰性导入依赖、自己
     组请求），所以本类**不需要**知道任何后端的细节：加后端不用动这里。
@@ -304,18 +304,10 @@ class _TTSWorker(threading.Thread):
         self._temp_paths = [_temp_cache_path(Path(path)) for path in self._paths]
 
     def run(self) -> None:  # noqa: D102
-        try:
-            self._synthesize_attempts()
-        finally:
-            # 本线程是短命的、生命周期由本进程掌握：SAPI 若在这个线程上初始化过 COM，
-            # 收尾时配对释放（常驻 GUI 线程不释放——那份计数跟着进程活）。
-            try:
-                tts.sapi.release_thread_com()
-            except Exception:  # pragma: no cover - 非 Windows / 库缺失
-                pass
+        self._synthesize_attempts()
 
     def _synthesize_attempts(self) -> None:
-        """按尝试链逐个合成（``run`` 的本体；收尾的 COM 释放由 ``run`` 负责）。"""
+        """按尝试链逐个合成（``run`` 的本体）。"""
         errors: list[str] = []
         for index, (attempt, path) in enumerate(zip(self._attempts, self._paths)):
             temp_path = self._temp_paths[index]
@@ -1985,7 +1977,7 @@ class VoiceChimeService:
             if not self._cache_dir.is_dir():
                 return
             files = sorted(
-                # 各后端的产物都要算进上限：edge 出 mp3、sapi 出 wav；
+                # 各后端的产物都要算进上限：edge 出 mp3，外部脚本可能产出 wav；
                 # 只 glob mp3 会让 wav 缓存无上限地涨下去（新增产物格式时
                 # 这里与 _sweep_orphan_temp_files 都要跟着认）。
                 (p for p in self._cache_dir.iterdir()

@@ -87,12 +87,12 @@ def test_apply_registers_bindings_and_reports_failures():
     service = GlobalHotkeyService(app=None, user32=user32, install_native_filter=False,
                                  supported=True)
     failures = service.apply(
-        {"open_chat": "Ctrl+Alt+P", "look_screen": "Ctrl+Alt+L", "screen_capture": ""},
-        {"open_chat": lambda: None, "look_screen": lambda: None})
+        {"look_screen": "Ctrl+Alt+P", "screen_capture": "Ctrl+Alt+L", "voice_record": ""},
+        {"look_screen": lambda: None, "screen_capture": lambda: None})
 
-    assert [item[0] for item in failures] == ["open_chat"], "被占用必须如实报出来"
+    assert [item[0] for item in failures] == ["look_screen"], "被占用必须如实报出来"
     assert "可能已被其他程序占用" in failures[0][2]
-    assert set(service.active_bindings()) == {"look_screen"}, "只有真的注册上的才算生效"
+    assert set(service.active_bindings()) == {"screen_capture"}, "只有真的注册上的才算生效"
     assert len(user32.registered) == 1
 
 
@@ -100,10 +100,10 @@ def test_apply_is_a_full_reset_and_clear_unregisters_everything():
     user32 = _FakeUser32()
     service = GlobalHotkeyService(app=None, user32=user32, install_native_filter=False,
                                  supported=True)
-    service.apply({"open_chat": "Ctrl+Alt+P"}, {})
+    service.apply({"look_screen": "Ctrl+Alt+P"}, {})
     first_ids = set(user32.registered)
 
-    service.apply({"look_screen": "Ctrl+Alt+L"}, {})
+    service.apply({"screen_capture": "Ctrl+Alt+L"}, {})
 
     assert first_ids and not (first_ids & set(user32.registered)), "改键后旧键不能还活着"
     assert set(user32.unregistered) >= first_ids
@@ -117,7 +117,7 @@ def test_unsupported_platform_registers_nothing():
     user32 = _FakeUser32()
     service = GlobalHotkeyService(app=None, user32=user32, install_native_filter=False,
                                  supported=False)
-    assert service.apply({"open_chat": "Ctrl+Alt+P"}, {}) == []
+    assert service.apply({"look_screen": "Ctrl+Alt+P"}, {}) == []
     assert user32.registered == {}, "非 Windows 不许装模作样注册"
     assert service.install() is False
 
@@ -135,8 +135,8 @@ def test_wm_hotkey_dispatches_the_bound_action():
     service = GlobalHotkeyService(app=qapp, user32=user32, install_native_filter=False,
                                  supported=True)
     fired: list[str] = []
-    service.apply({"open_chat": "Ctrl+Alt+P"},
-                  {"open_chat": lambda: fired.append("open_chat")})
+    service.apply({"look_screen": "Ctrl+Alt+P"},
+                  {"look_screen": lambda: fired.append("look_screen")})
 
     hotkey_id = next(iter(user32.registered))
     handled, _result = _feed_hotkey(service, hotkey_id)
@@ -144,14 +144,14 @@ def test_wm_hotkey_dispatches_the_bound_action():
     assert fired == [], "重活必须回事件循环，不在原生消息里直接跑"
 
     qapp.processEvents()
-    assert fired == ["open_chat"]
+    assert fired == ["look_screen"]
 
 
 def test_wm_hotkey_for_unknown_id_is_ignored():
     qapp = QApplication.instance() or QApplication([])
     service = GlobalHotkeyService(app=qapp, user32=_FakeUser32(),
                                  install_native_filter=False, supported=True)
-    service.apply({"open_chat": "Ctrl+Alt+P"}, {"open_chat": lambda: None})
+    service.apply({"look_screen": "Ctrl+Alt+P"}, {"look_screen": lambda: None})
     handled, _ = _feed_hotkey(service, 0x6EFE)
     assert handled is False, "别人的热键 id 不许吞"
 
@@ -190,23 +190,23 @@ def test_hotkey_rows_exist_and_save_round_trips(tmp_path, monkeypatch):
         assert limit.minimum() == 10 and limit.maximum() == 240
         assert limit.value() == 60, "默认 60 秒"
 
-        dialog._hotkey_values = {"open_chat": "Ctrl+Alt+P",
-                                 "look_screen": "", "screen_capture": ""}
+        dialog._hotkey_values = {"look_screen": "Ctrl+Alt+P",
+                                 "screen_capture": ""}
         limit.setValue(120)
         from pet import settings_hotkeys
 
         settings_hotkeys.save_hotkey_settings(dialog)
         # 设置页用的是 SlotRoutedConfig（全局键最终落主 config.json）
-        assert dialog.config.get("hotkey_open_chat") == "Ctrl+Alt+P"
-        assert dialog.config.get("hotkey_look_screen") == ""
+        assert dialog.config.get("hotkey_look_screen") == "Ctrl+Alt+P"
+        assert dialog.config.get("hotkey_screen_capture") == ""
         assert dialog.config.get("voice_input_max_seconds") == 120
         dialog.config.save()
-        assert Config(base=tmp_path).get("hotkey_open_chat") == "Ctrl+Alt+P", "要真落盘"
+        assert Config(base=tmp_path).get("hotkey_look_screen") == "Ctrl+Alt+P", "要真落盘"
         assert Config(base=tmp_path).get("voice_input_max_seconds") == 120, "上限落盘"
 
-        dialog._hotkey_values = {"open_chat": "nonsense"}
+        dialog._hotkey_values = {"look_screen": "nonsense"}
         settings_hotkeys.save_hotkey_settings(dialog)
-        assert dialog.config.get("hotkey_open_chat") == "", "脏值不许写进配置"
+        assert dialog.config.get("hotkey_look_screen") == "", "脏值不许写进配置"
     finally:
         dialog.deleteLater()
         qapp.processEvents()
@@ -227,9 +227,9 @@ def test_config_survives_a_unicode_hotkey_value(tmp_path):
     from pet.config import Config
 
     payload = tmp_path / "config.json"
-    payload.write_text('{"hotkey_open_chat": "Ctrl+ß"}', encoding="utf-8")
+    payload.write_text('{"hotkey_look_screen": "Ctrl+ß"}', encoding="utf-8")
     config = Config(base=tmp_path)  # 不许抛
-    assert config.get("hotkey_open_chat") == ""
+    assert config.get("hotkey_look_screen") == ""
 
 
 @pytest.mark.parametrize("text", ["Ctrl+Alt+P", "Win+F1", "Ctrl+num5",
@@ -394,3 +394,13 @@ def test_chord_to_text_allows_bare_function_keys():
     assert settings_hotkeys.chord_to_text(QKeySequence("F9")) == "F9"
     assert settings_hotkeys.chord_to_text(QKeySequence("F11")) == "F11"
     assert settings_hotkeys.chord_to_text(QKeySequence("P")) == ""
+
+
+def test_ai_chat_hotkey_is_removed(tmp_path):
+    """4.4.64：删除「AI 对话」热键（动作/配置键/设置行都不再有）。"""
+    from pet.config import Config
+
+    assert "open_chat" not in hotkeys.ACTIONS
+    assert "hotkey_open_chat" not in hotkeys.ACTIONS.values()
+    cfg = Config(base=tmp_path)
+    assert "hotkey_open_chat" not in cfg.data

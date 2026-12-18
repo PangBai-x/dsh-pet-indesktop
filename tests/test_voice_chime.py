@@ -54,21 +54,21 @@ from pet.voice_chime_quotes import CHINESE_QUOTES, ENGLISH_QUOTES
 # ---------------------------------------------------------------- 配置默认值与清洗
 
 
-def test_fallback_is_always_on_and_old_switch_is_gone():
-    """4.4.61：删除「失败自动回退」开关——主后端失败总是回退后备后端。"""
+def test_fallback_is_always_on_and_only_edge_remains():
+    """4.4.61 删回退开关；4.4.64 删 SAPI——本地链只剩 edge，旧 sapi 值回落 edge。"""
     assert "voice_chime_tts_fallback" not in default_chime_config()
     assert "voice_chime_tts_fallback" not in normalize_chime_config({})
-    # 旧配置里残留的 fallback=False 被忽略，链里仍带后备 edge
+    # 旧配置里残留的 fallback=False 被忽略；旧 backend=sapi 回落 edge
     ids = [attempt.provider for attempt in synth_attempts({"backend": "sapi", "fallback": False})]
-    assert ids[0] == "sapi"
-    assert "edge" in ids, "主后端失败必须自动回退 edge（开关已删除）"
+    assert ids == ["edge"], "SAPI 已删除，旧值回落 edge"
 
 
-def test_default_chain_falls_back_to_sapi_when_edge_fails():
-    """4.4.62：默认 edge 主链失败时自动回退 Windows 本地 SAPI（断网/被拦兜底）。"""
-    ids = [attempt.provider for attempt in synth_attempts({"backend": "edge"})]
-    assert ids[0] == "edge"
-    assert "sapi" in ids, "edge 失败必须能回退 SAPI 本地语音"
+def test_sapi_is_gone_and_edge_failure_has_no_local_fallback():
+    """4.4.64：Windows 本地语音删除——edge 失败直接出文字，不再回退另一个本地语音。"""
+    from pet import tts
+
+    assert tts.get("sapi") is None, "SAPI provider 已删除"
+    assert [a.provider for a in synth_attempts({"backend": "edge"})] == ["edge"]
 
 
 def test_default_chime_config_has_all_flat_keys():
@@ -87,11 +87,10 @@ def test_default_chime_config_has_all_flat_keys():
         "voice_chime_voice",
         "voice_chime_rate",
         "voice_chime_pitch",
-        "voice_chime_sapi_rate",
-        "voice_chime_sapi_voice",
-        # 4.4.62：语音总开关 voice_enabled 删除，各功能用自己的语音播报开关。
+        # 4.4.62：语音总开关 voice_enabled 删除；4.4.64：SAPI 删除。
     }
     assert "voice_enabled" not in cfg
+    assert "voice_chime_sapi_voice" not in cfg and "voice_chime_sapi_rate" not in cfg
     assert cfg["voice_chime_schedule"] in SCHEDULE_KEYS
     assert cfg["voice_chime_enabled"] is False  # 默认关闭：主动打扰型功能，用户显式开启
     assert cfg["voice_chime_tts_backend"] == DEFAULT_BACKEND  # 默认后端免凭据，开箱即有声

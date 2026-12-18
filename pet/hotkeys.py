@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """进程级全局快捷键服务：``RegisterHotKey`` → ``WM_HOTKEY`` → 回调。
 
-六个动作用户可各绑一个组合键（出厂**都不绑**，行为与加这个功能之前逐位相同；
-语音输入三件套的键位由用户自己选，D90 起不再预占 F9/F10/F11）：
+五个动作用户可各绑一个组合键（出厂**都不绑**，行为与加这个功能之前逐位相同；
+语音输入三件套的键位由用户自己选，D90 起不再预占 F9/F10/F11；4.4.64 起删除
+「AI 对话」热键，右键菜单/托盘里的 AI 对话入口保留）：
 
 ===============  ============================================  ==========================
 动作             落在哪个既有入口                                备注
 ===============  ============================================  ==========================
-``open_chat``    ``PetInstance.open_chat``                     右键菜单「AI 对话」同一条
 ``look_screen``  ``OverlayShell.look_at_screen(sprite=None)``   右键「看看屏幕」；``None`` = 主宠
 ``screen_capture`` ``OverlayShell.on_screen_capture``           右键「截图提问」同一条
 ``voice_record`` ``VoiceInputController.on_record_toggle``     语音输入·录音开关（D17）
@@ -44,7 +44,6 @@ WM_HOTKEY = 0x0312
 
 #: 动作 → 配置键。键名与设置行的 ``key`` 同名（「已修改」标记与单项重置才会自动可比）。
 ACTIONS: dict[str, str] = {
-    "open_chat": "hotkey_open_chat",
     "look_screen": "hotkey_look_screen",
     "screen_capture": "hotkey_screen_capture",
     # 语音输入三件套（M3.3，D17）：出厂不绑（D90）；hotkey_spec 放行 F1..F24 裸键
@@ -55,7 +54,6 @@ ACTIONS: dict[str, str] = {
 
 #: 动作的中文名（日志/提示用）
 ACTION_LABELS: dict[str, str] = {
-    "open_chat": "AI 对话",
     "look_screen": "看看屏幕",
     "screen_capture": "截图提问",
     "voice_record": "语音输入·录音开关",

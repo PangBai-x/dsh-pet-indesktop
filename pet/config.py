@@ -1003,14 +1003,11 @@ class Config:
             "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空回退内置库）
             "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，留空回退内置库）
             "chat_reply_voice_enabled": False,  # 助手回复朗读（默认关：主动打扰型；复用报时服务的音频通道）
-            # 合成后端（D54 用户口径收窄）：本地引擎只留 edge（edge-tts，免 Key）与
-            # sapi（Windows 本地语音）；插件侧合成（dsh）不占引擎下拉，由链序逻辑
-            # 安排——供应商/凭据/音色全在 DSH 插件 tts row（红线 8）。
-            # 4.4.62：语音总开关 voice_enabled 删除，各功能用各自的语音播报开关。
-            # 默认 edge：免凭据，陌生人开箱即有声；失败照走既有自动回退。
-            "voice_chime_tts_backend": "edge",  # edge / sapi
-            "voice_chime_sapi_voice": "",  # SAPI5 本地音色（留空＝自动挑中文音色）
-            "voice_chime_sapi_rate": 0,  # SAPI5 语速 −10..10（0 为系统默认）
+            # 合成后端（4.4.64：Windows 本地语音 SAPI 已删，本地引擎只留 edge）：
+            # 插件侧合成（dsh）不占引擎下拉，由链序逻辑安排——供应商/凭据/音色全在
+            # DSH 插件 tts row（红线 8）。4.4.62：语音总开关 voice_enabled 删除，
+            # 各功能用各自的语音播报开关。默认 edge：免凭据，失败只出文字。
+            "voice_chime_tts_backend": "edge",  # 只认 edge（旧 sapi 值读入回落 edge）
             # 节日提醒（农历/24 节气/西方节日；命中当日用气泡告知并附氛围匹配文案）。
             # 总开关默认关闭：属"主动打扰"型功能，升级后不应突然冒出来，由用户显式开启。
             "festival_reminder_enabled": False,  # 节日提醒总开关
@@ -1051,7 +1048,6 @@ class Config:
             # 语音输入三件套（M3.3，D17；D90 起出厂**不绑**）：裸 F 区热键会全局
             # 吞键，新装用户还没决定要不要语音输入就被占掉三颗键——默认留空，
             # 用户到「常规 → 快捷键」自己绑（hotkey_spec 放行 F1..F24 裸键）。
-            "hotkey_open_chat": "",
             "hotkey_look_screen": "",
             "hotkey_screen_capture": "",
             "hotkey_voice_record": "",
@@ -1257,8 +1253,6 @@ class Config:
             "voice_chime_custom_quotes_zh",
             "voice_chime_custom_quotes_en",
             "voice_chime_tts_backend",
-            "voice_chime_sapi_voice",
-            "voice_chime_sapi_rate",
             "festival_reminder_enabled",
             "festival_reminder_cn",
             "festival_reminder_solar_terms",
@@ -1297,7 +1291,6 @@ class Config:
             "ffmpeg_recycle_minutes",
             "experimental_shared_decode",
             "settings_process_isolation",
-            "hotkey_open_chat",
             "hotkey_look_screen",
             "hotkey_screen_capture",
             "hotkey_voice_record",
@@ -1577,7 +1570,7 @@ class Config:
         # 全局快捷键：收成规范形式（顺序/大小写统一），不认识/残缺 → 空串。
         # 归一化放在这里而不是只靠设置页，是因为配置文件可能被手改。
         from . import hotkey_spec as _hotkey_spec
-        for _hotkey_key in ("hotkey_open_chat", "hotkey_look_screen",
+        for _hotkey_key in ("hotkey_look_screen",
                             "hotkey_screen_capture", "hotkey_voice_record",
                             "hotkey_voice_send", "hotkey_voice_capture"):
             self.data[_hotkey_key] = _hotkey_spec.normalize(self.data.get(_hotkey_key))
@@ -1954,7 +1947,8 @@ class Config:
                 for retired in ("chat_api_key", "chat_enabled", "chat_system_prompt",
                                 "chat_api_url", "chat_model", "click_sound_path",
                                 "decode_broker_enabled", "voice_chime_tts_fallback",
-                                "voice_enabled"):
+                                "voice_enabled", "voice_chime_sapi_voice",
+                                "voice_chime_sapi_rate", "hotkey_open_chat"):
                     payload.pop(retired, None)
                 # D124：盘上残留的本地 provider 块在这里清掉（合并以盘上那份为底，读入即弃
                 # 的键不清就会被原样写回）——旧 provider 里可能还留着明文 API Key。

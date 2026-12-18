@@ -2,8 +2,8 @@
 """语音报时设置页的呈现回归：本地引擎参数折叠、凭据组、文案与默认引擎。
 
 机主 2026-10-13 原话：「现在语音界面的各种信息太复杂了，需要整理，写得更人性化和简洁一点」。
-D54（2026-11-27 用户口径）后本地引擎只剩 **edge / Windows 本地（sapi）** 两个
-（doubao / mimo 退役；插件合成不占引擎下拉）。这一组用例锁五件事：
+4.4.64 起 Windows 本地语音（SAPI）已删除：本地引擎只剩 **edge** 一个
+（doubao / mimo 退役；插件合成不占引擎下拉）。这一组用例锁：
 
 1. 当前引擎的字段平铺在最上面，其余引擎**折起来但看得见**（折叠头 + 展开按钮）；
 2. 换引擎时当前引擎排到最前，其余引擎回到收起态；
@@ -58,7 +58,7 @@ TECHNICAL_MARKERS = (
     "keyring",
 )
 
-BACKEND_IDS = ("edge", "sapi")
+BACKEND_IDS = ("edge",)
 
 
 def _qapp():
@@ -128,72 +128,30 @@ def _fold_header(page, provider_id: str) -> SettingRow:
     return page.findChild(SettingRow, f"settingRow_tts_backend_fold_{provider_id}")
 
 
-def test_current_backend_fields_are_flat_and_the_rest_are_hidden(tmp_path):
-    """默认（edge）：它的字段可见，其余后端的行与折叠头**都不显示**（D94 机主口径）。"""
+def test_current_backend_fields_are_flat_and_sapi_rows_are_gone(tmp_path):
+    """默认（edge）：它的字段可见；SAPI 删除后不再有 sapi 字段行/折叠头。"""
     page = _page(tmp_path)
     assert page.backend_select.currentData() == "edge"
 
     for spec in tts.get("edge").fields:
         assert page._field_rows[("edge", spec.name)].isVisibleTo(page), (
-            f"当前后端 edge 的 {spec.name} 必须平铺可见"
+            f"edge 的 {spec.name} 必须平铺可见"
         )
 
-    for provider_id in ("sapi",):
-        header = _fold_header(page, provider_id)
-        assert not header.isVisibleTo(page), "未启用的后端不该在界面上留展开项"
-        for spec in tts.get(provider_id).fields:
-            assert not page._field_rows[(provider_id, spec.name)].isVisibleTo(page), (
-                f"非当前后端 {provider_id} 的 {spec.name} 必须隐藏"
-            )
+    assert tts.get("sapi") is None
+    assert not [key for key in page._field_rows if key[0] == "sapi"], "sapi 字段行必须已删除"
+    assert page.findChild(SettingRow, "settingRow_tts_backend_fold_sapi") is None
+    assert page.findChild(SettingRow, "settingRow_voice_chime_sapi_voice") is None
+    assert page.findChild(SettingRow, "settingRow_voice_chime_sapi_rate") is None
 
 
-def test_folded_backend_rows_stay_reachable_programmatically(tmp_path):
-    """折叠机制仍在（搜索命中要能露出字段），但界面上没有可点的展开头。"""
-    page = _page(tmp_path)
-    header = _fold_header(page, "sapi")
-    assert not header.isVisibleTo(page), "头行只是占位，不呈现"
-    assert page._tts_panel.is_expanded("sapi") is False
+def test_only_edge_engine_remains_in_the_backend_select(tmp_path):
+    """设置页引擎下拉只剩 edge（SAPI 已删）；旧 sapi 配置回落 edge。"""
+    page = _page(tmp_path, backend="sapi")
+    assert [p.id for p in tts.settings_providers()] == ["edge"]
+    assert page.backend_select.count() == 1
+    assert page.backend_select.currentData() == "edge"
 
-    # 搜索命中折叠里的行时走的就是这条程序化展开路径
-    page._tts_panel.expand("sapi")
-    for spec in tts.get("sapi").fields:
-        assert page._field_rows[("sapi", spec.name)].isVisibleTo(page), (
-            f"程序化展开后 {spec.name} 必须可见"
-        )
-
-    # 切到该后端：它的字段平铺（折叠状态在换后端时统一复位）
-    page.backend_select.setCurrentData("sapi")
-    assert page._tts_panel.is_expanded("sapi") is False
-    for spec in tts.get("sapi").fields:
-        assert page._field_rows[("sapi", spec.name)].isVisibleTo(page)
-
-    # 再切走：旧的回到隐藏态（不需要用户手动收起）
-    page.backend_select.setCurrentData("edge")
-    for spec in tts.get("sapi").fields:
-        assert not page._field_rows[("sapi", spec.name)].isVisibleTo(page)
-
-
-def test_switching_backend_puts_it_on_top_and_folds_the_others(tmp_path):
-    """换后端：它的字段紧跟引擎下拉，其余后端折叠且按注册顺序排在后面。"""
-    page = _page(tmp_path)
-    page.backend_select.setCurrentData("sapi")
-
-    card = _block_card(page)
-    keys = _keys(card)
-    backend = keys.index("voice_chime_tts_backend")
-    plain = [spec.key for spec in tts.get("sapi").fields if spec.kind != "secret"]
-    assert keys[backend + 1] == "tts_backend_fold_sapi", (
-        "当前后端的折叠头只该是隐藏着占位，紧跟其后才是它的字段"
-    )
-    start = backend + 2
-    assert keys[start : start + len(plain)] == plain, "当前后端的字段必须平铺在最上面"
-    assert not _fold_header(page, "sapi").isVisibleTo(page)
-
-    # 其余后端：各自的折叠头紧挨自己的字段，且顺序不随切换乱掉
-    for provider_id in ("edge",):
-        header_at = keys.index(f"tts_backend_fold_{provider_id}")
-        own = [spec.key for spec in tts.get(provider_id).fields if spec.kind != "secret"]
-        assert keys[header_at + 1 : header_at + 1 + len(own)] == own
 
 
 def test_voice_master_switch_is_gone(tmp_path):
@@ -326,7 +284,7 @@ def _page_rows(page) -> list[SettingRow]:
 
 def test_page_never_teaches_technical_details(tmp_path):
     """接口地址 / 资源号 / 错误码 / 外部文档这类细节一个字都不许出现在界面上。"""
-    page = _page(tmp_path, backend="sapi")
+    page = _page(tmp_path)
     assert _page_rows(page)
     for row in _page_rows(page):
         text = f"{row.label.text()} {row.hint_label.text()}".lower()
@@ -353,17 +311,17 @@ def test_default_backend_is_edge_and_free_of_credentials(tmp_path):
     assert default_chime_config()["voice_chime_tts_backend"] == "edge"
     assert clean_backend("") == "edge" and clean_backend("NoSuchBackend") == "edge"
     assert clean_backend("dsh") == "edge", "插件合成不是本地引擎选项（D54）"
-    assert clean_backend("sapi") == "sapi"
-    assert tts.get("edge").is_fallback is True, "edge 必须仍是后备后端"
-    assert tts.get("sapi").is_fallback is True, "sapi 必须能接住 edge 失败（本地兜底）"
+    assert clean_backend("sapi") == "edge", "4.4.64：SAPI 已删，旧值回落 edge"
+    assert tts.get("sapi") is None, "SAPI provider 必须已删除"
+    assert tts.get("edge").is_fallback is True
     assert not tts.secret_fields(tts.get("edge")), "默认后端不得要求任何凭据"
 
 
 # ============================================================ 域平卡（真实对话框）
 
 
-def test_domain_card_keeps_the_current_backend_on_top(tmp_path, monkeypatch):
-    """行被搬进 TTS 域的平卡后，折叠与行序仍然成立（容器在那一步会散架）。"""
+def test_domain_card_keeps_the_edge_engine_on_top(tmp_path, monkeypatch):
+    """行被搬进 TTS 域的平卡后，引擎下拉紧跟隐藏折叠头与 edge 字段（SAPI 已删）。"""
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog
@@ -380,20 +338,17 @@ def test_domain_card_keeps_the_current_backend_on_top(tmp_path, monkeypatch):
         backend = keys.index("voice_chime_tts_backend")
         assert keys[backend + 1] == "tts_backend_fold_edge"
         assert keys.index("voice_chime_voice") == backend + 2, (
-            "默认引擎 edge 的字段必须紧跟引擎下拉（没有失败自动回退开关）"
+            "edge 的字段必须紧跟引擎下拉（没有失败自动回退开关）"
         )
-        # 展示用的折叠头也得落在「语音」域，不能被「待分类（开发期）」收走
-        for key in tuple(f"tts_backend_fold_{provider_id}" for provider_id in BACKEND_IDS):
-            row = dialog.findChild(SettingRow, f"settingRow_{key}")
-            assert row is not None, f"{key} 行必须存在"
-            assert voice_page.isAncestorOf(row), f"{key} 必须在 TTS 域"
+        row = dialog.findChild(SettingRow, "settingRow_tts_backend_fold_edge")
+        assert row is not None and voice_page.isAncestorOf(row)
+        assert dialog.findChild(SettingRow, "settingRow_voice_chime_sapi_voice") is None
     finally:
         dialog.reject()
         app.processEvents()
 
-
-def test_search_reveals_a_row_inside_a_folded_backend(tmp_path, monkeypatch):
-    """搜索命中折叠里的行：必须自动展开，否则「搜到了却看不见」。"""
+def test_search_finds_edge_engine_row(tmp_path, monkeypatch):
+    """搜索仍能命中 TTS 域里的 edge 字段行（折叠区机制保留，但生产只剩一组）。"""
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog
@@ -404,17 +359,11 @@ def test_search_reveals_a_row_inside_a_folded_backend(tmp_path, monkeypatch):
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
         voice_page = dialog.pages.widget(labels.index("TTS"))
-        match_key = "settingRow_voice_chime_sapi_rate"
-        assert not dialog.findChild(SettingRow, match_key).isVisibleTo(voice_page), (
-            "前提：默认（edge）下 Windows 本地引擎的字段是收起的"
-        )
-
-        # 挑一个只落在该字段行的词：fold 头是引擎 label，字段 hint 只有它自己有
-        dialog.search_edit.setText("最慢")
+        dialog.search_edit.setText("更尖")
         app.processEvents()
         matched = dialog._search_matches[dialog._search_index]
-        assert matched.objectName() == match_key
-        assert matched.isVisibleTo(voice_page), "命中折叠里的行必须自动展开"
+        assert matched.objectName() == "settingRow_voice_chime_pitch"
+        assert matched.isVisibleTo(voice_page)
         assert dialog.sidebar.currentItem().text() == "TTS"
     finally:
         dialog.reject()
