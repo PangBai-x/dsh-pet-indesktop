@@ -186,7 +186,7 @@ def test_credential_field_sits_in_its_own_titled_group(tmp_path, fake_secret_pro
 
 
 def test_builtin_engines_need_no_credentials(tmp_path):
-    """内置引擎（edge/sapi）全部免凭据：默认界面不出现凭据组。"""
+    """内置引擎（edge；4.4.64 起 SAPI 已删）全部免凭据：默认界面不出现凭据组。"""
     page = _page(tmp_path, backend="edge")
     assert page.credential_group_row is None, "D54 后内置引擎无凭据字段，凭据组整组不建"
     for provider_id in BACKEND_IDS:

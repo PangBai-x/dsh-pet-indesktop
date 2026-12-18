@@ -37,7 +37,7 @@ imageio-ffmpeg>=0.6
 Pillow>=10
 keyring>=25
 certifi>=2024.0.0
-comtypes>=1.4; platform_system == "Windows"   # SAPI 语音报时（pet/tts/sapi.py）
+# （comtypes 已于 R31 / 4.4.64 随 pet/tts/sapi.py 删除）
 tzdata>=2024.1
 pytest>=8      # 开发依赖
 ruff>=0.5      # 开发依赖（仅 F 级规则，见 pyproject.toml）
@@ -559,7 +559,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm-
 |---|---|---|
 | 高 | `window.py` 增量拆分 | 4599/4632；按 `docs/WINDOW_PY_SPLIT_GUIDE.md` 域地图拆控制器 |
 | 高 | `modern_settings_dialog.py` 再拆分 | 已迈出第一步：「互动」域整页搬进 `pet/settings_interaction.py`（页内任务标签），本文件 2441 → 2347 行并**首次因拆分下调预算**；下一步按同法拆其余长域（「自动化与联动」94 行仍最长） |
-| 中 | 离线音色兜底（候选：Windows SAPI / pyttsx3） | 当前 edge-tts 不可用时仅气泡；可评估本地离线音色作为第二合成后端 |
+| 中 | ~~离线音色兜底（候选：Windows SAPI / pyttsx3）~~ | 2026-12-18 R31 / 4.4.64 用户裁定：SAPI 删除，edge 失败只出文字，不做本地兜底 |
 | 中 | 任务栏隐藏模式下的报时行为验证 | 隐藏/自动隐藏场景下气泡与播放位置的体验待专项验证 |
 | 中 | 报时缓存管理入口 | 设置页可加「清理语音缓存」按钮（当前仅自动裁剪 200 文件） |
 | 中 | 时区/系统时间变更下的槽位与台词排列行为 | 夏令时、手动回拨时钟时 `chime_slot` 与当天台词排列（按本地日期洗牌）的表现可补测试 |

@@ -43,7 +43,7 @@ NOTICES = REPO / "THIRD_PARTY_NOTICES.md"
 
 #: 随包分发的两份声明（仓根）：项目自身的 MIT 许可 + 第三方素材/组件声明。
 BUNDLED_NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
-#: D54（2026-11-27 用户口径）后内置 TTS 引擎只剩 edge / sapi，**全部免凭据**；
+#: D54（2026-11-27 用户口径）后内置 TTS 引擎只剩 edge（4.4.64 起 SAPI 亦删），**全部免凭据**；
 #: keyring 仍随每个变体走（构建断言不变），理由改为「凭据机制本身（``pet/tts_secrets``、
 #: 第三方 provider 即插即拔）+ `chat.dsh.token` 钥匙串」，不再依赖收费后端的存在。
 MIT_GRANT = "Permission is hereby granted, free of charge"

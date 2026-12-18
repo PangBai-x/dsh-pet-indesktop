@@ -218,7 +218,7 @@ def _service(base: Path) -> svc_mod.VoiceChimeService:
 
 
 def _local_engines_recorded(calls: list[str]) -> None:
-    """本地 edge / sapi：一律可用，但合成被记账（这次不该被调用）。"""
+    """本地 edge（4.4.64 起 SAPI 已删）：一律可用，但合成被记账（这次不该被调用）。"""
     for provider in tts.providers():
         if provider.id == "dsh":
             continue
@@ -239,7 +239,7 @@ report["env"] = {
 
 # ---------------------------------------------------------------- A. 进程内
 dsh_mod.configure(_DshConfig())
-_local_engines_recorded([])  # 本地 edge / sapi 一律「可用」，链形不随本机装了什么而变
+_local_engines_recorded([])  # 本地 edge 一律「可用」，链形不随本机装了什么而变
 service = _service(workdir / "a")
 attempts = service._usable_attempts()
 paths = [service._cache_path("好呀。", attempt) for attempt in attempts]

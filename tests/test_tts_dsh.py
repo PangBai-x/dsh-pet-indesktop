@@ -245,7 +245,7 @@ def test_non_verdict_http_errors_are_not_refusals(monkeypatch, tmp_path, status,
 
     此前任何 HTTPError 都抛 TtsRefused → 服务层停链只出文字：用户填了 DSH 地址
     （服务端回 405 路由不存在）却不再回退本地 TTS。只有 VERDICT_CODES 里的插件
-    结论才停链，其余要能回退本地 edge / sapi。
+    结论才停链，其余要能回退本地 edge（4.4.64 起 SAPI 已删）。
     """
     import urllib.error
 

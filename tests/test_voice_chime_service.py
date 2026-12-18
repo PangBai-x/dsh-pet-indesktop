@@ -942,7 +942,7 @@ def dsh_connected():
 
 
 def _local_chain_ready(monkeypatch, *, available=True):
-    """把除 DSH 外的后端的可用性钉死（不看本机装没装 edge-tts / SAPI）。"""
+    """把除 DSH 外的后端的可用性钉死（不看本机装没装 edge-tts；4.4.64 起 SAPI 已删）。"""
     import pet.voice.chime_service as svc_mod
 
     for provider in svc_mod.tts.providers():

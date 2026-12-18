@@ -6,8 +6,9 @@
 （配置键由 provider 自己声明，`config.py` 会自动收编）。
 
 > 代码位置：接口与注册表 `pet/tts/base.py`；内置实现 `pet/tts/edge.py`（edge-tts）、
-> `pet/tts/sapi.py`（Windows 本地）、`pet/tts/dsh.py`（DSH 插件合成，in_settings=False，
-> 不进设置页；D54 后 doubao/mimo 本地引擎已退役）。契约守卫分布在
+> `pet/tts/dsh.py`（DSH 插件合成，in_settings=False，不进设置页；D54 后 doubao/mimo
+> 本地引擎已退役，R31 / 4.4.64 起 Windows 本地 SAPI 也已删除，本地引擎只剩 edge）。
+> 契约守卫分布在
 > `tests/test_voice_chime_settings_layout.py` / `tests/test_tts_dsh.py`。
 
 ---

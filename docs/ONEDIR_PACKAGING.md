@@ -397,7 +397,7 @@ E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-gif-chat /DMy
    `import keyring` 直接 `ModuleNotFoundError`，而**构建阶段不报任何错**）。现在这一条由
    产物侧清单兜住：`verify_bundle_tts.py --app-dir` 的 `MINIMUM_MODULES` 含 `keyring`，
    真产物实测"修复前参数判缺、修复后不缺"（同 `evidence.txt`）；构建期以退出码 4 中止。
-   > **D54（fork）注**：MiMo 与豆包两个收费后端已删除，内置引擎（`dsh` / `edge` / `sapi`）全部免本地
+   > **D54（fork）注**：MiMo 与豆包两个收费后端已删除，内置引擎（`dsh` / `edge`；R31 / 4.4.64 起 SAPI 亦删）全部免本地
    > API Key。`keyring` 仍随所有变体无条件收集，理由改为凭据机制本身（`pet/tts_secrets`，第三方 provider
    > 即插即用）与 `chat.dsh.token` 钥匙串——与三端构建脚本的注释同口径。
 

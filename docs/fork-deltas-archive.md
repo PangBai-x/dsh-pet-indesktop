@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 217 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 219 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -230,6 +230,8 @@
 | R31 / 12-18 · DSH 非结论 HTTP 错误（405）改回退本地 TTS + 台词语音预缓存线程 SAPI COM 收口（4.4.63） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.63 |
 | R31 / 12-18 · 删除 Windows 本地语音 SAPI + 点击互动门禁 + 删 AI 对话热键 + 关闭彩蛋真隐藏菜单项（4.4.64） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.64 |
 | R31 / 12-18 · 点击互动门禁也挡点击音效 + 启动崩溃取证（4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
+| R31 / 12-18 · 两仓整体排查（R31 落地后首轮）——SAPI 残留清理、快照计数与并行实测校准 | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | — |
+| R31 / 12-18 · 补 R31 合并交付证据报告（4.4.62–4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4122,3 +4124,18 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **外机崩溃报告分析（代码核实）**：该机日志显示 `dsh 对本次合成给了结论，不再尝试其它合成后端（http-405）`（4.4.63 前的 405 停链缺陷）与 `.wav`（SAPI 兜底）/ `.mp3`（edge）交替（4.4.62 特征）且无点击互动门禁（连续快点仍排队播报）→ 安装版本为 4.4.62 或更早。报告推断的「设置进程隔离在保存设置后主动终止并重建主进程」不成立：`--settings` 是独立子进程，保存只写 `config.json`、主进程经 `QFileSystemWatcher` 重载；设置指令只有 `profile_reset` / `apply_settings_reset` / `exit_spawned_pets`（后者只退子宠，legacy 单窗无子宠），没有终止主进程的通道。无 Application Error/1001/WER/dump、门锁残留且无正常退出日志 ⇒ 排除可捕获的 Python 异常与正常 Qt 退出，符合 `TerminateProcess` / 进程内硬退出（CRT abort）或旧版预缓存线程 SAPI COM 路径（4.4.63 已收口、4.4.64 已删 SAPI）。建议该机升级到 4.4.65。
 - **测试**：`tests/test_click_self_talk_speech.py` 新增 `test_gate_suppresses_click_sound_and_click_feedback`（门禁期间 `mouseReleaseEvent` 不播 press/release 音、不触 `_on_click`/每日一签；解除后恢复）；新增 `tests/test_crash_diagnostics.py`（崩溃日志头行、faulthandler 启用、异常钩子替换并在 finally 还原）。
 - **验证**：受影响 20 passed；ruff 净；全量并行 363 文件 / 7327 用例 **7312 passed / 15 skipped / 0 failed / 0 errors**（195.5s）；版本 `4.4.64` → `4.4.65`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步；未打包、未发 Release）。
+
+**R31 / 2026-12-18 追加：两仓整体排查（R31 落地后首轮）——SAPI 残留清理、快照计数与并行实测校准**。用户口径「整体检查项目，看有没有不对照和残留」。
+
+- **残留清理（4.4.64 删 SAPI 后的旧口径）**：`docs/ADDING-A-TTS-PROVIDER.md` 内置实现列表去掉 `pet/tts/sapi.py`（本地引擎只剩 edge）；`docs/DEV-HANDOVER.md` 依赖片段删 comtypes 行、路线图「离线音色兜底（候选：Windows SAPI / pyttsx3）」标为 4.4.64 用户裁定不做；`docs/ONEDIR_PACKAGING.md` D54 注、`scripts/verify_bundle_tts.py` 注释、`scripts/bench_tts_slot_chain.py` 两处注释，以及 `tests/test_packaging_keyring_notices.py` / `test_tts_dsh.py` / `test_tts_slot_chain_e2e.py` / `test_voice_chime_settings_layout.py` / `test_voice_chime_service.py` 的 docstring / 注释同步「4.4.64 起 SAPI 已删」。历史 PR 报告、RELEASE 说明、`SETTINGS-CHANGE-GATES.md` 历史门禁行与归档卷本身不改。
+- **计数校准**：`AGENTS.md` 文档体积实测 290 份 / 17MB（`du -sh docs`）、`docs/INDEX.md` 约 229KB；并行实测补 4.4.65 的 7327 用例（7312 passed / 15 skipped）/ ~196s。
+- **复核**：两仓工作树干净（桌宠仓 4.4.65，主仓 288f147 均已提交）；版本号 `pet/__init__.py` = `packaging/dsh-pet.iss` = 4.4.65；快照 7312 passed / 15 skipped（收集 7327）与归档卷一致；README 变更日志 4.4.61–4.4.65 齐全；主仓无指向已删路径的悬空引用、Markdown 相对链接 0 失效；两仓无可疑受跟踪残留文件（`pet-suite/boot.log` 未跟踪）。
+- **遗留（如实登记）**：R31 四笔（4.4.62–4.4.65）为本地直接提交，未按 `AGENTS.md`「Delivery evidence discipline」产出 `docs/PR-REPORT-*`；是否补一份合并回顾报告待用户裁定（归档卷已有逐条改动 / 验证数字，但不含性能分析实测）。
+- **验证**：`ruff check` 净；`tests/test_pr_report_discipline.py` 通过；`python scripts/ledger_index.py --check` 一致（31 轮 / 218 段）。
+
+
+**R31 / 2026-12-18 追加：补 R31 合并交付证据报告（4.4.62–4.4.65）**。用户口径「补吧」。
+
+- 新建 `docs/PR-REPORT-TTS-GATE-4.4.62-4.4.65-2026-12-18.md`（登记 `docs/INDEX.md`「PR 报告存档」）：四笔提交 `9670905` / `f2d9fb7` / `031df8d` / `5d095c7` 合并三份证据——**修改文件说明**按 `git diff --numstat` 逐文件（实现 47 文件次 / 测试 31 / 文档 20，合计 +1336 / −967 行）；**性能分析**用 2026-12-18 本机复测（门禁关闭热路径 `click_interaction_active` 80 ns/call × 200 万次；崩溃取证启动 5 次 1.00–2.45 ms、常态 44 B / 次启动；R31 各笔并行全量 7306 / 7312 / 7310 / 7312 passed，收集 7321–7327，183.1–195.5 s）并如实注明逐路径基准为补测；**实机运行记录**含当日复跑 21 文件切片 **849 passed in 104.71 s**、各笔台账验证、外机闪退分析、无法自动验证项（真实 TTS 出声 / 外机崩溃现场 / 未打包未发 Release）。
+- 上一段 R31 排查登记的用户裁定遗留项「四笔未产出 PR-REPORT」由此关闭。
+- **验证**：`tests/test_pr_report_discipline.py` 等三项 286 passed（补录后复跑）；`python scripts/ledger_index.py --check` 一致（31 轮 / 219 段）。

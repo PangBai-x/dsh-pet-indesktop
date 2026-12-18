@@ -262,7 +262,8 @@ permission rather than treating errno 1 as a product failure.
   min(8, cpu count) pytest processes by default (floor 2), each with its own
   isolated APPDATA; a crashed task is split in half down to nodeids and rerun
   in fresh processes; assertion failures are never retried; measured 7235
-  tests in ~164 s at R27 and 7297 tests in ~180 s on 4.4.61 (2026-12-18) vs
+  tests in ~164 s at R27, 7297 tests in ~180 s on 4.4.61 and 7327 tests (7312
+  passed / 15 skipped) in ~196 s on 4.4.65 (2026-12-18) vs
   ~942 s single-process (`--jobs 12` was ~120 s but 16-way
   runs flaked one load-sensitive chat streaming test, so the default stays 8).
   Known slow cases: `test_pack_download` retry stubs (52 s/32 s → 5.5 s/1.5 s,
@@ -317,9 +318,9 @@ exact breakpoint there; see `docs/agents/handoff.md`.
 
 ## Context pointers
 
-> **fork 阅读纪律（2026-12-04，控 token）**：`docs/` 下约 289 份文件（17MB，绝大多数是上游编年史
+> **fork 阅读纪律（2026-12-04，控 token）**：`docs/` 下约 290 份文件（17MB，绝大多数是上游编年史
 > （PR 报告 / RELEASE 说明 / 截图），**不在自动注入链，但整读会很贵**——遵守三条：
-> ① `docs/INDEX.md`（约 232KB）只当检索目录用：`grep -n` 定位条目后只读目标文件，**不整读**；
+> ① `docs/INDEX.md`（约 229KB）只当检索目录用：`grep -n` 定位条目后只读目标文件，**不整读**；
 > ② 指向 `PR-REPORT-*` / `RELEASE-*` / `ISSUE-*` 的「when changing」条目：只读**结论段或
 > 目标小节**（`grep -n` 找到再 `Read offset/limit`），不整读；历史报告描述的是上游当时的
 > 决策与事实，**fork 现状以本仓 `docs/fork-deltas.md`（台账目录）为准，冲突时台账优先**；

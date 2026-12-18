@@ -52,7 +52,7 @@ from packaging.version import InvalidVersion, Version
 #
 # `keyring` 在列（2026-10-17；D54 删 MiMo / 豆包后改写理由）：留它是给凭据机制本身
 # （pet/tts_secrets，第三方 provider 即插即用）与 chat.dsh.token 钥匙串——内置 TTS 引擎
-# （dsh / edge / sapi）已全部免本地 API Key。少了它，凭据只能留在写它的那个进程内存里：
+# （dsh / edge；4.4.64 起 SAPI 已删）已全部免本地 API Key。少了它，凭据只能留在写它的那个进程内存里：
 # 设置页（独立进程）报「已保存」，主宠进程永远读不到。所以放进这份清单：任何变体少带它，构建期就判红（退出码 4）。
 MINIMUM_MODULES = (
     "edge_tts",
