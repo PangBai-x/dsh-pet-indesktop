@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 216 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 217 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -229,6 +229,7 @@
 | R31 / 12-18 · TTS 总开关删除（各功能用自己的语音播报开关）+ 未配 DSH 时 edge 失败落 SAPI 兜底 + 全屏自动鼠标穿透修复（4.4.62） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.62 |
 | R31 / 12-18 · DSH 非结论 HTTP 错误（405）改回退本地 TTS + 台词语音预缓存线程 SAPI COM 收口（4.4.63） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.63 |
 | R31 / 12-18 · 删除 Windows 本地语音 SAPI + 点击互动门禁 + 删 AI 对话热键 + 关闭彩蛋真隐藏菜单项（4.4.64） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.64 |
+| R31 / 12-18 · 点击互动门禁也挡点击音效 + 启动崩溃取证（4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4113,3 +4114,11 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **关闭「显示彩蛋」→ 菜单项消失**：`pet/context_menus/registry.py` 的 `ojingjing` 规格改为 `available` 也看 `menu_easter_egg.enabled`（不可用则不渲染，不再只是置灰）；`pet/settings_menu_layout_editor.py` 新增 `set_preview_available_actions`（预览可用集，树仍保留该行可重新开启）；`pet/modern_settings_dialog._sync_menu_action_states` 同时把 `ojingjing` 从预览可用集剔除。
 - **测试**：`test_voice_chime.py`（链只剩 edge / sapi 删除 / 默认键去 sapi）、`test_voice_chime_settings_layout.py`（sapi 行/折叠头删除、下拉只剩 edge、旧值回落）、`test_voice_chime_service.py`（SAPI 用例改「旧 sapi 回落 edge、无 SAPI 兜底」）、`test_config_schema.py`、`test_hotkeys.py`（热键用例改用 look_screen/screen_capture + 新增 AI 对话热键已删）、`test_feature_modules_gating.py`、`test_settings_interaction_tabs.py`、`test_settings_search_aliases.py`、`test_settings_copy_lint.py`、`test_self_talk_voice_precache.py`、`test_click_self_talk_speech.py` 新增 3 条门禁用例、`test_menu_layout.py` 新增彩蛋关闭隐藏用例；`test_voice_chime_settings_layout.py` 同步删两条折叠切换用例。版本 `4.4.63` → `4.4.64`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步）。
 - **验证**：受影响切片 612 passed + 136 passed + 20 passed；ruff 净；全量并行 362 文件 / 7325 用例 **7310 passed / 15 skipped / 0 failed / 0 errors**（183.1s）；未打包、未发 Release。
+
+**R31 / 2026-12-18 追加：点击互动门禁也挡点击音效 + 启动崩溃取证（4.4.65）**。用户口径：「这个互动门禁没有吧点进音效也失效，点击时依然有音效」「这个是你之前问我要的另一台机器的崩溃信息（2026-12-18 07:20:06 闪退，无 WER/无 dump/日志在预缓存完成行中断）」。
+
+- **门禁挡点击音效**：`pet/window.py::mouseReleaseEvent` 的点击分支此前先播 `play_press_sound` / `play_release_sound`，再调 `_on_click()`（门禁只在 `_on_click` 里查），所以点击音照响。改为点击分支开头先取 `window_alerts.click_interaction_active(self)`，命中门禁时音效、气泡快捷对话、`_on_click()` 与每日一签提示全部跳过（整次点击静默忽略）；overlay 侧 `ShellOverlayWindow.mouseReleaseEvent` 原本已在最前查门禁并 return。
+- **崩溃取证**：`pet/app.py` 新增 `_setup_crash_diagnostics(config)`（`_setup_logging` 后调用）：`faulthandler.enable(file=<配置目录>/pet-crash-<pid>.log, all_threads=True)` + 启动头行；`sys.excepthook` / `threading.excepthook` 记「未捕获异常」到主日志并链式调用原钩子；`main()` 在 `app.exec()` 返回后记「事件循环结束（退出码 %s）」（正常退出留痕，日志戛然而止即非正常退出）。任一步失败静默降级。文件在 `pet-*.log` 命名空间内随 7 天清理回收。
+- **外机崩溃报告分析（代码核实）**：该机日志显示 `dsh 对本次合成给了结论，不再尝试其它合成后端（http-405）`（4.4.63 前的 405 停链缺陷）与 `.wav`（SAPI 兜底）/ `.mp3`（edge）交替（4.4.62 特征）且无点击互动门禁（连续快点仍排队播报）→ 安装版本为 4.4.62 或更早。报告推断的「设置进程隔离在保存设置后主动终止并重建主进程」不成立：`--settings` 是独立子进程，保存只写 `config.json`、主进程经 `QFileSystemWatcher` 重载；设置指令只有 `profile_reset` / `apply_settings_reset` / `exit_spawned_pets`（后者只退子宠，legacy 单窗无子宠），没有终止主进程的通道。无 Application Error/1001/WER/dump、门锁残留且无正常退出日志 ⇒ 排除可捕获的 Python 异常与正常 Qt 退出，符合 `TerminateProcess` / 进程内硬退出（CRT abort）或旧版预缓存线程 SAPI COM 路径（4.4.63 已收口、4.4.64 已删 SAPI）。建议该机升级到 4.4.65。
+- **测试**：`tests/test_click_self_talk_speech.py` 新增 `test_gate_suppresses_click_sound_and_click_feedback`（门禁期间 `mouseReleaseEvent` 不播 press/release 音、不触 `_on_click`/每日一签；解除后恢复）；新增 `tests/test_crash_diagnostics.py`（崩溃日志头行、faulthandler 启用、异常钩子替换并在 finally 还原）。
+- **验证**：受影响 20 passed；ruff 净；全量并行 363 文件 / 7327 用例 **7312 passed / 15 skipped / 0 failed / 0 errors**（195.5s）；版本 `4.4.64` → `4.4.65`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步；未打包、未发 Release）。

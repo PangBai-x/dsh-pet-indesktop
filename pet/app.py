@@ -246,6 +246,72 @@ class _SlotLogFilter(logging.Filter):
         return True
 
 
+#: 崩溃取证用的文件句柄（进程生命周期内保持打开；faulthandler 直接写其 fd）。
+_crash_log_handle = None
+
+
+def _setup_crash_diagnostics(config: Config) -> None:
+    """把致命错误现场落盘（4.4.65）。
+
+    2026-12-18 另一台机器的崩溃取证：进程在「外部保存设置 → 台词语音预缓存」中途
+    日志戛然而止、无 WER 事件 / 无 .dmp / 无 Python 异常——静默终止。没有现场
+    只能猜；这里在启动后挂上：
+    - ``faulthandler`` → ``<配置目录>/pet-crash-<pid>.log``（原生段错/abort 会 dump
+      全部 Python 线程栈）；文件留在 ``pet-*.log`` 命名空间内随 7 天清理回收；
+    - ``sys.excepthook`` / ``threading.excepthook`` → 主日志记一条未捕获异常；
+    任何一步失败都静默降级，绝不影响启动。
+    """
+    global _crash_log_handle
+    try:
+        import faulthandler
+
+        if _crash_log_handle is None:
+            config.dir.mkdir(parents=True, exist_ok=True)
+            path = config.dir / f"pet-crash-{os.getpid()}.log"
+            handle = open(path, "a", encoding="utf-8")
+            handle.write(
+                f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()} start ===\n"
+            )
+            handle.flush()
+            _crash_log_handle = handle
+            faulthandler.enable(file=handle, all_threads=True)
+    except Exception:
+        logging.getLogger("dsh-pet-standalone").debug(
+            "崩溃取证 faulthandler 启用失败", exc_info=True)
+
+    try:
+        previous_excepthook = sys.excepthook
+
+        def _excepthook(exc_type, exc, tb):
+            logging.getLogger("dsh-pet-standalone").error(
+                "主线程未捕获异常", exc_info=(exc_type, exc, tb))
+            try:
+                previous_excepthook(exc_type, exc, tb)
+            except Exception:
+                pass
+
+        sys.excepthook = _excepthook
+    except Exception:
+        pass
+
+    try:
+        previous_thread_hook = threading.excepthook
+
+        def _thread_excepthook(args):
+            name = getattr(getattr(args, "thread", None), "name", "?")
+            logging.getLogger("dsh-pet-standalone").error(
+                "线程 %s 未捕获异常", name,
+                exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+            try:
+                previous_thread_hook(args)
+            except Exception:
+                pass
+
+        threading.excepthook = _thread_excepthook
+    except Exception:
+        pass
+
+
 def _setup_logging(config: Config) -> None:
     config.dir.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(
@@ -4547,6 +4613,7 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
         config = Config(instance_id="")
         _mac_set_dock_icon_visible(bool(config.get("show_dock_icon", True)))
         _setup_logging(config)
+        _setup_crash_diagnostics(config)
         # 功能模块激活：在创建任何可选服务（AppShell 及其服务树）之前完成
         # 一次性迁移判定并冻结本次运行快照；功能页写盘只影响下次启动。
         feature_activation_mod.decide_and_freeze(config)
@@ -4567,7 +4634,10 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
             return 1
 
         logging.info("进入事件循环")
-        return app.exec()
+        exit_code = app.exec()
+        # 正常退出留痕（4.4.65）：日志戛然而止而无此行 = 非正常退出（强杀 / 原生硬退）。
+        logging.info("事件循环结束（退出码 %s）", exit_code)
+        return exit_code
     finally:
         # D4：正常退出（app.exec() 返回前 aboutToQuit 已跑完，各窗位置已落盘）
         # 才释放进程门——比 _on_about_to_quit 内更晚，避免"本地还在收尾、第二

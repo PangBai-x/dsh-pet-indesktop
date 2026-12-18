@@ -406,3 +406,87 @@ def test_second_click_on_pet_is_ignored_while_gate_active():
     PetWindow._on_click(pet)
     assert len(pet.shown) == len(first_shown) + 1
     assert len(pet.spoken) == len(first_spoken) + 1
+
+
+def test_gate_suppresses_click_sound_and_click_feedback(monkeypatch):
+    """门禁期间再点：点击音效也不响（此前只挡了 _on_click，声音照响）。"""
+    from PySide6.QtCore import QPoint, Qt
+
+    from pet import window as window_mod
+    from pet.window import PetWindow
+
+    sounds = []
+    monkeypatch.setattr(window_mod, "play_press_sound",
+                        lambda pair, vol: sounds.append(("press", vol)))
+    monkeypatch.setattr(window_mod, "play_release_sound",
+                        lambda pair, vol: sounds.append(("release", vol)))
+
+    class _Pos:
+        def __init__(self, point):
+            self._point = point
+
+        def toPoint(self):
+            return self._point
+
+    class _Event:
+        def __init__(self, point):
+            self._point = point
+
+        def button(self):
+            return Qt.MouseButton.LeftButton
+
+        def globalPosition(self):
+            return _Pos(self._point)
+
+        def accept(self):
+            pass
+
+    class _ReleasePet:
+        def __init__(self):
+            self.cfg = _ClickCfg({"click_sound_volume": 0.7})
+            self._press_sound_pair = ("press.wav", "release.wav")
+            self.click_sound_enabled = True
+            self._dragging = False
+            self._interaction_state = "IDLE"
+            self._press_global = QPoint(10, 10)
+            self._lock_press_active = False
+            self._grab_offset = None
+            self._effects_probe_active = None
+            self.scale = 1.0
+            self.clicks_done = 0
+            self.hint_done = 0
+
+        def mark_activity(self):
+            pass
+
+        def _sync_drag_polling(self, value):
+            pass
+
+        def _apply_effective_mouse_through(self):
+            pass
+
+        def _update_interaction_hold(self):
+            pass
+
+        def _effects_on_release(self, was_dragging):
+            pass
+
+        def _try_open_quick_chat_from_bubble(self, g):
+            return False
+
+        def _on_click(self):
+            self.clicks_done += 1
+
+        def on_user_interaction(self):
+            self.hint_done += 1
+
+    pet = _ReleasePet()
+    pet._click_interaction_active = True
+    PetWindow.mouseReleaseEvent(pet, _Event(QPoint(12, 12)))
+    assert sounds == []
+    assert pet.clicks_done == 0 and pet.hint_done == 0
+
+    pet._click_interaction_active = False
+    PetWindow.mouseReleaseEvent(pet, _Event(QPoint(12, 12)))
+    assert sounds == [("press", 0.7), ("release", 0.7)]
+    assert pet.clicks_done == 1 and pet.hint_done == 1

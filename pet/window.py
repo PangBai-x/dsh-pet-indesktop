@@ -3247,11 +3247,15 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
             # 不播点击音效。
             probe_active = getattr(self, '_effects_probe_active', None)
             probe_click = bool(probe_active()) if callable(probe_active) else False
-            if self._press_sound_pair is not None and self.click_sound_enabled and not probe_click:
+            # 4.4.64：点击互动门禁期间整次点击都不产生新互动——点击音效必须挡在
+            # 这里（先于 play_press_sound）；此前只挡 _on_click，声音照响。
+            gate_active = window_alerts.click_interaction_active(self)
+            if (not gate_active and self._press_sound_pair is not None
+                    and self.click_sound_enabled and not probe_click):
                 volume = float(self.cfg.get("click_sound_volume", 0.70))
                 play_press_sound(self._press_sound_pair, volume)
                 play_release_sound(self._press_sound_pair, volume)
-            if not self._try_open_quick_chat_from_bubble(g):
+            if not gate_active and not self._try_open_quick_chat_from_bubble(g):
                 self._on_click()
                 # 每日一签：每天第一次点桌宠给一行提示（钩子由 app.py 以公有属性
                 # 注入，未注入时无操作——与语音报时的窗口钩子同一手法）。
