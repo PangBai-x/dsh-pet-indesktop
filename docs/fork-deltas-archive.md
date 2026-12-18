@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 219 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 220 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -232,6 +232,7 @@
 | R31 / 12-18 · 点击互动门禁也挡点击音效 + 启动崩溃取证（4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 | R31 / 12-18 · 两仓整体排查（R31 落地后首轮）——SAPI 残留清理、快照计数与并行实测校准 | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | — |
 | R31 / 12-18 · 补 R31 合并交付证据报告（4.4.62–4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
+| R31 / 12-18 · 打包并发布 v4.4.65（Windows 本地 + Linux/macOS CI） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4139,3 +4140,9 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - 新建 `docs/PR-REPORT-TTS-GATE-4.4.62-4.4.65-2026-12-18.md`（登记 `docs/INDEX.md`「PR 报告存档」）：四笔提交 `9670905` / `f2d9fb7` / `031df8d` / `5d095c7` 合并三份证据——**修改文件说明**按 `git diff --numstat` 逐文件（实现 47 文件次 / 测试 31 / 文档 20，合计 +1336 / −967 行）；**性能分析**用 2026-12-18 本机复测（门禁关闭热路径 `click_interaction_active` 80 ns/call × 200 万次；崩溃取证启动 5 次 1.00–2.45 ms、常态 44 B / 次启动；R31 各笔并行全量 7306 / 7312 / 7310 / 7312 passed，收集 7321–7327，183.1–195.5 s）并如实注明逐路径基准为补测；**实机运行记录**含当日复跑 21 文件切片 **849 passed in 104.71 s**、各笔台账验证、外机闪退分析、无法自动验证项（真实 TTS 出声 / 外机崩溃现场 / 未打包未发 Release）。
 - 上一段 R31 排查登记的用户裁定遗留项「四笔未产出 PR-REPORT」由此关闭。
 - **验证**：`tests/test_pr_report_discipline.py` 等三项 286 passed（补录后复跑）；`python scripts/ledger_index.py --check` 一致（31 轮 / 219 段）。
+
+**R31 / 2026-12-18 追加：打包并发布 v4.4.65（Windows 本地 + Linux/macOS CI）**。用户指示「打包发布吧」。
+
+- **Windows 本地打包**：`scripts/build_onedir.ps1 -Variant webm-chat`（5m15s；TTS 校验 edge-tts 7.3.1 / 27 required / 1856 frozen 无缺失；OCR、DLL 链、主窗与 `--settings` 冒烟全部通过；core 闭包精简成功）→ `whale-pet-standalone-webm-chat-portable.zip` 349,666,786 B / `ecffc4fdcc25ddcf586443b76943a562ee23387ed3c84b3540ce81e1f2ef2acc`；`ISCC.exe /DMyAppVersion=4.4.65 packaging/dsh-pet.iss`（82.95s）→ `whale-pet-standalone-webm-chat-setup.exe` 299,574,134 B / `cdcfccbfabd60b11d4ffa6cc32730a92b656225da9ead49a79a0f7c8f7fec55b`（ProductVersion 4.4.65）。
+- **GitHub Release `v4.4.65`**（id `487290165`，https://github.com/PangBai-x/dsh-pet-indesktop/releases/tag/v4.4.65 ，draft=false / prerelease=false）：本地 API 建 Release 并上传 Windows 2 资产；tag 触发 `Build Linux App`（run `50206573256`）与 `Build macOS App`（run `50206573255`）均 success，自动挂载 `whale-pet-standalone-webm-chat-linux-x86_64.zip` 494,528,874 B / `130428b784b7cd2712836b06a84a0f6bc29aa899a03ccb32a526b177fcd693c7`、`whale-pet-standalone-webm-chat-macos-arm64.zip` 348,668,051 B / `11011f557f3b9312946c94c8705b3b5c2b54648a30f264360f32bcb900108dc4`；Release 最终 4 资产 uploaded，digest 与本地 SHA-256 一致，正文下载表与校验和表已补全。
+- **更新器核对**：`pet.updater.latest_release()` 解析到 v4.4.65（4 资产），`select_windows_installer(include_chat=True)` 命中 `whale-pet-standalone-webm-chat-setup.exe`（size/sha256 齐全），`is_newer('v4.4.65','4.4.65') == False`。main 已推送 origin（只推 main，未推 tag；tag 由 Release 创建）。
