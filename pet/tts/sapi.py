@@ -208,8 +208,14 @@ class SapiTtsProvider(TtsProvider):
         return "" if installed_voices() else AVAILABILITY_CODE
 
     def synth(self, text: str, plan: dict, out_path) -> None:
-        """把文本合成到 ``out_path``（标准 wav）。失败一律转 TtsUnavailable。"""
+        """把文本合成到 ``out_path``（标准 wav）。失败一律转 TtsUnavailable。
+
+        所有 COM 对象都在**本线程**显式释放（``finally`` 里置 None）：异常
+        traceback 会把帧 locals 留给 GC 延后回收，COM（STA）代理在别的线程释放
+        可能原生崩溃（4.4.63 预缓存线程崩溃排查）。
+        """
         client = _client()
+        voice = target = stream = None
         try:
             _ensure_com()
             voice = client.CreateObject("SAPI.SpVoice", dynamic=True)
@@ -230,6 +236,10 @@ class SapiTtsProvider(TtsProvider):
             raise
         except Exception as exc:  # noqa: BLE001 —— 统一转成可读错误
             raise TtsUnavailable(AVAILABILITY_CODE, f"本地语音合成失败：{exc}") from exc
+        finally:
+            stream = None
+            target = None
+            voice = None
         try:
             if not out_path.exists() or out_path.stat().st_size == 0:
                 raise TtsUnavailable(AVAILABILITY_CODE, "本地语音合成没有产出音频")

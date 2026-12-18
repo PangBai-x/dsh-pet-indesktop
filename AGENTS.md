@@ -233,9 +233,9 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.62` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7306 passed / 15 skipped** (collected 7321, full rerun
-  on 4.4.62, 2026-12-18); next = restart DSH Web + pet at `v4.4.62` and verify
+  grow a changelog here): version `v4.4.63` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7312 passed / 15 skipped** (collected 7327, full rerun
+  on 4.4.63, 2026-12-18); next = restart DSH Web + pet at `v4.4.63` and verify
   on real hardware "all audio output follows its slot's TTS chain" (checklist:
   `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`), proactive wake-up (R26,
   archive) and TTS providers audible after configuration.

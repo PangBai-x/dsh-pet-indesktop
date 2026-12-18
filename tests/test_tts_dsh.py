@@ -231,6 +231,96 @@ def test_plugin_verdict_is_a_refusal_not_a_fallback_signal(monkeypatch, tmp_path
     assert message in str(info.value) and code in str(info.value)
 
 
+@pytest.mark.parametrize(
+    "status,body",
+    [
+        (405, {"error": {"code": "method-not-allowed", "message": "POST 不支持"}}),
+        (405, None),  # 空体 / 非 JSON（网关或别的服务占着端口）
+        (404, {"error": {"code": "not-found", "message": "路由不存在"}}),
+        (502, "Bad Gateway"),  # 非插件错误包（纯文本）
+    ],
+)
+def test_non_verdict_http_errors_are_not_refusals(monkeypatch, tmp_path, status, body):
+    """4.4.62：非插件结论的 HTTP 错误（405 / 404 / 非插件响应体）必须按普通失败处理。
+
+    此前任何 HTTPError 都抛 TtsRefused → 服务层停链只出文字：用户填了 DSH 地址
+    （服务端回 405 路由不存在）却不再回退本地 TTS。只有 VERDICT_CODES 里的插件
+    结论才停链，其余要能回退本地 edge / sapi。
+    """
+    import urllib.error
+
+    dsh_mod.configure(_Config(_Dsh()))
+
+    class _Err(urllib.error.HTTPError):
+        def read(self):
+            if body is None:
+                return b""
+            if isinstance(body, str):
+                return body.encode()
+            return json.dumps(body).encode()
+
+    def fake_urlopen(request, timeout=0):
+        raise _Err(request.full_url, status, "err", {}, None)
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(RuntimeError) as info:
+        dsh_mod.PROVIDER.synth("喂", {}, tmp_path / "x.mp3")
+    assert not isinstance(info.value, dsh_mod.TtsRefused)
+    assert str(status) in str(info.value), "报错里要能看出 HTTP 状态码"
+
+
+def test_dsh_405_still_falls_back_to_the_local_engine(monkeypatch, tmp_path):
+    """4.4.62 端到端：DSH 回 405（method-not-allowed）→ worker 继续试本地引擎出声。"""
+    import urllib.error
+
+    from pet import tts
+    from pet.voice.chime_service import _TTSWorker
+
+    dsh_mod.configure(_Config(_Dsh()))
+
+    class _Err(urllib.error.HTTPError):
+        def read(self):
+            return json.dumps(
+                {"error": {"code": "method-not-allowed", "message": "POST 不支持"}}
+            ).encode()
+
+    def fake_urlopen(request, timeout=0):
+        raise _Err(request.full_url, 405, "Method Not Allowed", {}, None)
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+
+    class _Local(tts.TtsProvider):
+        id = "_t_local_after_405"
+        label = "本地（替身）"
+
+        def plan(self, values):
+            return {"ext": "mp3"}
+
+        def synth(self, text, plan, out_path):
+            Path(out_path).write_bytes(b"local-voice")
+
+    monkeypatch.setattr(_Local, "availability", lambda self, values: "", raising=False)
+    tts.register(_Local())
+    try:
+        done = []
+        attempts = [
+            tts.TtsAttempt(provider="dsh", plan={"ext": "mp3"}),
+            tts.TtsAttempt(provider="_t_local_after_405", plan={"ext": "mp3"}),
+        ]
+        target = tmp_path / "local.mp3"
+        worker = _TTSWorker(
+            "405 也要回退本地。", attempts,
+            [tmp_path / "a.mp3", target],
+            lambda path, text, error: done.append((path, error)))
+        worker.start()
+        worker.join(10)
+        assert not worker.is_alive()
+        assert done == [(str(target), "")], "405 不是插件结论，应回退本地引擎并成功出声"
+        assert target.read_bytes() == b"local-voice"
+    finally:
+        tts.unregister("_t_local_after_405")
+
+
 def test_unreachable_plugin_is_not_a_verdict(monkeypatch, tmp_path):
     """连不上（超时 / 拒绝连接）不是结论：仍是普通异常，本地引擎照常兜底。"""
     dsh_mod.configure(_Config(_Dsh()))

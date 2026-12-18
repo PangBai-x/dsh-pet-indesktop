@@ -96,6 +96,29 @@ def test_worker_thread_releases_com_on_exit(monkeypatch):
     assert calls == ["release"], "worker 收尾必须调用一次配对释放"
 
 
+def test_precache_thread_releases_com_on_exit(monkeypatch):
+    """4.4.62：台词语音预缓存线程退出前也要配对释放 SAPI COM。
+
+    预缓存线程（``self-talk-voice-precache``）是自建线程，之前只在合成 worker
+    收尾释放；sapi 进回退链后预缓存线程也会初始化 COM，线程带着未配对计数退出。
+    """
+    from pet import tts
+    from pet.voice import self_talk as stv
+
+    calls: list[int] = []
+    monkeypatch.setattr(
+        tts.sapi, "release_thread_com",
+        lambda: calls.append(threading.get_ident()), raising=False)
+    monkeypatch.setattr(stv, "run_precache", lambda *a, **k: {"checked": 0})
+
+    thread = threading.Thread(target=stv._run_quietly, args=(object(), None, None))
+    thread.start()
+    thread.join(timeout=10)
+
+    assert not thread.is_alive()
+    assert calls == [thread.ident], "预缓存线程退出前必须调用一次配对释放"
+
+
 def test_release_thread_com_is_noop_when_thread_never_initialized():
     """本线程没初始化过 COM 时释放是 no-op（edge/mimo 后端走的就是这条）。
 

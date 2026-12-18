@@ -24,10 +24,13 @@
 的缓存不可能把旧声音播给新配置听；同一个键本地已有完整文件时直接返回路径、
 不再下载。
 
-**结论与故障分开**（红线 7）：插件连上了并回答「不行」（档关了语音生成 / 整条链
-含 Edge 兜底都失败 / 没配供应商且兜底未开）抛 :class:`TtsRefused`，服务层停掉
-尝试链、只出文字；连不上（未启用 / 拒绝连接 / 超时）才是普通异常，服务层照常
-回退到本地 edge / sapi。
+**结论与故障分开**（红线 7）：插件连上了并回答**明确的 TTS 结论**——错误码在
+:data:`VERDICT_CODES` 里（档关了语音生成 / 整条链含 Edge 兜底都失败 / 没配供应商
+且兜底未开）——抛 :class:`TtsRefused`，服务层停掉尝试链、只出文字；连不上
+（未启用 / 拒绝连接 / 超时）以及**非插件结论的 HTTP 错误**（405 路由不存在 /
+404 / 401 / 网关 5xx 等「DSH 这一环现在用不了」）都是普通异常，服务层照常回退到
+本地 edge / sapi。4.4.62 用户反馈：填了 DSH 地址但服务端回 405 合成失败时，桌宠
+不再回退本地 TTS、只出文字——根因是这里把所有 HTTPError 都当成了插件结论。
 
 本模块顶层不 import Qt、不 import `pet.chat`：连接参数通过 :func:`configure` 注入
 一个配置对象（AppShell 启动时调一次），读的时候才取 `chat_settings().dsh`。
@@ -55,6 +58,18 @@ REQUEST_TIMEOUT_S = 30.0
 KEY_PATTERN = re.compile(r"^[0-9a-f]{8,64}$")
 #: 本地缓存文件名前缀：与桌宠自己的 16 位内容键、其它后端的产物区分开。
 CACHE_PREFIX = "dsh-"
+#: 插件对这次合成下了**结论**的错误码（只有它们停链、只出文字）：
+#: ``tts-disabled`` 档按设置关了语音生成 / 额度用完（403）；``tts-failed`` 插件链
+#: 全部失败（502）；``tts-unavailable`` 插件侧 tts 服务未就绪（503）；
+#: ``tts-cache-miss`` 取音频时插件缓存里已无此键（404）。其它 HTTP 错误——尤其
+#: ``method-not-allowed``（405，路由不存在：DSH 没装 pet-suite / 端口被别的服务
+#: 占着）——不是对合成的结论，按普通失败回退本地引擎。
+VERDICT_CODES = frozenset({
+    "tts-disabled",
+    "tts-failed",
+    "tts-unavailable",
+    "tts-cache-miss",
+})
 
 #: AppShell 注入的配置对象（只在 provider 里按需读，不做快照）。
 _config = None
@@ -160,16 +175,17 @@ class DshTtsProvider(TtsProvider):
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_S) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
-            # 连上了、插件给了结论：这不是「换一个后端再试试」的信号。档关了语音
-            # 生成、整条链连 Edge 兜底都失败……结论里是用户在插件里的设置，退到本地
-            # 引擎出声等于绕过它（R24 追加）。交 TtsRefused，服务层停链。
-            detail = ""
-            try:
-                detail = exc.read().decode("utf-8", "replace")
-            except Exception:  # noqa: BLE001
-                pass
-            message = _error_message(detail) or f"HTTP {exc.code}"
-            raise TtsRefused(_error_code(detail) or f"http-{exc.code}", message) from exc
+            # 只有插件明确结论（VERDICT_CODES）才停链：档关了语音生成、整条链连
+            # Edge 兜底都失败……那是用户在插件里的设置，退到本地引擎出声等于绕过它
+            # （R24 追加）。405 路由不存在 / 404 / 网关 5xx 等非结论错误 = DSH 这一环
+            # 现在用不了，抛普通异常让服务层照常回退本地 edge / sapi（4.4.63）。
+            code, message = _classify_http_error(exc)
+            if code in VERDICT_CODES:
+                raise TtsRefused(code, message or f"HTTP {exc.code}") from exc
+            raise RuntimeError(
+                f"DSH 语音合成返回 HTTP {exc.code}："
+                f"{message or '插件未处理该请求（非合成结论，回退本地语音）'}"
+            ) from exc
         except Exception as exc:  # noqa: BLE001 —— 网络/超时统一上抛给回退链
             raise RuntimeError(f"DSH 语音合成请求失败：{exc}") from exc
         try:
@@ -199,15 +215,15 @@ class DshTtsProvider(TtsProvider):
             with urllib.request.urlopen(audio_request, timeout=REQUEST_TIMEOUT_S) as response:
                 audio = response.read()
         except urllib.error.HTTPError as exc:
-            # 插件对这次取音频回了明确的错误状态（如缓存已被清理）：它已经就这次合成
-            # 答过话，同样算结论——不退本地引擎换一个声音。
-            detail = ""
-            try:
-                detail = exc.read().decode("utf-8", "replace")
-            except Exception:  # noqa: BLE001
-                pass
-            raise TtsRefused(_error_code(detail) or f"http-{exc.code}",
-                             _error_message(detail) or f"HTTP {exc.code}") from exc
+            # 取音频的明确结论（如 404 tts-cache-miss：缓存已被清理）同样停链；其它
+            # 非结论 HTTP 错误（405 等）是这一环不可用，回退本地语音。
+            code, message = _classify_http_error(exc)
+            if code in VERDICT_CODES:
+                raise TtsRefused(code, message or f"HTTP {exc.code}") from exc
+            raise RuntimeError(
+                f"DSH 语音合成音频下载返回 HTTP {exc.code}："
+                f"{message or '插件未处理该请求（非合成结论，回退本地语音）'}"
+            ) from exc
         except Exception as exc:  # noqa: BLE001 —— 传输层没走完（超时 / 断开）：可回退
             raise RuntimeError(f"DSH 语音合成音频下载失败：{exc}") from exc
         if not audio:
@@ -215,6 +231,16 @@ class DshTtsProvider(TtsProvider):
         Path(out_path).write_bytes(audio)
         # 音频已在 out_path（调用方原子换名到 final）；None = 命名权留给调用方。
         return str(final) if final is not None else None
+
+
+def _classify_http_error(exc) -> tuple[str, str]:
+    """HTTP 错误响应体 → ``(code, message)``；读不出/空体给空串（不是插件结论）。"""
+    detail = ""
+    try:
+        detail = exc.read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        pass
+    return _error_code(detail), _error_message(detail)
 
 
 def _error_code(detail: str) -> str:

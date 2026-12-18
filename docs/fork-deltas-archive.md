@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 214 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 215 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -227,6 +227,7 @@
 | R30 / 12-18 · 落实复审建议——主套件重试只限 exit 139 + Linux/macOS 产物瘦身（`scripts/slim_bundle_posix.py`） | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 | R30 / 12-18 · 三端只保留 Chat 变体——删除无 Chat 变体 webm/gif 与 `packaging/pet_entry_no_chat.py`，CI 只构建 `webm-chat` | 2026-12-18 | R30 界面默认值与账号收口（4.4.61） | — |
 | R31 / 12-18 · TTS 总开关删除（各功能用自己的语音播报开关）+ 未配 DSH 时 edge 失败落 SAPI 兜底 + 全屏自动鼠标穿透修复（4.4.62） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.62 |
+| R31 / 12-18 · DSH 非结论 HTTP 错误（405）改回退本地 TTS + 台词语音预缓存线程 SAPI COM 收口（4.4.63） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.63 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4095,3 +4096,10 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **全屏自动穿透不生效（三处根因）**：① `pet/overlay_shell.py` `_apply_window_capabilities` 只刷新 `_fullscreen_passthrough` 未刷新 `_auto_hide_fullscreen`，运行期关掉「全屏时自动隐藏」后回调仍按旧值走隐藏 → 补同步两键，且开关变化而当前已全屏时立即 `_on_fullscreen_changed` 收敛（新开→True，全关→False）；② `pet/window_screen.py` `fs_watch_loop` 探测门、`pet/multi_window_shared.py` `SharedFullscreenWatcher._any_fullscreen_wants`、`pet/app.py` `_on_shared_fullscreen` 逐窗过滤都只看 `auto_hide_fullscreen`——隐藏关 + 穿透开时根本不探测 / 不扇出 → 三处均改为 `auto_hide_fullscreen or fullscreen_passthrough`；③ 隐藏分支前清 `_auto_fullscreen_passthrough` 并重算有效穿透，`set_auto_hide_fullscreen` / `set_fullscreen_passthrough` 在全屏中切换时按最后一次探测结果立即调用 `on_fullscreen_changed(True)` 收敛；`FULLSCREEN_PASSTHROUGH_HINT` 文案改为「隐藏优先：同时开着『全屏时自动隐藏』时先按隐藏处理，要用穿透请关闭那一项」（D50 口径，旧文案写「本项优先」误导）。
 - **测试**：改写 `tests/test_voice_chime.py`（默认键不含 `voice_enabled` + 断言不存在、新增 edge 失败回退 sapi 链）、`test_voice_chime_settings_layout.py`（总开关控件已删 + `sapi.is_fallback is True`）、`test_voice_chime_service.py`（残留键不再静音 / 不挡试听）、`test_tts_dsh.py`、`test_config_schema.py`（白名单删键）、`test_menu_layout.py`、`test_settings_page_guide.py`、`test_feature_modules_gating.py`（5 条改为无总开关下各功能自门控）、`test_self_talk_voice_precache.py`（夹具把 sapi 一并判不可用，防兜底掩盖失败分支）；新增全屏穿透回归 7 条——`test_window_privacy.py` 4 条（`fs_watch_loop` 仅穿透也探测、隐藏分支清残留穿透、全屏中切自动隐藏/穿透双向收敛）、`test_overlay_window_capabilities.py` 1 条（刷新同步 `_auto_hide_fullscreen` 并按穿透收敛）、`test_single_process_shared.py` 2 条（共享广播到仅穿透窗、`_any_fullscreen_wants` 认穿透）。
 - **验证**：受影响切片 97 passed / 59 passed；ruff 净；全量并行 `scripts/run_parallel_suite.py` 363 文件 / 7321 用例 **7306 passed / 15 skipped / 0 failed / 0 errors**；版本号 `4.4.61` → `4.4.62`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步；未打包、未发 Release）。
+
+**R31 / 2026-12-18 追加：DSH 非结论 HTTP 错误（405）改回退本地 TTS + 台词语音预缓存线程 SAPI COM 收口（4.4.63）**。用户反馈：「开启DSH后端后……填了dsh地址，如果报405合成失败，他就不会回退本地tts，只出文字」；「程序发生了一次崩溃，崩溃点在『外部保存设置 → 台词语音预缓存（音频文件生成）』这个流程中」。
+
+- **405 不回退本地 TTS（根因 + 修复）**：`pet/tts/dsh.py` 原先把**所有** `HTTPError` 都当插件结论抛 `TtsRefused`，服务层停链只出文字。现区分「插件对这次合成的明确结论」与「DSH 这一环用不了」：`VERDICT_CODES = {tts-disabled, tts-failed, tts-unavailable, tts-cache-miss}` 才 `TtsRefused`（停链语义不变）；405 `method-not-allowed`（DSH 未挂 pet-suite 路由 / 端口被别的服务占着）以及 404、401、非插件错误包 5xx 等非结论 HTTP 错误改抛普通 `RuntimeError`（带 HTTP 状态码与插件 message），服务层照常继续尝试本地 edge / sapi。POST 与 GET 音频两处 `HTTPError` 同口径。
+- **台词语音预缓存崩溃加固**：`pet/voice/self_talk.py` `_run_quietly` 末尾 `finally` 调 `tts.sapi.release_thread_com()`（与该流程同源的 `_TTSWorker` 收尾同纪律）；`pet/tts/sapi.py` `synth()` 在 `finally` 里显式置空 `stream / target / voice` 当场释放 COM 引用（异常 traceback 会保留帧 locals 给 GC 延后回收，STA COM 代理在别的线程释放可能原生崩溃）。**如实登记**：未拿到该机崩溃转储/模块名，无法确认这就是唯一崩溃点；4.4.62 起 sapi 进入回退链后预缓存线程会走 SAPI，这是该流程里唯一新增的原生 COM 路径。
+- **测试**：`tests/test_tts_dsh.py` 新增 4 条参数化（405 插件包 / 405 空体 / 404 / 非插件 502 文本）均不进 `TtsRefused` 且报错含状态码 + 1 条端到端（真实 `DshTtsProvider` 回 405 → `_TTSWorker` 回退本地替身 provider 成功出声）；`tests/test_tts_sapi_thread.py` 新增 1 条（预缓存线程退出前配对释放 COM）。版本 `4.4.62` → `4.4.63`（`pet/__init__.py` 与 `packaging/dsh-pet.iss` 同步）。
+- **验证**：`test_tts_dsh.py` / `test_tts_sapi_thread.py` / `test_voice_chime_service.py` / `test_self_talk_voice_precache.py` 212 passed；ruff 净；全量并行 363 文件 / 7327 用例 **7312 passed / 15 skipped / 0 failed / 0 errors**（191.9s）；未打包、未发 Release。

@@ -568,14 +568,23 @@ def start_precache(config, *, configs=None, server: str | None = None) -> bool:
 def _run_quietly(config, configs, server) -> None:
     """跑完当前批后，若期间又收到请求（最新快照）就按它补跑一轮。"""
     global _active, _pending_run
-    while True:
+    try:
+        while True:
+            try:
+                run_precache(config, configs=configs, server=server)
+            except Exception:
+                logger.exception("台词语音预缓存线程异常（不影响点击）")
+            with _lock:
+                next_run, _pending_run = _pending_run, None
+                if next_run is None or not enabled(next_run[0]):
+                    _active = None
+                    return
+                config, configs, server = next_run
+    finally:
+        # 本线程若走过 SAPI（COM STA），退出前配对释放——与 _TTSWorker 收尾同纪律，
+        # 否则线程带着未释放的 COM 初始化退出，长跑/退出路径可能原生崩溃。
         try:
-            run_precache(config, configs=configs, server=server)
-        except Exception:
-            logger.exception("台词语音预缓存线程异常（不影响点击）")
-        with _lock:
-            next_run, _pending_run = _pending_run, None
-            if next_run is None or not enabled(next_run[0]):
-                _active = None
-                return
-            config, configs, server = next_run
+            from .. import tts
+            tts.sapi.release_thread_com()
+        except Exception:  # pragma: no cover - 非 Windows / 库缺失
+            pass
