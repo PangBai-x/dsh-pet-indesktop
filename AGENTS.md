@@ -233,12 +233,17 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.65` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7312 passed / 15 skipped** (collected 7327, full rerun
-  on 4.4.65, 2026-12-18); next = restart DSH Web + pet at `v4.4.65` and verify
-  on real hardware "all audio output follows its slot's TTS chain" (checklist:
-  `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`), proactive wake-up (R26,
-  archive) and TTS providers audible after configuration.
+  grow a changelog here): version `v4.4.69` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7362 passed / 15 skipped** (collected 7377, full
+  parallel rerun on 4.4.69, 2026-12-19); next = package `v4.4.69` (not
+  packaged yet; product name is now `dsh-pet-standalone`, data dir keeps the
+  old name) and restart the DSH host with plugin 0.2.3, then verify on real
+  hardware: caret placement by click in the chat input, reply bubbles that
+  stay until speech ends, and "all audio output follows its slot's TTS chain"
+  — reconcile an unexpected voice via the pet log line `语音来源` and the
+  plugin's `GET /pet/v1/debug/tts-trace` (checklist:
+  `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`; R32 in the archive), plus
+  proactive wake-up (R26, archive).
 - **Full-suite runbook** (moved here from the sibling `dsh-pet-suite` repo's
   `DEVELOPMENT.md` on 2026-12-17; the launcher wraps this standard command):
   ```
