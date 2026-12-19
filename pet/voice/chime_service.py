@@ -769,7 +769,12 @@ class VoiceChimeService:
                 # 入队即丢弃（与 _fire 的「丢弃不补播」同语义）：排队的节日语音在
                 # 免打扰结束后出队补播，等于把一条过期提醒翻出来。
                 logger.debug("免打扰期间静音，丢弃本次排队语音：%s", stripped[:20])
+                self._end_unspoken_speech("speak", stripped)
                 return True
+            if self._pending_speech is not None:
+                # 槽里那条还没轮到就被这条顶掉了：它不会再播，照样回报「这一段结束」
+                # （等它尾句的绑定气泡别空等）。
+                self._end_unspoken_speech("speak", self._pending_speech)
             self._pending_speech = stripped
             self._pending_respect_quiet = respect_quiet
             self._pending_session_id = str(session_id or "")
@@ -1097,6 +1102,7 @@ class VoiceChimeService:
         attempts = self._usable_attempts()
         if not attempts:
             self._notify_missing_tts()
+            self._end_unspoken_speech(role, sentence)
             return
         if session_id or entry:
             # 归属（D98 会话 id；R24 追加入口名）经每次新建的 attempt.plan 透传给 DSH
@@ -1115,6 +1121,7 @@ class VoiceChimeService:
             logger.debug("免打扰期间静音，丢弃本次语音（气泡照旧）：%s", sentence[:20])
             if show_bubble:
                 self._bubble(bubble)
+            self._end_unspoken_speech(role, sentence)
             return
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         paths = [self._cache_path(sentence, attempt) for attempt in attempts]

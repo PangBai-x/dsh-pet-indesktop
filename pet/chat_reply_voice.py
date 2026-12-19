@@ -48,9 +48,11 @@ DEFAULT_REMOTE_PRIORITY = 2
 #: 无关——朗读要尽快接上下一句，但不能空转。
 PUMP_INTERVAL_MS = 250
 
-#: 在用的朗读器（弱引用，4.4.69）：语音绑定气泡据此判断「这条回复会不会真的被念」
-#: （:func:`reply_speech_pending`）。``stop()`` 过的不算——它不会再送任何句子。
-_ACTIVE_READERS: "weakref.WeakSet[ChatReplyReader]" = weakref.WeakSet()
+#: 订阅着「回复完成」的**自动**朗读器（弱引用，4.4.69）：语音绑定气泡据此判断
+#: 「这条回复会不会真的被念」（:func:`reply_speech_pending`）。只有 :meth:`start`
+#: 订阅成功的才登记、:meth:`stop` 即注销——聊天窗那颗 🔊 的**手动**朗读器从不订阅
+#: （只在用户点按钮时念），不算数。
+_SUBSCRIBED_READERS: "weakref.WeakSet[ChatReplyReader]" = weakref.WeakSet()
 
 _CODE_BLOCK = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
@@ -209,7 +211,6 @@ class ChatReplyReader:
         self._subscribed = False
         self._pump_scheduled = False
         self._generation = 0
-        _ACTIVE_READERS.add(self)
 
     # ---------------------------------------------------------------- 状态
     @property
@@ -241,13 +242,14 @@ class ChatReplyReader:
             return False
         service.register_global_finished(self.feed)
         self._subscribed = True
+        _SUBSCRIBED_READERS.add(self)
         return True
 
     def stop(self) -> None:
         """退订并清空队列。``generation`` 让还在飞的延迟回调自动作废。"""
         self._generation += 1
         self._pump_scheduled = False
-        _ACTIVE_READERS.discard(self)
+        _SUBSCRIBED_READERS.discard(self)
         if self._subscribed:
             service = self._chat_service()
             if service is not None:
@@ -360,20 +362,35 @@ class ChatReplyReader:
         QTimer.singleShot(int(ms), fn)
 
 
-def reply_speech_pending(text: str) -> bool:
-    """这条回复会不会被某个**在用的**朗读器念出来（语音绑定气泡的判据，4.4.69）。
+def reader_will_speak(reader, text: str) -> bool:
+    """**这个**朗读器会不会把这段文本念出来：在、开着、拆得出句子。
 
-    朗读器在、「念出回复」开着、文本拆得出句子，三者都成立才算「会念」。此前各
-    出口只看配置键：``voice`` 模块没激活时配置是开的、朗读器却不存在，气泡照样
-    去等一个永远不会来的「念完了」——挂到兜底时长（长回复两三分钟），期间点击
-    也被挡着。不出声的回复就该按普通定时气泡走。
+    给「投喂目标就是它」的出口用（直播回复 / 主动消息直接 ``feed`` 壳上那个朗读器）。
+    """
+    if reader is None or not split_sentences(str(text or "")):
+        return False
+    try:
+        return bool(reader.enabled)
+    except Exception:  # noqa: BLE001 —— 读不了开关的替身按不念处理
+        return False
+
+
+def reply_speech_pending(text: str) -> bool:
+    """这条回复会不会被**自动**朗读出来（语音绑定气泡的判据，4.4.69）。
+
+    有订阅着的自动朗读器、「念出回复」开着、文本拆得出句子，三者都成立才算。
+    此前各出口只看配置键：``voice`` 模块没激活时配置是开的、朗读器却不存在，
+    气泡照样去等一个永远不会来的「念完了」。不出声的回复就该按普通定时气泡走。
+
+    **手动朗读器不算**（2026-12-19 推送后自查发现的回归）：聊天窗的 🔊 朗读器
+    随窗口常驻且「永远启用」（用户点了就是要念），但只在按钮被点时才念。判据若
+    看的是「任何在用的朗读器」，默认配置（「念出回复」关着）下只要聊天窗开着，
+    每条回复的气泡都会被绑去等一个不会来的「念完了」。所以只认订阅了「回复完成」
+    的自动朗读器（:data:`_SUBSCRIBED_READERS`）。
     """
     if not split_sentences(str(text or "")):
         return False
-    for reader in list(_ACTIVE_READERS):
-        try:
-            if reader.enabled:
-                return True
-        except Exception:  # noqa: BLE001 —— 某个替身读不了开关不影响其它朗读器
-            continue
+    for reader in list(_SUBSCRIBED_READERS):
+        if reader_will_speak(reader, text):
+            return True
     return False

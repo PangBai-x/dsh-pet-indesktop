@@ -818,6 +818,10 @@ def show_speech_bound_bubble(host, text: str, *, speech_pending: bool = False,
         return False
     if not shown:
         return False
+    # 一个宿主只有一个头顶气泡位：新气泡上屏，同宿主先前的绑定就不可能再等到
+    # 它的尾句（多半是被新回复顶掉了），先摘掉——不留永远对不上的旧条目。
+    _SPEECH_BOUND_BUBBLES[:] = [(other, text_) for other, text_ in _SPEECH_BOUND_BUBBLES
+                                if other is not host]
     try:
         host._speech_bound_text = text
         host._speech_bound_bubble = _click_bubble_widget(host)
@@ -867,6 +871,26 @@ def speech_bound_abort(host, text: str) -> None:
             _SPEECH_BOUND_BUBBLES.remove((bound_host, bound))
         except ValueError:
             pass
+        try:
+            host._speech_bound_text = ""
+            host._speech_bound_bubble = None
+        except Exception:  # noqa: BLE001
+            pass
+        _clear_click_interaction(host)
+
+
+def speech_bound_release_all() -> None:
+    """不会再有自动朗读了（「念出回复」被关掉）：所有绑定气泡放行。
+
+    气泡留在屏上给人读（按各自的兜底时长收），只是不再等那个不会来的「念完了」、
+    点击立即放行。只该在设置应用路径上调用（窗口都还活着；退出路径上不碰窗口）。
+    """
+    hosts = []
+    for host, _bound in list(_SPEECH_BOUND_BUBBLES):
+        if not any(host is seen for seen in hosts):
+            hosts.append(host)
+    _SPEECH_BOUND_BUBBLES.clear()
+    for host in hosts:
         try:
             host._speech_bound_text = ""
             host._speech_bound_bubble = None

@@ -234,7 +234,7 @@ permission rather than treating errno 1 as a product failure.
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
   grow a changelog here): version `v4.4.69` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7362 passed / 15 skipped** (collected 7377, full
+  full pytest baseline **7370 passed / 15 skipped** (collected 7385, full
   parallel rerun on 4.4.69, 2026-12-19); next = package `v4.4.69` (not
   packaged yet; product name is now `dsh-pet-standalone`, data dir keeps the
   old name) and restart the DSH host with plugin 0.2.3, then verify on real

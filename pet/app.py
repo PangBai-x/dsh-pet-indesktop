@@ -1709,16 +1709,34 @@ class AppShell:
             self.chat_reply_reader = reader
         return self.chat_reply_reader
 
-    def _release_chat_reply_reader(self) -> None:
-        """先摘订阅、再由调用方停通道：收口期不再往队列里塞新句子。"""
+    def _release_chat_reply_reader(self) -> bool:
+        """先摘订阅、再由调用方停通道：收口期不再往队列里塞新句子。
+
+        返回是否真的摘掉了一个朗读器——设置应用路径据此把「等语音念完」的绑定气泡
+        一并放行（:meth:`_release_speech_bound_bubbles`）；退出路径不调那个
+        （退出期不碰窗口）。
+        """
         reader = getattr(self, "chat_reply_reader", None)
         if reader is None:
-            return
+            return False
         self.chat_reply_reader = None
         try:
             reader.stop()
         except Exception:
             logging.exception("停止助手回复朗读失败")
+        return True
+
+    def _release_speech_bound_bubbles(self) -> None:
+        """不再有自动朗读了（「念出回复」被关掉 / voice 模块关掉）：绑定气泡全部放行。
+
+        气泡留在屏上给人读，只是不再等那个不会来的「念完了」、点击立即放行。
+        """
+        try:
+            from . import window_alerts
+
+            window_alerts.speech_bound_release_all()
+        except Exception:
+            logging.exception("释放语音绑定气泡失败")
 
     # ------------------------------------------------- live 桌宠半（D67）
     def _live_relay_wanted(self) -> bool:
@@ -1800,11 +1818,11 @@ class AppShell:
         host = self._bubble_host()
         show = getattr(host, "show_bubble", None)
         reader = getattr(self, "chat_reply_reader", None)
-        # 会不会真的被念出来，问在用的朗读器（4.4.69：只看配置键时，朗读器不存在 /
-        # 文本拆不出句子的回复也会去等一个不会来的「念完了」）。
-        from .chat_reply_voice import reply_speech_pending
+        # 会不会真的被念出来，问**即将被投喂的那个**朗读器（4.4.69：只看配置键时，
+        # 朗读器不存在 / 文本拆不出句子的回复也会去等一个不会来的「念完了」）。
+        from .chat_reply_voice import reader_will_speak
 
-        speech = bool(event.speak) and reply_speech_pending(event.text)
+        speech = bool(event.speak) and reader_will_speak(reader, event.text)
         relay = getattr(self, "live_relay", None)
         try:
             accents = relay.accents() if relay is not None else ACCENT_BY_WINDOW
@@ -1895,9 +1913,10 @@ class AppShell:
         host = self._bubble_host()
         show = getattr(host, "show_bubble", None)
         reader = getattr(self, "chat_reply_reader", None)
-        from .chat_reply_voice import reply_speech_pending
+        from .chat_reply_voice import reader_will_speak
 
-        speech = reply_speech_pending(item.text)
+        # 取件直接投喂壳上这个朗读器：问它一个就够。
+        speech = reader_will_speak(reader, item.text)
         if speech:
             # 4.4.69：会朗读的主动消息气泡与语音绑定——念完才收、期间不可互动。
             from . import window_alerts
@@ -1964,6 +1983,8 @@ class AppShell:
             service.stop()
         except Exception:  # noqa: BLE001 - 停止失败不该把窗口带崩
             logging.exception("停止语音通道失败")
+        # 4.4.69：通道停了就不会再有「念完了」——等语音的气泡一并放行。
+        self._release_speech_bound_bubbles()
 
     def _transcribe_for_chat(self, wav: bytes) -> str:
         """聊天窗语音输入：16k mono wav → DSH 纯转写（**不入会话**，D97）。
@@ -2148,11 +2169,13 @@ class AppShell:
             # 回复朗读随通道同生共死：开则建（并订阅），关则先摘订阅。
             if self._chat_reply_voice_wanted():
                 self._ensure_chat_reply_reader()
-            else:
-                self._release_chat_reply_reader()
+            elif self._release_chat_reply_reader():
+                # 4.4.69：摘掉朗读器 = 不会再有「念完了」，等语音的气泡一并放行。
+                self._release_speech_bound_bubbles()
         else:
             # 顺序有意：先摘订阅再停通道，收口期不会有新句子进队列。
-            self._release_chat_reply_reader()
+            if self._release_chat_reply_reader():
+                self._release_speech_bound_bubbles()
             if getattr(self, "voice_chime_service", None) is not None:
                 try:
                     self.voice_chime_service.stop()
