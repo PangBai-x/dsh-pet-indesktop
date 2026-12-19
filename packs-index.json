@@ -16,15 +16,43 @@
    "parts": [
     {
      "name": "full",
-     "file": "deepseek-2.0.0.zip",
+     "file": "dafeiyu-2.0.0-640x360.zip",
      "bytes": 1488428983,
      "unpacked_bytes": 1488428983,
      "sha256": "263b58e4d9491c18351401bc60b5a8dd109adb4bb2a6711e7a59b11478bc43f4",
      "clips": 106,
      "urls": [
-      "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/deepseek-2.0.0.zip",
-      "https://mirror.ghproxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/deepseek-2.0.0.zip",
-      "https://gh-proxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/deepseek-2.0.0.zip"
+      "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/dafeiyu-2.0.0-640x360.zip",
+      "https://mirror.ghproxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/dafeiyu-2.0.0-640x360.zip",
+      "https://gh-proxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/dafeiyu-2.0.0-640x360.zip"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "xiaoke",
+   "name": "小克",
+   "variant": "base",
+   "version": "1.0.0",
+   "canvas": [
+    640,
+    360
+   ],
+   "pipeline": "white-v6",
+   "format": "lossless-frame-v1",
+   "app_min": "4.4.0",
+   "parts": [
+    {
+     "name": "full",
+     "file": "xiaoke-1.0.0-640x360.zip",
+     "bytes": 106869039,
+     "unpacked_bytes": 106869039,
+     "sha256": "f066f2d918f452701ae0ed19c0d4e73ac97d266e768d0ebd150950188dcc9de4",
+     "clips": 14,
+     "urls": [
+      "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/xiaoke-1.0.0-640x360.zip",
+      "https://mirror.ghproxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/xiaoke-1.0.0-640x360.zip",
+      "https://gh-proxy.com/https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/xiaoke-1.0.0-640x360.zip"
      ]
     }
    ]

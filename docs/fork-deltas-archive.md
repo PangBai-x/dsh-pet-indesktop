@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 221 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 222 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -233,6 +233,7 @@
 | R31 / 12-18 · 两仓整体排查（R31 落地后首轮）——SAPI 残留清理、快照计数与并行实测校准 | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | — |
 | R31 / 12-18 · 补 R31 合并交付证据报告（4.4.62–4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 | R31 / 12-18 · 打包并发布 v4.4.65（Windows 本地 + Linux/macOS CI） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
+| R32 / 12-19 · xiaoke 素材包适配上架 + dafeiyu 改名 + 打包脚本包名回退（4.4.67） | 2026-12-19 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.67 |
 | R31 / 12-19 · 六项用户需求一轮落地（4.4.66）——联动插件版本自检、安装器先停进程、LOL 全屏热键回退、静音/纯截图发送、回复朗读共用 TTS 缓存、托盘「全屏时自动隐藏」 | 2026-12-19 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.66 |
 <!-- ledger:timeline:end -->
 
@@ -1470,6 +1471,20 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **验证**：先改测试、后改流水线——新口径 2 条先红（`2 failed, 62 passed`），改后 `64 passed in 0.86s`。变异复核三处（上游原样 / `push` 不带分支过滤 / `push: {}` 行内）全部变红，文件按字节还原。聚焦：工作流守卫 + 报告纪律 311 passed，ruff 净。全量经启动器（最终树）：`7132 passed, 15 skipped, 19 warnings in 825.64s (0:13:45)`，退出码 0；基线 7129 → 7132，多出的 3 条 = 新增守卫 1 条 + 报告纪律用例对新报告的 2 条参数化。三份证据见 vendor `docs/PR-REPORT-CI-NO-PUSH-TRIGGER-2026-12-14.md`。
 - **本机验证不了的**：GitHub 那一侧「推送后确实没开跑」——命令行这边没有 GitHub 登录，查不了；依据是 YAML 语义加本地解析校验。首次推送后在仓库 Actions 页面看一眼，应当为空。
 
+
+---
+
+### ▌R32 · 素材包上架与改名、程序改名（4.4.67）
+
+---
+
+**R32 / 2026-12-19 追加：xiaoke 素材包适配上架 + dafeiyu 改名 + 打包脚本包名回退（4.4.67）**。用户口径：「1、桌面上我下载了个xiaoke-1.0.0-640x360.zip，这是一份角色包，你看他是否适配咱们的桌宠。如果适配把他也发布到咱们的assets-v1里，作这个素材包上游作者是ZhangAo1999，注明一下。2、把咱们已经发的deepseek-2.0.0改名为dafeiyu-2.0.0-640x360」。
+
+- **xiaoke 适配结论**：原包是上游 webm 源格式（13 段 640×360/24fps VP9 Alpha + manifest/ACTIONS），不是我们的无损帧序列包；`turn/` 为空（运行时按 idle 的「东张西望」回退），而我们的 core 闭包要求 turn 类动作。处理：解压到新空目录 → 复制进 `assets/characters/xiaoke`（本地 `.gitignore` 排除，不入库）→ 补 `videos/turn/东张西望_转向.webm`（复制自 idle/东张西望）→ `convert_frameseq.py --character xiaoke --include random`（14 段，57.5MB webm → 106.6MB webp）→ `build_character_pack.py --version 1.0.0`（core 11 段 / extra 3 段，发布门全过）→ `merge_pack_archives.py --name xiaoke-1.0.0-640x360.zip`（101.9MB，sha256 `f066f2d918f452701ae0ed19c0d4e73ac97d266e768d0ebd150950188dcc9de4`，真实安装 14 段 + core 闭包 + 采纳闸门全过）。真机核验：`catalog.build_categories` 得到 idle=东张西望、turn=东张西望_转向、5 个点击、拖拽、3 个随机动作，`core_gaps=[]`，预览图可解码。
+- **授权与署名（必须保留）**：xiaoke 是 **CC BY-NC-SA 4.0**（制作人有权许可的贡献；非商业、署名、相同方式共享），原作者 **ZhangAo1999 · 小克资源包**（https://github.com/ZhangAo1999/dsh-pet-indesktop-xiaoke）；角色视觉参考 ZipZipPipe 的 Claude 拟人设计（https://space.bilibili.com/4168597），GPT 图像工具与 MiniMax H3 生成，第三方权利与 H3 条款单独适用。本副本修改：转无损帧序列重新打包 + 补 turn 段，其余未改。已在 Release `assets-v1` 上传 `xiaoke-ASSET-LICENSE.md`（原文 + 修改说明）、Release 正文写明署名/许可/修改，包内 `manifest.json` 也带 `attribution` 字段。
+- **dafeiyu 改名**：Release 资产 `deepseek-2.0.0.zip` → `dafeiyu-2.0.0-640x360.zip`（内容不变，sha256 `263b58e4d9491c18351401bc60b5a8dd109adb4bb2a6711e7a59b11478bc43f4`），本地 `dist-packs/` 同步改名；`packs-index.json` 的 `file`/`urls` 同步。
+- **打包脚本修**：`build_character_pack.py` 只认 manifest 的 `display_name`，上游格式（xiaoke）写的是 `name`，包名会退化成目录名 `xiaoke`；抽 `_pack_name()`（display_name → name → 目录名）并补 `tests/test_build_character_pack.py`（4 条）。
+- **验证**：ruff 净；`tests/test_build_character_pack.py + test_merge_pack_archives.py` 14 passed；发布门与真实安装均过。`assets-v1` 现有资产：`dafeiyu-2.0.0-640x360.zip`、`xiaoke-1.0.0-640x360.zip`、`xiaoke-ASSET-LICENSE.md`、`packs-index.json`（两包条目）。`packs-index.json` 已推 main，jsdelivr purge 后 `cdn.jsdelivr.net` 返回两包。版本 `4.4.66` → `4.4.67`。
 
 ---
 

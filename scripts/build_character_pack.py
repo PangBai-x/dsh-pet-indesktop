@@ -78,6 +78,12 @@ def _clip_digest(frames: list[Path]) -> str:
     return h.hexdigest()
 
 
+def _pack_name(manifest: dict, fallback: str) -> str:
+    """包的显示名：fork 素材写 ``display_name``，上游格式（如 xiaoke）写 ``name``，
+    都没有才退回目录名。"""
+    return str(manifest.get("display_name") or manifest.get("name") or fallback)
+
+
 def collect_clips(char_dir: Path) -> list[dict]:
     """扫世代目录，产出 clip 清单（dir/frames/key_every/part/content_sha/bytes）。"""
     videos = char_dir / "videos"
@@ -202,7 +208,7 @@ def main() -> int:
     canvas = [int(catalog.CANVAS_W), int(catalog.CANVAS_H)]
     ident = {
         "id": args.character,
-        "name": manifest.get("display_name") or args.character,
+        "name": _pack_name(manifest, args.character),
         "canvas": canvas,
         "fps": float(first_meta.get("fps") or 24.0),
         "pipeline": fp.UNBLEND_MARK,
