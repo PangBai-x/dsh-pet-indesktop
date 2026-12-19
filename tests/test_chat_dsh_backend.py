@@ -707,6 +707,17 @@ def test_dsh_provider_send_voice_empty_audio_rejected_locally(dsh_server):
     assert dsh_server.voice_posts == [], "空音频不许出网"
 
 
+def test_dsh_provider_send_voice_screenshot_only_omits_audio_field(dsh_server):
+    """没录音的「截图并发送」：只带 screenshot，不带 audio 键（2026-12-19）。"""
+    provider = _provider(dsh_server)
+    shot = b"\x89PNG-fake-screen"
+    out = list(provider.send_voice(b"", shot, threading.Event()))
+    assert "".join(x for x in out if isinstance(x, str)) == "你好呀"
+    body = dsh_server.voice_posts[-1]
+    assert "audio" not in body, "无音频时不得带空 audio 字段"
+    assert body["screenshot"] == base64.b64encode(shot).decode("ascii")
+
+
 def test_dsh_provider_send_voice_broken_stream_raises(dsh_server):
     """断流（无 done 帧）必须显式报错（红线 7）。"""
     dsh_server.abort_after_first_token = True

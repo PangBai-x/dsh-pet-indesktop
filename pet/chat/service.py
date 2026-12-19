@@ -13,6 +13,7 @@ class _Worker(QThread):
         super().__init__(parent)
         self.provider=provider; self.messages=messages; self.config=config; self.cancel=cancel; self.parts=[]
         self._responses = []
+        self._pending_block_break = False
     def cancel_response(self):
         self.cancel.set()
         for resp in list(self._responses):
@@ -29,7 +30,13 @@ class _Worker(QThread):
                 if self.cancel.is_set(): self.stopped_by_user.emit(); return
                 if isinstance(text,StreamEvent):
                     if text.text: self.activity_received.emit(text.kind,text.text)
+                    # 正文被工具活动打断 = Web 侧的两个 text 块；Web 朗读按块 join('\n')，
+                    # 这里补同一个换行，两端文本才能逐字一致（同文同键命中同一份 TTS 缓存）。
+                    if self.parts: self._pending_block_break = True
                     continue
+                if self._pending_block_break:
+                    self._pending_block_break = False
+                    text = "\n" + text
                 self.parts.append(text); self.delta_received.emit(text)
             if self.cancel.is_set(): self.stopped_by_user.emit()
             else:

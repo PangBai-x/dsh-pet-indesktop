@@ -556,6 +556,40 @@ def test_app_shell_speak_hands_the_scope_to_the_audio_channel():
     assert spoken[-1][1]["session_id"] == "" and spoken[-1][1]["entry"] == ""
 
 
+def test_voice_input_reply_speaker_hands_the_session_to_the_audio_channel():
+    """语音输入回复朗读带本次发送解析出的会话 id（2026-12-19）。
+
+    不带归属时插件按主入口档算，与 DSH Web 朗读按钮 / 聊天窗朗读的归属可能不同 →
+    同一条回复在 Web 点朗读要重新合成。归属必须来自控制器持有的 provider 缓存。
+    """
+    from pet.app import AppShell
+
+    shell = object.__new__(AppShell)
+    spoken: list[tuple[str, dict]] = []
+
+    class _Channel:
+        def speak(self, sentence, **kwargs):
+            spoken.append((sentence, kwargs))
+            return True
+
+    shell.ensure_audio_channel = lambda: _Channel()
+    shell._chat_reply_voice_wanted = lambda: True
+
+    class _Controller:
+        def reply_session_id(self):
+            return "sess-voice"
+
+    shell._voice_input_controller = _Controller()
+    AppShell._voice_reply_speaker(shell, "好的。")
+    assert spoken == [("好的。", {"log_tag": "语音输入回复", "respect_quiet": False,
+                                 "session_id": "sess-voice"})]
+
+    # 取不到会话（未解析 / 替身）：session_id 为空串，朗读照常不崩
+    shell._voice_input_controller = object()
+    AppShell._voice_reply_speaker(shell, "照常念。")
+    assert spoken[-1][0] == "照常念。" and spoken[-1][1]["session_id"] == ""
+
+
 def test_auto_reader_hands_each_sentence_its_scope_through_the_real_wiring():
     """fork R24 追加：进程级「念出回复」朗读器真的接上了带归属的那个入口。
 

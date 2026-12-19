@@ -3053,15 +3053,30 @@ class AppShell:
         return capture_screen_bytes()
 
     def _voice_reply_speaker(self, text: str) -> None:
-        """回复朗读：跟「助手回复朗读」的门（默认关），共用音频通道不新起。"""
+        """回复朗读：跟「助手回复朗读」的门（默认关），共用音频通道不新起。
+
+        带本次发送所用 provider 已解析的会话 id（``reply_session_id``）：语音输入的
+        回复与聊天窗「朗读」按钮 / DSH Web 的朗读按钮必须按同一个档取同一条 TTS 缓存
+        （2026-12-19 用户口径：此前不带归属，落到主入口档，Web 点朗读要重新合成）。
+        """
         if not self._chat_reply_voice_wanted():
             return
         # ensure_audio_channel 在语音模块未激活时返回 None，直接静音。
         service = self.ensure_audio_channel()
         speak = getattr(service, "speak", None)
         if callable(speak):
+            session_id = ""
+            controller = getattr(self, "_voice_input_controller", None)
+            reader = getattr(controller, "reply_session_id", None)
+            if callable(reader):
+                try:
+                    session_id = str(reader() or "")
+                except Exception:  # noqa: BLE001 - 归属读取失败不阻断朗读
+                    logging.exception("读取语音输入会话 id 失败")
+                    session_id = ""
             # 交互应答口径（回应用户刚做的动作，与点击自言自语同）。
-            speak(text, log_tag="语音输入回复", respect_quiet=False)
+            speak(text, log_tag="语音输入回复", respect_quiet=False,
+                  session_id=session_id)
 
     # ------------------------------------------------ 语音输入回答气泡（D86）
     def _voice_reply_bubble(self, text: str) -> None:
@@ -4418,6 +4433,23 @@ class AppShell:
             menu, '鼠标穿透', bool(self.config.get('mouse_through', False)),
             win.set_mouse_through)
 
+        fullscreen_hide = None
+        if sys.platform == "win32":
+            # 2026-12-19 用户口径：托盘右键补「全屏时自动隐藏」，方便快速设置
+            #（与设置页同一键 auto_hide_fullscreen；设置页只在 Windows 提供）。
+            def apply_fullscreen_hide(enabled) -> None:
+                apply = getattr(win, "set_auto_hide_fullscreen", None)
+                if callable(apply):
+                    apply(bool(enabled))
+                    return
+                # 替身窗口没有窗口面方法时只落配置（真窗走上面的应用链）。
+                self.config.set('auto_hide_fullscreen', bool(enabled))
+                self.config.save()
+
+            fullscreen_hide = add_tray_toggle(
+                menu, '全屏时自动隐藏', bool(self.config.get('auto_hide_fullscreen', True)),
+                apply_fullscreen_hide)
+
         menu.addSeparator()
 
         auto = add_tray_toggle(
@@ -4430,6 +4462,8 @@ class AppShell:
             # 只改看相、不触发副作用：副作用挂 triggered，程序化 setChecked 不发它。
             mouse_through.setChecked(bool(self.config.get('mouse_through', False)))
             auto.setChecked(autostart_mod.is_enabled())
+            if fullscreen_hide is not None:
+                fullscreen_hide.setChecked(bool(self.config.get('auto_hide_fullscreen', True)))
 
         menu.aboutToShow.connect(sync_tray_checks)
 

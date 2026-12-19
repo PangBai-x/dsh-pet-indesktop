@@ -484,6 +484,20 @@ def test_iss_uninstall_stops_running_app_and_offers_purge() -> None:
     assert f'#define MyAppVersion "{__version__}"' in iss
 
 
+def test_iss_install_stops_running_app_before_copying_files() -> None:
+    """升级安装前必须结束运行中的桌宠（2026-12-19 实测 MoveFile 错误代码 5）。"""
+    iss = (ROOT / "packaging" / "dsh-pet.iss").read_text(encoding="utf-8-sig")
+    live = "\n".join(
+        line for line in iss.splitlines() if line.strip() and not line.strip().startswith(";")
+    )
+    assert "function PrepareToInstall(var NeedsRestart: Boolean): String;" in live
+    assert "StopRunningAppQuiet" in live and "taskkill" in live
+    install_body = live[live.index("function PrepareToInstall"):]
+    assert "StopRunningAppQuiet" in install_body
+    assert "桌宠仍在运行" in install_body
+    assert "无法继续安装" in install_body
+
+
 def _code_without_comments(text: str) -> str:
     """去掉 Pascal 的 `{ 注释 }`（单引号串内的花括号不算注释）。"""
     out: list[str] = []

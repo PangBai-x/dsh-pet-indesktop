@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from types import SimpleNamespace
 
@@ -27,6 +28,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QPointF
 from PySide6.QtWidgets import QApplication, QMenu
+
+import pytest
 
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
@@ -400,6 +403,29 @@ def test_tray_survives_menu_build_failure(tmp_path, monkeypatch):
             shell.tray.hide()
         shell.stop()
         shell._delete_runtime_marker()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="全屏时自动隐藏仅 Windows 支持（设置页同口径）")
+def test_tray_menu_has_fullscreen_auto_hide_toggle(tmp_path):
+    """托盘右键补「全屏时自动隐藏」（2026-12-19 用户口径）：勾选即写配置并立即生效。"""
+    shell, _ = _make_persistent_shell(tmp_path)
+    try:
+        menu = _tray_menu(shell)
+        action = _action(menu, "全屏时自动隐藏")
+        assert action.isCheckable()
+        assert action.isChecked() is True, "出厂默认开（auto_hide_fullscreen 默认 True）"
+        action.trigger()
+        assert action.isChecked() is False, "勾选态必须即时翻转"
+        assert shell._config.get("auto_hide_fullscreen", True) is True, "菜单还开着不内联落地"
+        assert _wait_until(lambda: shell._config.get("auto_hide_fullscreen", True) is False)
+        assert shell._auto_hide_fullscreen is False, "走 refresh_settings 同一链立即生效"
+        # 设置页改过 → 托盘弹出前同步勾选态（只改看相）
+        shell._config.set("auto_hide_fullscreen", True)
+        menu.aboutToShow.emit()
+        assert action.isChecked() is True
+        assert shell._config.get("auto_hide_fullscreen", True) is True
+    finally:
+        _teardown(shell)
 
 
 def test_tray_menu_has_mouse_through_and_autostart(tmp_path):

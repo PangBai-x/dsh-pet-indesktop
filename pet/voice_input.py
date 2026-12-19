@@ -34,6 +34,7 @@
 
 from __future__ import annotations
 
+import array
 import logging
 import struct
 import threading
@@ -57,6 +58,34 @@ MAX_RECORD_SECONDS = 60.0
 CONFIRM_WINDOW_MS = 600.0
 
 _CapPerSecond = SAMPLE_RATE * CHANNELS * (SAMPLE_BITS // 8)
+
+#: 判定「录到声音」的门槛（2026-12-19 用户实测：没说话直接发送时 STT 会把静音
+#: 幻觉成一句「你好」）：PCM 至少 100ms，且峰值达到 SILENCE_PEAK_THRESHOLD
+#: （s16 满幅 32768，200 ≈ -44 dBFS——正常说话远高于此，纯环境底噪低于此）。
+MIN_SPEECH_PCM_BYTES = SAMPLE_RATE * (SAMPLE_BITS // 8) // 10
+SILENCE_PEAK_THRESHOLD = 200
+
+
+def wav_has_speech(wav: bytes) -> bool:
+    """录音 wav 里是否真的录到了声音；空录音/纯静音 → ``False``。
+
+    只看 44 字节标准头之后的 s16le PCM：不足 ``MIN_SPEECH_PCM_BYTES`` 或峰值
+    低于 ``SILENCE_PEAK_THRESHOLD`` 都按「没录到内容」处理——控制器据此不发
+    STT（普通发送提示无可发送内容；截图并发送只发截图）。
+    """
+    if not wav or len(wav) <= 44:
+        return False
+    pcm = wav[44:]
+    usable = len(pcm) - (len(pcm) % 2)
+    if usable < MIN_SPEECH_PCM_BYTES:
+        return False
+    samples = array.array("h")
+    samples.frombytes(pcm[:usable])
+    if samples.itemsize != 2:  # pragma: no cover - 平台字宽异常时退回逐字节判定
+        return any(abs(byte - 128) >= 8 for byte in pcm[:usable])
+    if not samples:
+        return False
+    return max(max(samples), -min(samples)) >= SILENCE_PEAK_THRESHOLD
 
 
 def pcm_to_wav(pcm: bytes, *, sample_rate: int = SAMPLE_RATE, channels: int = CHANNELS,
@@ -434,6 +463,7 @@ class VoiceInputController(QObject):
         self._recorder: VoiceRecorder | None = None
         self._pending_wav: bytes | None = None
         self._provider: object | None = None
+        self._record_failed = False
         self._state_before_record: str = VoiceStateMachine.IDLE
         self._cancel_event = threading.Event()
         self.send_failed.connect(self._on_send_failed)
@@ -501,23 +531,38 @@ class VoiceInputController(QObject):
                 return
         decision = self._sm.capture_send() if with_screenshot else self._sm.send()
         if decision.error is not None:
+            if decision.error == "no_pending":
+                self._handle_no_pending(with_screenshot=with_screenshot)
+                return
             self._reject(decision.error)
             self._commit()
             return
         if not self._pending_wav:
-            self._sm.reset(VoiceStateMachine.IDLE)
-            self._commit()
-            self._emit_notice("没有待发送的录音")
+            self._handle_no_pending(with_screenshot=with_screenshot)
             return
         self._dispatch_send(with_screenshot=with_screenshot)
+
+    def _handle_no_pending(self, *, with_screenshot: bool) -> None:
+        """没有可发送的录音（没录 / 没录到声音）。
+
+        2026-12-19 用户口径：普通发送显式提示「无可发送内容」；「截图并发送」
+        不要求先录音——只截屏发过去（不再把静音送 STT 换回一句「你好」）。
+        """
+        if with_screenshot:
+            self._dispatch_screenshot_only()
+            return
+        self._sm.reset(VoiceStateMachine.IDLE)
+        self._commit()
+        self._emit_notice("无可发送内容（先按录音键录一段）")
 
     def _finish_recording_for_send(self) -> bool:
         """结束当前录音并收 wav（同步路径）。False = 设备失败，发送中止。"""
         recorder = self._recorder
         if recorder is None or not recorder.recording:
             return True
+        self._record_failed = False
         recorder.stop()
-        return self._sm.state == VoiceStateMachine.PENDING
+        return not self._record_failed
 
     def _cancel_recording(self) -> None:
         """F9 再按：停止并丢弃本段（不产 wav、不进待发送）。"""
@@ -569,6 +614,13 @@ class VoiceInputController(QObject):
         self._commit()
 
     def _on_recorder_stopped(self, wav: bytes) -> None:
+        if not wav_has_speech(wav):
+            # 空录音/纯静音：不进待发送（STT 会把静音幻觉成「你好」——用户实测）。
+            self._pending_wav = None
+            if self._sm.state in (VoiceStateMachine.RECORDING, VoiceStateMachine.PENDING):
+                self._sm.reset(VoiceStateMachine.IDLE)
+                self._commit()
+            return
         self._pending_wav = wav
         if self._sm.state == VoiceStateMachine.RECORDING:
             # 发送路径（F10/F11 先停录音收 wav）——无提示，紧接着 dispatch
@@ -583,19 +635,52 @@ class VoiceInputController(QObject):
         self._emit_notice(message)
 
     def _on_recorder_failed(self, message: str) -> None:
+        self._record_failed = True
         self._rollback_record()
         self._emit_notice(message)
 
     # ------------------------------------------------------------ 内部：发送
     def _reject(self, error: str) -> None:
         texts = {
-            "no_pending": "没有待发送的录音：先按录音键录一段",
+            "no_pending": "无可发送内容（先按录音键录一段）",
             "in_flight": "正在发送中，稍候",
             "not_sending": "",
         }
         text = texts.get(error, error)
         if text:
             self._emit_notice(text)
+
+    def _dispatch_screenshot_only(self) -> None:
+        """没录音的「截图并发送」：只截全屏发送（不带语音、不走 STT）。"""
+        try:
+            screenshot = self._screenshot_fn() if self._screenshot_fn else None
+        except Exception as exc:  # noqa: BLE001 - 截图失败显式报错（红线 7）
+            self._sm.reset(VoiceStateMachine.IDLE)
+            self._commit()
+            self._emit_notice(f"截图失败：{exc}")
+            return
+        if not screenshot:
+            self._sm.reset(VoiceStateMachine.IDLE)
+            self._commit()
+            self._emit_notice("截图失败")
+            return
+        try:
+            provider = self._provider_factory()
+        except Exception as exc:  # noqa: BLE001
+            self._sm.reset(VoiceStateMachine.IDLE)
+            self._commit()
+            self._emit_notice(f"DSH 连接不可用：{exc}")
+            return
+        if provider is None:
+            self._sm.reset(VoiceStateMachine.IDLE)
+            self._commit()
+            self._emit_notice("语音输入需要 DSH 连接：桌宠设置 → AI 对话 → DSH 连接")
+            return
+        self._provider = provider
+        self._sm.force_sending()
+        self._commit()
+        self._emit_notice("发送中…")
+        self._start_send_worker(provider, b"", screenshot)
 
     def _dispatch_send(self, *, with_screenshot: bool) -> None:
         # 截图在前（F11 发送那刻的全屏，本地零网络）；截图失败不出网（红线 7）
@@ -621,16 +706,19 @@ class VoiceInputController(QObject):
         self._commit()
         self._emit_notice("发送中…")
         wav = self._pending_wav or b""
+        self._start_send_worker(provider, wav, screenshot)
+
+    def _start_send_worker(self, provider, wav: bytes, screenshot: bytes | None) -> None:
         if self._send_inline:
             self._send_worker(provider, wav, screenshot)
-        else:
-            thread = threading.Thread(
-                target=self._send_worker,
-                args=(provider, wav, screenshot),
-                name="voice-input-send",
-                daemon=True,
-            )
-            thread.start()
+            return
+        thread = threading.Thread(
+            target=self._send_worker,
+            args=(provider, wav, screenshot),
+            name="voice-input-send",
+            daemon=True,
+        )
+        thread.start()
 
     def _send_aborted(self, message: str) -> None:
         """发送前的门槛失败：回 pending（音频保留），显式提示。"""
@@ -650,10 +738,29 @@ class VoiceInputController(QObject):
             return
         self.send_completed.emit("".join(parts))
 
+    def reply_session_id(self) -> str:
+        """最近一次发送所用 provider 已解析的会话 id（回复朗读按档选 TTS 用）。
+
+        取不到（替身 / 未解析）给空串；只读缓存，不联网。
+        """
+        cached = getattr(self._provider, "cached_session", None)
+        if not callable(cached):
+            return ""
+        try:
+            return str(cached() or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
     def _on_send_failed(self, message: str) -> None:
-        self._sm.fail_send()  # SENDING → PENDING（音频保留可重试）
+        if self._pending_wav:
+            self._sm.fail_send()  # SENDING → PENDING（音频保留可重试）
+            self._commit()
+            self._emit_notice(f"语音发送失败：{message}")
+            return
+        # 纯截图发送没有可保留的音频：回空闲，显式报错（红线 7）
+        self._sm.reset(VoiceStateMachine.IDLE)
         self._commit()
-        self._emit_notice(f"语音发送失败：{message}")
+        self._emit_notice(f"发送失败：{message}")
 
     def _on_send_completed(self, text: str) -> None:
         self._sm.succeed_send()  # SENDING → IDLE

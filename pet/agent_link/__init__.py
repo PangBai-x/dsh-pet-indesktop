@@ -707,6 +707,16 @@ def _path_spec_target(spec: str, profile_dir: Path) -> Path | None:
         return path
 
 
+def _package_version(package_dir: Path) -> str:
+    """读一个插件目录的 ``package.json`` 版本号；不存在 / 读不到 / 无 version 给空串。"""
+    try:
+        data = json.loads((Path(package_dir) / "package.json").read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    version = data.get("version") if isinstance(data, dict) else None
+    return str(version).strip() if isinstance(version, str) else ""
+
+
 def _version_key(name: str) -> tuple:
     """挑"更新的同类"时的排序键：按数字段比较，非版本名退化为名字序。"""
     numbers = [int(part) for part in re.findall(r"\d+", name)][:4]
@@ -2489,15 +2499,34 @@ class DshMonitor(BaseAgentMonitor):
                 return c
         return None
 
+    @staticmethod
+    def bundled_plugin_version() -> str:
+        """内置桥接插件的版本号（读 ``package.json`` 的 ``version``；读不到给空串）。"""
+        plugin = DshMonitor.bundled_plugin_dir()
+        if plugin is None:
+            return ""
+        try:
+            data = json.loads((plugin / "package.json").read_text(encoding="utf-8"))
+        except Exception:
+            return ""
+        version = data.get("version") if isinstance(data, dict) else None
+        return str(version).strip() if isinstance(version, str) else ""
+
     @classmethod
     def bridge_link_stale(cls) -> list[tuple[str, str]]:
-        """已装插件、但 `link:` 目标不是当前内置插件目录（或目标已失效）的 profile。
+        """已装插件、但 `link:` 目标不是当前内置插件目录（或目标已失效 / 版本落后）的 profile。
 
         为什么需要：profile 里记的是**安装那一刻的绝对路径**（源码运行是仓库
         integrations/，打包版是 dist-onedir/<构建名>/_internal/integrations/...），
         重新打包或换构建目录后这条 link 就成了孤儿——dsh 仍会加载旧代码，或直接
         解析失败。安装/刷新只在用户重新切换联动开关时才发生（见 install_bridge），
         联动一直开着的人不会自愈，所以在启动路径补一次自检。
+
+        版本自检（2026-12-19 用户口径「dsh联动插件版本号也正常迭代，桌宠启动时，
+        如果勾选了 dsh 联动，先检查插件版本是否需要更新」）：目标路径相同但
+        profile 里实际加载的包版本（``node_modules/@dsh-pet/bridge/package.json``）
+        与内置版本不一致，同样算陈旧——刷新安装后 DSH 重启即可加载新版。版本读不到
+        （旧夹具 / 未安装完）不据此判陈旧，避免启动自检误刷。
 
         只认路径型 spec：从 registry 装的版本型 spec 视为用户有意为之，不动。
         """
@@ -2508,6 +2537,7 @@ class DshMonitor(BaseAgentMonitor):
             current = plugin.resolve()
         except OSError:
             current = plugin
+        bundled_version = cls.bundled_plugin_version()
         stale: list[tuple[str, str]] = []
         for profile in _real_profiles():
             pkg = _read_manifest(profile)
@@ -2519,6 +2549,13 @@ class DshMonitor(BaseAgentMonitor):
                 continue
             if not target.exists() or target != current:
                 stale.append((profile.name, spec))
+                continue
+            if bundled_version:
+                installed = _package_version(
+                    profile / "node_modules" / "@dsh-pet" / "bridge"
+                ) or _package_version(target)
+                if installed and installed != bundled_version:
+                    stale.append((profile.name, spec))
         return stale
 
     @classmethod

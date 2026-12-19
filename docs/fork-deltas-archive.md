@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 220 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 221 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -233,6 +233,7 @@
 | R31 / 12-18 · 两仓整体排查（R31 落地后首轮）——SAPI 残留清理、快照计数与并行实测校准 | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | — |
 | R31 / 12-18 · 补 R31 合并交付证据报告（4.4.62–4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 | R31 / 12-18 · 打包并发布 v4.4.65（Windows 本地 + Linux/macOS CI） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
+| R31 / 12-19 · 六项用户需求一轮落地（4.4.66）——联动插件版本自检、安装器先停进程、LOL 全屏热键回退、静音/纯截图发送、回复朗读共用 TTS 缓存、托盘「全屏时自动隐藏」 | 2026-12-19 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.66 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -4146,3 +4147,17 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **Windows 本地打包**：`scripts/build_onedir.ps1 -Variant webm-chat`（5m15s；TTS 校验 edge-tts 7.3.1 / 27 required / 1856 frozen 无缺失；OCR、DLL 链、主窗与 `--settings` 冒烟全部通过；core 闭包精简成功）→ `whale-pet-standalone-webm-chat-portable.zip` 349,666,786 B / `ecffc4fdcc25ddcf586443b76943a562ee23387ed3c84b3540ce81e1f2ef2acc`；`ISCC.exe /DMyAppVersion=4.4.65 packaging/dsh-pet.iss`（82.95s）→ `whale-pet-standalone-webm-chat-setup.exe` 299,574,134 B / `cdcfccbfabd60b11d4ffa6cc32730a92b656225da9ead49a79a0f7c8f7fec55b`（ProductVersion 4.4.65）。
 - **GitHub Release `v4.4.65`**（id `487290165`，https://github.com/PangBai-x/dsh-pet-indesktop/releases/tag/v4.4.65 ，draft=false / prerelease=false）：本地 API 建 Release 并上传 Windows 2 资产；tag 触发 `Build Linux App`（run `50206573256`）与 `Build macOS App`（run `50206573255`）均 success，自动挂载 `whale-pet-standalone-webm-chat-linux-x86_64.zip` 494,528,874 B / `130428b784b7cd2712836b06a84a0f6bc29aa899a03ccb32a526b177fcd693c7`、`whale-pet-standalone-webm-chat-macos-arm64.zip` 348,668,051 B / `11011f557f3b9312946c94c8705b3b5c2b54648a30f264360f32bcb900108dc4`；Release 最终 4 资产 uploaded，digest 与本地 SHA-256 一致，正文下载表与校验和表已补全。
 - **更新器核对**：`pet.updater.latest_release()` 解析到 v4.4.65（4 资产），`select_windows_installer(include_chat=True)` 命中 `whale-pet-standalone-webm-chat-setup.exe`（size/sha256 齐全），`is_newer('v4.4.65','4.4.65') == False`。main 已推送 origin（只推 main，未推 tag；tag 由 Release 创建）。
+
+
+**R31 / 2026-12-19 追加：六项用户需求一轮落地（4.4.66）——联动插件版本自检、安装器先停进程、LOL 全屏热键回退、静音/纯截图发送、回复朗读共用 TTS 缓存、托盘「全屏时自动隐藏」**。用户口径（2026-12-18 晚）：「1、dsh联动插件版本号也正常迭代，桌宠启动时，如果勾选了dsh联动，先检查插件版本是否需要更新。2、桌宠的下载并安装会报错，是因为当时桌宠在运行状态吧。3、像腾讯视频、LOL在全屏状态时，桌宠会被覆盖，没有在最上层显示。这个修复难度大不大，如果风险高可以不修。但是在lol全屏时，桌宠录音、发送等热建失效，腾讯视频正常，这个要修。4、未录制语音直接截图并发送时，会附带一句你好。普通发送估计也是。改成没录制时发送提示无可发送内容，截图并发送只发送截图。5、发送后桌宠的语音回复好像和dsh-web的朗读不是同一条吧……应该保持桌宠的回复、Ai对话里的朗读按钮、dsh-web里的朗读按钮共用同一条缓存，避免浪费时间和额度。6、桌宠系统托盘右键把全屏时隐藏加，方便快速设置。」
+
+- **① 联动插件版本自检**：`integrations/dsh-pet-bridge/package.json` 0.2.0 → 0.3.0；`pet/agent_link/__init__.py` 新增 `_package_version()` / `DshMonitor.bundled_plugin_version()`，`bridge_link_stale()` 在「`link:` 目标不是当前内置目录」之外补「profile 里已安装版本（`node_modules/@dsh-pet/bridge/package.json`，读不到回退 link 目标）≠ 内置版本」也判陈旧，任一方读不到版本不据此误判；`add_tray` 后 `schedule_link_refresh_check()` 启动即自检刷新安装。
+- **② 安装器先停进程**：`packaging/dsh-pet.iss` 抽 `StopRunningAppQuiet()`（`taskkill /F /T /IM` + 重试等待），`StopRunningApp` 复用并在失败时弹中文提示；新增 `PrepareToInstall()` 安装前静默结束运行中的桌宠，失败返回中文错误串中止安装；`pet/update_settings.py` 启动安装器成功后 `_quit_application()`。
+- **③ LOL 全屏热键回退（置顶不修）**：推断根因 = LOL 以管理员/高完整性或独占全屏运行，UIPI 屏蔽普通权限进程的 `WM_HOTKEY`（腾讯视频普通完整性正常）。`pet/platform_win.py` 新增 `WH_KEYBOARD_LL` 低级键盘钩子（`_KBDLLHOOKSTRUCT` / `_windows_key_modifiers()` 用 `GetAsyncKeyState` 映射 `MOD_*` / `_install_windows_keyboard_hook()` / `_unhook_windows_keyboard_hook()`，回调只读不吞键、恒 `CallNextHookEx`、异常吞掉，非 Windows 或替身无 `SetWindowsHookExW` 返回 None）；`pet/hotkeys.py` 在 `RegisterHotKey` 成功的组合上再挂钩子兜底，过滤自动重复（`_hook_down_vks`），与 `WM_HOTKEY` 用 `_HOOK_DEDUPE_SECONDS = 0.25` 去重防双触发，`clear()` 卸钩子，安装失败告警一次降级，`RegisterHotKey` 占用失败的组合不挂钩子。**全屏置顶不修**（独占全屏 D3D 交换链 + 反作弊下 `WS_EX_TOPMOST`/`SetWindowPos` 无效，风险高，用户口径「风险高可以不修」）。
+- **④ 静音/空发送与纯截图**：`pet/voice_input.py` 新增 `wav_has_speech()`（`MIN_SPEECH_PCM_BYTES = SAMPLE_RATE * 2 // 10`、`SILENCE_PEAK_THRESHOLD = 200`，s16le 峰值判定）；录音停止静音丢弃不进待发送；`_handle_no_pending(with_screenshot)`：普通发送提示「无可发送内容（先按录音键录一段）」，截图并发送走 `_dispatch_screenshot_only()`（截图 → provider → `force_sending()` → `_start_send_worker(provider, b"", screenshot)`）；抽出 `_start_send_worker`；`reply_session_id()` 读 `provider.cached_session()`。`pet/chat/dsh_backend.py::send_voice` 允许无 audio 纯截图、payload 只放非空字段。插件 `pet-suite/package/src/api.ts` `/voice`：`hasAudio`/`hasScreenshot` 都空才 400 `invalid-audio`；仅 `hasAudio` 时解码校验 WAV / 检查 `sttChain` / 过 `sttGate` / 调 STT / `sttCommit`；`content: buildPromptContent(transcript.trim() ? transcript : '请看这张截图。', refBlocks)`。
+- **⑤ 回复朗读共用 TTS 缓存**：根因 = 桌宠语音输入回复朗读不带会话归属（落 `main_entry()`）与 Web 按 session 解析的档/环不一致，且桌宠 `_Worker` 拼接正文不补换行而 Web `blocksText` 用 `join('\n')` 导致文本不同。`pet/app.py::_voice_reply_speaker` 改为经 `reply_session_id()` 取会话并 `speak(text, log_tag="语音输入回复", respect_quiet=False, session_id=session_id)`；`pet/chat/service.py::_Worker` 正文被 `StreamEvent` 工具活动打断时下一块前补 `"\n"`。插件 `ttsCacheKey(ring, req)` 本就只含最终生效环 + 音色 + 文本（不含 `slotId`），未改，补测试 `pet-suite/test/tts-slot.test.mjs` 证明同档同文跨入口只合成一次。
+- **⑥ 托盘「全屏时自动隐藏」**：legacy `pet/app.py::_build_tray` 在「鼠标穿透」后加可勾选项（仅 win32），`apply_fullscreen_hide` 优先 `win.set_auto_hide_fullscreen`、`sync_tray_checks` 同步；overlay `pet/overlay_shell.py::_refresh_tray_menu` 加同名项、`_sync_tray_toggle_checks` 加第三项、`_on_auto_hide_fullscreen_changed` 写配置 + `refresh_settings()` 立即收敛；与设置页同一配置键 `auto_hide_fullscreen`。
+- **插件（主仓 `dsh-pet-suite` 0.2.2）**：`pet-suite/package/src/api.ts`（`/voice` 纯截图）、`package.json` + `package-lock.json` 0.2.1 → 0.2.2、新增 `pet-suite/test/voice-route.test.mjs`（4 条：纯截图放行且不触 STT/闸门、闸门关闭也放行、两者都空 400、有 audio 未配 STT 503）、`pet-suite/test/tts-slot.test.mjs` 加缓存共用用例；`tsc -p .` 净、`node --test` 656/656。
+- **测试**：桌宠新增/改写 `tests/test_agent_link_dep_specs.py`、`test_chat_dsh_backend.py`、`test_chat_service.py`、`test_chat_voice_buttons.py`、`test_final_cleanup_boundaries.py`、`test_hotkeys.py`、`test_overlay_tray_routing.py`、`test_pet_interaction_locks.py`、`test_update_feature.py`、`test_voice_input.py`（10 文件切片 304 passed；`test_hotkeys.py + test_voice_input.py` 116 passed in 4.69 s）。
+- **验证**：`ruff check pet tests scripts` 净；全量并行 `scripts/run_parallel_suite.py` → 363 文件 / 7355 用例 **7340 passed / 15 skipped / 0 failed / 0 errors**（179.2 s）；`wav_has_speech` 实测 1 s WAV 371.70 µs/call、5 s 1885.49 µs/call；插件 656/656。新建 `docs/PR-REPORT-VOICE-HOTKEY-TRAY-4.4.66-2026-12-19.md`（登记 `docs/INDEX.md`）；版本 `4.4.65` → `4.4.66`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步；未打包、未发 Release）。
+- **遗留（如实登记）**：LOL 真机全屏热键、Inno `PrepareToInstall` 真机编译/安装、托盘全屏隐藏真全屏切换未在本机真机验证（见 PR 报告 §五/§七）；全屏置顶按用户口径不修。

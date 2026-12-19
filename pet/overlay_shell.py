@@ -3979,13 +3979,20 @@ class OverlayShell(QObject):
         mouse_through = add_tray_toggle(
             menu, "鼠标穿透", bool(self._config.get("mouse_through", False)),
             self._on_user_through_changed)
+        auto_hide = None
+        if sys.platform == "win32":
+            # 2026-12-19 用户口径：托盘右键补「全屏时自动隐藏」（与设置页同键，
+            # 写配置后走 refresh_settings 同一条能力刷新链，立即生效）。
+            auto_hide = add_tray_toggle(
+                menu, "全屏时自动隐藏", bool(self._config.get("auto_hide_fullscreen", True)),
+                self._on_auto_hide_fullscreen_changed)
         menu.addSeparator()
         autostart = add_tray_toggle(
             menu, "开机自启", self._autostart_enabled(), self._set_autostart_from_tray)
         # 弹出前同步勾选态（设置页/右键菜单改过的不刷新会过期，legacy 同款）。
         # 只改看相、不触发副作用：副作用挂 triggered，程序化 setChecked 不发它。
         menu.aboutToShow.connect(
-            lambda: self._sync_tray_toggle_checks(mouse_through, autostart))
+            lambda: self._sync_tray_toggle_checks(mouse_through, autostart, auto_hide))
         menu.addSeparator()
         # 「退出」刻意不延迟：它不是窗面动作，而是结束本进程（会话中被抑制的对象
         # 在退出路径上不存在），legacy 托盘同样是裸 addAction——两边同判断。
@@ -4029,14 +4036,16 @@ class OverlayShell(QObject):
         except Exception:
             logging.exception("overlay: 托盘写入开机自启失败")
 
-    def _sync_tray_toggle_checks(self, mouse_through, autostart) -> None:
-        """托盘弹出前同步两个勾选项（legacy ``sync_tray_checks`` 口径）。
+    def _sync_tray_toggle_checks(self, mouse_through, autostart, auto_hide=None) -> None:
+        """托盘弹出前同步勾选项（legacy ``sync_tray_checks`` 口径）。
 
         设置页/右键菜单改过的开关若不刷新，托盘里的勾选态会过期（用户会以为
-        「点了没反应」）。
+        「点了没反应」）。``auto_hide`` 仅在 Windows 存在（设置页同口径）。
         """
-        pairs = ((mouse_through, bool(self._config.get("mouse_through", False))),
-                 (autostart, self._autostart_enabled()))
+        pairs = [(mouse_through, bool(self._config.get("mouse_through", False))),
+                 (autostart, self._autostart_enabled())]
+        if auto_hide is not None:
+            pairs.append((auto_hide, bool(self._config.get("auto_hide_fullscreen", True))))
         for action, value in pairs:
             try:
                 action.setChecked(bool(value))
@@ -4501,6 +4510,14 @@ class OverlayShell(QObject):
         if callable(save):
             save()
         self._apply_effective_mouse_through()
+
+    def _on_auto_hide_fullscreen_changed(self, on: bool) -> None:
+        """托盘「全屏时自动隐藏」直写：持久化 + 与设置页同一条能力刷新链。"""
+        self._config.set("auto_hide_fullscreen", bool(on))
+        save = getattr(self._config, "save", None)
+        if callable(save):
+            save()
+        self.refresh_settings()
 
     def _on_fullscreen_changed(self, hit: bool) -> None:
         """全屏出现 → 隐藏；退出 → 恢复（window_screen.on_fullscreen_changed 等价）。

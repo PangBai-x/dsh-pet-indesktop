@@ -502,3 +502,146 @@ def _unregister_windows_hotkey(hotkey_id: int, hwnd: int = 0, user32=None) -> bo
         user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
         user32.UnregisterHotKey.restype = wintypes.BOOL
     return bool(user32.UnregisterHotKey(hwnd, int(hotkey_id)))
+
+
+# ---- Win32：低级键盘钩子（全局热键的回退通道） -------------------------------
+# 2026-12-19 用户实测：LOL 全屏时热键失效（腾讯视频正常）。LOL 以管理员权限运行
+# 时前台窗口属于高完整性进程，UIPI 会把普通权限进程的 WM_HOTKEY 屏蔽；WH_KEYBOARD_LL
+# 低级键盘钩子不受这一限制（AutoHotkey 等全局热键工具的标准做法），作为回退通道
+# 与 RegisterHotKey 并存（hotkeys.py 负责去重）。
+WH_KEYBOARD_LL = 13
+_WM_KEYDOWN = 0x0100
+_WM_KEYUP = 0x0101
+_WM_SYSKEYDOWN = 0x0104
+_WM_SYSKEYUP = 0x0105
+_VK_SHIFT = 0x10
+_VK_CONTROL = 0x11
+_VK_MENU = 0x12
+_VK_LWIN = 0x5B
+_VK_RWIN = 0x5C
+_MOD_ALT = 0x0001
+_MOD_CONTROL = 0x0002
+_MOD_SHIFT = 0x0004
+_MOD_WIN = 0x0008
+
+
+class _KBDLLHOOKSTRUCT(ctypes.Structure):
+    """Win32 ``KBDLLHOOKSTRUCT``（只读 vkCode）。"""
+
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),
+        ("scanCode", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+def _windows_key_modifiers(user32=None) -> int:
+    """当前按住的修饰键位（与 ``hotkey_spec.MOD_*`` 同位；低级钩子匹配用）。
+
+    ``GetAsyncKeyState`` 高位置 1 = 当前按下；钩子回调跑在安装线程的消息泵里，
+    此刻读到的就是本次按键的修饰状态。
+    """
+    u32 = user32
+    if u32 is None:
+        if os.name != "nt":
+            return 0
+        u32 = ctypes.windll.user32
+    mods = 0
+    for vk, bit in ((_VK_CONTROL, _MOD_CONTROL), (_VK_MENU, _MOD_ALT),
+                    (_VK_SHIFT, _MOD_SHIFT), (_VK_LWIN, _MOD_WIN),
+                    (_VK_RWIN, _MOD_WIN)):
+        try:
+            if int(u32.GetAsyncKeyState(vk)) & 0x8000:
+                mods |= bit
+        except Exception:
+            continue
+    return mods
+
+
+#: 低级键盘钩子回调原型（只在 Windows 建：Linux 的 ctypes 没有 WINFUNCTYPE）。
+_HOOKPROC = None
+
+
+def _keyboard_hook_proc_type():
+    global _HOOKPROC
+    if os.name != "nt":
+        return None
+    if _HOOKPROC is None:
+        _HOOKPROC = ctypes.WINFUNCTYPE(
+            ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+    return _HOOKPROC
+
+
+def _install_windows_keyboard_hook(handler, user32=None):
+    """安装 ``WH_KEYBOARD_LL`` 低级键盘钩子；返回 ``(handle, proc)``，失败返回 ``None``。
+
+    ``handler(vk, down, mods)`` 在每个键盘事件上同步调用（``mods`` 取
+    :func:`_windows_key_modifiers`）；**永不吞键**（总是 ``CallNextHookEx``）。
+    非 Windows（且没注入 user32 替身）直接返回 ``None``。
+    """
+    if user32 is None and os.name != "nt":
+        return None
+    proto = _keyboard_hook_proc_type()
+    if proto is None:
+        return None
+    if user32 is not None and not hasattr(user32, "SetWindowsHookExW"):
+        return None  # 测试替身没有钩子 API：按不支持处理（不刷告警）
+    u32 = user32
+    if u32 is None:
+        u32 = ctypes.WinDLL("user32")
+        u32.SetWindowsHookExW.restype = ctypes.c_void_p
+        u32.SetWindowsHookExW.argtypes = [
+            ctypes.c_int, proto, ctypes.c_void_p, wintypes.DWORD,
+        ]
+        u32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+        u32.UnhookWindowsHookEx.restype = wintypes.BOOL
+        u32.CallNextHookEx.restype = ctypes.c_ssize_t
+        u32.CallNextHookEx.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM,
+        ]
+        u32.GetAsyncKeyState.restype = ctypes.c_short
+        u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+
+    def _proc(n_code, w_param, l_param):
+        try:
+            if n_code >= 0 and w_param in (_WM_KEYDOWN, _WM_SYSKEYDOWN,
+                                           _WM_KEYUP, _WM_SYSKEYUP):
+                info = ctypes.cast(l_param, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
+                down = w_param in (_WM_KEYDOWN, _WM_SYSKEYDOWN)
+                handler(int(info.vkCode), down, _windows_key_modifiers(u32))
+        except Exception:
+            pass  # 钩子回调绝不向外抛（会拖垮系统输入链）
+        try:
+            return u32.CallNextHookEx(None, n_code, w_param, l_param)
+        except Exception:
+            return 0
+
+    proc = proto(_proc)
+    try:
+        handle = u32.SetWindowsHookExW(WH_KEYBOARD_LL, proc, None, 0)
+    except Exception:
+        logging.warning("低级键盘钩子安装异常", exc_info=True)
+        return None
+    if not handle:
+        return None
+    return (handle, proc)
+
+
+def _unhook_windows_keyboard_hook(handle, user32=None) -> bool:
+    """卸载低级键盘钩子（幂等：无句柄返回 False）。"""
+    if not handle:
+        return False
+    u32 = user32
+    if u32 is None:
+        if os.name != "nt":
+            return False
+        u32 = ctypes.WinDLL("user32")
+        u32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+        u32.UnhookWindowsHookEx.restype = wintypes.BOOL
+    try:
+        return bool(u32.UnhookWindowsHookEx(handle[0] if isinstance(handle, tuple) else handle))
+    except Exception:
+        logging.debug("低级键盘钩子卸载异常", exc_info=True)
+        return False

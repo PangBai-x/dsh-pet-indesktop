@@ -218,6 +218,21 @@ class UpdatePage(QWidget):
         self._set_state("安装器已启动，软件将关闭并自动重启。", checking=False)
         self.install_button.setEnabled(False)
         self.window().close()
+        self._quit_application()
+
+    @staticmethod
+    def _quit_application() -> None:
+        """安装器已拉起：退出整个桌宠进程，释放安装目录里被占用的 exe / DLL。
+
+        2026-12-19 用户实测：升级安装时桌宠仍在运行，Inno 的 MoveFile 报
+        「错误代码 5 拒绝访问」。安装器侧也会在 PrepareToInstall 里 taskkill
+        兜底，但应用自己先正常退出才是首选（收口更干净、不依赖强杀）。
+        """
+        from PySide6.QtCore import QCoreApplication
+
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.quit()
 
     def open_download_page(self) -> None:
         url = str((self.release or {}).get("html_url") or updater.UPDATE_REPO_URL)

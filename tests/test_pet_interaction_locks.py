@@ -3,6 +3,8 @@
 窗口不透明度，以及托盘菜单复选状态与设置同步。"""
 from __future__ import annotations
 
+import sys
+import sys
 import time
 
 import pytest
@@ -375,6 +377,59 @@ def test_pet_opacity_applied_and_synced(app, tmp_path):
     assert win.shift_drag is True
     assert abs(win.windowOpacity() - 0.6) < 0.01
     win.close()
+    app.processEvents()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="全屏时自动隐藏仅 Windows 支持（设置页同口径）")
+def test_tray_menu_has_fullscreen_auto_hide_toggle(tmp_path):
+    """legacy 托盘右键补「全屏时自动隐藏」（2026-12-19 用户口径）：勾选即应用到窗口。"""
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from pet.app import AppShell
+    from pet.config import Config
+
+    app = QApplication.instance() or QApplication([])
+    config = Config(tmp_path)
+    config.set("auto_hide_fullscreen", True)
+
+    class Win:
+        def __init__(self, config):
+            self.config = config
+            self.auto_hide_calls = []
+
+        def icon_pixmap(self, _size=None):
+            return QPixmap(2, 2)
+
+        def set_mouse_through(self, on):
+            self.config.set("mouse_through", bool(on))
+            self.config.save()
+
+        def set_auto_hide_fullscreen(self, on):
+            self.auto_hide_calls.append(bool(on))
+            self.config.set("auto_hide_fullscreen", bool(on))
+            self.config.save()
+
+        def go_default_corner(self):
+            pass
+
+    win = Win(config)
+    win._speech_bubble = QWidget()
+    manager = AppShell(app, config, enable_chat=True)
+    tray = manager._build_tray(win)
+    menu = tray.contextMenu()
+    action = next(a for a in menu.actions() if a.text() == "全屏时自动隐藏")
+    assert action.isCheckable() and action.isChecked() is True
+    config.set("auto_hide_fullscreen", False)
+    menu.aboutToShow.emit()
+    assert action.isChecked() is False, "设置页改过 → 弹出前同步勾选态"
+    assert config.get("auto_hide_fullscreen") is False, "同步不得反过来写配置"
+    action.trigger()
+    assert action.isChecked() is True, "勾选态即时翻转"
+    assert _wait_for_dispatch(lambda: win.auto_hide_calls == [True]), \
+        "菜单关闭后必须应用到窗口（写配置 + 启停全屏监视）"
+    assert config.get("auto_hide_fullscreen") is True
+    tray.hide()
     app.processEvents()
 
 

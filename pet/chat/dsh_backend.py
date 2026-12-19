@@ -576,16 +576,20 @@ class DshProvider:
 
         ``screenshot``（F11 截图并发送）：JPEG/PNG 字节，与语音**同一条消息**
         进视觉路由（M3.1 附件协议在插件侧复用）；None = 纯语音。
+
+        2026-12-19 用户口径：没录到语音时的「截图并发送」只发截图——``audio``
+        为空、``screenshot`` 非空时插件侧跳过 STT 直接按图提问（见 api.ts /voice）。
         """
-        if not audio:
+        if not audio and not screenshot:
             raise DshBackendError("语音发送失败：音频为空")
         session_id = self.resolve_session()
         client_msg_id = f"pet-{uuid.uuid4().hex}"
         self.last_client_msg_id = client_msg_id
         payload: dict[str, Any] = {
-            "audio": base64.b64encode(audio).decode("ascii"),
             "client_msg_id": client_msg_id,
         }
+        if audio:
+            payload["audio"] = base64.b64encode(audio).decode("ascii")
         if screenshot:
             payload["screenshot"] = base64.b64encode(screenshot).decode("ascii")
         path = f"/pet/v1/sessions/{session_id}/voice"

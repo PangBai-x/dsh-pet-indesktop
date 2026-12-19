@@ -20,12 +20,23 @@ from PySide6.QtWidgets import QApplication
 from pet.voice_input import (
     MAX_RECORD_SECONDS,
     SAMPLE_RATE,
+    SILENCE_PEAK_THRESHOLD,
     Decision,
     VoiceInputController,
     VoiceRecorder,
     VoiceStateMachine,
     pcm_to_wav,
+    wav_has_speech,
 )
+
+
+def _speech_pcm(samples: int = 1600) -> bytes:
+    """有声音的 s16le PCM：峰值 300 ≥ SILENCE_PEAK_THRESHOLD，默认 1600 采样 = 100ms 门槛。"""
+    return b"\x2c\x01" * samples
+
+
+def _silence_pcm(samples: int = 1600) -> bytes:
+    return b"\x00\x00" * samples
 
 
 @pytest.fixture
@@ -51,6 +62,23 @@ def test_pcm_to_wav_header_is_standard_44_bytes():
     assert struct.unpack("<H", wav[34:36])[0] == 16  # bits
     assert wav[36:40] == b"data"
     assert struct.unpack("<I", wav[40:44])[0] == len(pcm)
+
+
+# ---------------------------------------------------------------- 纯函数：静音判定
+def test_wav_has_speech_requires_peak_and_minimum_length():
+    """空录音 / 纯静音 / 过短 → 不算有声音；正常音量 ≥ 100ms → 有声音。"""
+    assert wav_has_speech(b"") is False
+    assert wav_has_speech(pcm_to_wav(b"")) is False
+    assert wav_has_speech(pcm_to_wav(_silence_pcm(1600))) is False
+    assert wav_has_speech(pcm_to_wav(_speech_pcm(1599))) is False, "不足 100ms 不算有声音"
+    assert wav_has_speech(pcm_to_wav(_speech_pcm(1600))) is True
+    below = b"\x00\x00" * 1600
+    below = struct.pack("<h", SILENCE_PEAK_THRESHOLD - 1) + below[2:]
+    assert wav_has_speech(pcm_to_wav(below)) is False, "峰值低于门槛按静音处理"
+    at = struct.pack("<h", SILENCE_PEAK_THRESHOLD) + below[2:]
+    assert wav_has_speech(pcm_to_wav(at)) is True, "峰值达到门槛即算有声音（负峰值同理）"
+    neg = struct.pack("<h", -SILENCE_PEAK_THRESHOLD) + below[2:]
+    assert wav_has_speech(pcm_to_wav(neg)) is True
 
 
 # ---------------------------------------------------------------- 状态机（纯）
@@ -270,10 +298,15 @@ def test_recorder_start_when_already_recording_is_noop(qapp_):
 
 # ---------------------------------------------------------------- 控制器全流程
 class _FakeProvider:
-    def __init__(self, reply=("你好", "，我在"), error: Exception | None = None):
+    def __init__(self, reply=("你好", "，我在"), error: Exception | None = None,
+                 session_id: str = ""):
         self.calls: list[tuple[bytes, bytes | None]] = []
         self._reply = reply
         self._error = error
+        self._session_id = session_id
+
+    def cached_session(self) -> str:
+        return self._session_id
 
     def send_voice(self, audio: bytes, screenshot: bytes | None, cancel_event):
         self.calls.append((audio, screenshot))
@@ -321,7 +354,7 @@ def test_controller_send_finishes_recording_then_sends(qapp_):
 
     controller.on_record_toggle()
     assert controller.state == VoiceStateMachine.RECORDING
-    bundle["io"].push(b"\x01\x00" * 320)
+    bundle["io"].push(_speech_pcm(1600))
     assert bundle["recorder"].recording
 
     controller.on_send()
@@ -331,7 +364,7 @@ def test_controller_send_finishes_recording_then_sends(qapp_):
     assert len(provider.calls) == 1
     audio, shot = provider.calls[0]
     assert audio[:4] == b"RIFF"
-    assert struct.unpack("<I", audio[40:44])[0] == 640, "发的是停止那刻的整段录音"
+    assert struct.unpack("<I", audio[40:44])[0] == 3200, "发的是停止那刻的整段录音"
     assert shot is None
     assert replies == ["你好，我在"], "token 增量拼成完整回复"
     assert spoken == ["你好，我在"], "回复走朗读通道（功能开启时）"
@@ -343,7 +376,7 @@ def test_controller_capture_send_finishes_recording_then_sends(qapp_):
     """F11 在录音中 = 先结束录音，再截全屏发送（图+转写同条）。"""
     controller, bundle, notices, _replies, _spoken = _make_controller()
     controller.on_record_toggle()
-    bundle["io"].push(b"\x01\x00" * 160)
+    bundle["io"].push(_speech_pcm(1600))
 
     controller.on_capture_send()
     assert controller.state == VoiceStateMachine.IDLE
@@ -445,16 +478,69 @@ def test_controller_set_max_seconds_applies_next_recording(qapp_):
 
 
 def test_controller_send_without_pending_notices(qapp_):
+    """没录音直接按发送：显式提示「无可发送内容」，不出网。"""
     controller, _bundle, notices, _replies, _spoken = _make_controller()
     controller.on_send()
     assert controller.state == VoiceStateMachine.IDLE
-    assert notices and "没有待发送的录音" in notices[-1]
+    assert controller._provider is None, "无内容不得出网"
+    assert notices and "无可发送内容" in notices[-1]
 
 
-def test_controller_capture_send_without_pending_notices(qapp_):
-    controller, _bundle, notices, _replies, _spoken = _make_controller()
+def test_controller_capture_send_without_pending_sends_screenshot_only(qapp_):
+    """没录音直接「截图并发送」：只发截图（audio 为空串，不带语音、不走 STT）。"""
+    controller, _bundle, notices, replies, spoken = _make_controller()
     controller.on_capture_send()
-    assert notices and "没有待发送的录音" in notices[-1]
+    assert controller.state == VoiceStateMachine.IDLE
+    provider = controller._provider
+    assert provider is not None
+    assert provider.calls == [(b"", b"JPEGDATA")], "只发截图，不带任何音频"
+    assert any("发送中" in n for n in notices)
+    assert replies == ["你好，我在"]
+    assert spoken == ["你好，我在"]
+
+
+def test_controller_capture_send_without_pending_screenshot_failure_is_explicit(qapp_):
+    controller, _bundle, notices, _replies, _spoken = _make_controller(
+        screenshot_fn=lambda: None)
+    controller.on_capture_send()
+    assert controller.state == VoiceStateMachine.IDLE
+    assert controller._provider is None, "截图失败不得出网"
+    assert notices and "截图失败" in notices[-1]
+
+
+def test_controller_capture_send_without_pending_dsh_disabled_is_explicit(qapp_):
+    controller, _bundle, notices, _replies, _spoken = _make_controller()
+    controller._provider_factory = lambda: None
+    controller.on_capture_send()
+    assert controller.state == VoiceStateMachine.IDLE
+    assert notices and "DSH" in notices[-1]
+
+
+def test_controller_silent_recording_is_discarded_not_sent(qapp_):
+    """录到的是纯静音（没说话）：不进待发送、不出网、普通发送提示无可发送内容。"""
+    controller, bundle, notices, _replies, _spoken = _make_controller()
+    controller.on_record_toggle()
+    bundle["io"].push(_silence_pcm(1600))
+
+    controller.on_send()
+    assert controller.state == VoiceStateMachine.IDLE
+    assert controller._pending_wav is None, "静音不进待发送"
+    assert controller._provider is None, "静音不得送 STT（否则会幻觉出「你好」）"
+    assert notices and "无可发送内容" in notices[-1]
+
+
+def test_controller_silent_recording_capture_send_sends_screenshot_only(qapp_):
+    """录到纯静音后「截图并发送」：只发截图，音频为空。"""
+    controller, bundle, notices, _replies, _spoken = _make_controller()
+    controller.on_record_toggle()
+    bundle["io"].push(_silence_pcm(1600))
+
+    controller.on_capture_send()
+    assert controller.state == VoiceStateMachine.IDLE
+    provider = controller._provider
+    assert provider is not None
+    assert provider.calls == [(b"", b"JPEGDATA")]
+    assert notices and "截图" not in notices[-1], "正常发送截图不报错"
 
 
 def test_controller_send_failure_keeps_pending(qapp_):
@@ -462,7 +548,7 @@ def test_controller_send_failure_keeps_pending(qapp_):
     controller, bundle, notices, _replies, _spoken = _make_controller(provider=broken)
 
     controller.on_record_toggle()
-    bundle["io"].push(b"\x01\x00")
+    bundle["io"].push(_speech_pcm(1600))
     controller.on_send()
     assert controller.state == VoiceStateMachine.PENDING, "失败音频保留（可重试）"
     assert notices and "DSH 连接失败" in notices[-1], "失败显式报出（红线 7）"
@@ -471,6 +557,25 @@ def test_controller_send_failure_keeps_pending(qapp_):
     controller._provider_factory = lambda: _FakeProvider()
     controller.on_send()
     assert controller.state == VoiceStateMachine.IDLE
+
+
+def test_controller_screenshot_only_send_failure_returns_idle(qapp_):
+    """纯截图发送失败：没有可保留的音频 → 回空闲 + 显式报错。"""
+    broken = _FakeProvider(error=RuntimeError("DSH 连接失败"))
+    controller, _bundle, notices, _replies, _spoken = _make_controller(provider=broken)
+    controller.on_capture_send()
+    assert controller.state == VoiceStateMachine.IDLE
+    assert notices and "发送失败" in notices[-1] and "DSH 连接失败" in notices[-1]
+
+
+def test_controller_reply_session_id_reads_provider_cache(qapp_):
+    provider = _FakeProvider(session_id="sess-123")
+    controller, bundle, _notices, _replies, _spoken = _make_controller(provider=provider)
+    assert controller.reply_session_id() == "", "还没发送时无会话"
+    controller.on_record_toggle()
+    bundle["io"].push(_speech_pcm(1600))
+    controller.on_send()
+    assert controller.reply_session_id() == "sess-123"
 
 
 def test_controller_dsh_disabled_is_explicit(qapp_):
@@ -485,7 +590,7 @@ def test_controller_dsh_disabled_is_explicit(qapp_):
     controller, bundle, notices, _replies, _spoken = _make_controller()
     controller._provider_factory = lambda: None  # dsh.enabled=False 的语义
     controller.on_record_toggle()
-    bundle["io"].push(b"\x01\x00")
+    bundle["io"].push(_speech_pcm(1600))
     controller.on_send()
     assert calls == []
     assert notices and "DSH" in notices[-1]
@@ -498,7 +603,7 @@ def test_controller_screenshot_failure_keeps_pending(qapp_):
         screenshot_fn=lambda: None)
 
     controller.on_record_toggle()
-    bundle["io"].push(b"\x01\x00")
+    bundle["io"].push(_speech_pcm(1600))
     controller.on_capture_send()
     assert controller.state == VoiceStateMachine.PENDING
     assert notices and "截图" in notices[-1]
@@ -518,8 +623,8 @@ def test_controller_cap_cancels_and_discards(qapp_):
     assert bundle["recorder"].captured_bytes == 0
     assert notices and "上限" in notices[-1] and "取消" in notices[-1]
     assert controller._provider is None, "到上限不得出网"
-    controller.on_send()  # 之后按发送键：没有待发送的录音
-    assert "没有待发送的录音" in notices[-1]
+    controller.on_send()  # 之后按发送键：没有可发送内容
+    assert "无可发送内容" in notices[-1]
 
 
 def test_controller_overwrite_pending_on_new_record(qapp_):
@@ -527,19 +632,19 @@ def test_controller_overwrite_pending_on_new_record(qapp_):
     broken = _FakeProvider(error=RuntimeError("DSH 连接失败"))
     controller, bundle, _notices, _replies, _spoken = _make_controller(provider=broken)
     controller.on_record_toggle()
-    bundle["io"].push(b"\x01\x00")
+    bundle["io"].push(_speech_pcm(1600))
     controller.on_send()
     assert controller.state == VoiceStateMachine.PENDING
 
     controller.on_record_toggle()  # 覆盖：重新录音
     assert controller.state == VoiceStateMachine.RECORDING
-    bundle["io"].push(b"\x02\x00")
+    bundle["io"].push(_speech_pcm(1700))
     controller._provider_factory = lambda: _FakeProvider()
     controller.on_send()
 
     provider = controller._provider
     audio = provider.calls[0][0]
-    assert struct.unpack("<I", audio[40:44])[0] == 2, "发送的是覆盖后的新录音"
+    assert struct.unpack("<I", audio[40:44])[0] == 3400, "发送的是覆盖后的新录音"
 
 
 def test_controller_sending_state_guards(qapp_):
@@ -631,8 +736,8 @@ def test_send_and_capture_send_are_single_press(qapp_):
     """F10/F11 不受双击确认影响，且会清掉待确认的首击。"""
     controller, bundle, notices, _replies, _spoken, clock = _make_confirm_controller()
     controller.on_record_toggle()  # 首击：待确认
-    controller.on_send()  # 未在录音 → 显式提示没有待发送
-    assert "没有待发送的录音" in notices[-1]
+    controller.on_send()  # 未在录音 → 显式提示没有可发送内容
+    assert "无可发送内容" in notices[-1]
 
     clock.advance(0.1)
     controller.on_record_toggle()  # 上一步清了待确认，这次又是首击

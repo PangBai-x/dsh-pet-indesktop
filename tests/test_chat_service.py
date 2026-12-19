@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 import threading
 from PySide6.QtWidgets import QApplication
-from pet.chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE, DshNotEnabledProvider, DshProvider
+from pet.chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE, DshNotEnabledProvider, DshProvider, StreamEvent
 from pet.chat.models import DshSettings
 from pet.chat.service import ChatService
 
@@ -385,3 +385,36 @@ def test_finished_without_a_session_cache_notifies_without_a_scope():
         ChatService.unregister_global_finished(listener)
         service.shutdown()
     assert seen == [("hello world", "", "")]
+
+
+def test_worker_joins_text_blocks_split_by_tool_activity_with_newline():
+    """工具活动打断的正文块按 Web 的 blocksText 口径用 '\\n' 拼接。
+
+    桌宠回复朗读 / 聊天窗朗读 / DSH Web 朗读必须送同一份文本才能命中同一条 TTS
+    缓存：Web 把 assistant 的多个 text 块用 '\\n' join，桌宠此前直接首尾相接，
+    带工具调用的回复两端切句不同 → 缓存全 miss（2026-12-19 用户实测）。
+    """
+    app = _get_qapp()
+
+    class ToolProvider:
+        def stream(self, messages, config, cancel):
+            yield "我先查一下"
+            yield StreamEvent("status", "🔧 调用工具 memory")
+            yield "查到了。"
+
+    class LeadingToolProvider:
+        def stream(self, messages, config, cancel):
+            yield StreamEvent("status", "🔧 调用工具 memory")
+            yield "直接给答案"
+
+    for provider, expected in ((ToolProvider(), "我先查一下\n查到了。"),
+                               (LeadingToolProvider(), "直接给答案")):
+        service = ChatService(provider=provider)
+        done: list[str] = []
+        service.finished.connect(lambda rid, text, bucket=done: bucket.append(text))
+        service.send([])
+        deadline = time.time() + 2.0
+        while not done and time.time() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+        assert done == [expected]

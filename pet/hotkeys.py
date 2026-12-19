@@ -20,6 +20,11 @@
 - **不复制实现**：回调由 :class:`~pet.app.AppShell` 注入，这里只负责按键 → 动作。
 - **独占失败要报**：Windows 的全局热键表是独占的，``RegisterHotKey`` 失败（通常是
   已被别的程序占用）时把失败项返回给调用方与日志，绝不假装成功。
+- **低级键盘钩子回退**（2026-12-19）：前台窗口属于高完整性进程（管理员权限运行的
+  全屏游戏，如 LOL）时，UIPI 会屏蔽普通权限进程的 ``WM_HOTKEY``；为此对**已注册
+  成功**的组合再挂一条 ``WH_KEYBOARD_LL`` 低级键盘钩子兜底。两路可能对同一次按键
+  同时到达：钩子先派发并记时，随后到达的 ``WM_HOTKEY`` 在短窗口内视为重复丢弃，
+  保证一次物理按键只触发一次。钩子装不上只降级为仅 RegisterHotKey（显式告警）。
 - **回调不在原生消息里直接跑**：``WM_HOTKEY`` 是在事件过滤器中同步到达的，重活
   （弹窗、开会话、截图）必须在事件循环里跑，故统一 ``QTimer.singleShot(0, ...)``。
 - **平台闸门**：非 Windows 不注册（``is_supported()`` 为假），设置页据此提示。
@@ -30,6 +35,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import time
 from typing import Callable, Optional
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QObject, QTimer
@@ -41,6 +47,11 @@ logger = logging.getLogger(__name__)
 
 #: ``WM_HOTKEY``（winuser.h）
 WM_HOTKEY = 0x0312
+
+#: 同一次按键「钩子已派发 → 紧随其后的 WM_HOTKEY」去重窗口（秒）。
+#: 两路在同一 GUI 线程的消息泵里到达，间隔通常 <10ms；0.25s 留足余量，且不吞
+#: 连续两次独立按键（每次按键的钩子事件都会自己派发一次）。
+_HOOK_DEDUPE_SECONDS = 0.25
 
 #: 动作 → 配置键。键名与设置行的 ``key`` 同名（「已修改」标记与单项重置才会自动可比）。
 ACTIONS: dict[str, str] = {
@@ -85,7 +96,7 @@ class GlobalHotkeyService(QObject, QAbstractNativeEventFilter):
     """
 
     def __init__(self, app=None, *, user32=None, install_native_filter: bool = True,
-                 supported: Optional[bool] = None) -> None:
+                 supported: Optional[bool] = None, hook_api=None) -> None:
         QObject.__init__(self, None)
         QAbstractNativeEventFilter.__init__(self)
         self._app = app if app is not None else QCoreApplication.instance()
@@ -93,6 +104,17 @@ class GlobalHotkeyService(QObject, QAbstractNativeEventFilter):
         self._install_native_filter = bool(install_native_filter)
         self._supported = is_supported() if supported is None else bool(supported)
         self._installed = False
+        #: 低级键盘钩子接缝：None = 生产（platform_win 真钩子）；测试注入替身。
+        self._hook_api = hook_api
+        self._hook_handle = None
+        self._hook_owner = None
+        self._hook_warned = False
+        #: (mods, vk) → 动作名（只含 RegisterHotKey 注册成功的组合）
+        self._hook_bindings: dict[tuple[int, int], str] = {}
+        #: 当前按下的 vk（过滤低级钩子的自动重复，等价 MOD_NOREPEAT）
+        self._hook_down_vks: set[int] = set()
+        #: 动作 → 最近一次经低级钩子派发的时刻（抑制紧随其后的重复 WM_HOTKEY）
+        self._last_hook_fire: dict[str, float] = {}
         #: 热键 id → 动作名
         self._id_to_action: dict[int, str] = {}
         #: 动作名 → 已注册的规范字符串（"未生效"的动作不在这里）
@@ -190,20 +212,26 @@ class GlobalHotkeyService(QObject, QAbstractNativeEventFilter):
                 continue
             self._id_to_action[hotkey_id] = action
             self._active[action] = hotkey_spec.normalize(text)
+            self._hook_bindings[(modifiers & ~hotkey_spec.MOD_NOREPEAT, vk)] = action
         for action, text, reason in failures:
             logger.warning("全局快捷键：%s（%s）%s",
                            ACTION_LABELS.get(action, action), text, reason)
         if self._active:
+            self._install_keyboard_hook()
             logger.info("全局快捷键已生效：%s", "，".join(
                 f"{ACTION_LABELS.get(a, a)}={t}" for a, t in self._active.items()))
         return failures
 
     def clear(self) -> None:
-        """注销全部已注册热键（幂等；不摘过滤器）。
+        """注销全部已注册热键与低级键盘钩子（幂等；不摘过滤器）。
 
         注销失败（API 返回 False 或抛异常）只记日志并照旧丢弃记账：热键 id 到期
         由进程回收，硬留着记账反而会挡住后续重新注册同一个 id。
         """
+        self._uninstall_keyboard_hook()
+        self._hook_bindings.clear()
+        self._hook_down_vks.clear()
+        self._last_hook_fire.clear()
         for hotkey_id in list(self._id_to_action):
             try:
                 ok = platform_win._unregister_windows_hotkey(  # noqa: SLF001 - 同包协作面
@@ -217,6 +245,66 @@ class GlobalHotkeyService(QObject, QAbstractNativeEventFilter):
         self._id_to_action.clear()
         self._active.clear()
 
+    # ------------------------------------------------------------ 低级键盘钩子回退
+    def _hook_installer(self):
+        """钩子接缝：测试注入优先；生产 = platform_win 的真实 WH_KEYBOARD_LL。"""
+        if self._hook_api is not None:
+            return self._hook_api
+        user32 = self._user32
+        return _PlatformHookApi(user32)
+
+    def _install_keyboard_hook(self) -> None:
+        """为已注册成功的组合挂低级键盘钩子（幂等；失败只降级并告警一次）。"""
+        if not self._supported or not self._hook_bindings or self._hook_handle is not None:
+            return
+        owner = self._hook_installer()
+        try:
+            handle = owner.install(self._on_low_level_key)
+        except Exception:
+            logger.warning("全局快捷键：安装低级键盘钩子异常", exc_info=True)
+            handle = None
+        if handle is None:
+            if not self._hook_warned:
+                self._hook_warned = True
+                logger.warning("全局快捷键：低级键盘钩子未装上——仅 RegisterHotKey 生效，"
+                               "前台为管理员权限程序（如全屏游戏）时热键可能收不到")
+            return
+        self._hook_handle = handle
+        self._hook_owner = owner
+
+    def _uninstall_keyboard_hook(self) -> None:
+        handle, owner = self._hook_handle, self._hook_owner
+        self._hook_handle = None
+        self._hook_owner = None
+        if handle is None or owner is None:
+            return
+        try:
+            owner.uninstall(handle)
+        except Exception:
+            logger.debug("全局快捷键：卸载低级键盘钩子失败", exc_info=True)
+
+    def _on_low_level_key(self, vk: int, down: bool, mods: int) -> None:
+        """低级钩子回调：匹配已绑定组合 → 派发；过滤自动重复（等价 MOD_NOREPEAT）。"""
+        vk = int(vk)
+        if not down:
+            self._hook_down_vks.discard(vk)
+            return
+        if vk in self._hook_down_vks:
+            return  # 按住不放的自动重复：只触发一次
+        self._hook_down_vks.add(vk)
+        action = self._hook_bindings.get((int(mods) & ~hotkey_spec.MOD_NOREPEAT, vk))
+        if action is None:
+            return
+        self._last_hook_fire[action] = time.monotonic()
+        self._dispatch(action)
+
+    def _dispatch(self, action: str) -> None:
+        callback = self._callbacks.get(action)
+        if callback is None:
+            return
+        # 不在原生消息里直接跑重活：弹窗/开会话/截图都要回事件循环。
+        QTimer.singleShot(0, callback)
+
     # ------------------------------------------------------------ 原生消息
     def nativeEventFilter(self, event_type, message):  # noqa: N802 - Qt 命名
         """收 ``WM_HOTKEY`` 并派发（Qt 的签名，返回 ``(是否吞掉, 结果)``）。"""
@@ -229,15 +317,32 @@ class GlobalHotkeyService(QObject, QAbstractNativeEventFilter):
             action = self._id_to_action.get(int(msg.wParam))
             if action is None:
                 return False, 0
-            callback = self._callbacks.get(action)
-            if callback is None:
+            # 低级钩子刚为这次按键派发过：紧随其后的 WM_HOTKEY 是同一按，丢弃防双触发。
+            last = self._last_hook_fire.get(action)
+            if last is not None and (time.monotonic() - last) < _HOOK_DEDUPE_SECONDS:
                 return True, 0
-            # 不在原生消息里直接跑重活：弹窗/开会话/截图都要回事件循环。
-            QTimer.singleShot(0, callback)
+            if self._callbacks.get(action) is None:
+                return True, 0
+            self._dispatch(action)
             return True, 0
         except Exception:
             logger.debug("全局快捷键：处理原生消息失败", exc_info=True)
             return False, 0
+
+
+class _PlatformHookApi:
+    """生产钩子接缝：把 ``platform_win`` 的 WH_KEYBOARD_LL 函数包成 install/uninstall。"""
+
+    def __init__(self, user32=None) -> None:
+        self._user32 = user32
+
+    def install(self, handler):
+        return platform_win._install_windows_keyboard_hook(  # noqa: SLF001 - 同包协作面
+            handler, self._user32)
+
+    def uninstall(self, handle) -> bool:
+        return platform_win._unhook_windows_keyboard_hook(  # noqa: SLF001 - 同包协作面
+            handle, self._user32)
 
 
 class _MSG(ctypes.Structure):

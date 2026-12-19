@@ -37,7 +37,7 @@
 #ifndef MyAppVersion
 ; 默认版本与 pet/__init__.py 的 __version__ 一致；CI 构建时通过
 ; /DMyAppVersion=<版本> 从单一来源注入（见 build-windows.yml）。
-#define MyAppVersion "4.4.65"
+#define MyAppVersion "4.4.66"
 #endif
 
 [Setup]
@@ -112,7 +112,7 @@ begin
     Result := ResultCode = 0;
 end;
 
-function StopRunningApp(): Boolean;
+function StopRunningAppQuiet(): Boolean;
 var
   ExeName: String;
   ResultCode: Integer;
@@ -122,35 +122,51 @@ begin
   Result := True;
   if not IsProcessRunning(ExeName) then
     exit;
-  Log('whale-pet uninstall: running instance detected, stopping: ' + ExeName);
+  Log('whale-pet: running instance detected, stopping: ' + ExeName);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ExeName + '"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   for Attempt := 1 to 20 do
   begin
     if not IsProcessRunning(ExeName) then
     begin
-      Log('whale-pet uninstall: running instance stopped');
+      Log('whale-pet: running instance stopped');
       exit;
     end;
     Sleep(250);
   end;
-  { 进程树杀不掉（例如桌宠以管理员权限运行而卸载器未提权）：再试一次并中止
-    卸载，避免在程序仍占用文件时删出半残安装目录。 }
+  { 进程树杀不掉（例如桌宠以管理员权限运行而安装器未提权）：再试一次并中止，
+    避免在程序仍占用文件时写坏半残安装目录。 }
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "' + ExeName + '"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(500);
   if IsProcessRunning(ExeName) then
   begin
-    Log('whale-pet uninstall: could not stop running instance: ' + ExeName);
-    SuppressibleMsgBox('桌宠仍在运行。请先从系统托盘退出桌宠，然后重新运行卸载程序。',
-      mbError, MB_OK, IDOK);
+    Log('whale-pet: could not stop running instance: ' + ExeName);
     Result := False;
   end;
+end;
+
+function StopRunningApp(): Boolean;
+begin
+  Result := StopRunningAppQuiet();
+  if not Result then
+    SuppressibleMsgBox('桌宠仍在运行。请先从系统托盘退出桌宠，然后重新运行卸载程序。',
+      mbError, MB_OK, IDOK);
 end;
 
 function InitializeUninstall(): Boolean;
 begin
   Result := StopRunningApp();
+end;
+
+{ 安装前同样先结束运行中的桌宠：升级安装时旧 exe 正占着文件，MoveFile 会报
+  「错误代码 5 拒绝访问」（2026-12-19 用户实测）。返回非空字符串 = Inno 中止安装
+  并显示这条错误。 }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not StopRunningAppQuiet() then
+    Result := '桌宠仍在运行，无法继续安装。请先从系统托盘退出桌宠，然后重新运行安装程序。';
 end;
 
 { 卸载清理必须在删除 exe 之前跑：exe 一旦被删，清理实现就没了。

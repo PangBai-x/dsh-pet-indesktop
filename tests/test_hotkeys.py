@@ -404,3 +404,188 @@ def test_ai_chat_hotkey_is_removed(tmp_path):
     assert "hotkey_open_chat" not in hotkeys.ACTIONS.values()
     cfg = Config(base=tmp_path)
     assert "hotkey_open_chat" not in cfg.data
+
+
+# ---------------------------------------------------------------- 低级键盘钩子回退（2026-12-19）
+class _FakeHookApi:
+    """WH_KEYBOARD_LL 钩子替身：记录 install/uninstall，``fire`` 模拟键盘事件。"""
+
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.handler = None
+        self.installed = 0
+        self.uninstalled = 0
+        self.handles: list = []
+
+    def install(self, handler):
+        self.installed += 1
+        if self.fail:
+            return None
+        self.handler = handler
+        handle = ("hook", self.installed)
+        self.handles.append(handle)
+        return handle
+
+    def uninstall(self, handle):
+        self.uninstalled += 1
+        assert handle in self.handles
+        self.handler = None
+        return True
+
+    def fire(self, vk, down=True, mods=0):
+        if self.handler is not None:
+            self.handler(int(vk), bool(down), int(mods))
+
+
+def test_low_level_hook_dispatches_when_wm_hotkey_is_blocked():
+    """前台为管理员权限全屏游戏时 WM_HOTKEY 被 UIPI 屏蔽：低级钩子仍能触发动作。"""
+    qapp = QApplication.instance() or QApplication([])
+    hook = _FakeHookApi()
+    service = GlobalHotkeyService(app=qapp, user32=_FakeUser32(), install_native_filter=False,
+                                 supported=True, hook_api=hook)
+    fired: list[str] = []
+    failures = service.apply(
+        {"voice_record": "F9", "voice_send": "Ctrl+Alt+S"},
+        {"voice_record": lambda: fired.append("voice_record"),
+         "voice_send": lambda: fired.append("voice_send")})
+    assert failures == []
+    assert hook.installed == 1
+
+    # 只走钩子（模拟 WM_HOTKEY 永远不到）：F9 裸键、Ctrl+Alt+S
+    hook.fire(0x78, down=True, mods=0)
+    hook.fire(0x53, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)
+    assert fired == [], "重活回事件循环，不在钩子回调里直接跑"
+    qapp.processEvents()
+    assert fired == ["voice_record", "voice_send"]
+
+
+def test_low_level_hook_and_wm_hotkey_fire_once_per_press():
+    """同一次按键两路都到：钩子先派发、WM_HOTKEY 紧随其后按重复丢弃，只触发一次。"""
+    qapp = QApplication.instance() or QApplication([])
+    user32 = _FakeUser32()
+    hook = _FakeHookApi()
+    service = GlobalHotkeyService(app=qapp, user32=user32, install_native_filter=False,
+                                 supported=True, hook_api=hook)
+    fired: list[str] = []
+    service.apply({"voice_record": "F9"}, {"voice_record": lambda: fired.append("rec")})
+    hotkey_id = next(iter(user32.registered))
+
+    hook.fire(0x78, down=True, mods=0)
+    handled, _ = _feed_hotkey(service, hotkey_id)
+    assert handled is True
+    qapp.processEvents()
+    assert fired == ["rec"], "一次物理按键只触发一次"
+
+    # 松开后再按：两路又各来一次，仍只触发一次（第二次按键照样生效）
+    hook.fire(0x78, down=False, mods=0)
+    hook.fire(0x78, down=True, mods=0)
+    _feed_hotkey(service, hotkey_id)
+    qapp.processEvents()
+    assert fired == ["rec", "rec"]
+
+
+def test_wm_hotkey_still_works_when_hook_saw_nothing():
+    """钩子没看到这次按键（被系统摘钩/超时）：WM_HOTKEY 照常兜底触发。"""
+    qapp = QApplication.instance() or QApplication([])
+    user32 = _FakeUser32()
+    hook = _FakeHookApi()
+    service = GlobalHotkeyService(app=qapp, user32=user32, install_native_filter=False,
+                                 supported=True, hook_api=hook)
+    fired: list[str] = []
+    service.apply({"look_screen": "Ctrl+Alt+P"}, {"look_screen": lambda: fired.append("look")})
+    hotkey_id = next(iter(user32.registered))
+    _feed_hotkey(service, hotkey_id)
+    qapp.processEvents()
+    assert fired == ["look"]
+
+
+def test_low_level_hook_matches_modifiers_and_ignores_auto_repeat():
+    qapp = QApplication.instance() or QApplication([])
+    hook = _FakeHookApi()
+    service = GlobalHotkeyService(app=qapp, user32=_FakeUser32(), install_native_filter=False,
+                                 supported=True, hook_api=hook)
+    fired: list[str] = []
+    service.apply({"voice_send": "Ctrl+Alt+S"},
+                  {"voice_send": lambda: fired.append("send")})
+
+    hook.fire(0x53, down=True, mods=spec.MOD_CONTROL)          # 少一个修饰键
+    hook.fire(0x53, down=False, mods=spec.MOD_CONTROL)
+    hook.fire(0x53, down=True, mods=spec.MOD_CONTROL | spec.MOD_SHIFT)  # 多一个修饰键
+    hook.fire(0x53, down=False, mods=spec.MOD_CONTROL | spec.MOD_SHIFT)
+    hook.fire(0x54, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)    # 不是绑定的键
+    hook.fire(0x54, down=False, mods=spec.MOD_CONTROL | spec.MOD_ALT)
+    hook.fire(0x53, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)
+    hook.fire(0x53, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)    # 按住不放的自动重复
+    hook.fire(0x53, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)    # 仍是重复
+    qapp.processEvents()
+    assert fired == ["send"], "修饰键必须精确匹配，按住不放只触发一次"
+
+    hook.fire(0x53, down=False, mods=spec.MOD_CONTROL | spec.MOD_ALT)
+    hook.fire(0x53, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)
+    qapp.processEvents()
+    assert fired == ["send", "send"], "松开后再按是新的按键"
+
+
+def test_low_level_hook_installed_and_removed_with_bindings():
+    qapp = QApplication.instance() or QApplication([])
+    hook = _FakeHookApi()
+    service = GlobalHotkeyService(app=qapp, user32=_FakeUser32(), install_native_filter=False,
+                                 supported=True, hook_api=hook)
+    service.apply({"voice_record": "F9"}, {"voice_record": lambda: None})
+    assert hook.installed == 1 and hook.handler is not None
+    service.clear()
+    assert hook.uninstalled == 1 and hook.handler is None
+    service.apply({"voice_record": "F9"}, {"voice_record": lambda: None})
+    assert hook.installed == 2, "重新绑定后再装回钩子"
+    service.uninstall()
+    assert hook.uninstalled == 2 and hook.handler is None
+
+
+def test_occupied_binding_does_not_fall_back_to_hook(caplog):
+    """被别的程序占用的组合不得用钩子偷偷触发（否则那个程序也收到键 = 双份）。"""
+    import logging as _logging
+
+    qapp = QApplication.instance() or QApplication([])
+    hook = _FakeHookApi()
+    user32 = _FakeUser32(occupied={(spec.MOD_CONTROL | spec.MOD_ALT, 0x50)})
+    service = GlobalHotkeyService(app=qapp, user32=user32, install_native_filter=False,
+                                 supported=True, hook_api=hook)
+    fired: list[str] = []
+    with caplog.at_level(_logging.WARNING):
+        failures = service.apply(
+            {"look_screen": "Ctrl+Alt+P", "screen_capture": "Ctrl+Alt+L"},
+            {"look_screen": lambda: fired.append("look"),
+             "screen_capture": lambda: fired.append("cap")})
+    assert [item[0] for item in failures] == ["look_screen"]
+    hook.fire(0x50, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)
+    hook.fire(0x4C, down=True, mods=spec.MOD_CONTROL | spec.MOD_ALT)
+    qapp.processEvents()
+    assert fired == ["cap"], "占用失败的组合不挂钩子；注册成功的照常触发"
+
+
+def test_hook_install_failure_degrades_to_register_hotkey_with_warning(caplog):
+    import logging as _logging
+
+    qapp = QApplication.instance() or QApplication([])
+    user32 = _FakeUser32()
+    hook = _FakeHookApi(fail=True)
+    service = GlobalHotkeyService(app=qapp, user32=user32, install_native_filter=False,
+                                 supported=True, hook_api=hook)
+    fired: list[str] = []
+    with caplog.at_level(_logging.WARNING):
+        failures = service.apply({"voice_record": "F9"},
+                                 {"voice_record": lambda: fired.append("rec")})
+    assert failures == [], "钩子失败不影响 RegisterHotKey"
+    assert any("低级键盘钩子未装上" in record.getMessage() for record in caplog.records)
+    hotkey_id = next(iter(user32.registered))
+    _feed_hotkey(service, hotkey_id)
+    qapp.processEvents()
+    assert fired == ["rec"], "降级后 RegisterHotKey 仍生效"
+
+
+def test_unsupported_platform_installs_no_low_level_hook():
+    hook = _FakeHookApi()
+    service = GlobalHotkeyService(app=None, user32=_FakeUser32(), install_native_filter=False,
+                                 supported=False, hook_api=hook)
+    assert service.apply({"voice_record": "F9"}, {}) == []
+    assert hook.installed == 0

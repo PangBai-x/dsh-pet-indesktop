@@ -110,3 +110,41 @@ def test_settings_update_page_explains_unavailable_source(tmp_path, monkeypatch)
         assert opened == [updater.UPDATE_REPO_URL]
     finally:
         page.close()
+
+
+def test_update_page_quits_app_after_launching_installer(tmp_path, monkeypatch):
+    """安装器拉起后必须退出桌宠进程，否则旧 exe 占着文件，MoveFile 报错误代码 5。"""
+    from pet import updater
+    from pet.config import Config
+    from pet.update_settings import UpdatePage
+
+    _qapp()
+    page = UpdatePage(Config(tmp_path), include_chat=False)
+    started: list[str] = []
+    quits: list[bool] = []
+    monkeypatch.setattr(updater, "start_installer", lambda path: started.append(str(path)))
+    monkeypatch.setattr(UpdatePage, "_quit_application", staticmethod(lambda: quits.append(True)))
+    try:
+        page._on_download_finished(tmp_path / "setup.exe")
+    finally:
+        page.close()
+    assert started == [str(tmp_path / "setup.exe")]
+    assert quits == [True], "启动安装器后必须退出应用"
+
+
+def test_update_page_start_installer_failure_does_not_quit(tmp_path, monkeypatch):
+    from pet import updater
+    from pet.config import Config
+    from pet.update_settings import UpdatePage
+
+    _qapp()
+    page = UpdatePage(Config(tmp_path), include_chat=False)
+    quits: list[bool] = []
+    monkeypatch.setattr(updater, "start_installer", lambda path: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(UpdatePage, "_quit_application", staticmethod(lambda: quits.append(True)))
+    try:
+        page._on_download_finished(tmp_path / "setup.exe")
+    finally:
+        page.close()
+    assert quits == []
+    assert "无法启动安装器" in page.status_label.text()

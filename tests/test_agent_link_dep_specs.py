@@ -217,6 +217,46 @@ class TestBridgeLinkStaleness:
         self._setup(tmp_path, monkeypatch, {"dsh-other": "^1.0.0"})
         assert DshMonitor.bridge_link_stale() == []
 
+    def _write_versions(self, plugin, profile, installed: str, bundled: str = "0.3.0"):
+        (plugin / "package.json").write_text(
+            json.dumps({"name": agent_link.DSH_PLUGIN_NAME, "version": bundled}),
+            encoding="utf-8",
+        )
+        mod = profile / "node_modules" / "@dsh-pet" / "bridge"
+        mod.mkdir(parents=True)
+        (mod / "package.json").write_text(
+            json.dumps({"name": agent_link.DSH_PLUGIN_NAME, "version": installed}),
+            encoding="utf-8",
+        )
+
+    def test_same_path_but_older_installed_version_is_stale(self, tmp_path, monkeypatch):
+        """用户口径：启动时勾着 DSH 联动先检查桥接插件版本，落后就刷新。"""
+        plugin = self._setup(
+            tmp_path, monkeypatch,
+            {agent_link.DSH_PLUGIN_NAME: "link:" + str(tmp_path / "current-build" / "integrations" / "dsh-pet-bridge")},
+        )
+        profile = tmp_path / "profiles" / "web"
+        self._write_versions(plugin, profile, installed="0.2.0", bundled="0.3.0")
+        stale = DshMonitor.bridge_link_stale()
+        assert [name for name, _spec in stale] == ["web"]
+
+    def test_same_path_and_same_version_is_fresh(self, tmp_path, monkeypatch):
+        plugin = self._setup(
+            tmp_path, monkeypatch,
+            {agent_link.DSH_PLUGIN_NAME: "link:" + str(tmp_path / "current-build" / "integrations" / "dsh-pet-bridge")},
+        )
+        profile = tmp_path / "profiles" / "web"
+        self._write_versions(plugin, profile, installed="0.3.0", bundled="0.3.0")
+        assert DshMonitor.bridge_link_stale() == []
+
+    def test_bundled_plugin_version_reads_package_json(self, tmp_path, monkeypatch):
+        plugin = self._setup(tmp_path, monkeypatch, {})
+        (plugin / "package.json").write_text(
+            json.dumps({"name": agent_link.DSH_PLUGIN_NAME, "version": "0.3.0"}),
+            encoding="utf-8",
+        )
+        assert DshMonitor.bundled_plugin_version() == "0.3.0"
+
 
 class TestRefreshStaleBridgeLinks:
     def test_refreshes_only_stale_profiles(self, tmp_path, monkeypatch):
