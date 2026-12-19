@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""fork 独立身份隔离（4.4.59）：与上游同机并存时互不覆盖、互不干扰。
+"""fork 身份与数据隔离：产物名统一为 dsh-pet-standalone（4.4.68），数据目录仍独立。
 
 覆盖：
-- 安装包：Inno AppId / 安装短名 / 显示名 / 发布者都是 fork 专属新值，不再使用上游标识；
-- 构建：三端构建脚本的产物名都带 `whale-` 前缀，与安装包 `.iss` 默认值一致；
-- 运行时数据：打包变体的配置目录为 `whale-pet-standalone-<variant>`，且不继承
-  旧共享目录 / 上游目录的配置；
-- 全局状态：自启 Label、凭据服务名、onefile 归属标记与上游分开；卸载清理扫描
-  同时覆盖上游 `dsh-pet-standalone*` 与 fork `whale-pet-standalone*` 目录；
-- 更新器：按 fork 的安装包资产名选择。
+- 安装包：Inno AppId / 发布者保持 fork 专属；产物短名 / exe 名 / 显示名改为
+  `dsh-pet-standalone`（用户口径：程序名不要再叫 whale-pet-standalone-webm-chat）；
+- 构建：三端构建脚本的产物名都改为 `dsh-pet-standalone` 前缀，与 `.iss` 默认值一致；
+- 运行时数据：打包变体的配置目录**仍为** `whale-pet-standalone-<variant>`——升级
+  后旧配置/素材/会话不丢，也不与上游/开发目录撞车；
+- 全局状态：自启值名、凭据服务名、归属标记保持旧命名空间（改了要重新输密码、
+  旧自启项失效）；卸载清理扫描同时覆盖上游与 fork 目录；
+- 更新器：优先新安装包名 `dsh-pet-standalone-setup.exe`，旧名仍认一版。
 """
 
 from __future__ import annotations
@@ -40,10 +41,10 @@ class TestInstallerIdentity:
     def test_iss_defaults_are_fork_specific(self):
         iss = _text("packaging/dsh-pet.iss")
         assert f'#define MyAppId "{{{{{FORK_CHAT_APP_ID}}}"' in iss
-        assert '#define MyAppShortName "whale-pet-standalone-webm-chat"' in iss
-        assert '#define MyAppExeName "whale-pet-standalone-webm-chat.exe"' in iss
-        assert '#define MyAppDir "..\\dist-onedir\\whale-pet-standalone-webm-chat"' in iss
-        assert '#define MyAppDisplay "Whale Pet (WebM Chat)"' in iss
+        assert '#define MyAppShortName "dsh-pet-standalone"' in iss
+        assert '#define MyAppExeName "dsh-pet-standalone.exe"' in iss
+        assert '#define MyAppDir "..\\dist-onedir\\dsh-pet-standalone"' in iss
+        assert '#define MyAppDisplay "dsh-pet-standalone"' in iss
         assert "AppPublisher=PangBai-x" in iss
         # 用户选什么目录就装什么目录，不再自动追加一层产品名子目录
         assert "\nAppendDefaultDirName=no\n" in iss
@@ -62,11 +63,11 @@ class TestInstallerIdentity:
     @pytest.mark.parametrize(
         ("rel", "needle"),
         [
-            ("scripts/build_onedir.ps1", "Name = 'whale-pet-standalone-webm-chat'"),
-            ("scripts/build_linux.sh", 'name="whale-pet-standalone-$variant"'),
-            ("scripts/build_macos.sh", 'name="whale-pet-standalone-$variant"'),
-            (".github/workflows/build-linux.yml", 'APP="whale-pet-standalone-$VARIANT"'),
-            (".github/workflows/build-macos.yml", 'APP="whale-pet-standalone-$VARIANT"'),
+            ("scripts/build_onedir.ps1", "Name = 'dsh-pet-standalone'"),
+            ("scripts/build_linux.sh", 'name="dsh-pet-standalone-$variant"'),
+            ("scripts/build_macos.sh", 'name="dsh-pet-standalone-$variant"'),
+            (".github/workflows/build-linux.yml", 'APP="dsh-pet-standalone-$VARIANT"'),
+            (".github/workflows/build-macos.yml", 'APP="dsh-pet-standalone-$VARIANT"'),
         ],
     )
     def test_bundle_names_are_fork_specific(self, rel, needle):
@@ -181,15 +182,25 @@ class TestUpdaterAssets:
         monkeypatch.setattr(updater, "os", types.SimpleNamespace(name="nt"))
         release = {
             "assets": {
+                "dsh-pet-standalone-setup.exe": "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v4.4.68/new.exe",
+                "whale-pet-standalone-webm-chat-setup.exe": "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v4.4.59/old.exe",
                 "whale-pet-standalone-webm-setup.exe": "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v4.4.59/a.exe",
-                "whale-pet-standalone-webm-chat-setup.exe": "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v4.4.59/b.exe",
                 "dsh-pet-standalone-webm-chat-setup.exe": "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/v4.4.0/c.exe",
             },
             "asset_details": {},
         }
         chat = updater.select_windows_installer(release, include_chat=True)
+        assert chat["name"] == "dsh-pet-standalone-setup.exe"
+        assert chat["urls"][0].endswith("/new.exe")
         webm = updater.select_windows_installer(release, include_chat=False)
-        assert chat["name"] == "whale-pet-standalone-webm-chat-setup.exe"
-        assert chat["urls"][0].endswith("/b.exe")
         assert webm["name"] == "whale-pet-standalone-webm-setup.exe"
         assert webm["urls"][0].endswith("/a.exe")
+
+    def test_select_windows_installer_falls_back_to_old_name(self, monkeypatch):
+        """只带旧资产名的 Release（4.4.68 之前）仍能被选中。"""
+        from pet import updater
+
+        monkeypatch.setattr(updater, "os", types.SimpleNamespace(name="nt"))
+        release = {"assets": {"whale-pet-standalone-webm-chat-setup.exe": "https://x/old.exe"}}
+        chat = updater.select_windows_installer(release, include_chat=True)
+        assert chat["name"] == "whale-pet-standalone-webm-chat-setup.exe"

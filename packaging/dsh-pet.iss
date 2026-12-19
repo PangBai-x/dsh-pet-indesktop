@@ -9,22 +9,22 @@
 ;   E:\tools\InnoSetup6\ISCC.exe packaging\dsh-pet.iss
 ;
 ; Other variants (override defines on the command line):
-;   E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=whale-pet-standalone-webm `
-;       /DMyAppExeName=whale-pet-standalone-webm.exe `
-;       /DMyAppDir=..\dist-onedir\whale-pet-standalone-webm `
+;   E:\tools\InnoSetup6\ISCC.exe /DMyAppShortName=dsh-pet-standalone-webm `
+;       /DMyAppExeName=dsh-pet-standalone-webm.exe `
+;       /DMyAppDir=..\dist-onedir\dsh-pet-standalone-webm `
 ;       /DMyAppId=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx `
-;       /DMyAppDisplay="Whale Pet (WebM)" packaging\dsh-pet.iss
+;       /DMyAppDisplay="DSH Pet (WebM)" packaging\dsh-pet.iss
 ;
 ; Output: dist-onedir\<shortname>-setup.exe
 
 #ifndef MyAppShortName
-#define MyAppShortName "whale-pet-standalone-webm-chat"
+#define MyAppShortName "dsh-pet-standalone"
 #endif
 #ifndef MyAppExeName
-#define MyAppExeName "whale-pet-standalone-webm-chat.exe"
+#define MyAppExeName "dsh-pet-standalone.exe"
 #endif
 #ifndef MyAppDir
-#define MyAppDir "..\dist-onedir\whale-pet-standalone-webm-chat"
+#define MyAppDir "..\dist-onedir\dsh-pet-standalone"
 #endif
 #ifndef MyAppId
 ; NOTE: value must include the double-brace escaping required by AppId ({{GUID})
@@ -32,12 +32,12 @@
 #define MyAppId "{{e35c4f78-1581-45c6-be60-f875cab84a40}"
 #endif
 #ifndef MyAppDisplay
-#define MyAppDisplay "Whale Pet (WebM Chat)"
+#define MyAppDisplay "dsh-pet-standalone"
 #endif
 #ifndef MyAppVersion
 ; 默认版本与 pet/__init__.py 的 __version__ 一致；CI 构建时通过
 ; /DMyAppVersion=<版本> 从单一来源注入（见 build-windows.yml）。
-#define MyAppVersion "4.4.66"
+#define MyAppVersion "4.4.68"
 #endif
 
 [Setup]
@@ -52,7 +52,7 @@ PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#MyAppShortName}
 ; 用户在安装向导里选中的目录就是最终安装目录：不再在所选目录下自动追加一层
 ; 产品名子目录（AppendDefaultDirName 默认 yes 会追加，实测用户选 D:\apps 后
-; 被装成 D:\apps\whale-pet-standalone-webm-chat，不符合预期）。默认路径已含
+; 被装成 D:\apps\dsh-pet-standalone，不符合预期）。默认路径已含
 ; 产品短名，不改路径时仍装在 Programs\<产品名> 下。
 AppendDefaultDirName=no
 DisableProgramGroupPage=yes
@@ -112,24 +112,22 @@ begin
     Result := ResultCode = 0;
 end;
 
-function StopRunningAppQuiet(): Boolean;
+function StopProcessQuiet(const ExeName: String): Boolean;
 var
-  ExeName: String;
   ResultCode: Integer;
   Attempt: Integer;
 begin
-  ExeName := '{#MyAppExeName}';
   Result := True;
   if not IsProcessRunning(ExeName) then
     exit;
-  Log('whale-pet: running instance detected, stopping: ' + ExeName);
+  Log('dsh-pet: running instance detected, stopping: ' + ExeName);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ExeName + '"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   for Attempt := 1 to 20 do
   begin
     if not IsProcessRunning(ExeName) then
     begin
-      Log('whale-pet: running instance stopped');
+      Log('dsh-pet: running instance stopped');
       exit;
     end;
     Sleep(250);
@@ -141,9 +139,18 @@ begin
   Sleep(500);
   if IsProcessRunning(ExeName) then
   begin
-    Log('whale-pet: could not stop running instance: ' + ExeName);
+    Log('dsh-pet: could not stop running instance: ' + ExeName);
     Result := False;
   end;
+end;
+
+function StopRunningAppQuiet(): Boolean;
+begin
+  { 4.4.68 起产物名改为 dsh-pet-standalone；升级安装时旧版 exe 可能还在运行，
+    两个名字都要结束，否则 MoveFile 会报「错误代码 5 拒绝访问」。 }
+  Result := StopProcessQuiet('{#MyAppExeName}');
+  if Result then
+    Result := StopProcessQuiet('whale-pet-standalone-webm-chat.exe');
 end;
 
 function StopRunningApp(): Boolean;

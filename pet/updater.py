@@ -245,14 +245,22 @@ def select_windows_installer(release: dict, *, include_chat: bool = True) -> dic
     """按当前 Windows 构建变体选择 Inno Setup 安装包。"""
     if os.name != 'nt' or not isinstance(release, dict):
         return None
-    wanted = ('whale-pet-standalone-webm-chat-setup.exe'
-              if include_chat else 'whale-pet-standalone-webm-setup.exe')
-    details = (release.get('asset_details') or {}).get(wanted)
-    if details is not None:
-        return details
-    url = (release.get('assets') or {}).get(wanted)
-    if url:
-        return _asset_details(wanted, url)
+    # 4.4.68 起产物名改为 dsh-pet-standalone；旧名仍认一版，已发布的旧版
+    # 客户端/只带旧资产名的 Release 不会因此找不到安装包。
+    wanted_names = (('dsh-pet-standalone-setup.exe',
+                     'whale-pet-standalone-webm-chat-setup.exe')
+                    if include_chat else
+                    ('dsh-pet-standalone-webm-setup.exe',
+                     'whale-pet-standalone-webm-setup.exe'))
+    details_map = release.get('asset_details') or {}
+    urls_map = release.get('assets') or {}
+    for wanted in wanted_names:
+        details = details_map.get(wanted)
+        if details is not None:
+            return details
+        url = urls_map.get(wanted)
+        if url:
+            return _asset_details(wanted, url)
     return None
 
 

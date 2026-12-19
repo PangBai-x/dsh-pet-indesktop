@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 222 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 223 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -234,6 +234,7 @@
 | R31 / 12-18 · 补 R31 合并交付证据报告（4.4.62–4.4.65） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 | R31 / 12-18 · 打包并发布 v4.4.65（Windows 本地 + Linux/macOS CI） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 | R32 / 12-19 · xiaoke 素材包适配上架 + dafeiyu 改名 + 打包脚本包名回退（4.4.67） | 2026-12-19 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.67 |
+| R32 / 12-19 · 程序/产物名统一为 dsh-pet-standalone（4.4.68） | 2026-12-19 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.68 |
 | R31 / 12-19 · 六项用户需求一轮落地（4.4.66）——联动插件版本自检、安装器先停进程、LOL 全屏热键回退、静音/纯截图发送、回复朗读共用 TTS 缓存、托盘「全屏时自动隐藏」 | 2026-12-19 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.66 |
 <!-- ledger:timeline:end -->
 
@@ -1485,6 +1486,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **dafeiyu 改名**：Release 资产 `deepseek-2.0.0.zip` → `dafeiyu-2.0.0-640x360.zip`（内容不变，sha256 `263b58e4d9491c18351401bc60b5a8dd109adb4bb2a6711e7a59b11478bc43f4`），本地 `dist-packs/` 同步改名；`packs-index.json` 的 `file`/`urls` 同步。
 - **打包脚本修**：`build_character_pack.py` 只认 manifest 的 `display_name`，上游格式（xiaoke）写的是 `name`，包名会退化成目录名 `xiaoke`；抽 `_pack_name()`（display_name → name → 目录名）并补 `tests/test_build_character_pack.py`（4 条）。
 - **验证**：ruff 净；`tests/test_build_character_pack.py + test_merge_pack_archives.py` 14 passed；发布门与真实安装均过。`assets-v1` 现有资产：`dafeiyu-2.0.0-640x360.zip`、`xiaoke-1.0.0-640x360.zip`、`xiaoke-ASSET-LICENSE.md`、`packs-index.json`（两包条目）。`packs-index.json` 已推 main，jsdelivr purge 后 `cdn.jsdelivr.net` 返回两包。版本 `4.4.66` → `4.4.67`。
+
+**R32 / 2026-12-19 追加：程序/产物名统一为 dsh-pet-standalone（4.4.68）**。用户口径：「3、咱们桌宠安装好后，程序名字是whale-pet-standalone-webm-chat，把他改成dsh-pet-standalone。发布的包名字也改」。
+
+- **产物名**：`scripts/build_onedir.ps1` 变体表 webm-chat 的 `Name` 改 `dsh-pet-standalone`（exe / onedir 目录 / `-portable.zip` 都由它派生），gif-chat 改 `dsh-pet-standalone-gif-chat`；`packaging/dsh-pet.iss` 的 `MyAppShortName` / `MyAppExeName` / `MyAppDisplay` / `MyAppDir` / `OutputBaseFilename` 改为 `dsh-pet-standalone(-setup.exe)`，默认版本同步 4.4.68；`scripts/build_linux.sh`、`build_macos.sh` 与 `build-linux.yml`、`build-macos.yml`、`build-windows.yml` 的包名 / artifact 名同步改 `dsh-pet-standalone-*`。
+- **数据目录与凭据不改**：配置目录（`APP_DIR_NAME = whale-pet-standalone-<variant>`）、自启值名、凭据服务名、归属标记仍用 `whale-pet-standalone*`——升级后旧配置 / 已下载素材 / DSH 口令都还在，也不与上游 `dsh-pet-standalone*` 或源码运行目录撞车。`build_onedir.ps1` 的 smoke 测试原来拿产物名 `$name` 当配置目录名（旧版两者相同），改名后会误报「没拿到 settings.lock」——改为变体表新增 `DataDir` 并用它找锁。
+- **升级安装**：`dsh-pet.iss` 的 `StopRunningAppQuiet` 拆出 `StopProcessQuiet(ExeName)`，同时结束新 exe 与旧 `whale-pet-standalone-webm-chat.exe`（旧版升级时旧 exe 可能还在跑，否则 MoveFile 报错误代码 5）；`pet/updater.py::select_windows_installer` 优先 `dsh-pet-standalone-setup.exe`，旧资产名仍认一版（只带旧名的 Release 也能选中）。
+- **测试**：`tests/test_fork_identity_isolation.py` 改为断言新产物名 / 显示名 + 数据目录仍旧名，并补「只带旧资产名也能选中」；`tests/test_updater.py` 结构化清单用例改用新资产名。ruff 净；`test_fork_identity_isolation + test_updater + test_tts_secrets` 40 passed。版本 `4.4.67` → `4.4.68`（未打包）。
 
 ---
 

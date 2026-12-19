@@ -167,7 +167,7 @@ jobs:
       - name: Verify pet module collected
         run: |
           for VARIANT in webm-chat; do
-            APP="whale-pet-standalone-$VARIANT"
+            APP="dsh-pet-standalone-$VARIANT"
             WARN="$(find build -name "warn-$APP.txt" | head -1)"
             if [ -n "$WARN" ] && grep -q "missing module named pet" "$WARN"; then
               echo "::error::$APP pet 模块未被 PyInstaller 收集"; cat "$WARN"; exit 1
@@ -183,14 +183,14 @@ jobs:
         run: |
           cd dist
           for VARIANT in webm-chat; do
-            ditto -c -k --keepParent "whale-pet-standalone-$VARIANT.app" \
-              "whale-pet-standalone-$VARIANT-macos-arm64.zip"
-            ls -l "whale-pet-standalone-$VARIANT-macos-arm64.zip"
+            ditto -c -k --keepParent "dsh-pet-standalone-$VARIANT.app" \
+              "dsh-pet-standalone-$VARIANT-macos-arm64.zip"
+            ls -l "dsh-pet-standalone-$VARIANT-macos-arm64.zip"
           done
 
       - name: Verify zip preserves executable permission
         run: |
-          for ZIP in dist/whale-pet-standalone-*-macos-arm64.zip; do
+          for ZIP in dist/dsh-pet-standalone-*-macos-arm64.zip; do
             rm -rf /tmp/verify && mkdir -p /tmp/verify
             cd /tmp/verify
             unzip -q "$GITHUB_WORKSPACE/$ZIP"
@@ -219,7 +219,7 @@ jobs:
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event.inputs.upload_artifacts == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: whale-pet-standalone-macos-arm64
+          name: dsh-pet-standalone-macos-arm64
           path: dist/*.zip
           retention-days: 30
 

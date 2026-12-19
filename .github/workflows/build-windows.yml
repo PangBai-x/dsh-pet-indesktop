@@ -186,7 +186,7 @@ jobs:
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event.inputs.upload_artifacts == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: whale-pet-standalone-windows-x86_64
+          name: dsh-pet-standalone-windows-x86_64
           path: |
             dist-onedir/*-portable.zip
             dist-onedir/*-setup.exe

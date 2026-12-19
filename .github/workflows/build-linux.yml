@@ -174,7 +174,7 @@ jobs:
       - name: Verify pet module collected
         run: |
           for VARIANT in webm-chat; do
-            APP="whale-pet-standalone-$VARIANT"
+            APP="dsh-pet-standalone-$VARIANT"
             WARN="$(find build -name "warn-$APP.txt" | head -1)"
             if [ -n "$WARN" ] && grep -q "missing module named pet" "$WARN"; then
               echo "::error::$APP pet 模块未被 PyInstaller 收集"; cat "$WARN"; exit 1
@@ -198,13 +198,13 @@ jobs:
           for VARIANT in webm-chat; do
             # -y：符号链接按链接存（PyInstaller 的重复共享库 / slim_bundle_posix.py
             # 的去重链接都以符号链接存在；不加 -y 会跟随链接把内容再存一份，去重白做）
-            zip -r -y "whale-pet-standalone-$VARIANT-linux-x86_64.zip" "whale-pet-standalone-$VARIANT"
-            ls -l "whale-pet-standalone-$VARIANT-linux-x86_64.zip"
+            zip -r -y "dsh-pet-standalone-$VARIANT-linux-x86_64.zip" "dsh-pet-standalone-$VARIANT"
+            ls -l "dsh-pet-standalone-$VARIANT-linux-x86_64.zip"
           done
 
       - name: Verify zip preserves executable permission
         run: |
-          for ZIP in dist/whale-pet-standalone-*-linux-x86_64.zip; do
+          for ZIP in dist/dsh-pet-standalone-*-linux-x86_64.zip; do
             rm -rf /tmp/verify && mkdir -p /tmp/verify
             cd /tmp/verify
             unzip -q "$GITHUB_WORKSPACE/$ZIP"
@@ -234,7 +234,7 @@ jobs:
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event.inputs.upload_artifacts == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: whale-pet-standalone-linux-x86_64
+          name: dsh-pet-standalone-linux-x86_64
           path: dist/*.zip
           retention-days: 30
 

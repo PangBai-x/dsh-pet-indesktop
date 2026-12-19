@@ -34,15 +34,14 @@ powershell -ExecutionPolicy Bypass -File scripts\build_onedir.ps1 -Variant webm-
 产物：
 
 ```
-dist-onedir\whale-pet-standalone-webm-chat\          ← onedir 目录（绿色版 = 整个文件夹）
-dist-onedir\whale-pet-standalone-webm-chat-portable.zip
+dist-onedir\dsh-pet-standalone\          ← onedir 目录（绿色版 = 整个文件夹）
+dist-onedir\dsh-pet-standalone-portable.zip
 ```
 
-> **fork 独立身份（4.4.59 起）**：打包产物、安装目录、exe 名、配置目录、自启项与
-> 凭据服务名都使用 `whale-pet-standalone*` 前缀，与上游 `dsh-pet-standalone*`
-> 完全分开。同一台机器上装过上游版也能并存，互不覆盖安装、互不抢单实例锁、
-> 不共享配置与钥匙串条目；卸载一边不影响另一边。源码运行仍用共享目录
-> `dsh-pet-standalone`。
+> **产物名 vs 数据目录（4.4.68 起）**：exe / 安装包 / 便携包统一叫 `dsh-pet-standalone`；
+> 配置目录、自启值名、凭据服务名仍用 `whale-pet-standalone*`——升级后旧配置、
+> 已下载素材、DSH 口令都还在，也不会与上游 `dsh-pet-standalone*` 或源码运行目录
+> 撞车。同一台机器装过上游版仍可并存。
 
 > **卸载行为（4.4.60 起）**：卸载器启动时（`InitializeUninstall`）先检测当前变体
 > 的 exe 是否在运行（`tasklist /FI` + `findstr`），在运行就 `taskkill /F /T /IM`

@@ -111,7 +111,7 @@ for variant in "${variant_list[@]}"; do
         gif-chat)   entry="packaging/pet_entry.py";            assets="assets/characters_gif" ;;
         *) echo "未知变体: $variant" >&2; exit 1 ;;
     esac
-    name="whale-pet-standalone-$variant"
+    name="dsh-pet-standalone-$variant"
     printf "VARIANT = '%s'\n" "$variant" > packaging/build_variant.py
 
     # 运行期图标（窗口/标题栏）也要进包：Linux 上 PyInstaller 忽略 --icon，图标只能

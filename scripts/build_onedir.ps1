@@ -114,15 +114,16 @@ python scripts\verify_bundle_tts.py --environment
 if ($LASTEXITCODE -ne 0) { throw '[tts] upgrade build dependencies with pip install -r requirements.txt' }
 
 $variants = @{
-    'webm-chat' = @{ Name = 'whale-pet-standalone-webm-chat'; Entry = 'packaging\pet_entry.py' }
-    'gif-chat'  = @{ Name = 'whale-pet-standalone-gif-chat';  Entry = 'packaging\pet_entry.py'; Gif = $true }
+    'webm-chat' = @{ Name = 'dsh-pet-standalone'; DataDir = 'whale-pet-standalone-webm-chat'; Entry = 'packaging\pet_entry.py' }
+    'gif-chat'  = @{ Name = 'dsh-pet-standalone-gif-chat';  DataDir = 'whale-pet-standalone-gif-chat';  Entry = 'packaging\pet_entry.py'; Gif = $true }
 }
 
 if (-not $variants.ContainsKey($Variant)) {
     throw "Unknown variant: $Variant (available: $($variants.Keys -join ', '))"
 }
-$name  = $variants[$Variant].Name
-$entry = $variants[$Variant].Entry
+$name    = $variants[$Variant].Name
+$dataDir = $variants[$Variant].DataDir
+$entry   = $variants[$Variant].Entry
 $isGif = $variants[$Variant].Gif
 
 # Bridge is linked into dsh profiles via pnpm's link: protocol, which does NOT
@@ -706,9 +707,10 @@ try {
     Wait-SmokeWindow -Process $settingsProc -Label '--settings' `
         -EarlyExitHint 'arg routing broken' `
         -NoWindowHint 'no settings window appeared'
-    # 配置目录名随打包变体走（= $name，如 whale-pet-standalone-webm-chat），
-    # 写死基础名会让 webm-chat 等变体误报"没拿到锁"（实机踩过）
-    $settingsLock = Join-Path (Join-Path $smokeBase $name) 'settings.lock'
+    # 配置目录仍走旧的 whale-pet-standalone-<variant>（升级不丢配置/素材），
+    # 与 4.4.68 改后的产物名 $name 不是一回事——写死基础名或用 $name 都会误报
+    # "没拿到锁"（实机踩过）。
+    $settingsLock = Join-Path (Join-Path $smokeBase $dataDir) 'settings.lock'
     if (-not (Test-Path $settingsLock)) {
         throw "[smoke] --settings did not acquire settings.lock"
     }
