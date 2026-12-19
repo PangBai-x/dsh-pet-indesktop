@@ -2,7 +2,8 @@
 
 > **基线**：`8400039`（docs(pet): 记录 v4.4.65 打包与 Release 发布（R31））
 > **分支**：`main`　**日期**：2026-12-19
-> **范围**：22 个文件（实现 11、测试 11）+ 本报告与台账/README/INDEX 文档
+> **范围**：21 个文件（实现 10、测试 11）+ 本报告与台账/README/INDEX 文档
+> **追加修正（2026-12-19）**：桥接插件 `integrations/dsh-pet-bridge/package.json` 版本回退保持 `0.2.0`——桥接插件自身本轮无改动，用户口径「只有插件需要适配 dsh 版本更新时有变动才迭代」；版本自检机制不变，仍以 `package.json` 的 `version` 比对，将来桥接插件自身改动升版本后启动自检即可触发刷新。
 > **关联**：主仓 `dsh-pet-suite` 插件 0.2.2（`pet-suite/package/src/api.ts` `/voice` 纯截图、`test/voice-route.test.mjs`）
 
 ## 一、核心特性
@@ -11,7 +12,7 @@
 
 | # | 能力 | 说明 |
 |---|---|---|
-| 1 | DSH 联动插件版本自检 | 桥接插件 `integrations/dsh-pet-bridge/package.json` 0.2.0 → 0.3.0；`DshMonitor.bridge_link_stale()` 在「路径不一致」之外补「已安装版本 ≠ 内置版本」判陈旧，勾选联动时启动即刷新安装 |
+| 1 | DSH 联动插件版本自检 | `DshMonitor.bridge_link_stale()` 在「路径不一致」之外补「已安装版本 ≠ 内置版本」判陈旧，勾选联动时启动即刷新安装；桥接插件版本保持 `0.2.0`（本轮桥接插件自身无改动，仅在需要适配 DSH 版本变化等自身变动时才迭代版本号） |
 | 2 | 「下载并安装」不再因桌宠运行中报拒绝访问 | `packaging/dsh-pet.iss` 新增 `StopRunningAppQuiet` / `PrepareToInstall`：安装前静默 `taskkill /F /T /IM` 当前变体 exe 并重试等待；更新页启动安装器成功后退出自身 |
 | 3 | LOL 全屏时热键恢复 | `GlobalHotkeyService` 在 `RegisterHotKey` 成功的基础上再挂一条 `WH_KEYBOARD_LL` 低级键盘钩子兜底（LOL 高完整性/独占全屏下 UIPI 屏蔽 `WM_HOTKEY`），两路同按 0.25s 去重；**全屏置顶不修**（独占全屏 + 反作弊下 `WS_EX_TOPMOST` 无效，见 §七） |
 | 4 | 没录到语音不再幻觉「你好」 | `wav_has_speech()` 判静音/过短丢弃；普通发送提示「无可发送内容」，截图并发送只发截图（插件 `/voice` 允许无 audio、content 为「请看这张截图。」） |
@@ -31,7 +32,6 @@
 
 | 文件 | 增删 | 改动意图 |
 |---|---|---|
-| `integrations/dsh-pet-bridge/package.json` | +1 / −1 | 桥接插件版本 0.2.0 → 0.3.0，供启动版本自检比对 |
 | `packaging/dsh-pet.iss` | +25 / −9 | 抽 `StopRunningAppQuiet()`（taskkill + 重试等待）；`StopRunningApp` 调它失败弹中文提示；新增 `PrepareToInstall()` 安装前静默结束运行中的桌宠；`MyAppVersion` 4.4.66 |
 | `pet/__init__.py` | +1 / −1 | `__version__ = '4.4.66'` |
 | `pet/agent_link/__init__.py` | +38 / −1 | 新增 `_package_version()` / `DshMonitor.bundled_plugin_version()`；`bridge_link_stale()` 增加版本比对（读 profile 的 `node_modules/@dsh-pet/bridge/package.json`，读不到回退 link 目标，读不到不判陈旧） |
@@ -60,6 +60,8 @@
 | `tests/test_voice_input.py` | +122 / −17 | `wav_has_speech` 边界；空发送提示、纯截图发送、截图失败/DSH 未启用显式报错、静音丢弃、纯截图失败回 IDLE、`reply_session_id` 读缓存 |
 
 ### 未改动（故意没动）
+
+- **`integrations/dsh-pet-bridge/package.json` 版本保持 0.2.0**：桥接插件本身本轮无改动；按用户口径「只有插件需要适配 dsh 版本更新时有变动才迭代」，不升版本。版本自检以 `package.json` 的 `version` 为准，将来桥接插件自身改动升版本后启动自检即可触发刷新。
 
 - **全屏置顶**：独占全屏（D3D 交换链直接扫描输出）+ 反作弊环境下 `SetWindowPos(HWND_TOPMOST)` 不生效，且注入式置顶有风险，按用户口径不修。
 - `pet-suite/package/src/tts.ts`：缓存键 `ttsCacheKey(ring, req)` 本就只含最终生效环 + 音色 + 文本（不含 `slotId`），无需改，仅补测试证明跨入口共用。

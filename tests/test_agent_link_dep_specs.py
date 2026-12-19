@@ -217,7 +217,7 @@ class TestBridgeLinkStaleness:
         self._setup(tmp_path, monkeypatch, {"dsh-other": "^1.0.0"})
         assert DshMonitor.bridge_link_stale() == []
 
-    def _write_versions(self, plugin, profile, installed: str, bundled: str = "0.3.0"):
+    def _write_versions(self, plugin, profile, installed: str, bundled: str = "0.2.1"):
         (plugin / "package.json").write_text(
             json.dumps({"name": agent_link.DSH_PLUGIN_NAME, "version": bundled}),
             encoding="utf-8",
@@ -236,7 +236,7 @@ class TestBridgeLinkStaleness:
             {agent_link.DSH_PLUGIN_NAME: "link:" + str(tmp_path / "current-build" / "integrations" / "dsh-pet-bridge")},
         )
         profile = tmp_path / "profiles" / "web"
-        self._write_versions(plugin, profile, installed="0.2.0", bundled="0.3.0")
+        self._write_versions(plugin, profile, installed="0.2.0", bundled="0.2.1")
         stale = DshMonitor.bridge_link_stale()
         assert [name for name, _spec in stale] == ["web"]
 
@@ -246,16 +246,16 @@ class TestBridgeLinkStaleness:
             {agent_link.DSH_PLUGIN_NAME: "link:" + str(tmp_path / "current-build" / "integrations" / "dsh-pet-bridge")},
         )
         profile = tmp_path / "profiles" / "web"
-        self._write_versions(plugin, profile, installed="0.3.0", bundled="0.3.0")
+        self._write_versions(plugin, profile, installed="0.2.1", bundled="0.2.1")
         assert DshMonitor.bridge_link_stale() == []
 
     def test_bundled_plugin_version_reads_package_json(self, tmp_path, monkeypatch):
         plugin = self._setup(tmp_path, monkeypatch, {})
         (plugin / "package.json").write_text(
-            json.dumps({"name": agent_link.DSH_PLUGIN_NAME, "version": "0.3.0"}),
+            json.dumps({"name": agent_link.DSH_PLUGIN_NAME, "version": "0.2.1"}),
             encoding="utf-8",
         )
-        assert DshMonitor.bundled_plugin_version() == "0.3.0"
+        assert DshMonitor.bundled_plugin_version() == "0.2.1"
 
 
 class TestRefreshStaleBridgeLinks:
