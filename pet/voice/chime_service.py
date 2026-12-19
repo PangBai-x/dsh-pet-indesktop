@@ -302,6 +302,11 @@ class _TTSWorker(threading.Thread):
         self._on_done = on_done
         # 每个后端各自的临时路径：与 ``_paths`` 等长，合成前逐条登记进台账。
         self._temp_paths = [_temp_cache_path(Path(path)) for path in self._paths]
+        # 来源留痕（4.4.69）：链上第一个没成功的后端 ``(原因, 给用户看的分类)``。
+        self._first_failure: tuple[str, str] | None = None
+        # 最终出声的不是链首（多半是 DSH 没成功、本地引擎顶上）时给用户看的分类；
+        # 服务层据此冒泡说明「这句不是插件里配的音色」。空 = 链首正常出声。
+        self.fallback_reason = ""
 
     def run(self) -> None:  # noqa: D102
         self._synthesize_attempts()
@@ -334,6 +339,7 @@ class _TTSWorker(threading.Thread):
                 # provider 在合成时才发现自己不可用（缺库 / 缺 Key）
                 self._discard_partial(temp_path)
                 errors.append(exc.code or provider.availability_code)
+                self._first_failure = self._first_failure or (str(exc), "")
                 logger.warning("%s 当前不可用（%s），尝试下一个合成后端", provider.id, exc)
                 continue
             except Exception as exc:  # noqa: BLE001 —— 单个后端失败不该终止整条链
@@ -342,6 +348,9 @@ class _TTSWorker(threading.Thread):
                 # 播出来是一声静音且再也不重合成。
                 self._discard_partial(temp_path)
                 errors.append(f"{type(exc).__name__}: {exc}")
+                # provider 可以在异常上挂 ``category``（给用户看的一句原因，DSH 那一环挂）
+                self._first_failure = self._first_failure or (
+                    f"{type(exc).__name__}: {exc}", str(getattr(exc, "category", "") or ""))
                 logger.warning("%s 合成失败：%s", provider.id, exc)
                 continue
             finally:
@@ -352,6 +361,7 @@ class _TTSWorker(threading.Thread):
                 # provider 没有再下载，直接认那份，不碰临时文件。
                 final_path = Path(str(named))
                 if _nonempty_file(final_path):
+                    self._note_source(provider)
                     self._on_done(str(final_path), self._text, "")
                     return
             if not _nonempty_file(temp_path):
@@ -365,10 +375,31 @@ class _TTSWorker(threading.Thread):
                 errors.append(f"{provider.id}: 缓存换名失败")
                 self._discard_partial(temp_path)
                 continue
+            self._note_source(provider)
             self._on_done(str(final_path), self._text, "")
             return
         fallback_path = next((str(p) for p in self._paths if p), "")
         self._on_done(fallback_path, self._text, "|".join(errors) or "没有可用的合成后端")
+
+    def _note_source(self, provider) -> None:
+        """这一句最终由谁出声（4.4.69 来源留痕）。
+
+        前面有后端没成功 → 记 warning 并带上原因：用户听出「音色和设置里不一样」时，
+        日志里查得到这句是哪一头的 TTS 念的、为什么。合成链里压根没有 DSH 这一环
+        （没连接）→ 记 info 说明是本地引擎。链首正常出声的细节由 provider 自己记
+        （DSH 那一环记环名与音色归属），这里不重复。
+        """
+        if self._first_failure is not None:
+            reason, category = self._first_failure
+            self.fallback_reason = category or "原因见日志"
+            logger.warning(
+                "语音来源：改用「%s」出声——它前面的合成后端没成功，这句的音色可能和"
+                "设置里的不一样（%s）", provider.id, reason)
+            return
+        if not any(getattr(tts.get(getattr(attempt, "provider", "")), "names_output", False)
+                   for attempt in self._attempts):
+            logger.info("语音来源：本地「%s」（合成链里没有 DSH 这一环：还没连接 DSH）",
+                        provider.id)
 
     @staticmethod
     def _discard_partial(temp_path: Path) -> None:
@@ -494,6 +525,10 @@ class VoiceChimeService:
         # 动身时的代次——回调协议只有 path/text/error，没有任务身份，代次就是身份。
         # 迟到的旧任务回调据此整条丢弃（见 _on_synthesized），不再串到新任务上。
         self._synthesis_generation = 0
+        # 当前在飞的那个合成线程（4.4.69）：它身上带着「这句最终由谁出声」的来源留痕，
+        # 合成完成回调（GUI 线程）从它身上读。换新任务时被覆盖；旧任务的迟到结果先被
+        # 代次判掉，读不到别人的线程。
+        self._synthesis_worker: _TTSWorker | None = None
         # 预合成状态：目标槽位 / 语音文本 / 气泡文本 / 缓存文件（到点命中即零延迟播放）
         self._precache_slot: str | None = None
         self._precache_text: str | None = None
@@ -1134,6 +1169,7 @@ class VoiceChimeService:
         self._reararm_watchdog()
         generation = self._next_synthesis_generation()
         worker = _TTSWorker(sentence, attempts, paths, self._worker_callback(generation))
+        self._synthesis_worker = worker
         worker.start()
 
     def _reararm_watchdog(self) -> None:
@@ -1228,13 +1264,18 @@ class VoiceChimeService:
         self._synthesis_session_id = ""
         entry = getattr(self, "_synthesis_entry", "")
         self._synthesis_entry = ""
+        # 来源留痕从刚完成的那个线程身上取（_fire 存的）：代次已对上，就是它。
+        worker = getattr(self, "_synthesis_worker", None)
+        self._synthesis_worker = None
+        fallback = str(getattr(worker, "fallback_reason", "") or "") if worker is not None else ""
         self._busy = False
         # 本次合成已有结局：**结算**看门狗表（不是裸撤）——播放接管那一支可能还挂着
         # （手动通道没有 tick，撤了就再也没人续命），由 _disarm_unlock_timer 按剩余
         # 期限重算。若 drain 又起了新合成，_fire 会重新布一道。
         self._disarm_unlock_timer()
         try:
-            self._handle_synthesized(role, path, text, error, respect_quiet, session_id, entry)
+            self._handle_synthesized(role, path, text, error, respect_quiet, session_id, entry,
+                                     fallback=fallback)
         finally:
             # 任何结局（完成/失败/已停止）都必须结算排队项：_stopped 时
             # _drain 内部丢弃，其余情况补播——不能让到点报时静默消失。
@@ -1268,7 +1309,7 @@ class VoiceChimeService:
 
     def _handle_synthesized(self, role: str, path: str, text: str, error: str,
                             respect_quiet: bool = True, session_id: str = "",
-                            entry: str = "") -> None:
+                            entry: str = "", fallback: str = "") -> None:
         if self._stopped:
             # stop()（关闭开关 / 应用退出）之后才回来的结果：不再回放/气泡——
             # 否则「关掉语音报时之后又响一声」，退出路径上还可能触碰正在析构的窗口。
@@ -1291,6 +1332,7 @@ class VoiceChimeService:
                     # （那一段可能已经合好了，清掉就是替它白丢一次缓存）。
                     logger.debug("旁路预合成遇缺依赖：%s", Path(path).name)
                 self._notify_missing_tts()
+                self._end_unspoken_speech(role, text)
                 return
             if role == PRECACHE_ROLE:
                 # 预合成失败：丢弃占位，到点走即时合成回退。
@@ -1307,6 +1349,7 @@ class VoiceChimeService:
                 return
             logger.warning("语音报时合成失败：%s", error)
             self._bubble(f"语音合成失败（{error[:40]}…）")
+            self._end_unspoken_speech(role, text)
             return
         if role == PRECACHE_ROLE:
             # 预合成完成：仅记录缓存路径，不播放（到点由 _fire 直接播缓存）。
@@ -1320,6 +1363,10 @@ class VoiceChimeService:
             self._prewarmed.add(text)
             logger.info("旁路预合成完成：%s", Path(path).name)
             return
+        if fallback and role not in PRECACHE_ROLES:
+            # 本地引擎替 DSH 出声（4.4.69；红线 7：降级不静默）——用户只听出音色变了，
+            # 不一定能说出这句是哪一头的 TTS 念的。同一句说明每个进程只冒一次。
+            self._announce_once(f"DSH 语音合成没成功（{fallback}），这句改用本地语音")
         if self._recording_pause or (respect_quiet and self._quiet_muted()):
             # 录音暂停期间合成的结果一律丢弃（扬声器必须闭嘴）；合成期间才进入免打扰
             # （合成要 3-8s，全屏/手动免打扰都可能在中间发生）：
@@ -1329,6 +1376,7 @@ class VoiceChimeService:
                 self._bubble(self._pending_bubble if self._pending_bubble is not None else text)
             # 这次完成不起播 = 通道空出，待播 speech 由 _on_synthesized 的 finally
             # 统一出队（本次是其中之一，见那里）。此处不得再调一次：双出队路径。
+            self._end_unspoken_speech(role, text)
             return
         # 播放那一刻重判通道占用：合成期间别的音频可以合法地起播——报时经缓存
         # 例外（_fire 的缓存命中路径不看占用），合成前判过的空闲早已不作数。此刻
@@ -1343,6 +1391,7 @@ class VoiceChimeService:
                 if self._pending_speech is not None:
                     logger.debug("播放时刻通道已被占用，槽里已有更新的待播语音，"
                                  "丢弃这次旧结果：%s", text[:20])
+                    self._end_unspoken_speech(role, text)
                     return
                 logger.debug("播放时刻通道已被占用，外部播报回队待播：%s", text[:20])
                 self._pending_speech = text
@@ -1388,12 +1437,24 @@ class VoiceChimeService:
         by_setting = detail.startswith(tts.REFUSED_DISABLED)
         if role == AUX_PRECACHE_ROLE:
             self._prewarmed.add(text)
+        self._end_unspoken_speech(role, text)
         if by_setting:
             logger.info("这个档按设置不出语音，只出文字：%s", detail)
             return
         logger.warning("语音没有念出来，只出文字：%s", detail)
         if role not in PRECACHE_ROLES:
             self._bubble(f"语音合成失败（{detail[:40]}…）")
+
+    def _end_unspoken_speech(self, role: str, text: str) -> None:
+        """一句 ``speak`` 没念出去就结束了（合成失败 / 被拒 / 静音丢弃）：照样回报「这一段结束」。
+
+        语音绑定气泡（4.4.69）等到**最后一句**的回报才收。这些出口没有 EndOfMedia，
+        不回报的话回复气泡会一直挂到兜底时长（长回复可达两三分钟），期间点击也被
+        挡着。只有尾句对得上才会真的收（见 ``window_alerts.speech_bound_finished``），
+        中间一句失败不影响后面的句子接着念。
+        """
+        if role == "speak":
+            self._notify_speech_finished(text)
 
     def _play_and_bubble(self, path: str, text: str, bubble_text: str | None = None) -> None:
         """播放音频并展示气泡。

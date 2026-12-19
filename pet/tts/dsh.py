@@ -4,8 +4,8 @@
 红线 8：TTS 的供应商 / 凭据 / 音色配置全在 DSH 插件（tts row）；桌宠这里只有一个
 连接面（`chat.dsh` 的地址与口令）。请求形状：
 
-    POST {base_url}/pet/v1/tts   {text, session_id? | entry?}
-      → 200 {ok, url: "/pet/v1/tts/<key>.mp3", key, cached, ms, ring}
+    POST {base_url}/pet/v1/tts   {text, session_id?, entry?}
+      → 200 {ok, url: "/pet/v1/tts/<key>.mp3", key, cached, ms, ring, ringName}
       → 4xx/5xx {error: {code, message}}（插件按红线 7 显式报错，这里原样上抛）
     GET  {base_url}{url}         → audio/mpeg 字节
 
@@ -17,6 +17,8 @@
 * 都没有的（报时 / 节日 / 待办 / 自言自语）带桌宠主对话的入口（连接配置的
   ``entry``，出厂 ``pet-ai``）= 桌宠当前这个人的档。连接配置里连入口名都没有才
   什么都不带，插件按「未绑档」处理。
+* 4.4.69 起**入口一直带**（有会话时也带）：会话在插件那边过期 / 认不出时，插件退到
+  这个入口当前绑定的档，不再悄悄按「未绑档」走（未绑档 = 全局链各环自己的音色）。
 
 **本地文件名由插件决定**（``names_output``）：响应里的 ``key`` 是插件按「生效的
 合成环 + 音色 + 文本」算的内容哈希键。``plan["cache_dir"]`` 给了就把最终文件定在
@@ -51,8 +53,14 @@ logger = logging.getLogger(__name__)
 
 AVAILABILITY_CODE = "dsh-not-connected"
 UNAVAILABLE_MESSAGE = "DSH 未连接：在 设置 → DSH 连接 里填写地址与口令"
-#: 单环请求超时（秒）：合成整段回复可能要几秒，别把用户等待拖到一分钟。
-REQUEST_TIMEOUT_S = 30.0
+#: 单次请求超时（秒）：合成整段回复可能要几秒，别把用户等待拖到一分钟。
+#:
+#: 4.4.69 起比插件**一个供应商环**的超时（``TTS_TIMEOUT_MS`` = 30 秒）略长：主环挂死
+#: 时让插件自己按链退到下一环再答复——还是这条链、下一把音色，后面几句（主环冷却
+#: 期内）也是它，整段回复音色一致。旧值与插件单环超时相等（30 秒），主环每次超时
+#: 都是桌宠先放弃、这一句退到**本地**引擎，下一句才轮到插件的第二环：同一段回复里
+#: 「本地晓晓 → 第二环」来回跳（2026-12-19 用户反馈「偶现音色与设定不一致」）。
+REQUEST_TIMEOUT_S = 35.0
 #: 插件内容哈希键的形状（与插件 ``GET /pet/v1/tts/{key}.mp3`` 路由同一条正则）；
 #: 对不上就不拿它当文件名，命名权交回调用方。
 KEY_PATTERN = re.compile(r"^[0-9a-f]{8,64}$")
@@ -73,6 +81,37 @@ VERDICT_CODES = frozenset({
 
 #: AppShell 注入的配置对象（只在 provider 里按需读，不做快照）。
 _config = None
+
+
+def fallback_category(text) -> str:
+    """这次失败属于哪一类：给用户看的一句，不带地址 / 口令 / 响应体细节。
+
+    回退本地引擎出声时要冒泡说明「为什么这句不是插件里配的音色」（4.4.69），冒泡里
+    只放这个分类；完整原因照旧进日志。
+    """
+    raw = str(text or "")
+    low = raw.lower()
+    match = re.search(r"HTTP (\d{3})", raw)
+    if match:
+        return f"插件返回 HTTP {match.group(1)}"
+    if "timed out" in low or "timeout" in low:
+        return "请求超时"
+    if "空音频" in raw or "未返回音频" in raw or "不是 json" in low:
+        return "插件没给出音频"
+    return "连不上 DSH"
+
+
+class DshTtsError(RuntimeError):
+    """DSH 这一环现在用不了（**不是**插件对合成的结论）：服务层照常回退本地引擎。
+
+    ``category``（:func:`fallback_category`）是给用户看的一句原因：回退本地引擎出声
+    时服务层冒泡说明「为什么这句不是插件里配的音色」——否则用户只听出音色变了，
+    不知道这句是哪一头的 TTS 念的。
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.category = fallback_category(message)
 
 
 def configure(config) -> None:
@@ -155,12 +194,14 @@ class DshTtsProvider(TtsProvider):
             "text": str(text or ""),
         }
         scope = plan if isinstance(plan, dict) else {}
-        # 归属（见模块文档）：会话优先，其次调用方指定的入口，最后桌宠主对话的入口。
+        # 归属（见模块文档）：会话优先；入口**一直带**（4.4.69）——会话在插件那边过期
+        # 或认不出时，插件退到这个入口当前绑定的档，而不是悄悄按「未绑档」走（未绑档 =
+        # 全局链各环自己的音色，不是档里配的那把）。旧插件多带一个 entry 不受影响。
         session_id = str(scope.get("session_id") or "").strip()
         entry = str(scope.get("entry") or "").strip() or main_entry()
         if session_id:
             payload["session_id"] = session_id
-        elif entry:
+        if entry:
             payload["entry"] = entry
         headers = {"content-type": "application/json"}
         if token:
@@ -182,21 +223,33 @@ class DshTtsProvider(TtsProvider):
             code, message = _classify_http_error(exc)
             if code in VERDICT_CODES:
                 raise TtsRefused(code, message or f"HTTP {exc.code}") from exc
-            raise RuntimeError(
+            raise DshTtsError(
                 f"DSH 语音合成返回 HTTP {exc.code}："
                 f"{message or '插件未处理该请求（非合成结论，回退本地语音）'}"
             ) from exc
         except Exception as exc:  # noqa: BLE001 —— 网络/超时统一上抛给回退链
-            raise RuntimeError(f"DSH 语音合成请求失败：{exc}") from exc
+            raise DshTtsError(f"DSH 语音合成请求失败：{exc}") from exc
         try:
             body = json.loads(raw.decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(f"DSH 语音合成返回不是 JSON：{exc}") from exc
+            raise DshTtsError(f"DSH 语音合成返回不是 JSON：{exc}") from exc
         url = str((body or {}).get("url") or "")
+        # 来源留痕（4.4.69）：每一句是谁念的都记一笔。插件按链退到了哪一环（备环 / Edge
+        # 兜底）在这里看得见——「音色和设置里不一样」时先查这里，再对插件的
+        # GET /pet/v1/debug/tts-trace（那边记着链首为什么没出声）。
+        ring = str((body or {}).get("ring") or "")
+        ring_name = str((body or {}).get("ringName") or ring)
+        logger.info(
+            "语音来源：DSH 插件语音合成 · 环「%s」(%s) · %s · 归属 %s",
+            ring_name, ring or "?",
+            "缓存命中" if (body or {}).get("cached")
+            else f"新合成 {(body or {}).get('ms') or '?'}ms",
+            f"会话 {session_id}" if session_id else (f"入口 {entry}" if entry else "未给"),
+        )
         if not url:
             # 插件答应了却没给地址：按「答非所问」处理（普通异常，可回退）——它没有
             # 对这次合成下结论，谈不上停链。
-            raise RuntimeError(f"DSH 语音合成未返回音频地址：{str(body)[:200]}")
+            raise DshTtsError(f"DSH 语音合成未返回音频地址：{str(body)[:200]}")
         final: Path | None = None
         cache_dir = str(scope.get("cache_dir") or "").strip()
         key = str((body or {}).get("key") or "")
@@ -220,14 +273,14 @@ class DshTtsProvider(TtsProvider):
             code, message = _classify_http_error(exc)
             if code in VERDICT_CODES:
                 raise TtsRefused(code, message or f"HTTP {exc.code}") from exc
-            raise RuntimeError(
+            raise DshTtsError(
                 f"DSH 语音合成音频下载返回 HTTP {exc.code}："
                 f"{message or '插件未处理该请求（非合成结论，回退本地语音）'}"
             ) from exc
         except Exception as exc:  # noqa: BLE001 —— 传输层没走完（超时 / 断开）：可回退
-            raise RuntimeError(f"DSH 语音合成音频下载失败：{exc}") from exc
+            raise DshTtsError(f"DSH 语音合成音频下载失败：{exc}") from exc
         if not audio:
-            raise RuntimeError("DSH 语音合成返回空音频")
+            raise DshTtsError("DSH 语音合成返回空音频")
         Path(out_path).write_bytes(audio)
         # 音频已在 out_path（调用方原子换名到 final）；None = 命名权留给调用方。
         return str(final) if final is not None else None

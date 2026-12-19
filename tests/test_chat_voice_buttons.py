@@ -505,6 +505,8 @@ def test_dsh_provider_transcribe_posts_to_stt_and_returns_text(monkeypatch):
     assert seen[0][0] == "/pet/v1/stt"
     assert seen[0][1]["session_id"] == "sid-1"
     assert seen[0][1]["audio"] == "QVVESU8=", "音频按 base64 传"
+    assert seen[0][1]["entry"] == "pet-ai", (
+        "4.4.69：入口一直带——会话在插件那边过期时按这个入口的档计次（与 TTS 同口径）")
 
 
 def test_dsh_provider_transcribe_reports_empty_result(monkeypatch):

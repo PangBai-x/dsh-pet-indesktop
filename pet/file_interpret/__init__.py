@@ -321,8 +321,23 @@ class FileInterpretController(QObject):
         else:
             self._session = synced
         self._state = "idle"
+        text = f"解读完成：{reply}"
+        # 4.4.69：这条解读真的会被念出来时，气泡与语音绑定——最后一句念完才收，
+        # 期间点击桌宠不产生新互动（与点击自言自语同一套门禁）。判据问在用的
+        # 朗读器（``reply_speech_pending``），不只看配置键：朗读器不在时不去等一个
+        # 不会来的「念完了」。
+        try:
+            from ..chat_reply_voice import reply_speech_pending
+
+            speech = reply_speech_pending(reply)
+        except Exception:
+            speech = False
+        if speech:
+            from .. import window_alerts
+            if window_alerts.show_speech_bound_bubble(self._win, text, speech_pending=True):
+                return
         duration = int(max(6000, min(20000, 4000 + len(reply) * 150)))
-        self._win.show_bubble(f"解读完成：{reply}", duration_ms=duration)
+        self._win.show_bubble(text, duration_ms=duration)
 
     def _on_error(self, request_id: str, message: str) -> None:
         if request_id != self._request_id:

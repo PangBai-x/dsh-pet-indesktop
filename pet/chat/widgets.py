@@ -4,11 +4,14 @@ import base64
 import json
 import logging
 import mimetypes
+import os
 import re
+import shutil
 import tempfile
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -451,15 +454,134 @@ def _dedupe_local_copies(sessions):
     return list(picked.values())
 
 
+class ChatImageViewer(QDialog):
+    """点击聊天图片后的放大查看（滚动查看大图；点击任意处 / Esc 关闭）。
+
+    与 DSH Web 的图片查看同一交互：缩略图点开 → 原图居中、超出窗口可滚动，
+    再点一下关闭。关闭即销毁，不占常驻资源。
+    """
+
+    def __init__(self, path, parent=None):
+        super().__init__(parent)
+        self.setObjectName("chat-image-viewer")
+        self.setWindowTitle("图片预览")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.setModal(False)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._label = QLabel(self._scroll)
+        self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        image = reader.read()
+        if image.isNull():
+            self._label.setText("图片无法显示（文件可能已移动或删除）")
+        else:
+            self._label.setPixmap(QPixmap.fromImage(image))
+        self._scroll.setWidget(self._label)
+        layout.addWidget(self._scroll)
+        screen = QGuiApplication.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else None
+        if available is not None:
+            self.resize(min(1100, max(320, available.width() - 80)),
+                        min(800, max(240, available.height() - 80)))
+        else:
+            self.resize(900, 700)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.close()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+#: 缩略图解码缓存（LRU；每张 ≤ 180×180×4 ≈ 130 KB，64 张 ≈ 8 MB 上限）。
+#: PNG 解码器不支持缩放解码——缩略图照样要整图解码一遍（1920×1080 实测约 10 ms，
+#: 在 GUI 线程上）。时间线一重建（换主题 / 重开会话 / 翻页）所有气泡都会重新
+#: 生成，没有缓存就是同一张图反复解码。
+_THUMB_CACHE: "OrderedDict[tuple[str, int, int], QImage]" = OrderedDict()
+_THUMB_CACHE_MAX = 64
+_THUMB_SIDE = 180
+
+
+def _decode_thumb(path: str) -> QImage:
+    """解码一张图的缩略图（最长边 180，带 LRU 缓存）；读不到 / 已损坏返回空 ``QImage``。
+
+    缓存键带文件的 mtime 与大小：图片被覆盖之后不会命中旧缩略图。
+    """
+    try:
+        stat = os.stat(path)
+        key = (path, int(stat.st_mtime_ns), int(stat.st_size))
+    except OSError:
+        return QImage()
+    cached = _THUMB_CACHE.get(key)
+    if cached is not None:
+        _THUMB_CACHE.move_to_end(key)
+        return cached
+    try:
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)
+        size = reader.size()
+        # 只缩不放：`QSize.scaled` 是「适配到框内」，小图会被放大到 180（糊）。
+        if size.isValid() and (size.width() > _THUMB_SIDE or size.height() > _THUMB_SIDE):
+            reader.setScaledSize(size.scaled(
+                _THUMB_SIDE, _THUMB_SIDE, Qt.AspectRatioMode.KeepAspectRatio))
+        image = reader.read()
+    except (OSError, ValueError):
+        image = QImage()
+    if not image.isNull():
+        _THUMB_CACHE[key] = image
+        while len(_THUMB_CACHE) > _THUMB_CACHE_MAX:
+            _THUMB_CACHE.popitem(last=False)
+    return image
+
+
+class ChatImageThumb(QLabel):
+    """消息气泡里的图片缩略图：点击放大（信号带本地路径）。"""
+
+    clicked = Signal(str)
+
+    def __init__(self, path, parent=None):
+        super().__init__(parent)
+        self.path = str(path)
+        self.setObjectName("chat-image-thumb")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(Path(self.path).name)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._load()
+
+    def _load(self) -> None:
+        image = _decode_thumb(self.path)
+        if image.isNull():
+            self.setText("图片无法显示")
+            self.setFixedSize(120, 40)
+            return
+        self.setPixmap(QPixmap.fromImage(image))
+        self.setFixedSize(image.size())
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.path)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class MessageBubble(QFrame):
     retry_requested = Signal()
     #: D97：点「朗读」——带本条原文（父级拿去按句滴灌进音频通道）。
     speak_requested = Signal(str)
 
-    def __init__(self, role: str, content: str = "", character_id: str = "", parent=None):
+    def __init__(self, role: str, content: str = "", character_id: str = "", parent=None,
+                 *, images=None):
         super().__init__(parent)
         self.role = role
         self.character_id = character_id
+        self._images = [str(p) for p in (images or []) if str(p or "").strip()]
         self.state = "normal"
         self.setObjectName("message-bubble")
         self.setProperty("role", role)
@@ -563,6 +685,19 @@ class MessageBubble(QFrame):
         self.set_content(content)
         self.body.setMinimumWidth(360 if role == "assistant" else 120)
         surface_layout.addWidget(self.body)
+        if self._images:
+            # 4.4.69：用户发送的图片要在气泡里回显，点击放大（类 DSH Web）。
+            self.image_row = QFrame(self.surface)
+            self.image_row.setObjectName("bubble-images")
+            image_layout = QHBoxLayout(self.image_row)
+            image_layout.setContentsMargins(0, 4, 0, 0)
+            image_layout.setSpacing(6)
+            for image_path in self._images:
+                thumb = ChatImageThumb(image_path, self.image_row)
+                thumb.clicked.connect(self._open_image)
+                image_layout.addWidget(thumb)
+            image_layout.addStretch(1)
+            surface_layout.addWidget(self.image_row)
         panel.addWidget(self.surface)
 
         self.tools = QFrame(self)
@@ -616,6 +751,12 @@ class MessageBubble(QFrame):
     def content(self) -> str:
         """原始文本（Markdown 源码）；复制按钮与外部读取都用它，而不是渲染后的 HTML。"""
         return self._raw_text
+
+    def _open_image(self, path: str) -> None:
+        viewer = ChatImageViewer(path, self.window())
+        viewer.show()
+        viewer.raise_()
+        viewer.activateWindow()
 
     def set_speaking(self, speaking: bool) -> None:
         """D97 朗读状态：播放中把图标换成「喇叭+叉」、提示改成「停止朗读」。
@@ -867,6 +1008,19 @@ class AttachmentTextEdit(QPlainTextEdit):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAcceptDrops(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
+        # 4.4.69：正常情况下 QPlainTextEdit 自己就会按点击位置放 caret；这里补一手
+        # 显式定位——部分 Windows/输入法组合（无边框半透明窗 + 中文 IME）首击只
+        # 激活窗口、不移动 caret，用户只能删掉重打（用户实测：「不能定位到『今』
+        # 这个字后面」）。双击选词走 MouseButtonDblClick，不经过这里；Shift/Ctrl
+        # 扩选也不抢。
+        super().mousePressEvent(event)
+        if (event.button() == Qt.MouseButton.LeftButton
+                and not event.modifiers() & (Qt.KeyboardModifier.ShiftModifier
+                                             | Qt.KeyboardModifier.ControlModifier)):
+            self.setTextCursor(self.cursorForPosition(event.position().toPoint()))
 
     def insertFromMimeData(self, source) -> None:  # noqa: N802 (Qt 命名)
         if source.hasImage():
@@ -2740,7 +2894,7 @@ class ChatWindow(QDialog):
             if self._hidden_count:
                 self._insert_load_earlier_row()
             for message in messages[-_PAGE_SIZE:]:
-                bubble = self._add(message.role, message.content)
+                bubble = self._add(message.role, message.content, images=message.images)
                 if message.reasoning or message.activity:
                     bubble.restore_thinking(message.reasoning, message.activity)
         finally:
@@ -2793,6 +2947,7 @@ class ChatWindow(QDialog):
                 self._prepend(
                     message.role, message.content,
                     reasoning=message.reasoning, activity=message.activity,
+                    images=message.images,
                 )
             self._hidden_count = start
             if self._hidden_count:
@@ -2809,10 +2964,11 @@ class ChatWindow(QDialog):
             self._prepend_anchor = (anchor, anchor_y - old_value)
             QTimer.singleShot(0, self, self._apply_prepend_anchor)
 
-    def _prepend(self, role: str, text: str, *, reasoning: str = "", activity: list[str] | None = None) -> MessageBubble:
+    def _prepend(self, role: str, text: str, *, reasoning: str = "", activity: list[str] | None = None,
+                 images: list[str] | None = None) -> MessageBubble:
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        bubble = MessageBubble(role, text, self.character_id)
+        bubble = MessageBubble(role, text, self.character_id, images=images)
         if reasoning or activity:
             bubble.restore_thinking(reasoning, activity)
         # D97/D103：加载更早翻出来的气泡与 _add 同口径接朗读——不接的话，历史
@@ -2866,10 +3022,10 @@ class ChatWindow(QDialog):
         if not self._bulk_loading:
             QTimer.singleShot(0, self, self._update_conversation_height)
 
-    def _add(self, role: str, text: str) -> MessageBubble:
+    def _add(self, role: str, text: str, *, images: list[str] | None = None) -> MessageBubble:
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        bubble = MessageBubble(role, text, self.character_id)
+        bubble = MessageBubble(role, text, self.character_id, images=images)
         # D97：每条助手气泡的 🔊 走本窗口的朗读编排（同一时刻只念一条）。
         # 没有朗读能力就整颗不摆——摆着点了必然失败，比不摆更糟（麦克风同口径）。
         if bubble.speak_button is not None:
@@ -3407,24 +3563,56 @@ class ChatWindow(QDialog):
         request_text = text or "请分析这些附件。"
         if attachment_context:
             request_text += "\n\n" + attachment_context
+        # 4.4.69：图片要留在消息里回显（composer.clear_attachments 会删剪贴板临时图）。
+        # 先复制到会话附件目录，再把路径挂到 ChatMessage / 气泡上。
+        image_paths = [p for p in self.composer.attachment_paths if _attachment_is_image(p)]
+        stored_images = self._store_images_for_message(image_paths)
         self.input.clear()
         self.composer.clear_attachments()
         # 陈旧快照防护（DS-M7 → R3 P1 硬修）：原子「读-追加-提交」，
         # 另一前端在本窗打开期间的写入不会被覆盖
         synced, absorbed = self.store.append_message(
-            self.session, ChatMessage("user", display_text)
+            self.session, ChatMessage("user", display_text, images=stored_images)
         )
         if synced is None:
             # 会话已被并发删除等边界：本地兜底（保持旧行为）
-            self.session.messages.append(ChatMessage("user", display_text))
+            self.session.messages.append(
+                ChatMessage("user", display_text, images=stored_images))
         else:
             self.session = synced
             if absorbed:
                 self._load()
                 self._refresh_sessions()
-        self._add("user", display_text)
+        self._add("user", display_text, images=stored_images)
         self._last_user_text = request_text
         self._begin_generation(request_text, image_payloads=image_payloads)
+
+    def _store_images_for_message(self, paths) -> list[str]:
+        """把本条消息附带的图片复制到会话附件目录，返回可长期回显的路径。
+
+        剪贴板粘进来的图片落在临时缓存目录，发送后 ``clear_attachments`` 会删；
+        用户自己选的文件之后也可能被移走。复制一份到
+        ``<配置目录>/chat_attachments/<session_id>/``，历史重开仍能显示。
+        复制失败保留原路径（本次至少能显示），不阻断发送。
+        """
+        source = [Path(p) for p in (paths or []) if str(p or "").strip()]
+        if not source:
+            return []
+        try:
+            root = Path(self.config.dir) / "chat_attachments" / self.session.session_id
+            root.mkdir(parents=True, exist_ok=True)
+        except (OSError, AttributeError):
+            return [str(p) for p in source]
+        stored: list[str] = []
+        for path in source:
+            suffix = path.suffix.lower() or ".png"
+            target = root / f"{uuid.uuid4().hex[:16]}{suffix}"
+            try:
+                shutil.copy2(path, target)
+                stored.append(str(target))
+            except OSError:
+                stored.append(str(path))
+        return stored
 
     def retry_last(self) -> None:
         if self.service.busy:
@@ -3611,6 +3799,17 @@ class ChatWindow(QDialog):
         self._refresh_sessions()
         self._reset()
         self.pet_link.success()
+        # 4.4.69：回复全文上屏到桌宠头顶；这条回复真的会被念出来时与语音绑定——
+        # 最后一句念完气泡才收，期间点击桌宠不产生新互动（与点击自言自语同一套门禁）。
+        # 判据问在用的朗读器（``reply_speech_pending``），不只看配置键：朗读器不在 /
+        # 拆不出句子的回复不去等一个不会来的「念完了」。
+        try:
+            from ..chat_reply_voice import reply_speech_pending
+
+            speech_pending = reply_speech_pending(text)
+        except Exception:
+            speech_pending = False
+        self.pet_link.reply(text, speech_pending=speech_pending)
         self._show_system_notice("对话完成", "AI 已回复完成，点击查看。")
         if self._stream_follow_output:
             self._bottom()

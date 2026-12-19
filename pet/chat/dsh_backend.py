@@ -536,6 +536,9 @@ class DshProvider:
         纯调试调用、不占档频次。调用方（桌宠聊天窗）应尽量给：用户在哪个会话里
         按的麦克风，就该按那个会话所属档计。
 
+        4.4.69 起入口名也一直带（与 TTS 同一口径）：会话在插件那边过期 / 认不出时，
+        插件退到这个入口当前绑定的档计次，而不是悄悄不设闸。
+
         STT 未配置 / 档禁用 / 供应商失败都是 HTTP 错误（插件原样给中文 detail），
         统一转成 :class:`DshBackendError` 显式报出（红线 7）。
         """
@@ -544,6 +547,9 @@ class DshProvider:
         payload: dict[str, Any] = {"audio": base64.b64encode(audio).decode("ascii")}
         if session_id:
             payload["session_id"] = session_id
+        entry = str(self.settings.entry or "").strip()
+        if entry:
+            payload["entry"] = entry
         # 识别是同步阻塞的（供应商链最长要跑十几秒），超时给足；短于 30s 会把
         # 正常的云端识别误判成连接失败。
         response = self._open("/pet/v1/stt", payload, timeout=120.0)

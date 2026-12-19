@@ -128,6 +128,8 @@ def test_synth_scopes_every_request_session_then_entry_then_main_entry(monkeypat
 
     有会话带会话（这条对话所属的档）；没有会话就带入口（报时 / 提醒 / 自言自语 =
     桌宠主对话当前绑定的档）；连入口都没配的旧配置才什么都不带。
+    4.4.69：有会话时入口**也带**（plan 给了用 plan 的，没给用主对话的）——会话在插件
+    那边过期时它退到这个入口的档，不再悄悄按「未绑档」走。
     """
     dsh_mod.configure(_Config(_Dsh()))
     posted = []
@@ -144,7 +146,7 @@ def test_synth_scopes_every_request_session_then_entry_then_main_entry(monkeypat
     synth("三", {}, tmp_path / "3.mp3")
     synth("四", {"session_id": "   "}, tmp_path / "4.mp3")
     assert posted == [
-        {"text": "一", "session_id": "sess-1"},
+        {"text": "一", "session_id": "sess-1", "entry": "pet-shot"},
         {"text": "二", "entry": "pet-screen"},
         {"text": "三", "entry": "pet-ai"},
         {"text": "四", "entry": "pet-ai"},
@@ -337,7 +339,8 @@ def test_unreachable_plugin_is_not_a_verdict(monkeypatch, tmp_path):
 def test_synth_sends_session_id_from_plan_for_slot_binding(monkeypatch, tmp_path):
     """D98：plan 里的 session_id → POST payload，让插件走 D64 档绑定算缓存键。
 
-    没有会话的请求带入桌宠主对话的入口（R24 追加：报时 / 节日等也按档），不再裸发。
+    没有会话的请求带入桌宠主对话的入口（R24 追加：报时 / 节日等也按档），不再裸发；
+    有会话的也带主对话入口兜底（4.4.69）。
     """
     dsh_mod.configure(_Config(_Dsh()))
     posted = []
@@ -353,7 +356,7 @@ def test_synth_sends_session_id_from_plan_for_slot_binding(monkeypatch, tmp_path
     dsh_mod.PROVIDER.synth("你好。", {"session_id": ""}, tmp_path / "b.mp3")
     dsh_mod.PROVIDER.synth("你好。", {}, tmp_path / "c.mp3")
     assert posted == [
-        {"text": "你好。", "session_id": "sess-web-1"},
+        {"text": "你好。", "session_id": "sess-web-1", "entry": "pet-ai"},
         {"text": "你好。", "entry": "pet-ai"},
         {"text": "你好。", "entry": "pet-ai"},
     ]
@@ -426,3 +429,69 @@ def test_normalize_has_no_voice_master_key():
 
     assert "voice_enabled" not in normalize_chime_config({})
     assert "voice_enabled" not in normalize_chime_config({"voice_enabled": False})
+
+
+def test_non_verdict_failures_carry_a_user_facing_category(monkeypatch, tmp_path):
+    """4.4.69：非结论性失败带一句给用户看的分类（退本地引擎出声时冒泡用）。
+
+    实测反馈：另一台电脑连本机时「偶现音色与设定不一致，不知道是插件还是桌宠的
+    TTS」——根因之一就是超时 / 反代 5xx 之后悄无声息地退到本地引擎。分类里只有
+    人话（请求超时 / 插件返回 HTTP 502），不带地址、口令、响应体。
+    """
+    import io
+    import urllib.error
+
+    dsh_mod.configure(_Config(_Dsh()))
+
+    def raise_timeout(request, timeout=0):
+        raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", raise_timeout)
+    with pytest.raises(dsh_mod.DshTtsError) as info:
+        dsh_mod.PROVIDER.synth("喂", {}, tmp_path / "a.mp3")
+    assert not isinstance(info.value, dsh_mod.TtsRefused), "超时不是插件结论：服务层照常回退"
+    assert info.value.category == "请求超时"
+
+    # 反代给了个不带插件错误体的 502（网关 / 上游挂了）：同样不是结论，照样可回退
+    def raise_502(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 502, "Bad Gateway", {},
+                                     io.BytesIO(b"<html>502 Bad Gateway</html>"))
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", raise_502)
+    with pytest.raises(dsh_mod.DshTtsError) as info:
+        dsh_mod.PROVIDER.synth("喂", {}, tmp_path / "b.mp3")
+    assert info.value.category == "插件返回 HTTP 502"
+
+    assert dsh_mod.fallback_category("DSH 语音合成返回空音频") == "插件没给出音频"
+    assert dsh_mod.fallback_category("DSH 语音合成请求失败：[WinError 10061] ") == "连不上 DSH"
+
+
+def test_synth_logs_which_ring_spoke(monkeypatch, tmp_path, caplog):
+    """来源留痕：这句是插件的哪一环念的（备环 / Edge 兜底）、是不是缓存，记进日志。"""
+    import logging
+
+    dsh_mod.configure(_Config(_Dsh()))
+    body = {"ok": True, "url": "/pet/v1/tts/abc12345.mp3", "key": "abc12345abc12345",
+            "ring": "edge-tts", "ringName": "edge-tts", "cached": True, "ms": 3}
+
+    def fake_urlopen(request, timeout=0):
+        if request.full_url.endswith("/pet/v1/tts"):
+            return _Response(json.dumps(body).encode())
+        return _Response(b"ID3-audio")
+
+    monkeypatch.setattr(dsh_mod.urllib.request, "urlopen", fake_urlopen)
+    with caplog.at_level(logging.INFO, logger=dsh_mod.logger.name):
+        dsh_mod.PROVIDER.synth("你好。", {"session_id": "sess-1"}, tmp_path / "a.mp3")
+    message = next(record.getMessage() for record in caplog.records if "语音来源" in record.getMessage())
+    assert "环「edge-tts」(edge-tts)" in message, "环名与环 id 都在：设置页里认名字，日志里认 id"
+    assert "缓存命中" in message and "会话 sess-1" in message
+
+
+def test_request_timeout_outlasts_one_plugin_ring():
+    """桌宠的超时要比插件**一个供应商环**的超时（30 秒）略长。
+
+    两者相等时主环每次挂死都是桌宠先放弃：这一句退本地引擎、下一句才轮到插件的
+    第二环——同一段回复里音色来回跳。略长一点，插件自己按链退到下一环再答复，整段
+    回复都是同一把（备环的）音色。
+    """
+    assert 30.0 < dsh_mod.REQUEST_TIMEOUT_S <= 40.0

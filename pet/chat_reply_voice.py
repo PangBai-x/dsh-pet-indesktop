@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
+import weakref
 from collections import deque
 from typing import Callable, Iterable, NamedTuple
 
@@ -46,6 +47,10 @@ DEFAULT_REMOTE_PRIORITY = 2
 #: 排队重试间隔：通道忙（合成在飞 / 正在出声）时多久再问一次。与报时的 20s tick
 #: 无关——朗读要尽快接上下一句，但不能空转。
 PUMP_INTERVAL_MS = 250
+
+#: 在用的朗读器（弱引用，4.4.69）：语音绑定气泡据此判断「这条回复会不会真的被念」
+#: （:func:`reply_speech_pending`）。``stop()`` 过的不算——它不会再送任何句子。
+_ACTIVE_READERS: "weakref.WeakSet[ChatReplyReader]" = weakref.WeakSet()
 
 _CODE_BLOCK = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
@@ -204,6 +209,7 @@ class ChatReplyReader:
         self._subscribed = False
         self._pump_scheduled = False
         self._generation = 0
+        _ACTIVE_READERS.add(self)
 
     # ---------------------------------------------------------------- 状态
     @property
@@ -241,6 +247,7 @@ class ChatReplyReader:
         """退订并清空队列。``generation`` 让还在飞的延迟回调自动作废。"""
         self._generation += 1
         self._pump_scheduled = False
+        _ACTIVE_READERS.discard(self)
         if self._subscribed:
             service = self._chat_service()
             if service is not None:
@@ -351,3 +358,22 @@ class ChatReplyReader:
         from PySide6.QtCore import QTimer
 
         QTimer.singleShot(int(ms), fn)
+
+
+def reply_speech_pending(text: str) -> bool:
+    """这条回复会不会被某个**在用的**朗读器念出来（语音绑定气泡的判据，4.4.69）。
+
+    朗读器在、「念出回复」开着、文本拆得出句子，三者都成立才算「会念」。此前各
+    出口只看配置键：``voice`` 模块没激活时配置是开的、朗读器却不存在，气泡照样
+    去等一个永远不会来的「念完了」——挂到兜底时长（长回复两三分钟），期间点击
+    也被挡着。不出声的回复就该按普通定时气泡走。
+    """
+    if not split_sentences(str(text or "")):
+        return False
+    for reader in list(_ACTIVE_READERS):
+        try:
+            if reader.enabled:
+                return True
+        except Exception:  # noqa: BLE001 —— 某个替身读不了开关不影响其它朗读器
+            continue
+    return False

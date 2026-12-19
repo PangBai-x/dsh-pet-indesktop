@@ -145,6 +145,9 @@ class QuickChatBubble(QFrame):
 
         input_row = QHBoxLayout()
         self.input = QLineEdit()
+        # 4.4.69：快速对话输入框同样补一手显式 caret 定位（与 AI 对话输入框同因：
+        # 某些 Windows/输入法组合首击只激活窗口，不移动光标）。
+        self.input.installEventFilter(self)
         self.input.setPlaceholderText("输入消息，回车发送…")
         self.send_btn = QPushButton("发送")
         self.send_btn.setObjectName("quick-chat-send")
@@ -169,6 +172,19 @@ class QuickChatBubble(QFrame):
                 border-radius: 8px; padding: 5px 8px;
             }}
         """)
+
+    def eventFilter(self, obj, event):
+        if (obj is getattr(self, "input", None)
+                and event.type() == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.LeftButton
+                and not event.modifiers() & (Qt.KeyboardModifier.ShiftModifier
+                                             | Qt.KeyboardModifier.ControlModifier)):
+            try:
+                self.input.setCursorPosition(
+                    self.input.cursorPositionAt(event.position().toPoint()))
+            except Exception:
+                pass
+        return super().eventFilter(obj, event)
 
     def _connect(self) -> None:
         self.close_btn.clicked.connect(self.close)

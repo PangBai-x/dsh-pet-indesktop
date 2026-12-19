@@ -216,8 +216,8 @@ def test_same_sentence_in_two_slots_is_asked_for_twice_and_never_answered_locall
     assert _audio_of(rig, "home", "好呀。") != _audio_of(rig, "work", "好呀。")
     assert rig.local_calls == [], "连着 DSH：本地引擎不许出声"
     assert [(row.get("session_id"), row.get("entry")) for row in rig.plugin.requests] == [
-        ("sess-home", None), (None, "pet-shot"),
-    ], "每条请求都带对归属"
+        ("sess-home", "pet-ai"), (None, "pet-shot"),
+    ], "每条请求都带对归属（有会话时入口也带：会话过期时插件退到它，4.4.69）"
     assert sorted(path.name for path in rig.service._cache_dir.glob("dsh-*.mp3")) == sorted(
         f"dsh-{rig.plugin.key_of(slot, '好呀。')}.mp3" for slot in ("home", "work"))
 
@@ -249,8 +249,8 @@ def test_auto_read_aloud_hands_each_sentence_to_its_own_conversation(rig):
         _end_segment(rig)
 
     assert [(row["text"], row.get("session_id"), row.get("entry")) for row in rig.plugin.requests] == [
-        ("第一句。", "sess-home", None),
-        ("第二句。", "sess-home", None),
+        ("第一句。", "sess-home", "pet-ai"),
+        ("第二句。", "sess-home", "pet-ai"),
         ("主动的一句。", None, "pet-shot"),
     ]
     assert _played(rig)[:2] == [_audio_of(rig, "home", "第一句。"), _audio_of(rig, "home", "第二句。")]
@@ -331,3 +331,28 @@ def test_unreachable_plugin_still_falls_back_to_the_local_engine(rig):
 
     assert _played(rig) == [b"LOCAL"]
     assert rig.local_calls, "连不上时本地引擎必须接手"
+
+
+def test_local_takeover_says_so_once(rig, caplog):
+    """4.4.69：本地引擎替 DSH 出声时要说明（红线 7：降级不静默）。
+
+    实测反馈（2026-12-19，另一台电脑连本机时）：「偶现音色与设定不一致，甚至有时候
+    是 TTS 的声音，不知道是插件那边的还是桌宠这边的」——那多半就是这一条退路。现在
+    日志记「语音来源：改用…」，气泡说明是本地语音、为什么；同一个原因只冒一次。
+    """
+    svc_mod._ANNOUNCED_NOTES.clear()
+    rig.plugin.unreachable = True
+    with caplog.at_level(logging.INFO, logger=svc_mod.logger.name):
+        _utter(rig, "连不上也要有声。", 1)
+    _end_segment(rig)
+    assert rig.local_calls, "连不上时本地引擎必须接手"
+    assert any("连不上 DSH" in text and "本地语音" in text for text, _ in rig.app.win.bubbles), (
+        "退到本地引擎出声要冒泡说明：这句是桌宠本地的 TTS、为什么")
+    assert any("语音来源：改用" in record.getMessage() for record in caplog.records), "日志留痕：这句是谁念的"
+
+    bubbles_before = len(rig.app.win.bubbles)
+    with caplog.at_level(logging.INFO, logger=svc_mod.logger.name):
+        _utter(rig, "换一句也一样。", 2)
+    _end_segment(rig)
+    assert len(rig.app.win.bubbles) == bubbles_before, "同一个原因不重复冒泡"
+    assert rig.local_calls, "该出声还是出声（说明不影响降级）"

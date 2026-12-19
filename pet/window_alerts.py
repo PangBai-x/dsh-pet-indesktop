@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import time
 from collections import deque
 
@@ -777,6 +778,101 @@ def _clear_click_interaction(host) -> None:
         host._click_interaction_bubble = None
     except Exception:  # noqa: BLE001
         pass
+
+
+# ------------------------------------------------------- 语音绑定气泡（4.4.69）
+# 用户口径：语音念完气泡才消失，整个过程中不可互动。点击自言自语早已按这套走
+# （``begin_click_interaction`` + 气泡/语音双条件），但 AI 对话回复、文件解读这类
+# 「先出气泡、再由 ChatReplyReader 朗读」的回复没有绑定语音：气泡按自己的时长先
+# 消失，语音还在念；期间也能点桌宠。这里把它们接到同一套门禁上。
+_SPEECH_BOUND_BUBBLES: list[tuple[object, str]] = []
+
+
+def _speech_bubble_ms(text: str) -> int:
+    """兜底时长：4s + 300ms/字（8s–180s），与语音输入回答气泡同口径。"""
+    return max(8000, min(180000, int((4.0 + len(str(text or "")) * 0.30) * 1000)))
+
+
+def _speech_tail(text: str) -> str:
+    return re.sub(r"\s+", "", str(text or "")).rstrip("。！？!?.,，、…")
+
+
+def show_speech_bound_bubble(host, text: str, *, speech_pending: bool = False,
+                             **bubble_kwargs) -> bool:
+    """显示一条「随语音寿命」的气泡：语音念完才收，期间挡住新的点击互动。
+
+    TTS 正常时由 :func:`speech_bound_finished` 在**最后一句**念完后提前收起；
+    合成失败 / 未开朗读时由兜底时长保证气泡不会比语音先消失，也不会永久挂着。
+    ``bubble_kwargs`` 原样传给 ``show_bubble``（subtitle / accent 等）。
+    """
+    text = str(text or "").strip()
+    if not text:
+        return False
+    show = getattr(host, "show_bubble", None)
+    if not callable(show):
+        return False
+    try:
+        shown = bool(show(text, duration_ms=_speech_bubble_ms(text), **bubble_kwargs))
+    except Exception:  # noqa: BLE001 - 气泡失败不该影响回复本身
+        _log.exception("语音绑定气泡展示失败")
+        return False
+    if not shown:
+        return False
+    try:
+        host._speech_bound_text = text
+        host._speech_bound_bubble = _click_bubble_widget(host)
+    except Exception:  # noqa: BLE001
+        pass
+    _SPEECH_BOUND_BUBBLES.append((host, text))
+    begin_click_interaction(host, speech_pending=speech_pending)
+    return True
+
+
+def speech_bound_finished(spoken_text: str) -> None:
+    """音频通道回报一句念完：若是某条绑定气泡的最后一句，收气泡并解锁点击。"""
+    tail = _speech_tail(spoken_text)
+    if not tail:
+        return
+    for host, bound in list(_SPEECH_BOUND_BUBBLES):
+        if not _speech_tail(bound).endswith(tail):
+            continue
+        try:
+            _SPEECH_BOUND_BUBBLES.remove((host, bound))
+        except ValueError:
+            pass
+        bubble = getattr(host, "_speech_bound_bubble", None)
+        current = _click_bubble_widget(host)
+        host._speech_bound_text = ""
+        host._speech_bound_bubble = None
+        if bubble is not None and current is bubble:
+            try:
+                _dismiss_bubble(bubble)
+            except Exception:  # noqa: BLE001
+                _log.exception("收起语音绑定气泡失败")
+        _clear_click_interaction(host)
+
+
+def speech_bound_abort(host, text: str) -> None:
+    """绑定后语音没起来（投喂朗读失败）：解绑——点击立即放行，气泡按兜底时长自己收。
+
+    不收气泡：回复本身已经上屏，用户还在读；只是不再等那个不会来的「念完了」。
+    """
+    tail = _speech_tail(text)
+    if not tail:
+        return
+    for bound_host, bound in list(_SPEECH_BOUND_BUBBLES):
+        if bound_host is not host or _speech_tail(bound) != tail:
+            continue
+        try:
+            _SPEECH_BOUND_BUBBLES.remove((bound_host, bound))
+        except ValueError:
+            pass
+        try:
+            host._speech_bound_text = ""
+            host._speech_bound_bubble = None
+        except Exception:  # noqa: BLE001
+            pass
+        _clear_click_interaction(host)
 
 
 def _poll_click_interaction(host) -> None:

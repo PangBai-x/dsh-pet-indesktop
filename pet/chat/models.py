@@ -66,17 +66,23 @@ class ChatMessage:
     role: str; content: str; created_at: str=field(default_factory=utc_now); message_id: str=field(default_factory=lambda:uuid.uuid4().hex)
     # 仅供界面回显的思考过程 / 工具活动进度；不进发给 DSH 的消息（桌宠只发最新一条用户文本）
     reasoning: str=''; activity: list[str]=field(default_factory=list)
+    # 4.4.69：本条消息附带的图片（本地路径）。只用于界面回显/点击放大；图片本体在
+    # 发送时已转成多模态块发给 DSH，这里不再回传。
+    images: list[str]=field(default_factory=list)
     def to_dict(self):
         d=asdict(self)
-        # 空值不落盘：旧会话文件格式不变，旧版本读到新文件也只会忽略这两个键
+        # 空值不落盘：旧会话文件格式不变，旧版本读到新文件也只会忽略这三个键
         if not d['reasoning']: d.pop('reasoning')
         if not d['activity']: d.pop('activity')
+        if not d['images']: d.pop('images')
         return d
     @classmethod
     def from_dict(cls,raw):
         activity=raw.get('activity')
         activity=[str(x) for x in activity] if isinstance(activity,list) else []
-        return cls(str(raw.get('role','user')),str(raw.get('content','')),str(raw.get('created_at',utc_now())),str(raw.get('message_id',uuid.uuid4().hex)),str(raw.get('reasoning') or ''),activity)
+        images=raw.get('images')
+        images=[str(x) for x in images] if isinstance(images,list) else []
+        return cls(str(raw.get('role','user')),str(raw.get('content','')),str(raw.get('created_at',utc_now())),str(raw.get('message_id',uuid.uuid4().hex)),str(raw.get('reasoning') or ''),activity,images)
 
 @dataclass
 class ChatSession:

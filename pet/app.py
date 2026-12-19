@@ -1799,18 +1799,30 @@ class AppShell:
 
         host = self._bubble_host()
         show = getattr(host, "show_bubble", None)
-        if callable(show):
-            relay = getattr(self, "live_relay", None)
-            try:
-                accents = relay.accents() if relay is not None else ACCENT_BY_WINDOW
-            except Exception:
-                accents = ACCENT_BY_WINDOW
-            accent = accents.get(window_of(event.entry) or "")
+        reader = getattr(self, "chat_reply_reader", None)
+        # 会不会真的被念出来，问在用的朗读器（4.4.69：只看配置键时，朗读器不存在 /
+        # 文本拆不出句子的回复也会去等一个不会来的「念完了」）。
+        from .chat_reply_voice import reply_speech_pending
+
+        speech = bool(event.speak) and reply_speech_pending(event.text)
+        relay = getattr(self, "live_relay", None)
+        try:
+            accents = relay.accents() if relay is not None else ACCENT_BY_WINDOW
+        except Exception:
+            accents = ACCENT_BY_WINDOW
+        accent = accents.get(window_of(event.entry) or "")
+        if speech:
+            # 4.4.69：会朗读的回复气泡与语音绑定——念完才收、期间不可互动。
+            from . import window_alerts
+            if not window_alerts.show_speech_bound_bubble(
+                    host, event.text, speech_pending=True,
+                    subtitle=event.source_label, accent=accent):
+                speech = False
+        if not speech and callable(show):
             show(event.text, duration_ms=8000,
                  subtitle=event.source_label, accent=accent)
         if not event.speak:
             return
-        reader = getattr(self, "chat_reply_reader", None)
         if reader is None:
             return
         try:
@@ -1818,6 +1830,9 @@ class AppShell:
                         session_id=event.session_id)
         except Exception:
             logging.exception("live 回复投喂朗读失败")
+            if speech:
+                # 气泡已按「会念」绑定，可投喂没成：解绑，别让气泡空等到兜底时长。
+                window_alerts.speech_bound_abort(host, event.text)
 
     # ------------------------------------------------- 主动唤醒桌宠半（R26）
     def _proactive_inbox_wanted(self) -> bool:
@@ -1879,9 +1894,18 @@ class AppShell:
 
         host = self._bubble_host()
         show = getattr(host, "show_bubble", None)
-        if callable(show):
-            show(item.text, duration_ms=BUBBLE_MS, subtitle=SOURCE_LABEL)
         reader = getattr(self, "chat_reply_reader", None)
+        from .chat_reply_voice import reply_speech_pending
+
+        speech = reply_speech_pending(item.text)
+        if speech:
+            # 4.4.69：会朗读的主动消息气泡与语音绑定——念完才收、期间不可互动。
+            from . import window_alerts
+            if not window_alerts.show_speech_bound_bubble(
+                    host, item.text, speech_pending=True, subtitle=SOURCE_LABEL):
+                speech = False
+        if not speech and callable(show):
+            show(item.text, duration_ms=BUBBLE_MS, subtitle=SOURCE_LABEL)
         if reader is None:
             return
         try:
@@ -1890,6 +1914,8 @@ class AppShell:
                         entry=item.entry)
         except Exception:
             logging.exception("主动消息投喂朗读失败")
+            if speech:
+                window_alerts.speech_bound_abort(host, item.text)
 
     def _chat_reply_channel_idle(self) -> bool:
         """注入给朗读器的通道占用判据。
@@ -3115,7 +3141,13 @@ class AppShell:
         播报念完不会误收）；② 提醒正在占用气泡位时不动（审批/问题不能被收走）；
         ③ 当前气泡仍是这条回答（``_raw_text`` 相同）才 ``hide_bubble``——气泡已被
         新内容覆盖时只清记账，不关别人的气泡。
+
+        4.4.69：先给「语音绑定气泡」（AI 对话回复 / 文件解读）一次收尾机会——
+        它们与语音输入回答气泡同一规则：最后一句念完才收气泡、才解锁点击。
         """
+        from . import window_alerts
+
+        window_alerts.speech_bound_finished(text)
         current = getattr(self, "_voice_reply_bubble_text", "")
         text = str(text or "").strip()
         if not current or text != current:

@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 223 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 224 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -235,6 +235,7 @@
 | R31 / 12-18 · 打包并发布 v4.4.65（Windows 本地 + Linux/macOS CI） | 2026-12-18 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.65 |
 | R32 / 12-19 · xiaoke 素材包适配上架 + dafeiyu 改名 + 打包脚本包名回退（4.4.67） | 2026-12-19 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.67 |
 | R32 / 12-19 · 程序/产物名统一为 dsh-pet-standalone（4.4.68） | 2026-12-19 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.68 |
+| R32 / 12-19 · 对话图片回显 + 语音绑定气泡 + 输入光标定位 + 音色对账（4.4.69） | 2026-12-19 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.69 |
 | R31 / 12-19 · 六项用户需求一轮落地（4.4.66）——联动插件版本自检、安装器先停进程、LOL 全屏热键回退、静音/纯截图发送、回复朗读共用 TTS 缓存、托盘「全屏时自动隐藏」 | 2026-12-19 | R31 TTS 总开关删除、SAPI 兜底与全屏穿透修复（4.4.62） | v4.4.66 |
 <!-- ledger:timeline:end -->
 
@@ -1493,6 +1494,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **数据目录与凭据不改**：配置目录（`APP_DIR_NAME = whale-pet-standalone-<variant>`）、自启值名、凭据服务名、归属标记仍用 `whale-pet-standalone*`——升级后旧配置 / 已下载素材 / DSH 口令都还在，也不与上游 `dsh-pet-standalone*` 或源码运行目录撞车。`build_onedir.ps1` 的 smoke 测试原来拿产物名 `$name` 当配置目录名（旧版两者相同），改名后会误报「没拿到 settings.lock」——改为变体表新增 `DataDir` 并用它找锁。
 - **升级安装**：`dsh-pet.iss` 的 `StopRunningAppQuiet` 拆出 `StopProcessQuiet(ExeName)`，同时结束新 exe 与旧 `whale-pet-standalone-webm-chat.exe`（旧版升级时旧 exe 可能还在跑，否则 MoveFile 报错误代码 5）；`pet/updater.py::select_windows_installer` 优先 `dsh-pet-standalone-setup.exe`，旧资产名仍认一版（只带旧名的 Release 也能选中）。
 - **测试**：`tests/test_fork_identity_isolation.py` 改为断言新产物名 / 显示名 + 数据目录仍旧名，并补「只带旧资产名也能选中」；`tests/test_updater.py` 结构化清单用例改用新资产名。ruff 净；`test_fork_identity_isolation + test_updater + test_tts_secrets` 40 passed。版本 `4.4.67` → `4.4.68`（未打包）。
+
+**R32 / 2026-12-19 追加：对话图片回显 + 语音绑定气泡 + 输入光标定位 + 音色对账（4.4.69）**。用户口径：「4、ai对话里应该显示发送的图片，下面是问题图片点击后放大，像dsh-web里那种呈现方式。5、文件解读、AI对话里聊天。并没有遵循语音念完气泡才消失，整个过程中不可互动的规定。检查下还有其他地方有没有纰漏。6、AI对话输入框光标不能定位，比如：你好呀，今天天气怎么样。如果我想改成明天，需要把今天天气怎么样删除，重新写明天天气怎么样，不能定位到“今”这个字后面 7、偶现音色与设定不一致。甚至有时候是tts的声音，但不知道这个tts是插件那边的还是桌宠这边的。这一条是我另一台电脑连这台电脑测试时出现的」。
+
+- **对话图片回显（第 4 项）**：`ChatMessage` 新增 `images`（本地路径；空不落盘，旧会话文件形状不变）；发送时 `ChatWindow._store_images_for_message` 把附件图复制进 `<配置目录>/chat_attachments/<session_id>/<uuid16>.<ext>`（composer 清附件会删剪贴板临时图，不复制就只剩悬空路径）；`MessageBubble` 正文下方插缩略图行（`ChatImageThumb`，最长边 180 **只缩不放**、手型光标；解码带 64 张 LRU——PNG 解码器不支持缩放解码，1080p 图约 10 ms 且在 GUI 线程上，时间线重建时不重复解码），点击开 `ChatImageViewer`（`QScrollArea` + 原图，点击 / Esc 关闭，`WA_DeleteOnClose`）——与 DSH Web 同一种「缩略图 → 点击放大」。
+- **语音绑定气泡（第 5 项）**：`window_alerts.show_speech_bound_bubble()` / `speech_bound_finished()` / `speech_bound_abort()`——这条回复真的会被念出来时，AI 对话回复（`PetChatLink.reply`）、文件解读、直播回复与主动消息（`app._present_live_reply` / `_present_proactive`）的气泡都随语音寿命：上屏即 `begin_click_interaction(speech_pending=True)`（全程不可互动），`VoiceChimeService.on_speech_finished` 逐句回报，**最后一句**念完才收；不念的照旧定时气泡。排查其它出声口：报时 / 节日 / 自言自语本就只出声不出回复泡，取件回复已走 `_present_live_reply`，无需再改。三处兜底（首跑全量才暴露）：① 判据从「配置键」换成 `chat_reply_voice.reply_speech_pending()`（问**在用的**朗读器 + 文本拆得出句子）——只看配置键时 `voice` 模块没激活 / 拆不出句子的回复也去等一个不会来的「念完了」，气泡挂到兜底时长还挡着点击；② 尾句合成失败 / 被拒 / 静音丢弃没有 EndOfMedia，`VoiceChimeService._end_unspoken_speech()` 照样回报（只对 `speak` 角色）；③ 投喂朗读抛异常时 `speech_bound_abort()` 解绑（点击立即放行，气泡留给人读）。
+- **输入光标（第 6 项）**：offscreen 复现是「默认行为本来就对」，判定为 Windows 首次点击 / 输入法激活态下 `QPlainTextEdit` / `QLineEdit` 没把点击落成 caret 位置。防守式补一手：`AttachmentTextEdit` 改 `StrongFocus` + `mousePressEvent` 里显式 `setTextCursor(cursorForPosition(...))`；快捷对话 `QuickChatBubble` 装事件过滤器同样显式 `setCursorPosition(cursorPositionAt(...))`。Shift / Ctrl 在手时不抢（选区 / 菜单照旧）。**未在真机复现原始故障**，需实机确认。
+- **音色对账（第 7 项，桌宠 + 插件各记各的）**：本机实况——语音链 `breeze（克隆音色）→ mimo（克隆音色）→ Edge 兜底（晓晓）`，两个档都没绑 TTS（走全局链各环自己的音色）。三条会让音色「跳」的路：① 插件任一环失败一次就冷却 60 秒，期间句句走备环 / Edge，且后续环成功时**零日志**；② 桌宠 `/pet/v1/tts` 遇到非结论错误（超时 / 反代 5xx / 连接抖动）就**静默退本地 Edge**——「不知道是哪边的 TTS」多半就是它；桌宠超时 30s 与插件单环超时相等，主环一挂死必然桌宠先放弃：这一句本地音色、下一句才轮到插件第二环；③ 归属只带 `session_id` 或 `entry` 二选一，会话映射过期就按「未绑档」走。
+  - 桌宠：`tts/dsh.py` 请求**一直带入口**（会话在插件那边过期时退到入口的档）；`REQUEST_TIMEOUT_S` 30 → 35（比插件单环超时略长，让插件自己按链退到下一环，整段回复同一把音色）；非结论错误改抛 `DshTtsError`（带 `category` 人话分类：请求超时 / 插件返回 HTTP 502 / 插件没给出音频 / 连不上 DSH）；每句记 `语音来源：DSH 插件语音合成 · 环「x」(id) · 缓存命中/新合成 · 归属`；`chime_service._TTSWorker` 记 `fallback_reason`，退本地引擎出声时记 warning `语音来源：改用「edge」出声——…` 并由服务层冒泡一次「DSH 语音合成没成功（请求超时），这句改用本地语音」（红线 7：降级不静默；同句每进程一次）；`dsh_backend.transcribe` 同口径带入口。
+  - 插件（pet-suite 0.2.3，记主仓 `docs/pet-suite-changes.md`）：`POST /pet/v1/tts` / `POST /pet/v1/stt` 会话不在映射里时退到请求给的入口（`speechScopeOf` / `speechSlotOf`）；冷却分快慢失败（`TTS_SLOW_FAIL_MS` 5s 内回错只冷却 `TTS_RING_RETRY_FAST_MS` 10s，撞满超时才 60s）；响应新增 `ringName`；新增 `GET /pet/v1/debug/tts-trace`（最近 60 次合成的「谁念的 / 为什么不是链首」留痕——`ctx.logger` 对 boot.log 不可见，只能走自有 API）。
+- **测试**：新增 `tests/test_chat_images.py`（4）、`tests/test_speech_bound_bubble.py`（8）、`tests/test_chat_input_caret.py`（2）；`test_tts_dsh.py` +3、`test_tts_slot_chain_e2e.py` +1 并把 4 处旧负载断言改成「会话 + 入口都带」；`test_chat_voice_buttons.py` 补转写带入口；插件 `tts-slot.test.mjs` +4。首跑全量 3 failed（`test_live_relay` / `test_proactive_inbox` 的最小替身朗读器没有 `enabled`——顺带暴露上面三处兜底），修后 ruff 净；全量并行 `scripts/run_parallel_suite.py` → 367 文件 / 7377 用例 **7362 passed / 0 failed / 15 skipped / 0 errors**（142.0 s）；插件 `tsc -p .` 净、`node --test` 660/660。版本 `4.4.68` → `4.4.69`（**未打包**）。新建 `docs/PR-REPORT-CHAT-IMAGES-SPEECH-BUBBLE-TTS-PROVENANCE-4.4.69-2026-12-19.md`（登记 `docs/INDEX.md`）。
+- **遗留（如实登记）**：第 6 项无法在本机 offscreen 复现原始故障（默认行为正确），修的是最可能的成因；第 7 项在另一台电脑上实际走的是哪条路无日志可考（该机旧版桌宠不留痕），改动落地（需重新打包 + 该机升级）后下次复现即可从桌宠日志「语音来源」与 `/pet/v1/debug/tts-trace` 对账；插件侧改动要宿主重启才生效（本轮不重启 3001）。
 
 ---
 
