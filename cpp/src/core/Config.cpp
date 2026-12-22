@@ -64,6 +64,9 @@ QJsonObject Config::toJson() const {
                 QJsonObject{{QStringLiteral("enabled"), fileInterpretEnabled}});
     root.insert(QStringLiteral("chat_reply_voice_enabled"), chatReplyVoiceEnabled);
     root.insert(QStringLiteral("chat_reply_voice_volume"), chatReplyVoiceVolume);
+    root.insert(QStringLiteral("voice_chime_voice"), edgeTtsVoice);
+    root.insert(QStringLiteral("voice_chime_rate"), edgeTtsRate);
+    root.insert(QStringLiteral("voice_chime_pitch"), edgeTtsPitch);
     root.insert(QStringLiteral("hotkey_look_screen"), hotkeyLookScreen);
     root.insert(QStringLiteral("hotkey_screen_capture"), hotkeyScreenCapture);
     root.insert(QStringLiteral("hotkey_voice_record"), hotkeyVoiceRecord);
@@ -191,6 +194,16 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.chatReplyVoiceEnabled = obj.value(QStringLiteral("chat_reply_voice_enabled")).toBool();
     cfg.chatReplyVoiceVolume =
         qBound(0, intOr(obj.value(QStringLiteral("chat_reply_voice_volume")), 100), 100);
+    {
+        const QJsonValue voice = obj.value(QStringLiteral("voice_chime_voice"));
+        if (voice.isString()) {
+            const QString text = voice.toString().trimmed();
+            if (!text.isEmpty())
+                cfg.edgeTtsVoice = text.left(64);
+        }
+        cfg.edgeTtsRate = qBound(-100, intOr(obj.value(QStringLiteral("voice_chime_rate")), 0), 100);
+        cfg.edgeTtsPitch = qBound(-50, intOr(obj.value(QStringLiteral("voice_chime_pitch")), 0), 50);
+    }
     auto hotkeyOr = [&obj](const QString &key) {
         const QJsonValue v = obj.value(key);
         return v.isString() ? hotkey::normalize(v.toString()) : QString();

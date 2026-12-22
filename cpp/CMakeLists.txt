@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.7.0
+    VERSION 0.8.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Network)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets)
 qt_standard_project_setup()
 
 # FFmpeg（LGPL 共享开发包，8.x）：只用来解角色 webm 的 VP9+alpha（libvpx-vp9）。
@@ -54,6 +54,8 @@ add_library(pet_cpp_core STATIC
     src/core/VoiceInput.h
     src/core/DshTts.cpp
     src/core/DshTts.h
+    src/core/EdgeTts.cpp
+    src/core/EdgeTts.h
     src/core/AudioClip.cpp
     src/core/AudioClip.h
     src/core/VoicePlayer.h
@@ -90,7 +92,7 @@ add_library(pet_cpp_core STATIC
 )
 target_include_directories(pet_cpp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/include)
-target_link_libraries(pet_cpp_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+target_link_libraries(pet_cpp_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebSockets)
 if(WIN32)
     # 用导入库全路径：静态库的 PRIVATE 依赖会传给最终可执行文件，链接目录不会。
     target_link_libraries(pet_cpp_core PRIVATE
@@ -177,4 +179,15 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_m3b_tests COMMAND pet_cpp_m3b_tests)
     set_tests_properties(pet_cpp_m3b_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # M3b-2 单测（本地 edge TTS 兜底：Sec-MS-GEC v2 / SSML / 假 WebSocket 服务器 / 重试音色回落 / 兜底链）。
+    qt_add_executable(pet_cpp_m3b2_tests tests/test_m3b2.cpp)
+    set_target_properties(pet_cpp_m3b2_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_m3b2_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_m3b2_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_m3b2_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_m3b2_tests COMMAND pet_cpp_m3b2_tests)
+    set_tests_properties(pet_cpp_m3b2_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

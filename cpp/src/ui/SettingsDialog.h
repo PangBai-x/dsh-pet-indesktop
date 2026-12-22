@@ -52,9 +52,12 @@ private:
     QLineEdit *m_dshToken = nullptr;
     QLineEdit *m_dshEntry = nullptr;
     QCheckBox *m_fileInterpret = nullptr;
-    // 语音（M3a/M3b）：回复朗读开关与音量
+    // 语音（M3a/M3b/M3b-2）：回复朗读开关、音量、本地 edge 兜底音色/语速/音调
     QCheckBox *m_replyRead = nullptr;
     QSpinBox *m_voiceVolume = nullptr;
+    QComboBox *m_edgeVoice = nullptr;
+    QSpinBox *m_edgeRate = nullptr;
+    QSpinBox *m_edgePitch = nullptr;
     // 全局快捷键（M3b）：五个动作各一行（录制/清除）
     QLineEdit *m_hotkeyLookScreen = nullptr;
     QLineEdit *m_hotkeyScreenCapture = nullptr;

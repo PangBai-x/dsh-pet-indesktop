@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QObject>
+
+#include <functional>
 #include <QPoint>
 
 #include "core/Config.h"
@@ -17,6 +19,7 @@ struct DshConnection;
 class AudioIn;
 class ChatWindow;
 class DshClient;
+class EdgeTts;
 class PetWindow;
 class RawInputHotkeys;
 class ReplySpeechReader;
@@ -40,6 +43,7 @@ public:
     DshClient *dshClient() const { return m_dsh; }
     ChatWindow *chatWindow() const { return m_chat; }
     VoiceChannel *voiceChannel() const { return m_voice; }
+    EdgeTts *edgeTts() const { return m_edgeTts; }
 
 private:
     void setupTray();
@@ -86,6 +90,8 @@ private:
     ChatWindow *m_chat = nullptr;
     VoicePlayer *m_player = nullptr;
     VoiceChannel *m_voice = nullptr;
+    EdgeTts *m_edgeTts = nullptr;
+    std::function<void(bool, const QString &, const QString &)> m_voiceFallbackDone;
     ReplySpeechReader *m_replyReader = nullptr;
     RawInputHotkeys *m_hotkeys = nullptr;
     AudioIn *m_audioIn = nullptr;

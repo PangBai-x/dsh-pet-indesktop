@@ -17,6 +17,7 @@
 #include <QTimer>
 
 #include "core/DshClient.h"
+#include "core/EdgeTts.h"
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
 #include "core/Logging.h"
@@ -141,6 +142,49 @@ bool AppController::start() {
     m_voice = new VoiceChannel(QDir(m_paths.dataDir).filePath(QStringLiteral("tts-cache")),
                                audioOut, this);
     m_voice->setConnection(dshConnection());
+    // 本地 edge 兜底（M3b-2）：DSH 未启用或合成失败（非拒绝/非无可念）时自动接上。
+    m_edgeTts = new EdgeTts(this);
+    {
+        EdgeTtsOptions options;
+        options.voice = m_config.config().edgeTtsVoice;
+        options.rate = m_config.config().edgeTtsRate;
+        options.pitch = m_config.config().edgeTtsPitch;
+        m_edgeTts->setOptions(options);
+    }
+    connect(m_edgeTts, &EdgeTts::finished, this, [this](const EdgeTtsResult &result) {
+        auto done = std::move(m_voiceFallbackDone);
+        m_voiceFallbackDone = nullptr;
+        if (!done)
+            return;
+        if (result.kind == EdgeTtsResult::Kind::Audio) {
+            qInfo().noquote() << QStringLiteral("语音来源：本地 edge 兜底 · 音色 %1 · %2 · 尝试 %3 次")
+                                     .arg(result.voice,
+                                          result.cached ? QStringLiteral("本地缓存命中")
+                                                        : QStringLiteral("新合成"))
+                                     .arg(result.attempts);
+            if (result.fallbackVoice) {
+                qWarning().noquote()
+                    << QStringLiteral("本地 edge 主音色不可用，已改用默认音色 %1").arg(result.voice);
+            }
+            done(true, result.audioPath, QString());
+        } else {
+            done(false, QString(), result.message);
+        }
+    });
+    m_voice->setFallbackSynth([this](const QString &text,
+                                     std::function<void(bool, const QString &, const QString &)> done) {
+        if (m_edgeTts == nullptr) {
+            done(false, QString(), QStringLiteral("本地 edge 兜底未初始化"));
+            return;
+        }
+        m_voiceFallbackDone = std::move(done);
+        if (!m_edgeTts->synthesize(text, m_voice->cacheDir())) {
+            auto pending = std::move(m_voiceFallbackDone);
+            m_voiceFallbackDone = nullptr;
+            if (pending)
+                pending(false, QString(), QStringLiteral("本地 edge 兜底合成客户端忙"));
+        }
+    });
     m_replyReader = new ReplySpeechReader(this);
     m_replyReader->setSpeak([this](const QString &sentence, const QString &sessionId,
                                    const QString &entry) {
@@ -196,6 +240,9 @@ bool AppController::start() {
         }
         if (m_replyReader != nullptr)
             m_replyReader->stop();
+        if (m_edgeTts != nullptr)
+            m_edgeTts->cancel();
+        m_voiceFallbackDone = nullptr;
         if (m_voice != nullptr)
             m_voice->stop();
     });
@@ -444,6 +491,13 @@ void AppController::applySettings(const Config &cfg) {
     if (m_voice != nullptr) {
         m_voice->setConnection(dshConnection());
         m_voice->setVolume(next.chatReplyVoiceVolume);
+    }
+    if (m_edgeTts != nullptr) {
+        EdgeTtsOptions options;
+        options.voice = next.edgeTtsVoice;
+        options.rate = next.edgeTtsRate;
+        options.pitch = next.edgeTtsPitch;
+        m_edgeTts->setOptions(options);
     }
     if (!next.chatReplyVoiceEnabled) {
         if (m_replyReader != nullptr)

@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 254 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 255 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -262,6 +262,7 @@
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3a——语音朗读基础：DSH TTS 主链、FFmpeg 解码 PCM、winmm 播放、回复朗读、duck 音效（4.4.90） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.90 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3b-1——全局热键、语音输入与手动朗读（4.4.91） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.91 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M3b-2——本地 edge TTS 兜底（4.4.92） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.92 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.89 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.88 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.87 |
@@ -1755,6 +1756,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **手动朗读/音量**：对话窗「朗读/停止朗读」按钮（`lastAssistantText`、`setReadingState`）；`ReplySpeechReader::speakNow` 无视自动开关；`Config.chatReplyVoiceVolume`（`chat_reply_voice_volume` 0–100 默认 100）+ `VoiceChannel::setVolume`；设置页语音音量与「全局快捷键」区（`HotkeyEdit` 录制/清除，五个 `hotkey_*` 键归一）。
 - **测试/验证**：`pet_cpp_tests` 35 passed / 1 skipped（8351 ms）；`pet_cpp_voice_tests` 8 passed / 1 skipped（1874 ms）；新 `pet_cpp_m3b_tests` 12 passed（780 ms；含真实 `AudioIn` 设备录音 200ms、Raw Input 生效/旧通道回退/重装 100 次无崩溃）；`PET_CPP_DSH_URL=http://192.168.1.170:3001` 真实 STT 门控 13 passed（日志「真实 DSH STT：转写=。」）；`--self-test` 76 PASS / exit 0（源码离屏 + `build/deploy-m3b1` 真实平台；`build/deploy` 被运行中的 0.6.0 实例锁定）；部署 158 MB / 0.7.0；ruff 净；Python 全量并行 372 文件 / 7502 用例 7487 passed / 0 failed / 15 skipped / 0 errors（170.9 s）。
 - **版本/文档**：`4.4.90`→`4.4.91`（C++ 工程 `0.6.0`→`0.7.0`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M3B-1-4.4.91-2026-12-23.md`（登记 `docs/INDEX.md`）、`cpp/README.md` 现状/目录/路线图（M3b 拆 M3b-1 ✅ / M3b-2 待做）/限制重写。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M3b-2——本地 edge TTS 兜底（4.4.92）**。用户口径：「请继续完成未完成的任务。」（M3b-1 收尾后接着做 M3b-2；只重构桌宠，旧 Python 版与插件未动）。
+
+- **协议移植** `cpp/src/core/EdgeTts.*`：按旧 Python `pet/tts/edge.py` 与 edge_tts 7.3.1 口径移植——`QWebSocket` 直连 `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=…&ConnectionId=<32hex>&Sec-MS-GEC=<token>&Sec-MS-GEC-Version=2-143.0.3650.75`；`Sec-MS-GEC` v2（300 秒时间桶 + 改造 SHA-256 + CS64，4 组 Python 向量逐字对齐）；请求头 Pragma/Cache-Control/Origin/User-Agent/Accept-Language/Cookie(muid)；文本帧 `speech.config`（`audio-24khz-48kbitrate-mono-mp3`）与 `ssml`（XML 转义、按 4096 字节分片逐片合成）；接收文本帧 `turn.end` 收口、二进制帧按 2 字节大端头长解头（`Path:audio` + `Content-Type: audio/mpeg`），空终止帧允许，异常帧/非音频/无音频/不可播全部显式失败；`setProxy(QNetworkProxy::NoProxy)` 强制直连绕系统代理。
+- **重试/回落/缓存/配置**：单次尝试 12 s 看门狗，失败重试 2 次（1.5 s 间隔）后回落默认音色 `zh-CN-XiaoxiaoNeural`（最多 6 次尝试）；成功落盘 `<tts-cache>/edge-<sha256(voice|rate|pitch|text)>.mp3`（≥256 字节才算命中）；`Config` 新增 `edgeTtsVoice/edgeTtsRate/edgeTtsPitch`（键 `voice_chime_voice` / `voice_chime_rate` / `voice_chime_pitch`，语速 -100..100、音调 -50..50 夹取）；`SettingsDialog` 语音区新增「本地兜底音色」（36 项静态表）与「兜底语速 / 音调」。
+- **接线**：`AppController` 创建 `EdgeTts` 并注入 `VoiceChannel::setFallbackSynth()`（`finished` 信号经 `QTimer::singleShot(0)` 异步回传，避免在失败处理栈内重入播放；`aboutToQuit` 取消在飞合成；`applySettings` 热更新配置）；`VoiceChannel` 本身未改（403 Refused / 422 NothingToSpeak 仍不兜底）。
+- **测试/验证**：`pet_cpp_tests` 35 passed / 1 skipped（6400 ms）；`pet_cpp_voice_tests` 8 passed / 1 skipped（1899 ms）；`pet_cpp_m3b_tests` 12 passed / 1 skipped（729 ms）；新 `pet_cpp_m3b2_tests` 11 passed / 1 skipped（4853 ms，10 用例 + 门控：令牌 4 向量、文本/SSML/选项、配置与设置页往返、假 WebSocket 服务端端到端合成与缓存、重试回落默认音色、显式失败与取消、长文本分片、VoiceChannel 走兜底、403/422 不兜底）；`PET_CPP_EDGE_LIVE=1` 真实 edge 12 passed / 0 skipped（5934 ms，日志「真实 edge TTS：音色=zh-CN-XiaoxiaoNeural 时长=2304ms 采样率=24000 尝试=1」）；`--self-test` 80 PASS / exit 0（源码离屏 + `build/deploy-m3b2` 真实平台；原 `build/deploy` 0.6.0 实例期间被用户退出，未替用户重启）；部署 `cpp/build/deploy-m3b2` 158 MB / 0.8.0（新增 `Qt6WebSockets.dll`）；ruff 净；Python 全量并行 372 文件 / 7502 用例 7487 passed / 0 failed / 15 skipped / 0 errors（174.6 s）。
+- **版本/文档**：`4.4.91`→`4.4.92`（C++ 工程 `0.7.0`→`0.8.0`，`find_package`/链接加 `Qt6::WebSockets`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M3B-2-4.4.92-2026-12-23.md`（登记 `docs/INDEX.md`）、`cpp/README.md` 现状/目录/路线图（M3b-2 ✅）/限制重写、README/AGENTS 快照。
 
 **R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89）**。用户口径：「我已经连上dsh了，继续吧」（M2b 收口 + 真机联调；旧 Python 版与插件未动）。
 

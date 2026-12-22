@@ -56,6 +56,10 @@ struct Config {
     bool chatReplyVoiceEnabled = false;
     /// 朗读音量（0-100，默认 100；M3b 新增键 `chat_reply_voice_volume`）。
     int chatReplyVoiceVolume = 100;
+    /// 本地 edge 兜底（M3b-2）：音色 / 语速 / 音调（键名沿用旧 Python `voice_chime_*`）。
+    QString edgeTtsVoice = QStringLiteral("zh-CN-XiaoxiaoNeural");
+    int edgeTtsRate = 0;
+    int edgeTtsPitch = 0;
     /// 全局快捷键（旧版 config.json 同名键，默认都不绑；规范形式如 `Ctrl+Alt+P`，
     /// 不合法/未绑定 = 空串；裸键仅允许 F1..F24）。
     QString hotkeyLookScreen;

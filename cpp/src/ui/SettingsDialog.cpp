@@ -24,6 +24,7 @@
 
 #include "core/CharacterLibrary.h"
 #include "core/DshProtocol.h"
+#include "core/EdgeTts.h"
 #include "core/HotkeySpec.h"
 #include "core/Physics.h"
 
@@ -260,7 +261,9 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
     auto *voiceBox = new QGroupBox(QStringLiteral("语音（TTS）"), this);
     auto *voiceForm = new QFormLayout(voiceBox);
     auto *voiceHint = new QLabel(
-        QStringLiteral("朗读走 DSH 插件语音合成（供应商 / 音色在 DSH 设置里配）；语音期间点击音效自动压低。"),
+        QStringLiteral("朗读优先走 DSH 插件语音合成（供应商 / 音色在 DSH 设置里配）；"
+                       "DSH 未启用或合成失败时自动改用本地 edge 语音兜底（免 Key，需联网）；"
+                       "语音期间点击音效自动压低。"),
         voiceBox);
     voiceHint->setWordWrap(true);
     voiceHint->setStyleSheet(QStringLiteral("color: #6e7781;"));
@@ -281,6 +284,38 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
     voiceLayout->addWidget(m_voiceVolume);
     voiceLayout->addStretch(1);
     voiceForm->addRow(voiceRow);
+
+    m_edgeVoice = new QComboBox(voiceBox);
+    for (const auto &option : EdgeTts::voiceOptions())
+        m_edgeVoice->addItem(option.second, option.first);
+    const QString edgeVoice = EdgeTts::normalizeVoice(current.edgeTtsVoice);
+    int edgeVoiceIndex = m_edgeVoice->findData(edgeVoice);
+    if (edgeVoiceIndex < 0) {
+        m_edgeVoice->addItem(edgeVoice, edgeVoice);
+        edgeVoiceIndex = m_edgeVoice->count() - 1;
+    }
+    m_edgeVoice->setCurrentIndex(edgeVoiceIndex);
+    voiceForm->addRow(QStringLiteral("本地兜底音色"), m_edgeVoice);
+    auto *edgeParamsRow = new QWidget(voiceBox);
+    auto *edgeParamsLayout = new QHBoxLayout(edgeParamsRow);
+    edgeParamsLayout->setContentsMargins(0, 0, 0, 0);
+    m_edgeRate = new QSpinBox(edgeParamsRow);
+    m_edgeRate->setRange(-100, 100);
+    m_edgeRate->setSingleStep(5);
+    m_edgeRate->setSuffix(QStringLiteral(" %"));
+    m_edgeRate->setValue(qBound(-100, current.edgeTtsRate, 100));
+    m_edgePitch = new QSpinBox(edgeParamsRow);
+    m_edgePitch->setRange(-50, 50);
+    m_edgePitch->setSingleStep(5);
+    m_edgePitch->setSuffix(QStringLiteral(" Hz"));
+    m_edgePitch->setValue(qBound(-50, current.edgeTtsPitch, 50));
+    edgeParamsLayout->addWidget(new QLabel(QStringLiteral("语速"), edgeParamsRow));
+    edgeParamsLayout->addWidget(m_edgeRate);
+    edgeParamsLayout->addSpacing(12);
+    edgeParamsLayout->addWidget(new QLabel(QStringLiteral("音调"), edgeParamsRow));
+    edgeParamsLayout->addWidget(m_edgePitch);
+    edgeParamsLayout->addStretch(1);
+    voiceForm->addRow(QStringLiteral("兜底语速 / 音调"), edgeParamsRow);
     root->addWidget(voiceBox);
 
     // ---- 全局快捷键（M3b）----
@@ -409,6 +444,9 @@ void SettingsDialog::accept() {
     out.fileInterpretEnabled = m_fileInterpret->isChecked();
     out.chatReplyVoiceEnabled = m_replyRead->isChecked();
     out.chatReplyVoiceVolume = m_voiceVolume->value();
+    out.edgeTtsVoice = EdgeTts::normalizeVoice(m_edgeVoice->currentData().toString());
+    out.edgeTtsRate = m_edgeRate->value();
+    out.edgeTtsPitch = m_edgePitch->value();
     out.hotkeyLookScreen = hotkey::normalize(m_hotkeyLookScreen->text());
     out.hotkeyScreenCapture = hotkey::normalize(m_hotkeyScreenCapture->text());
     out.hotkeyVoiceRecord = hotkey::normalize(m_hotkeyVoiceRecord->text());

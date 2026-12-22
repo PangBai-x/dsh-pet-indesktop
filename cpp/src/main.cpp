@@ -21,6 +21,7 @@
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/DshTts.h"
+#include "core/EdgeTts.h"
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
 #include "core/Logging.h"
@@ -403,6 +404,28 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                   pet::voiceinput::wavHasSpeech(speechWav) && start && failed && retried,
               QStringLiteral("语音输入：WAV 封装/静音判定/状态机（录音→发送失败待重试）"));
     }
+
+    // ---- M3b-2：本地 edge 兜底 ----
+    check(pet::EdgeTts::generateSecMsGec(1700000000) ==
+              QStringLiteral("2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2"),
+          QStringLiteral("本地 edge 兜底：Sec-MS-GEC v2 令牌（Python edge_tts 测试向量）"));
+    check(pet::EdgeTts::rateArg(10) == QStringLiteral("+10%") &&
+              pet::EdgeTts::rateArg(-20) == QStringLiteral("-20%") &&
+              pet::EdgeTts::pitchArg(0) == QStringLiteral("+0Hz") &&
+              pet::EdgeTts::buildSsml(QStringLiteral("你好 <&> 世界"),
+                                      QStringLiteral("zh-CN-XiaoxiaoNeural"), 0, 0)
+                  .contains(QStringLiteral("你好 &lt;&amp;&gt; 世界")),
+          QStringLiteral("本地 edge 兜底：SSML 参数与转义"));
+    {
+        const pet::Config defaults = pet::Config::defaults();
+        check(defaults.edgeTtsVoice == pet::EdgeTts::defaultVoice() && defaults.edgeTtsRate == 0 &&
+                  defaults.edgeTtsPitch == 0,
+              QStringLiteral("本地 edge 兜底：默认音色/语速/音调配置"));
+    }
+    check(pet::EdgeTts::cacheKey(QStringLiteral("你好"), pet::EdgeTtsOptions{}).size() == 64 &&
+              pet::EdgeTts::cacheKey(QStringLiteral("你好"), pet::EdgeTtsOptions{}) ==
+                  pet::EdgeTts::cacheKey(QStringLiteral("你好"), pet::EdgeTtsOptions{}),
+          QStringLiteral("本地 edge 兜底：缓存键确定性（sha256）"));
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));
 

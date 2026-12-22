@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M3b-1：全局热键、语音输入与手动朗读，2026-12-23）
+## 现状（M3b-2：本地 edge TTS 兜底，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -94,8 +94,8 @@
   - **语音通道** `core/VoiceChannel.*`：进程内唯一朗读出口，一次一句（Idle → Synthesizing →
     Playing）；忙时 `speak()` 返回 false（由调用方排队重试）；结论码与失败分别发 `speechRefused`
     / `speechSkipped` / `speechFailed` / `speechFinished`；合成 45 秒、播放（时长+8 秒）看门狗
-    强制收口；`stop()` 取消在飞合成并停播（不发 finished）；`setFallbackSynth()` 兜底钩子已留
-    （M3b 本地 edge 接入点，当前未注入=失败只出文字并显式提示）。
+    强制收口；`stop()` 取消在飞合成并停播（不发 finished）；`setFallbackSynth()` 兜底钩子
+    （M3b-2 起由 `AppController` 注入本地 edge 兜底：DSH 未启用或合成失败时自动改用本地 edge 语音）。
   - **回复朗读** `core/ReplySpeechReader.*`：AI 回复流式结束后按句拆开，通道空闲时每 250ms
     滴灌下一句（单句随带会话 id / 入口名归属，插件按所属档的 TTS 链与音色念）；新回复替换
     尚未播出的同源排队句、不打断正在播的那句；`chat_reply_voice_enabled` 为热开关（默认关）。
@@ -108,6 +108,19 @@
   - **语音输入** `core/VoiceInput.*`（WAV 封装 / 静音判定（≥100ms 且峰值 ≥200）/ idle→recording→pending→sending 状态机）+ `platform/AudioIn.*`（winmm `waveIn` 16k 单声道 s16，4×100ms 缓冲 + 30ms 轮询，失败显式）。
     热键录音开关空闲时**连按两下**（600ms 防误触）才开录、录音中再按取消、到 60s 上限整段取消丢弃；发送键结束录音 → `POST /pet/v1/stt` 转写 → 发对话窗（失败保留录音待重试）；截图并发送在发送那刻截主屏 PNG 随消息（无录音只发截图）；录音/识别期间气泡 `holdAutoHide` 常驻；语音触发的回复完成时强制朗读。
   - **手动朗读/音量**：对话窗「朗读」「停止朗读」按钮（朗读最近一条 AI 回复，`ReplySpeechReader::speakNow` 无视自动朗读开关）；`chat_reply_voice_volume`（0–100 默认 100）+ `VoiceChannel::setVolume`；设置页「语音（TTS）」区音量与「全局快捷键」区（录制/清除）。
+- **本地 edge 兜底（M3b-2）**：
+  - **合成客户端** `core/EdgeTts.*`（Qt WebSockets 直连 `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1`）：
+    `Sec-MS-GEC` v2 令牌（300 秒时间桶 + 改造 SHA-256 + CS64，与 edge_tts 7.3.1 逐字对齐）；请求头
+    `Origin`/`User-Agent`/`Cookie: muid=…` 等；文本帧 `speech.config`（`audio-24khz-48kbitrate-mono-mp3`）+
+    `ssml`（XML 转义、长文本按 4096 字节分片逐片合成）；接收按 `turn.end` 收口、二进制帧按 2 字节大端头长
+    解头（`Path:audio` + `Content-Type: audio/mpeg`）；`setProxy(NoProxy)` 强制直连绕系统代理。
+  - **重试 / 回落 / 缓存**：单次尝试 12 秒看门狗，失败重试 2 次（1.5 秒间隔）后回落默认音色
+    `zh-CN-XiaoxiaoNeural`（最多 6 次尝试）；成功写 `<dataDir>/tts-cache/edge-<sha256(voice|rate|pitch|text)>.mp3`
+    （≥256 字节才算命中）；403/422 等 `VoiceChannel` 结论照旧（Refused / NothingToSpeak 不走兜底）。
+  - **接线与设置**：`AppController` 创建 `EdgeTts` 并注入 `VoiceChannel::setFallbackSynth()`（结果异步回传，
+    避免在失败处理栈内重入播放；退出时取消在飞合成；改设置热更新）；`Config` 新增
+    `edgeTtsVoice`/`edgeTtsRate`/`edgeTtsPitch`（键 `voice_chime_voice`/`voice_chime_rate`/`voice_chime_pitch`，
+    语速 -100..100、音调 -50..50 夹取）；设置页语音区新增「本地兜底音色」（36 项静态表）与「兜底语速 / 音调」。
 - **气泡**：`SpeechBubble`（圆角白底 + 小尾巴，自动换行、贴屏内、跟随桌宠），
   自带 `holdAutoHide()` / `releaseAutoHide()` 暂停/恢复自动隐藏剩余倒计时——
   4.4.83 的「语音生成/朗读期间气泡不先消失」机制保留，M3 语音直接接。
@@ -116,10 +129,10 @@
   （键名与旧 Python `config.json` 一致，便于最后切换导入；脏值回退默认/越界夹取）；
   M2b 起 `chat` / `chat.dsh` / `file_interpret` 也按旧版嵌套形状落盘。
 - **日志**：`<dataDir>/pet-cpp-<pid>.log`；单实例：`<dataDir>/instance.lock`。
-- `--self-test`：离屏自检 **76 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、语音文本清洗/切句、TTS 音频准入与失败归类、FFmpeg 解码 WAV→PCM、回复朗读器滴灌、语音通道未连接显式失败、快捷键文本口径/录制转换、语音输入 WAV/静音/状态机、素材索引与步幅、首帧解码/alpha、
+- `--self-test`：离屏自检 **80 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、语音文本清洗/切句、TTS 音频准入与失败归类、FFmpeg 解码 WAV→PCM、回复朗读器滴灌、语音通道未连接显式失败、快捷键文本口径/录制转换、语音输入 WAV/静音/状态机、本地 edge 令牌/SSML/默认配置/缓存键、素材索引与步幅、首帧解码/alpha、
   窗口 flags/尺寸、气泡显示/暂停/恢复、物理初速/抛掷静止、移动可达界/量化/曲线进度、
   自言自语排程、托盘图标、日志），退出码 0/1。
-- 单元测试（Qt Test，三个可执行）：
+- 单元测试（Qt Test，四个可执行）：
   - `pet_cpp_tests`：**35 passed / 1 skipped**（含 init/cleanup；M2a：行为配置/移动/物理/主窗动作链/拖拽物理/设置页；
     DSH 协议/配置/假服务器端到端 SSE 与错误路径/对话窗/设置页 DSH 字段/图片附件/会话自愈/文件解读；
     另有 `PET_CPP_DSH_URL` 门控的真实 DSH 联调用例：默认跳过，设 `PET_CPP_DSH_SEND` 才真的发消息）。
@@ -128,6 +141,7 @@
     失败/拒绝/解码失败/未连接/兜底钩子、`ReplySpeechReader` 滴灌/替换/停止、`chat_reply_voice_enabled` 配置；
     另有 `PET_CPP_DSH_URL` 门控的真实 TTS 合成+解码用例（真实 DSH 实测：环 breeze / 24kHz 单声道 / 2.2 秒）。
   - `pet_cpp_m3b_tests`（M3b-1 新增）：**12 passed / 1 skipped**（默认）——HotkeySpec 解析/归一/录制转换、WAV 封装/静音判定/状态机、Config 音量与热键往返、对话窗手动朗读按钮、设置页音量/热键、RawInputHotkeys 应用/派发/自动重复/重装 100 次/非法项/清空、旧通道回退、DshClient 假服务器 STT 成功与 403、`speakNow` 绕过自动开关、AudioIn 真实设备录音或显式失败；`PET_CPP_DSH_URL` 门控真实 STT 用例（本机 13 passed，日志「真实 DSH STT：转写=。」）。
+  - `pet_cpp_m3b2_tests`（M3b-2 新增）：**11 passed / 1 skipped**（默认）——Sec-MS-GEC v2 令牌（4 组 Python 向量 + 300 秒分桶）、文本清洗/SSML 切分/语速音调/音色归一/请求帧/缓存键、配置与设置页往返、假 WebSocket 服务端端到端合成与缓存命中、重试并回落默认音色、显式失败与取消、长文本分片、`VoiceChannel` 走本地 edge 兜底、403/422 不兜底；`PET_CPP_EDGE_LIVE=1` 门控真实 edge 合成用例（本机 12 passed，日志「真实 edge TTS：音色=zh-CN-XiaoxiaoNeural 时长=2304ms 采样率=24000 尝试=1」）。
 
 ### 数据目录（并存期刻意与 Python 版隔离）
 
@@ -198,7 +212,7 @@ Get-Content C:\Users\13307\AppData\Local\Temp\petcpp_test.txt
 .\build\Release\whale-pet-cpp.exe
 ```
 
-部署（M3a 已产出独立可运行目录约 158 MB，含 `Qt6Network.dll`）：
+部署（M3a 已产出独立可运行目录约 158 MB，含 `Qt6Network.dll`；M3b-2 起另需 `Qt6WebSockets.dll`）：
 
 ```powershell
 $env:PATH = "F:\Qt\6.12.1\msvc2022_64\bin;$env:PATH"
@@ -213,7 +227,8 @@ Copy-Item F:\ffmpeg\8.1\lgpl-shared\LICENSE.txt build\deploy\FFmpeg-LICENSE.txt
 
 注意：`windeployqt` 只带 `platforms/qwindows.dll`；离屏跑部署目录需另拷
 `qoffscreen.dll`（且离屏插件没有字体目录，气泡中文会显示方块，仅测试环境现象），
-真实桌面平台运行 `--self-test` 或直接启动都正常。
+真实桌面平台运行 `--self-test` 或直接启动都正常。M3b-2 起工程链接 `Qt6::WebSockets`，
+部署/打包别漏 `Qt6WebSockets.dll`（`windeployqt` 会按 exe 依赖自动带，手工拷 DLL 时注意补上）。
 
 ## 目录结构
 
@@ -237,6 +252,7 @@ cpp/
 │  │  ├─ HotkeySpec.*      # 全局快捷键文本口径（parse/canonical/normalize/fromKeyEvent）
 │  │  ├─ VoiceInput.*      # 语音输入：WAV 封装 / 静音判定 / 录音发送状态机
 │  │  ├─ DshTts.*          # DSH 语音合成：POST /pet/v1/tts + 下载音频 + 本地缓存 + 结论三分
+│  │  ├─ EdgeTts.*         # 本地 edge 语音兜底：WebSocket 直连 + Sec-MS-GEC v2 + SSML + 重试/回落/缓存
 │  │  ├─ AudioClip.*       # FFmpeg(mp3/wav) 整段解码 → 16-bit PCM（>180s 拒绝）
 │  │  ├─ VoiceChannel.*    # 语音通道：合成→解码→播放 状态机、看门狗、兜底钩子、显式失败信号
 │  │  ├─ VoicePlayer.h     # 播放后端接口（单测可注入假播放器）
@@ -257,7 +273,8 @@ cpp/
 └─ tests/
    ├─ test_core.cpp        # Qt Test 单测（主窗/DSH/聊天/文件解读等 + 真实 DSH 门控用例）
    ├─ test_voice.cpp       # Qt Test 单测（M3a 语音：文本/TTS/解码/通道/朗读器 + 真实 TTS 门控用例）
-   └─ test_m3b.cpp         # Qt Test 单测（M3b-1：热键/语音输入/手动朗读/音量 + 真实 STT 门控用例）
+   ├─ test_m3b.cpp         # Qt Test 单测（M3b-1：热键/语音输入/手动朗读/音量 + 真实 STT 门控用例）
+   └─ test_m3b2.cpp        # Qt Test 单测（M3b-2：本地 edge 兜底 + 真实 edge 门控用例）
 ```
 
 ## 路线图
@@ -271,7 +288,7 @@ cpp/
 | M2b-2 | 图片附件上传（`/attachments` + `messages.attachments`，拖入/选择/粘贴）、文件解读（文本文件 → `pet-files` 入口流式解读，18,000 字预算）、会话缺失自愈（两段式 `forget-session` 重置后重试）、真实插件 `slot` 为 id 字符串的档名总览补查 | ✅ 4.4.89 |
 | M3a | 语音朗读基础：`SpeechText` 文本清洗与切句、`DshTts`（`POST /pet/v1/tts` + 音频下载 + 本地缓存 + 结论三分）、`AudioClip` FFmpeg 整段解码 PCM、`AudioOut` winmm waveOut 播放、`VoiceChannel` 单通道状态机（看门狗 + 兜底钩子 + 显式失败）、`ReplySpeechReader` 回复拆句滴灌、`chat_reply_voice_enabled` 自动朗读、设置页「语音（TTS）」区、语音期间点击音效 duck | ✅ 4.4.90 |
 | M3b-1 | 全局热键（`HotkeySpec` + `RawInputHotkeys`：稳定隐藏窗 WndProc、Raw Input 主通道、RegisterHotKey+低级钩子回退、设置页录制/清除）、语音输入（`VoiceInput` + `AudioIn` winmm waveIn + `DshClient::transcribe` `/pet/v1/stt`，双击确认/60s 上限/失败 pending 重试/截图并发送/气泡 hold/语音回复强制朗读）、手动朗读/停止按钮与 `chat_reply_voice_volume` | ✅ 4.4.91 |
-| M3b-2 | 本地 edge 兜底（`VoiceChannel::setFallbackSynth` 接入：自实现 WebSocket over QTcpSocket/QSslSocket 握手 + SSML + Sec-MS-GEC v2，或评估替代方案） | 待做 |
+| M3b-2 | 本地 edge 兜底：`EdgeTts`（Qt WebSockets 直连 `wss://speech.platform.bing.com/.../edge/v1`、Sec-MS-GEC v2 令牌、speech.config + SSML、二进制音频帧解析、长文本分片、重试 2 次 + 回落默认音色、磁盘缓存、`NoProxy` 直连）、`AppController` 注入 `VoiceChannel::setFallbackSynth`、`voice_chime_voice/rate/pitch` 配置与设置页「本地兜底音色 / 语速 / 音调」 | ✅ 4.4.92 |
 | M3c | OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）、报时/节日/每日一签/主动唤醒（接语音通道与气泡 hold/release） | 待做 |
 | M4 | 主动识屏与截屏（Win32 DXGI，后续平台层）、上下文/配置全量迁移（兼容导入旧 `config.json`）、三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg / 许可文件随包） | 待做 |
 
@@ -282,7 +299,6 @@ cpp/
 
 ### M3b-1 已知限制
 
-- 本地 edge 兜底未接（M3b-2）：DSH 未启用或合成失败时只出文字，并在对话窗追加显式提示；`VoiceChannel::setFallbackSynth()` 钩子已留。
 - 热键「看看屏幕 / 截图提问」只分派并显示显式气泡提示，OCR/识屏在 M3c；「截图并发送」当前用 Qt 主屏 `grabWindow(0)`（M4 平台层再换 DXGI）。
 - 语音输入依赖 DSH 插件配置的 STT 链；录音设备/占用/无麦克风显式报错；非 Windows 平台录音与热键未实现（M4）。
 - 自动朗读只覆盖对话窗回复（`chat_reply_voice_enabled`，默认关）+ 手动「朗读」最近一条回复；语音输入触发的回复强制朗读；语音输入回答气泡 / 主动消息 / 直播回复未接。
@@ -291,6 +307,13 @@ cpp/
 - 本机 DSH 若只监听局域网地址（如 `192.168.1.170:3001`），设置里的 DSH 地址要填该地址而不是默认 `127.0.0.1:3001`。
 - 抛掷边界按整窗矩形；`events/` 不进主宠；点击音效仅支持 PCM WAV；`assets/sounds/duck/*.mp3` 未接。
 - 包体 158 MB 中 FFmpeg 占 126 MB，M4 打包前评估精简自编译或换 libvpx 直连。
+
+### M3b-2 已知限制
+
+- 本地 edge 兜底走 `QNetworkProxy::NoProxy` 强制直连（绕系统代理；旧 Python 版踩过本机代理导致全部失败的坑）；机器需要能直连公网 `speech.platform.bing.com`。
+- 未做 403 校时重试（旧 Python 版遇 403 会校时再试）；本机时钟偏差过大时令牌会被拒，表现为「本地 edge 语音合成失败：被服务拒绝（403）」，需手动校时。
+- 单次合成看门狗 12 秒、最多重试 2 次 + 1 次默认音色回落（累计最多 6 次尝试）；长文本按 4096 字节切分逐片连接，片数多时耗时线性增加。
+- 音色列表为内置静态 36 项（与旧 Python `VOICE_OPTIONS` 同表），未在线拉取；未知音色按默认音色处理。
 
 ## 约束
 
