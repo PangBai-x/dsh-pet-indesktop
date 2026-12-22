@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 247 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 248 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -260,6 +260,7 @@
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
+| R32 / 12-23 · C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.85 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1730,6 +1731,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **修法**：新增 `_RAW_WINDOW_WNDPROC` 模块全局 + `_raw_window_wndproc()`——进程级唯一、永不释放的 WndProc（`WM_INPUT` 按 hwnd 查 `_RAW_WINDOW_HANDLERS` 的 handler 调用，异常吞掉走 `DefWindowProcW`）；`_create_raw_input_window` 注册类用稳定回调、`_RAW_WINDOW_HANDLERS[hwnd]` 只存 handler；`_destroy_raw_input_window` 只摘 handler；docstring 同步。
 - **测试**：新增 `tests/test_raw_input_window.py` 3 条（类 `lpfnWndProc` 地址 == `_raw_window_wndproc()` 且跨销毁/GC/重建仍是同一对象；销毁旧窗新建后 `WM_INPUT` 只派发给新 handler；handler 抛异常不外泄）；定向 `test_raw_input_window.py test_hotkeys.py` 85 passed；全量并行 372 文件 / 7486 用例 **7471 passed / 0 failed / 15 skipped / 0 errors**（172.0 s）；ruff / diff / ledger 净。
 - **版本/状态**：`4.4.83`→`4.4.84`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`（已登记 INDEX）。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85）**。用户口径：「保留现在的，新建一个文件夹在里面进行c++的重构。我测完没问题再完全清除旧的，用C++版的」「只重构桌宠」。
+
+- **决策**：① 只重构桌宠（插件 `dsh-pet-suite` 不动）；② TTS 选 A——保留桌宠本地 edge 兜底（桌宠不假设 DSH 在线；C++ 需自带 edge 客户端，Qt 装 `qtwebsockets`）；③ Qt 用 6.12.1 LTS（`F:\Qt\6.12.1\msvc2022_64`；aqtinstall 3.3.0 仍找旧布局 `qt6_6121/qt6_6121/Updates.xml` 404，改按 `qt6_6121_msvc2022_64/Updates.xml` 归档直下解压，qtbase/qtsvg/qttools/qtmultimedia/qtwebsockets/qtimageformats，核对 QtMultimedia 不硬依赖 Quick/QML）。
+- **环境复核（VS 更新后）**：VS Community 2026 18.10→18.13，MSVC 14.51→14.52（v145），CMake 4.3.1-msvc1、Ninja 1.13.2（VS 自带目录不在 PATH）、Windows SDK 26100（`D:\Windows Kits\10`）、Native Desktop/vcpkg 均在；GitHub 直连恢复 200。
+- **M0 代码（`cpp/` 新目录）**：`CMakeLists.txt`（静态库 `pet_cpp_core`、GUI `whale-pet-cpp.exe`、控制台 Qt Test `pet_cpp_tests.exe`，C++20，`/W4 /permissive- /utf-8`）；`src/core/Paths`（`--data-dir`/`DSH_PET_CPP_DATA_DIR`/`%APPDATA%/dsh-pet-cpp`；素材目录自动向上探测）、`Config`（`cpp-config.json` 容错读写/原子写盘/越界夹取）、`Logging`（Qt handler → `pet-cpp-<pid>.log` + stderr）；`src/ui/PetWindow`（Frameless|StaysOnTop|Tool|DoesNotAcceptFocus + WA_TranslucentBackground + WA_ShowWithoutActivating，280×320 图标占位，拖动/右键菜单/位置恢复）；`src/app/AppController`（配置/主窗/托盘/位置落盘）；`main.cpp`（参数、日志、QLockFile 单实例、`--self-test` 14 项）；`tests/test_core.cpp` 6 用例；`cpp/README.md`、`.gitignore`。
+- **验证**：CMake configure 10.9 s + Release 编译成功；`pet_cpp_tests.exe` 8 passed / 0 failed / 27 ms（QtTest 控制台输出在该 Shell 读不到，用 `-o file,txt` 实测）；`--self-test`（offscreen）退出 0、日志 17 行全 PASS；离屏正常启动日志「配置…角色=dafeiyu」「主窗已显示 pos=456,384」，托盘正确降级；`windeployqt` 部署 32 MB，部署目录自检退出 0（踩坑：部署目录仅 qwindows.dll，offscreen 启动会缺 qoffscreen.dll 卡住，已结束进程）。
+- **版本/状态**：`4.4.84`→`4.4.85`（`pet/__init__.py`、`packaging/dsh-pet.iss`；Python 源码/测试/打包未动）；未打包、未发 Release；新增 `cpp/README.md`、`docs/PR-REPORT-CPP-REWRITE-M0-4.4.85-2026-12-23.md`（均已登记 INDEX）；全量并行 372 文件 / 7490 用例 **7475 passed / 0 failed / 15 skipped / 0 errors**（176.2 s，含新报告登记后的复跑）；ruff / diff / ledger（32 轮 / 248 段）净。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

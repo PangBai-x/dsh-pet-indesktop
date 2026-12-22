@@ -233,13 +233,15 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.84` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7471 passed / 0 failed / 15 skipped** (collected 7486,
-  full parallel rerun on 4.4.84 after the last test edits, 2026-12-22, 172.0 s);
-  **v4.4.84 is NOT packaged and NO software Release exists** (old releases
+  grow a changelog here): version `v4.4.85` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7475 passed / 0 failed / 15 skipped** (collected 7490,
+  full parallel rerun on 4.4.85 after the last doc edits, 2026-12-23, 176.2 s);
+  **v4.4.85 is NOT packaged and NO software Release exists** (old releases
   v4.4.61–v4.4.77 were withdrawn on 2026-12-22; only the `assets-v1` asset
   release remains; product name `dsh-pet-standalone`, data dir keeps the old
   name); license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
+  C++ rewrite base: `cpp/` (CMake + Qt 6.12.1 LTS, M0) beside the untouched
+  Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
   initial commit and the old tags / Releases were deleted (user confirmed all
@@ -248,6 +250,12 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000) 4.4.85: the C++ rewrite base lives under `cpp/` (own CMake + Qt
+  6.12.1 LTS project; Python source untouched, data dir
+  `%APPDATA%/dsh-pet-cpp` isolated) — M0 scaffold: transparent topmost
+  window/tray/config/log/single-instance, `pet_cpp_tests` 8 passed and
+  `--self-test` exits 0; see `cpp/README.md`; local edge TTS fallback is
+  kept (decision A) for the C++ rewrite;
   (a0) 4.4.84: after several hotkey re-applies (settings saves / external
   config changes) the hidden Raw Input window keeps a stable WndProc —
   typing / clicking no longer crashes with unknown-module 0xc0000005 or
@@ -273,6 +281,7 @@ permission rather than treating errno 1 as a product failure.
   `dafeiyu-2.0.0-640x360.zip` still installs and its card reads 海沫 · dafeiyu-2.0.0;
   (e) 4.4.78: with DSH unreachable the AI chat shows empty state (no cached
   conversations) and switching sessions no longer freezes the window — reports
+  `docs/PR-REPORT-CPP-REWRITE-M0-4.4.85-2026-12-23.md`,
   `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`,
   `docs/PR-REPORT-SPEECH-BUBBLE-HOLD-4.4.83-2026-12-22.md`,
   `docs/PR-REPORT-LICENSE-AGPL-4.4.82-2026-12-22.md`,

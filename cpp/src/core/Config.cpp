@@ -1,0 +1,107 @@
+#include "core/Config.h"
+
+#include <QDir>
+#include <QtGlobal>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonValue>
+#include <QSaveFile>
+
+namespace pet {
+
+Config Config::defaults() {
+    return Config{};
+}
+
+QJsonObject Config::toJson() const {
+    QJsonObject root;
+    root.insert(QStringLiteral("character"), character);
+    QJsonObject window;
+    window.insert(QStringLiteral("x"), windowPos.x());
+    window.insert(QStringLiteral("y"), windowPos.y());
+    root.insert(QStringLiteral("window"), window);
+    root.insert(QStringLiteral("click_through"), clickThrough);
+    root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
+    root.insert(QStringLiteral("click_sound_volume"), clickSoundVolume);
+    return root;
+}
+
+static int intOr(const QJsonValue &value, int fallback) {
+    if (value.isDouble()) {
+        const double d = value.toDouble();
+        if (d >= -1000000.0 && d <= 1000000.0)
+            return static_cast<int>(d);
+    }
+    return fallback;
+}
+
+Config Config::fromJson(const QJsonObject &obj) {
+    Config cfg = Config::defaults();
+
+    const QJsonValue character = obj.value(QStringLiteral("character"));
+    if (character.isString() && !character.toString().trimmed().isEmpty())
+        cfg.character = character.toString().trimmed();
+
+    const QJsonValue windowValue = obj.value(QStringLiteral("window"));
+    if (windowValue.isObject()) {
+        const QJsonObject window = windowValue.toObject();
+        cfg.windowPos = QPoint(
+            intOr(window.value(QStringLiteral("x")), -1),
+            intOr(window.value(QStringLiteral("y")), -1));
+    }
+
+    if (obj.value(QStringLiteral("click_through")).isBool())
+        cfg.clickThrough = obj.value(QStringLiteral("click_through")).toBool();
+    if (obj.value(QStringLiteral("click_sound_enabled")).isBool())
+        cfg.clickSoundEnabled = obj.value(QStringLiteral("click_sound_enabled")).toBool();
+    cfg.clickSoundVolume = qBound(0, intOr(obj.value(QStringLiteral("click_sound_volume")), 70), 100);
+    return cfg;
+}
+
+ConfigStore::ConfigStore(QString dataDir)
+    : m_dataDir(std::move(dataDir)),
+      m_filePath(QDir(m_dataDir).filePath(QStringLiteral("cpp-config.json"))) {}
+
+bool ConfigStore::load() {
+    m_config = Config::defaults();
+    m_lastError.clear();
+
+    QFile file(m_filePath);
+    if (!file.exists())
+        return true;  // 首次启动：默认值
+    if (!file.open(QIODevice::ReadOnly)) {
+        m_lastError = QStringLiteral("无法打开配置文件 %1：%2").arg(m_filePath, file.errorString());
+        return false;
+    }
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        m_lastError = QStringLiteral("配置文件不是合法 JSON 对象 %1：%2")
+                          .arg(m_filePath, parseError.errorString());
+        return false;
+    }
+    m_config = Config::fromJson(doc.object());
+    return true;
+}
+
+bool ConfigStore::save() const {
+    m_lastError.clear();
+    if (!QDir().mkpath(m_dataDir)) {
+        m_lastError = QStringLiteral("无法创建数据目录 %1").arg(m_dataDir);
+        return false;
+    }
+    QSaveFile file(m_filePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        m_lastError = QStringLiteral("无法写入配置文件 %1：%2").arg(m_filePath, file.errorString());
+        return false;
+    }
+    file.write(QJsonDocument(m_config.toJson()).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        m_lastError = QStringLiteral("保存配置文件失败 %1：%2").arg(m_filePath, file.errorString());
+        return false;
+    }
+    return true;
+}
+
+}  // namespace pet
