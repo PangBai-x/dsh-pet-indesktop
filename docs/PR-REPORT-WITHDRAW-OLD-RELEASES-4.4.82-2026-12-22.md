@@ -54,5 +54,5 @@
   - 定向切片：`tests/test_packaging_keyring_notices.py tests/test_updater.py tests/test_pr_report_discipline.py tests/test_final_cleanup_boundaries.py` → **346 passed / 0 failed**（5.18 s，含新增本报告后的复跑）。
   - 全量并行：`scripts/run_parallel_suite.py` → 371 文件 / 7470 用例，**7455 passed / 0 failed / 15 skipped / 0 errors**（177.6 s；`test_agent_link` 一条崩溃拆分后两半均通过，未产生失败；新增本报告后最终复跑）。
 - 静态：`ruff check pet tests scripts` 通过；`git diff --check` 通过；`ledger_index.py --check` 通过（32 轮 / 新增段数见索引）；`bash -n scripts/build_linux.sh scripts/build_macos.sh` 通过。
-- GitHub 远端核对：`releases` 仅 `assets-v1`（4 资产）；`matching-refs/tags/` 仅 `assets-v1`（指向新根提交）；`main` 仅 1 条提交（无父提交）；`license.spdx_id == "AGPL-3.0"`；`/releases/latest` 返回 `assets-v1`（非 v 版本号，`version_parts` 得 `[0]`，`is_newer` 为 False）或按 API 排序；`update.json` 已从 `main` 删除，jsDelivr 三镜像 404。
+- GitHub 远端核对（API 实测）：`releases` 仅 `assets-v1`（4 资产：dafeiyu / xiaoke / packs-index / xiaoke 许可）；`matching-refs/tags/` 仅 `refs/tags/assets-v1` → `049a5eb`（新根提交）；`main` 仅 1 条提交（`049a5eb`，0 父提交，原 1231 条历史不再可达）；`license.spdx_id == "AGPL-3.0"`；`/releases/latest` 返回素材 Release `assets-v1`（`tag_name="assets-v1"`，`version_parts` 得 `[0]`，`is_newer` 为 False → 客户端启动/设置页均按「已是最新版本」处理，不提示更新、不展示下载死链）；`update.json` 返回 404，三个 CDN 镜像同样 404。
 - 未做：4.4.82 未打包、未发 Release（用户「不需要打包发布」）；未推任何发版 tag。
