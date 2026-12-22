@@ -1,0 +1,391 @@
+# -*- coding: utf-8 -*-
+"""设置页信息架构第一刀（2026-10-07）的行为验收：V1 文案 / V2 高级折叠与组序 /
+V3 Agent 折叠框 / V4 搜索自动展开（含依赖隐藏语义）。
+
+口径来源：``.scratch/SETTINGS-IA-SYNTHESIS-20261007.md`` 的「R2 修订」节（逐字定稿，
+与设计稿冲突处以该节为准）与 ``docs/SETTINGS-CHANGE-GATES.md``（披露层级、依赖语义）。
+
+纪律：断言全部走真实 ``ModernSettingsDialog`` 这个公开 seam；折叠态按
+``tests/test_menu_layout.py:1359`` 的 toggle/card 真实检查法（``CollapsibleGroup``
+没有 ``isExpanded()``，不作断言）；搜索走真实搜索框 + 回车，不只调私有方法。
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
+
+import pet.modern_settings_dialog as settings_mod
+from pet import settings_reset_defaults
+from pet.config import Config
+from pet.modern_settings_dialog import SettingRow, SettingsSection
+from pet.settings_widgets import CollapsibleGroup, SettingsTabContainer
+
+app = QApplication.instance() or QApplication([])
+
+_REPO = Path(__file__).resolve().parents[1]
+#: 第一刀允许改动的生产文件（V1 的 grep 口径）。
+_PRODUCTION_FILES = (
+    "pet/modern_settings_dialog.py",
+    "pet/settings_network.py",
+    "pet/settings_reset_defaults.py",
+)
+_FORBIDDEN_TOKENS = ("SMTC", "UDP", "223.5.5.5", "网卡字节计数器", "甩出死区", "零初速",
+                     "只装密钥的条目")
+#: 桌宠域页内标签（第二刀 2026-10-08）**标签内**的组序；高级组永远垫底其所属标签页。
+#: （标签 1 的「音乐关联」与播放器高级组已随 fork D27 整体摘除，收敛为「显示」。）
+_PET_TAB_SECTIONS = {
+    "display": ("显示",),
+    "motion_collision": ("动画与移动", "拖拽与弹射", "边缘探头", "多开碰撞"),
+}
+
+
+def _dialog(tmp_path, monkeypatch):
+    return _cfg_dialog(tmp_path, monkeypatch)
+
+
+def _cfg_dialog(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
+    cfg = Config(base=tmp_path)
+    return settings_mod.ModernSettingsDialog(cfg, include_ai=True), cfg
+
+
+def _row(dialog, key):
+    row = dialog.findChild(SettingRow, f"settingRow_{key}")
+    assert row is not None, f"缺少设置行 {key}"
+    return row
+
+
+def _section_of(dialog, key):
+    """行所属的 SettingsSection（走 widget 祖先链，不用 findChildren 的陈旧对象）。"""
+    parent = _row(dialog, key).parentWidget()
+    while parent is not None and not isinstance(parent, SettingsSection):
+        parent = parent.parentWidget()
+    assert parent is not None, f"{key} 必须落在某个 SettingsSection 内"
+    return parent
+
+
+def _section_title(section) -> str:
+    if section.toggle is not None:  # 高级组：标题在 disclosure 按钮上
+        return section.toggle.text()
+    label = section.findChild(QLabel, "sectionTitle")
+    return label.text() if label is not None else ""
+
+
+def _page(dialog, domain):
+    index = next(i for i in range(dialog.sidebar.count())
+                 if dialog.sidebar.item(i).text() == domain)
+    return index, dialog.pages.widget(index)
+
+
+def _page_sections(dialog, domain, tab_key: str | None = None):
+    """域页里按布局顺序排列的 SettingsSection（真实呈现顺序，不是 child 顺序）。
+
+    页内标签域（桌宠/互动/菜单）里，组在**标签页内**：给 ``tab_key`` 取该标签的组，
+    缺省取当前激活标签。返回的 ``page`` 仍是整个域页（行祖先归属不受标签影响）。
+    """
+    _index, page = _page(dialog, domain)
+    content = page.findChild(QScrollArea, "settingsScroll").widget()
+    # 页内标签域的 scroll 内容就是标签容器本身（findChild 不含自身）。
+    tabs = content if isinstance(content, SettingsTabContainer) else content.findChild(
+        SettingsTabContainer, "settingsTaskTabs")
+    if tabs is not None:
+        if tab_key is not None:
+            tabs.setCurrentKey(tab_key)
+        content = tabs.stack.currentWidget()
+    sections = []
+    for position in range(content.layout().count()):
+        widget = content.layout().itemAt(position).widget()
+        if isinstance(widget, SettingsSection):
+            sections.append(widget)
+    return page, sections
+
+
+def _current_page(dialog):
+    return dialog.pages.widget(dialog.sidebar.currentRow())
+
+
+def _current_match(dialog):
+    matches = dialog._search_matches
+    assert matches, "搜索没有命中任何行"
+    return matches[dialog._search_index]
+
+
+def _search(dialog, query: str, *, presses: int = 0):
+    """真实搜索框输入（textChanged）+ 可选回车遍历（eventFilter）。"""
+    dialog.search_edit.setText("")
+    app.processEvents()
+    dialog.search_edit.setText(query)
+    app.processEvents()
+    for _ in range(presses):
+        QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
+        app.processEvents()
+    return _current_match(dialog)
+
+
+def _search_until(dialog, query: str, key: str, *, limit: int = 12):
+    """回车遍历直到命中指定行（覆盖多命中场景），返回该行。"""
+    dialog.search_edit.setText("")
+    app.processEvents()
+    dialog.search_edit.setText(query)
+    app.processEvents()
+    for _ in range(limit):
+        row = _current_match(dialog)
+        if row.objectName() == f"settingRow_{key}":
+            return row
+        QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
+        app.processEvents()
+    raise AssertionError(f"回车遍历 {limit} 次仍未命中 {key}（query={query!r}）")
+
+
+# --------------------------------------------------------------------------- V1 文案
+def test_v1_forbidden_jargon_is_gone_from_the_production_files():
+    """7 处禁词在生产文件里一处不留（纯文本 grep 口径，注释也算）。"""
+    offenders = []
+    for name in _PRODUCTION_FILES:
+        text = (_REPO / name).read_text(encoding="utf-8")
+        offenders += [f"{name}: {token}" for token in _FORBIDDEN_TOKENS if token in text]
+    assert not offenders, "第一刀要清掉的黑话又回来了：\n" + "\n".join(offenders)
+
+
+def test_v1_required_wording_is_present_where_it_belongs():
+    """定稿要求的语义句必须真的落在对的文件里（换个说法就等于没改）。"""
+    required = {
+        "pet/settings_reset_defaults.py": ("各服务商的 API Key", "每个自定义服务商只保留"),
+    }
+    missing = []
+    for name, tokens in required.items():
+        text = (_REPO / name).read_text(encoding="utf-8")
+        missing += [f"{name}: {token}" for token in tokens if token not in text]
+    assert not missing, "定稿语义句缺失：\n" + "\n".join(missing)
+
+
+def test_v1_rewritten_rows_carry_the_final_wording(tmp_path, monkeypatch):
+    """七处定稿的逐处落点（行级，含动态日流量与平台分支）。"""
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        drop = _row(dialog, "drop_gravity").hint_label.text()
+        assert drop.startswith("松开鼠标时如果宠物几乎没移动，它不再停在半空，而是自然落下、落地静止；")
+        assert "贴地松手不会弹起。与「拖动物理」无关：关掉拖动物理后甩出惯性依然不生效。" in drop
+
+    finally:
+        dialog.close()
+
+
+
+def test_v1_reset_confirm_keeps_the_rewritten_kept_items():
+    """重置确认框保留项（D57 合一文案）：密钥保留、钥匙串条目不删、不可撤销。"""
+    box, _confirm = settings_reset_defaults.build_reset_confirm_box(None)
+    try:
+        text = box.informativeText()
+        assert "保留：AI 对话密钥——各服务商的 API Key 与视觉模型 Key" in text
+        assert "每个自定义服务商只保留密钥本身" in text
+        assert "系统钥匙串里的条目不会删除" in text
+        assert "只装密钥的条目" not in text
+        assert "不可撤销" in box.text()
+    finally:
+        box.deleteLater()
+        app.processEvents()
+
+
+# ------------------------------------------------------------------ V2 高级折叠与组序
+
+def test_v2_pet_domain_group_order_is_per_tab_with_advanced_last(tmp_path, monkeypatch):
+    """桌宠域页内标签（第二刀）的组序：每组只属于一个标签，高级组垫底其标签页。
+
+    第一刀钉的是域级组序（7 个主视线组 + 2 个垫底高级组）；第二刀把域拆成
+    「显示 / 动作与碰撞」两个标签，组序断言下移到标签内——覆盖不削弱：
+    主视线组一个不少、相对顺序不变、垫底高级组仍在其标签页末位。
+    """
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        expected = {
+            "display": _PET_TAB_SECTIONS["display"],
+            "motion_collision": _PET_TAB_SECTIONS["motion_collision"] + ("碰撞参数（高级）",),
+        }
+        for tab_key, titles in expected.items():
+            _page_widget, sections = _page_sections(dialog, "桌宠", tab_key)
+            assert [_section_title(section) for section in sections] == list(titles), (
+                f"标签 {tab_key} 的组序必须与裁决一致"
+            )
+            if len(sections) > 1:
+                assert all(section.advanced is False for section in sections[:-1])
+                assert sections[-1].advanced is True, "高级组必须垫底其所属标签页"
+            else:
+                assert all(section.advanced is False for section in sections)
+    finally:
+        dialog.close()
+
+
+def test_v2_general_domain_keeps_only_autostart_on_the_first_screen(tmp_path, monkeypatch):
+    """D87 起「常规」分三个页内标签：启动首屏只剩应用启动；窗口/捕获各自成页。"""
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        _page_widget, startup = _page_sections(dialog, "常规", "startup")
+        assert [_section_title(section) for section in startup] == ["应用启动"]
+        # D56：应用启动组 = 开机自启 + 以管理员权限运行（win32-only；无 win32
+        # 行时退回只剩自启的旧行数，按实际构造结果驱动）。
+        launch_rows = [row.objectName() for row in startup[0].rows]
+        if sys.platform == "win32":
+            assert launch_rows == ["settingRow_autostart", "settingRow_run_elevated"]
+        else:
+            assert launch_rows == ["settingRow_autostart"]
+
+        _page_widget, window = _page_sections(dialog, "常规", "window")
+        assert [_section_title(section) for section in window] == ["窗口与系统"]
+        window_group = window[0]
+        assert window_group.advanced is False, "「窗口与系统」是主组，不是折叠"
+        window_rows = [row.objectName() for row in window_group.rows]
+        assert "settingRow_on_top" in window_rows, "置顶仍在主组"
+        assert window_rows[-1] == "settingRow_cross_screen", (
+            "「允许桌宠跨屏」是全局窗口偏好、三端都有行，排在窗口旗标类之后")
+        if any(row == "settingRow_fullscreen_passthrough" for row in window_rows):
+            assert window_rows[-2] == "settingRow_hide_from_capture", (
+                "全屏隐私两行要在「窗口与系统」里（Windows 专属行，非 Windows 无此行）")
+
+        tabs = _page(dialog, "常规")[1].findChild(SettingsTabContainer, "settingsTaskTabs")
+        assert tabs is not None
+        if "capture" in tabs.keys():
+            _page_widget, capture_sections = _page_sections(dialog, "常规", "capture")
+            capture = capture_sections[0]
+            assert _section_title(capture) == "直播捕获（高级）"
+            assert capture.advanced is True and capture.card.isHidden(), "高级折叠默认收起"
+            assert [row.objectName() for row in capture.rows] == ["settingRow_stream_capture"]
+            # 行文案一字未改：重启级与平台限制都还在行内（分层只换位置）。
+            row = capture.rows[0]
+            assert "重启后生效" in row.hint_label.text()
+            assert "Windows 10（1903 及以上）" in row.hint_label.text()
+            # 作用域是行内独立标注（不再粘在说明末尾），仍在行内可见。
+            assert "影响所有桌宠" in row.scope_note.text()
+            assert capture.description_label.text().strip(), "收起时也要看得见一句摘要"
+    finally:
+        dialog.close()
+
+
+
+def test_v2_new_advanced_groups_fit_the_compact_content_width(tmp_path, monkeypatch):
+    """高级组展开后在最小窗口（720×500 量级）里不越界、不裁切（GATES §3）。
+
+    与既有 test_compact_agent_sound_controls_reflow_inside_their_setting_row 同法：
+    量行在真实 scroll viewport 里的左右边界。灵动岛（含其「网络延迟检测（高级）」组）
+    已按 D52 整体退役，这里只剩碰撞参数高级组。
+    """
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        dialog.resize(dialog.minimumSize())
+        dialog.show()
+        groups = {}
+        for key, domain in (("collision_sound_volume", "桌宠"),):
+            section = _section_of(dialog, key)
+            section.toggle.setChecked(True)
+            groups[key] = _page(dialog, domain)[1]
+        app.processEvents()
+
+        for key, page in groups.items():
+            dialog.sidebar.setCurrentRow(dialog.pages.indexOf(page))
+            app.processEvents()
+            row = _row(dialog, key)
+            scroll = row.parentWidget()
+            while scroll is not None and not isinstance(scroll, QScrollArea):
+                scroll = scroll.parentWidget()
+            assert scroll is not None
+            left = row.mapTo(scroll.viewport(), row.rect().topLeft()).x()
+            assert left >= 0, f"{key} 越出内容区左侧"
+            assert left + row.width() <= scroll.viewport().width(), f"{key} 越出内容区右侧"
+    finally:
+        dialog.close()
+
+
+def test_v1_long_hints_fit_their_labels_at_compact_width(tmp_path, monkeypatch):
+    """长 hint 在最小窗口下按宽度换行、不纵向裁切（GATES §3「长文案」硬项）。
+
+    量的是 ``QLabel.heightForWidth(实际宽) <= 实际高``：换行后需要的行数装不下才会红。
+    """
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        dialog.resize(dialog.minimumSize())
+        dialog.show()
+        keys = ["drop_gravity"]
+        for key in keys:  # 折叠组先展开，否则子行的几何是陈旧值（量不出裁切）
+            section = _section_of(dialog, key)
+            if section.advanced:
+                section.toggle.setChecked(True)
+        for index in range(dialog.pages.count()):  # 每页都过一遍，行才拿到真实几何
+            dialog.sidebar.setCurrentRow(index)
+            app.processEvents()
+            page = dialog.pages.widget(index)
+            tabs = page if isinstance(page, SettingsTabContainer) else page.findChild(
+                SettingsTabContainer, "settingsTaskTabs")
+            if tabs is not None:  # 页内标签域：每个标签都要成为当前页才有真实几何
+                for tab_index in range(len(tabs.keys())):
+                    tabs.setCurrentIndex(tab_index)
+                    app.processEvents()
+        for key in keys:
+            label = _row(dialog, key).hint_label
+            needed = label.heightForWidth(label.width())
+            assert needed <= label.height(), f"{key} 的 hint 被纵向裁切（需要 {needed}px，只有 {label.height()}px）"
+    finally:
+        dialog.close()
+
+
+# ------------------------------------------- V3 自定义台词折叠框（原 Agent 折叠框）
+def test_v3_phrase_box_is_collapsed_and_keyboard_expandable(tmp_path, monkeypatch):
+    """自定义台词折叠框默认收起；键盘 Space 也能展开，展开后行可见。
+
+    （Agent 提示音折叠框已随 D91 退役；本交互契约换到同页的台词折叠框上钉住。）
+    """
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        box: CollapsibleGroup = dialog.dialogue_phrases_box
+        assert box.is_expanded() is False
+        assert box.body.isHidden()
+        assert box.isAncestorOf(_row(dialog, "dialogue_start")), "逐事件文案行必须留在台词折叠框里"
+
+        page, _sections = _page_sections(dialog, "Agent 联动")
+        assert _row(dialog, "dialogue_start").isVisibleTo(page) is False, "收起时内容不该可见"
+
+        QTest.keyClick(box.toggle, Qt.Key.Key_Space)  # 键盘也能展开
+        app.processEvents()
+        assert box.is_expanded() is True
+        assert box.body.isHidden() is False
+        assert _row(dialog, "dialogue_start").isVisibleTo(page)
+    finally:
+        dialog.close()
+
+
+# ------------------------------------------------------------------------ V4 搜索
+
+def test_v4_search_expands_pre_existing_advanced_groups(tmp_path, monkeypatch):
+    """既有高级组（碰撞参数 / 高级配色）同样接入自动展开。"""
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        for query, key in (("碰撞音量", "collision_sound_volume"),
+                           ("背景色", "light_background")):
+            row = _search_until(dialog, query, key)
+            section = _section_of(dialog, key)
+            assert section.advanced is True
+            assert section.toggle.isChecked() is True, f"搜「{query}」必须展开该高级组"
+            assert row.isVisibleTo(_current_page(dialog)), f"搜「{query}」命中的行必须可见"
+    finally:
+        dialog.close()
+
+
+def test_v4_search_expands_the_phrase_box_multi_match(tmp_path, monkeypatch):
+    """搜「开始工作」（逐事件文案行）命中折叠框内部：折叠框自动展开且行可见。"""
+    dialog, _cfg = _dialog(tmp_path, monkeypatch)
+    try:
+        assert dialog.dialogue_phrases_box.is_expanded() is False, "先确认默认是收起的"
+        row = _search(dialog, "开始工作")
+        assert dialog.dialogue_phrases_box.is_expanded() is True
+        assert dialog.sidebar.currentItem().text() == "Agent 联动"
+        assert row.isVisibleTo(_current_page(dialog))
+        assert dialog.search_status.text() == "1/1 · 开始工作"
+    finally:
+        dialog.close()
+

@@ -1,0 +1,457 @@
+# -*- coding: utf-8 -*-
+"""测试设置界面控件状态与保存/读取 round-trip（Agent 内置音效已随 D91 退役）。"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from pet.config import Config
+from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+
+def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
+    """验证现代设置面板：初始化正确读取 Config，修改后 _write_config 写入 Config 并能准确读回。"""
+    cfg_root = tmp_path / "appdata"
+    # 生产形态：当前宠的设置页拿 slot0 的路由视图（每宠键 → config-slot-0.json）
+    from pet.settings_slot_config import route_settings_config
+
+    cfg = route_settings_config(Config(cfg_root, instance_id="slot-0"))
+
+    # 1. 初始状态断言
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        assert dialog.slingshot_check.isChecked() is True
+        assert dialog.throw_strength_select.currentData() == "standard"
+        assert dialog.click_sound_check.isChecked() is True
+        assert dialog.click_sound_volume_spin.value() == 70
+        # D91：AI 编程助手提示音整体退役——控件不许再存在。
+        assert not hasattr(dialog, "agent_sound_check")
+        # D51 单宠化：生小肥鱼的尺寸/继承策略整组退役，设置页不再暴露。
+        assert not hasattr(dialog, "spawn_inherit_size_check")
+        assert dialog.findChild(SettingRow, "settingRow_spawn_scale") is None
+
+        # 2. 模拟用户修改各个设置项
+        dialog.slingshot_check.setChecked(False)
+        dialog.throw_strength_select.setCurrentData("crazy")
+        dialog.click_sound_volume_spin.setValue(85)
+        dialog.click_sound_picker.set_pack({"kind": "builtin", "id": "duck", "path": ""})
+
+        # 3. 触发写入
+        ok = dialog._write_config()
+        assert ok is True
+    finally:
+        dialog.deleteLater()
+
+    # 4. 新建 Config 实例重载验证持久化 round-trip
+    reloaded_cfg = route_settings_config(Config(cfg_root, instance_id="slot-0"))
+    assert reloaded_cfg.get("slingshot_enabled") is False
+    assert reloaded_cfg.get("throw_strength") == "crazy"
+    assert reloaded_cfg.get("click_sound_volume") == 0.85
+    assert reloaded_cfg.get("click_sound_pack") == {"kind": "builtin", "id": "duck", "path": ""}
+
+    # D91：提示音退役——agent_link 字典里不许再有任何 sound_* 键（旧值读入即丢弃）。
+    agent_cfg = reloaded_cfg.get("agent_link")
+    assert not [k for k in agent_cfg if k.startswith("sound_")], sorted(agent_cfg)
+
+
+def test_import_dialogue_template_reads_entries_and_top_level_phrases(tmp_path, monkeypatch):
+    """导入模板必须同时读取顶层 phrases 与 entries[].phrases（既有 bug 回归）。"""
+    import json
+
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    cfg = Config(tmp_path / "appdata")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        # 1) 只改了 entries[].phrases（顶层缺失/为空）的模板也要生效
+        entries_only = {
+            "template": "persona-phrases/v1",
+            "mode": "custom",
+            "phrases": {},
+            "entries": [
+                {"key": "start", "description": "start", "sources": [], "parameters": [],
+                 "displayHint": "", "phrases": ["entries 里的台词 {name}"]},
+                {"key": "done.success", "description": "done", "sources": [], "parameters": [],
+                 "displayHint": "", "phrases": []},
+            ],
+        }
+        dialog.dialogue_template_import_edit.setPlainText(json.dumps(entries_only, ensure_ascii=False))
+        dialog._import_dialogue_template_json()
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "entries 里的台词 {name}"
+        assert dialog.dialogue_mode_select.currentData() == "custom"
+
+        # 2) 顶层 phrases 有内容时以顶层为准，不被 entries 覆盖
+        both = {
+            "template": "persona-phrases/v1",
+            "mode": "custom",
+            "phrases": {"start": ["顶层台词 {name}"]},
+            "entries": [
+                {"key": "start", "description": "start", "sources": [], "parameters": [],
+                 "displayHint": "", "phrases": ["entries 不应覆盖"]},
+            ],
+        }
+        dialog.dialogue_template_import_edit.setPlainText(json.dumps(both, ensure_ascii=False))
+        dialog._import_dialogue_template_json()
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "顶层台词 {name}"
+
+
+    finally:
+        dialog.deleteLater()
+
+
+
+def test_dialogue_key_params_match_runtime_call_sites():
+    """设置页每 key 的“可用参数”提示直接派生自 PARAMETERS（单一真相源）。
+
+    上游重构曾让设置页提示与运行时注入漂移；现在 DIALOGUE_KEY_PARAMS 由
+    persona_template.PARAMETERS 派生，这里验证派生关系与代表性条目。"""
+    from pet.modern_settings_dialog import DIALOGUE_KEY_PARAMS, DIALOGUE_PARAMS
+    from pet.persona_template import PARAMETERS
+
+    assert DIALOGUE_KEY_PARAMS == dict(PARAMETERS)
+    # 展示名必须覆盖全部宣称的参数（对话框 hint 渲染用 DIALOGUE_PARAMS[item]）
+    advertised = {f for fields in PARAMETERS.values() for f in fields}
+    assert advertised <= set(DIALOGUE_PARAMS), sorted(advertised - set(DIALOGUE_PARAMS))
+    # activity 组字段以桥接 tool/call 真实记录为准：target/ok 不在 tool/call 里，
+    # 不得宣称（活动气泡渲染时拿不到，写了就是永不替换的占位符）
+    assert "callId" in DIALOGUE_KEY_PARAMS["activity.read"]
+    assert "target" not in DIALOGUE_KEY_PARAMS["activity.read"]
+    assert "ok" not in DIALOGUE_KEY_PARAMS["activity.read"]
+    assert {"errorCode", "errorMessage", "consecutiveRetryCount", "retry"} <= set(
+        DIALOGUE_KEY_PARAMS["model_access.one"])
+    assert "dsh.writeback.failed" not in DIALOGUE_KEY_PARAMS, "回写链已删，其文案键不得残留"
+
+
+def test_dialogue_template_export_is_blank_without_current_phrases(qapp, tmp_path):
+    """导出 = 纯字段参考模板：不携带当前已配置的台词（phrases 一律留空）。"""
+    cfg = Config(tmp_path / "appdata")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        dialog.dialogue_phrase_edits["start"].setPlainText("当前已配置的台词不应出现在导出里")
+        data = dialog._current_dialogue_template()
+        assert all(not v for v in data["phrases"].values())
+        assert all(not e["phrases"] for e in data["entries"])
+        assert data["mode"] == dialog.dialogue_mode_select.currentData()
+    finally:
+        dialog.deleteLater()
+
+
+def _nav_item_indexes(dialog) -> dict[str, int]:
+    """返回 sidebar 标签 → pages 栈索引 的映射。"""
+    return {
+        dialog.sidebar.item(i).text(): i
+        for i in range(dialog.sidebar.count())
+    }
+
+
+def test_express_style_rows_move_to_agent_domain(qapp, tmp_path):
+    """表达风格（dialogue_* rows）应归入「Agent 联动」域（D91 起原「自动化与联动」
+    的文案与台词搬进新一级域）。
+
+    ticket 01：现代设置重排后 dialogue 模式/模板卡片/逐事件编辑所属页面。
+    """
+    cfg = Config(tmp_path / "appdata")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        nav = _nav_item_indexes(dialog)
+        assert "Agent 联动" in nav, f"缺少 Agent 联动导航页，现有: {sorted(nav)}"
+        agent_page = dialog.pages.widget(nav["Agent 联动"])
+        interaction_idx = nav.get("互动")
+        dialogue_row_names = {
+            row.objectName()
+            for row in dialog.findChildren(SettingRow)
+            if row.objectName().startswith("settingRow_dialogue_")
+        }
+        assert dialogue_row_names, "未找到任何 dialogue_* 设置行"
+        # 全部 dialogue 行都应出现在 automation 域页内
+        agent_rows = {
+            row.objectName()
+            for row in agent_page.findChildren(SettingRow)
+            if row.objectName().startswith("settingRow_dialogue_")
+        }
+        assert dialogue_row_names <= agent_rows, sorted(dialogue_row_names - agent_rows)
+        # 专属文案对象（scope）行同属该域
+        assert "settingRow_dialogue_scope" in agent_rows
+        # 互动域（若存在）不得残留 dialogue 行
+        if interaction_idx is not None:
+            interaction_rows = {
+                row.objectName()
+                for row in dialog.pages.widget(interaction_idx).findChildren(SettingRow)
+                if row.objectName().startswith("settingRow_dialogue_")
+            }
+            assert not interaction_rows, sorted(interaction_rows)
+    finally:
+        dialog.deleteLater()
+
+
+def test_dsh_and_agent_domains_replace_the_old_two(qapp, tmp_path):
+    """D91：「AI 与对话 / 自动化与联动」两域退役，由「DSH 连接 / Agent 联动」顶上。
+
+    Agent 联动域 = 功能页搬来的 Agent 联动模块卡 + 文案与台词；待办提醒仍归功能域。
+    """
+    from pet.settings_widgets import SETTINGS_DOMAIN_NAV
+
+    labels = [label for label, _ in SETTINGS_DOMAIN_NAV]
+    assert "DSH 连接" in labels
+    assert "Agent 联动" in labels
+    assert "AI 与对话" not in labels
+    assert "自动化与联动" not in labels
+
+    cfg = Config(tmp_path / "appdata")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        nav = _nav_item_indexes(dialog)
+        agent_page = dialog.pages.widget(nav["Agent 联动"])
+        # 文案与台词跟着搬进来
+        assert agent_page.findChild(SettingRow, "settingRow_dialogue_mode") is not None
+        # 待办/主动识屏仍归「功能」域
+        assert agent_page.findChild(SettingRow, "settingRow_todo_reminder_enabled") is None
+        features_page = dialog.pages.widget(nav["功能"])
+        assert features_page.findChild(SettingRow, "settingRow_todo_reminder_enabled") is not None
+        # Agent 联动模块卡挂在本域
+        from PySide6.QtWidgets import QFrame  # noqa: PLC0415
+
+        card = agent_page.findChild(QFrame, "featureCard_agent_link")
+        assert card is not None, "Agent 联动模块卡必须挂在「Agent 联动」域"
+    finally:
+        dialog.deleteLater()
+
+
+def test_dialogue_global_edits_read_and_preserve_unified_preset(qapp, tmp_path):
+    """global 逐事件编辑读取/写回统一预设：编辑 global.start 只改 global，agents delta 保留。
+
+    ticket 04 数据层：config.dialogue_phrases 为 {global, agents} 双层时，编辑区
+    读 global 层；_write_config 保存后 agents 不被破坏。
+    """
+    cfg = Config(tmp_path / "appdata")
+    cfg.set("dialogue_mode", "custom")
+    cfg.set("dialogue_phrases", {
+        "global": {"start": ["全局默认 start"], "thinking": ["全局默认 thinking"]},
+        "agents": {"dsh": {"thinking": ["DSH thinking"]}},
+    })
+    cfg.save()
+
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        # 编辑区初始展示 global 层内容
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "全局默认 start"
+        assert dialog.dialogue_phrase_edits["thinking"].toPlainText() == "全局默认 thinking"
+
+        # 修改 global.start；保存后 agents delta 不受影响
+        dialog.dialogue_phrase_edits["start"].setPlainText("新的全局 start")
+        ok = dialog._write_config()
+        assert ok is True
+    finally:
+        dialog.deleteLater()
+
+    reloaded = Config(tmp_path / "appdata")
+    phrases = reloaded.get("dialogue_phrases")
+    assert phrases["global"]["start"] == ["新的全局 start"]
+    assert phrases["global"]["thinking"] == ["全局默认 thinking"]
+    assert phrases["agents"]["dsh"]["thinking"] == ["DSH thinking"]
+
+
+def test_dialogue_scope_switch_edits_agent_delta(qapp, tmp_path):
+    """编辑区切换 scope：选中某 Agent 后编辑其事件，保存落 agents[agent_key]，
+    且只写有差异的事件（空事件不覆盖 global）。
+
+    ticket 04 UI：global 编辑面是默认层，agent scope 是 delta 覆盖层。
+    """
+    cfg = Config(tmp_path / "appdata")
+    cfg.set("dialogue_mode", "custom")
+    cfg.set("dialogue_phrases", {
+        "global": {"start": ["全局 start"], "thinking": ["全局 thinking"]},
+    })
+    cfg.save()
+
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        assert dialog.dialogue_scope_select.currentData() == ""
+        # 切到 DSH 专属层
+        dialog.dialogue_scope_select.setCurrentData("dsh")
+        # flush+load 后编辑区为空（dsh 尚无覆盖）→ 填 start 差异
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == ""
+        dialog.dialogue_phrase_edits["start"].setPlainText("DSH 专属 start")
+        # 切回 global：dsh 层已缓存，global 内容不变
+        dialog.dialogue_scope_select.setCurrentData("")
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "全局 start"
+
+        ok = dialog._write_config()
+        assert ok is True
+    finally:
+        dialog.deleteLater()
+
+    reloaded = Config(tmp_path / "appdata")
+    phrases = reloaded.get("dialogue_phrases")
+    assert phrases["global"]["start"] == ["全局 start"]
+    assert phrases["agents"]["dsh"]["start"] == ["DSH 专属 start"]
+    # 未覆盖的 thinking 不进 dsh delta
+    assert "thinking" not in phrases["agents"]["dsh"]
+
+
+def test_import_dialogue_template_with_agents_populates_scopes(qapp, tmp_path, monkeypatch):
+    """整体导入模板含 agents 层时，agents delta 写入 scope buffer 并可在编辑区看到。
+
+    ticket 04：persona-phrases 模板除顶层 phrases（=global）外新增 agents 层；
+    导入后切到该 agent scope 应看到其专属文案，保存后进入 dialogue_phrases.agents。
+    """
+    import json
+
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.StandardButton.Ok)
+
+    cfg = Config(tmp_path / "appdata")
+    cfg.set("dialogue_mode", "custom")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        template = {
+            "template": "persona-phrases/v1",
+            "mode": "custom",
+            "phrases": {"start": ["全局 start"]},
+            "agents": {
+                "dsh": {"start": ["导入的 DSH start"], "thinking": ["导入的 DSH thinking"]},
+            },
+        }
+        dialog.dialogue_template_import_edit.setPlainText(json.dumps(template, ensure_ascii=False))
+        dialog._import_dialogue_template_json()
+
+        # 编辑区当前在 global scope → 显示顶层 phrases
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "全局 start"
+        # 切到 dsh scope → 显示导入的 agents delta
+        dialog.dialogue_scope_select.setCurrentData("dsh")
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "导入的 DSH start"
+        assert dialog.dialogue_phrase_edits["thinking"].toPlainText() == "导入的 DSH thinking"
+    finally:
+        dialog.deleteLater()
+
+
+def test_dialogue_agent_scope_restore_and_public_rows_hidden(qapp, tmp_path):
+    """设置页：记住上次编辑层并在 Agent 层隐藏公共事件行。
+
+    回归（ticket 08 UX）：打开设置默认停在 global、用户已配的 Agent 专属文案
+    看不到（显得“设置无效”）；切到 Agent 层时仍列出余额/桥接等公共事件，
+    而这些事件运行时并不走 agents 层。
+    """
+    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+
+    cfg = Config(tmp_path / "appdata08")
+    cfg.set("dialogue_mode", "custom")
+    cfg.set("dialogue_phrases", {
+        "global": {"start": ["全局 start"]},
+        "agents": {"dsh": {"start": ["DSH start"], "thinking": ["DSH thinking"]}},
+    })
+    cfg.set("dialogue_last_scope", "dsh")
+    # #271：空身份会话按 slot0 分流，全局键读路由视图另建的主配置（初值只取盘）
+    # ——预置必须落盘。
+    assert cfg.save() is True
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        # 恢复上次编辑层：下拉停在 dsh，编辑框载入该层专属文案
+        assert dialog.dialogue_scope_select.currentData() == "dsh"
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "DSH start"
+        # Agent 层隐藏公共事件行；Agent 事件行可见
+        # 公共事件行取「桥接安装中」（balance.result 随 D51 余额退役）。
+        public_row = dialog.findChild(SettingRow, "settingRow_dialogue_bridge.install.pending")
+        agent_row = dialog.findChild(SettingRow, "settingRow_dialogue_start")
+        assert public_row is not None and public_row.isHidden()
+        assert agent_row is not None and not agent_row.isHidden()
+        # 切回全局：载入全局文案且公共事件行恢复显示
+        dialog.dialogue_scope_select.setCurrentData("")
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "全局 start"
+        assert public_row.isHidden() is False
+    finally:
+        dialog.deleteLater()
+
+
+def test_export_dialogue_template_mentions_agents_separator(qapp, tmp_path):
+    """导出模板结构：顶层 phrases 为 global 参考，新增 agents 占位说明不影响导出。"""
+    import json as json_mod
+
+    cfg = Config(tmp_path / "appdata")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        data = dialog._current_dialogue_template()
+        # 导出仍是纯字段参考模板：phrases 留空；含 agents 专属配置脚手架
+        assert all(not v for v in data["phrases"].values())
+        text = json_mod.dumps(data, ensure_ascii=False)
+        assert "persona-phrases/v1" in text
+        agents = data.get("agents", {})
+        assert agents, "导出模板应含 agents 专属配置脚手架"
+        for agent_events in agents.values():
+            assert set(agent_events) == set(data["phrases"])
+            assert all(not v for v in agent_events.values())
+        # entries.description 给出一句话语义，不再是 key 占位（AI 可读）
+        assert any(
+            entry["description"] and entry["description"] != entry["key"]
+            for entry in data["entries"]
+        )
+    finally:
+        dialog.deleteLater()
+
+
+def test_subfish_settings_save_sets_user_customized(qapp, tmp_path: Path):
+    """批 C：子肥鱼自己的设置界面保存会置位 user_customized=True。"""
+    cfg_root = tmp_path / "appdata"
+    cfg = Config(cfg_root, instance_id="slot-1")
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        ok = dialog._write_config()
+        assert ok is True
+    finally:
+        dialog.deleteLater()
+    assert cfg.get("user_customized") is True
+    reloaded = Config(cfg_root, instance_id="slot-1")
+    assert reloaded.get("user_customized") is True
+
+
+def test_main_settings_save_does_not_set_user_customized(qapp, tmp_path: Path):
+    """批 C：主配置（slot 0/主肥鱼）保存不置位 user_customized（保持默认假）。"""
+    cfg_root = tmp_path / "appdata"
+    cfg = Config(cfg_root)
+    dialog = ModernSettingsDialog(cfg, include_ai=False)
+    try:
+        ok = dialog._write_config()
+        assert ok is True
+    finally:
+        dialog.deleteLater()
+    assert cfg.get("user_customized") is False
+    reloaded = Config(cfg_root)
+    assert reloaded.get("user_customized") is False
+
+
+def test_position_autosave_does_not_set_user_customized(tmp_path):
+    """批 C：位置自动保存等后台写盘不得置位 user_customized（保留默认假）。"""
+    cfg_root = tmp_path / "appdata"
+    cfg = Config(cfg_root, instance_id="slot-2")
+    # 模拟窗口 _save_position：写位置键 + save()，不经过设置界面。
+    cfg.set("rx", 0.5)
+    cfg.set("ry", 0.5)
+    cfg.set("screen_name", "X")
+    cfg.set("facing", "right")
+    cfg.save()
+    assert cfg.get("user_customized") is False
+    reloaded = Config(cfg_root, instance_id="slot-2")
+    assert reloaded.get("user_customized") is False
+
+
+
+
+
+
+
+

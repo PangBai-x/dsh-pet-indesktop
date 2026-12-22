@@ -1,0 +1,440 @@
+# Engineering guide
+
+## Project shape
+
+This is a PySide6 desktop-pet application. `python -m pet` enters through
+`pet/__main__.py`; `PetApp` owns application-level services, `PetWindow` owns
+interactive pet behavior, and `MovieLibrary` owns animation media. Keep Qt
+objects on their owning thread and communicate across threads with queued
+signals.
+
+```mermaid
+classDiagram
+    class PetApp {
+      +start()
+      +switch_character()
+    }
+    class Config
+    class PetWindow {
+      +request_link_anim(name)
+      +show_bubble()
+    }
+    class MovieLibrary {
+      +movie(name)
+      +movies()
+    }
+    class OverlayShell {
+      +start()
+      +spawn_pet()
+      +exit_pet(sprite)
+    }
+    class PetSprite {
+      +advance(dt)
+      +set_pos(pos)
+    }
+    class SpriteCollisionWorld {
+      +tick(sprites, dt)
+    }
+    class ChatService
+
+    PetApp *-- Config
+    PetApp *-- PetWindow
+    PetApp *-- OverlayShell
+    OverlayShell *-- PetSprite
+    OverlayShell *-- SpriteCollisionWorld
+    PetWindow --> MovieLibrary
+    PetSprite --> MovieLibrary
+    PetApp ..> ChatService : optional UI
+```
+
+**Two render topologies, one process.** `PET_RENDER_TOPOLOGY=overlay` (dev env
+flag, read only in `pet/overlay_shell.is_overlay_topology`) renders every pet as a
+`PetSprite` inside an `OverlayWindow`; multi-pet is in-process
+(`AppShell.spawn_in_process_window` / `OverlayShell.spawn_pet`, slot identity via
+`pet/overlay_spawn_state.py`). Each **occupied display** has its own
+`OverlayWindow`, owned by a `pet/screen_host.ScreenHost` that also owns that
+screen's behaviour/collision/physics worlds (screen-local coordinates: equal local
+coordinates on two displays are not the same point), while the shell, the
+`TickDriver` timer and every shared service stay single. `OverlayShell.overlay`
+and the three controllers are the *home* host's views; anything that means
+"every pet/window" enumerates `shell.hosts()`. `host_for_sprite(sprite)` and
+`move_sprite_to_screen(sprite, screen, global_pos=None)` are the per-pet screen
+seams (normal drag crosses screens with them; `ScreenHost` bounds come from the
+profile's `screen_name`/`rx`/`ry`). The whole cross-display capability is gated by
+the global `allow_cross_screen` key (default off, snapshotted once per process like
+`stream_capture_mode`): off = every pet stays on the screen the shell started on,
+one window, drags cannot cross, no second host is created. `screen_name` is the
+pet's *screen assignment*: it is stamped at first placement (every pet, so a child
+never silently follows the main pet to another display) and rewritten only by a
+deliberate cross-screen move (`_remember_sprite_screen`). `_save_child_geometry`
+writes the assignment together with ratios/facing/scale **only while the pet is on
+its assigned screen**; a temporary host (switch off, or the assigned screen
+unplugged) writes no geometry key at all, so neither the assignment nor the ratios
+it recorded on its own screen are eaten — turning the switch back on and restarting
+returns each pet to its own screen at its own position. The topology verdict also reads the persistent
+`stream_capture_mode` key (main `config.json`, snapshotted once per process by
+`pet/overlay_settings_command.is_overlay_topology`): capture mode is a
+restart-level switch to the legacy single-window path, where the pet is a real
+title-bearing window OBS can enumerate (the window capability follows the main
+config), only active slot0 has a capture window. Restoring slot0 is allowed;
+extra pets are refused without modifying the stored child active identities.
+`--slot N` selects an existing active identity, never creates a second instance
+or activates an empty slot. `PetWindow` remains the capture/legacy surface; use
+`SlotRoutedConfig` for its profile/global ownership rather than a second truth.
+
+Pet identities are fixed 0..128. Profiles live only in `config-slot-N.json`,
+global settings in `config.json`, and active membership in versioned
+`overlay-active-pets.json`. Closing a pet preserves its profile and services,
+never promotes another pet or quits the app. Application exit preserves active
+membership. Profile writes/reset share the directory lock and profile generation;
+raw slot `Config.save` is intentionally refused. A corrupt `config-slot-0.json`
+degrades that slot only: it stays empty (kept out of the in-memory active set),
+its file is never touched, and the diagnosis names its path — every other
+non-ok `migrate_slot0_profile` status still aborts startup, because those mean
+the global config or the migration itself is untrustworthy. Active membership is
+written only by explicit user generate/close, and those writes back up a corrupt
+`overlay-active-pets.json` before replacing it (`on_broken="backup-overwrite"`)
+and report a failure visibly; startup and exit never rewrite it. Reset and
+autostart are global-scope settings reachable from every pet's settings page:
+the sidebar exposes per-pet and global reset as two separate actions, and
+`autostart_wanted` is editable everywhere with its "affects all pets" scope
+stated in the row.
+
+The multi-process multi-pet layer (cross-process collision IPC, slot file locks,
+instance launcher, child-pet taskkill cleanup, runtime-marker live consumers) was
+deleted in Phase 4.4b; `tests/test_architecture.py` guards that the retired modules
+stay gone and are never imported again. Collision math is pure (`pet/collision.py`
++ `pet/sprite_collision.py`); the island's stadium clamp lives in
+`sprite_collision.capsule_circles` via `pet/island/bridge.py`.
+  > **D52（fork）**：`pet/island/` 已整体删除——上面这句对 `pet/island/bridge.py`
+  > 的引用在 fork 中不适用。
+  > **D124（fork）**：`capsule_circles` 与碰撞世界的「静态成员」接口
+  > （`add_static_member` / `FLAG_STATIC` / `STATIC_RESTITUTION`、岛速时效、
+  > 落岛落定、探头×岛豁免）一并删除——灵动岛退役后产品侧再无注册者；
+  > `solve_collision_impulse` 对无限质量体恒按 e=0 吸能，碰撞世界只剩宠-宠 pair。
+
+`pet/multi_window_shared.py` is always on, but its members are now conditional:
+the agent_link manager and proactive watcher exist only while their feature
+module is active (see below); the process-wide fullscreen watcher is fan-out to
+every window or sprite (under the overlay topology it is not started — the
+overlay shell owns its own `FullscreenCursorWatcher`). The DSH bridge directory
+has exactly one reader: `DshMonitor` (one `DirGlobTailer` + one polling thread;
+parsed records feed both the signal dispatch and the pure 8-state converger in
+`pet/agent_link/dsh_state.py`, with the DSH port probe folded into the same thread),
+started by `AgentLinkManager.apply_config` only while `agent_link.dsh` is
+enabled.
+
+**Feature-module activation layer (2026-10-21, `pet/features.py` +
+`pet/feature_activation.py`).** Non-core capabilities (weather, divination,
+todo, festival, voice, chat, file_interpret, vision, proactive,
+agent_link, dynamic_island, quick_launch, system_tools) are gated by a global
+`feature_activation` set in `config.json` (`{"version": 1, "enabled": [...]}`;
+`null` = undecided → one-time migration: upgrades inherit everything, fresh
+installs get pure core). The main process freezes a snapshot before any
+optional service is built (`decide_and_freeze` in `pet/app.py`'s main
+startup); the settings process freezes from the on-disk pending set
+(`freeze_for_settings_process`). All three gate layers share one predicate,
+`feature_activation.is_active(fid)` (unfrozen → always true; unknown id →
+true; frozen → hard-dependency-resolved membership): menu projection in
+`context_menus/registry.available_ids` (layout resolution drops empty
+submenus and never writes the filtered tree back), settings pages (inactive
+modules' tabs/groups/pages are not constructed and never written back;
+claimed-but-unmounted to stay out of the 待分类 leftovers), and execution
+seams (services are not constructed — gate before construction, not stop
+after — timers/threads/hotkeys/precaches stay off). Gating tests:
+`tests/test_feature_modules_gating.py`.
+  > **fork 模块清单（2026-12-05 校准）**：上面括号里的 `dynamic_island`（D52）与
+  > `quick_launch`（D51）已删除，现行清单以 `pet/features.py` 的 `FeatureSpec` 为准
+  > （天气 / 抽签 / 待办提醒 / 节日提醒 / 语音 / 语音输入 / AI 对话 / 文件解读 /
+  > 看看屏幕 / 主动识屏 / Agent 联动 / 直播弹幕 / 系统工具，共 13 个）。
+
+## Change discipline
+
+- Preserve user changes in a dirty worktree and keep generated build output out
+  of commits.
+- Fix behavior test-first at a public seam. For Qt regressions, use real
+  event loops and process boundaries; mock only operating-system or network
+  boundaries that cannot run deterministically.
+- A fix is complete when the focused regression is red before the product
+  change, green afterward, and verification matches the risk gate below.
+- Run the full suite for shared models/config migrations, application lifecycle,
+  threading, packaging/dependencies, platform branches, changes spanning
+  multiple test domains, or the final accumulated branch before merge.
+- Focused plus related tests are sufficient for a local presentation token or
+  isolated widget behavior when interfaces, persisted data, lifecycle, and
+  platform dispatch are unchanged. Record why the full suite was skipped.
+- Keep QLocal test server names short. POSIX converts names to Unix socket paths,
+  whose limit includes the system temporary-directory prefix.
+
+## Delivery evidence discipline (2026-09-22 起，硬要求)
+
+每个 PR 必须交付**三份证据**，缺一即视为未完成，审查时按缺陷提出
+（模板：`docs/PR-REPORT-TEMPLATE.md`；细则：`docs/DEV-HANDOVER.md` §8.2/§8.3）：
+
+1. **修改文件说明**：逐文件写「改了什么 + 为什么」，含增删行数（`git diff
+   --numstat`）与新增/删除文件。只写「修了 bug」不算说明。
+2. **性能分析**：受影响路径的**实测**数字（命令 + 环境 + 样本量），并逐条回答
+   稳态开销、新增路径成本与触发频率、有无新的系统调用/网络/磁盘/线程、内存有无
+   增长。**形容词不算分析**——用「可忽略 / 更快 / 优化了」代替数字视为没写。
+3. **实机运行记录或报告**：在本机真实环境（不是 CI、不是 mock）跑过什么的记录：
+   命令、真实输出、以及用户可见行为的确认。无法自动验证的能力，必须给出
+   「为什么不能自动」的排查证据（探针结果），不许用沉默代替结论。
+
+落地形式：报告写入 `docs/PR-REPORT-<主题>-<YYYY-MM-DD>.md`，在 `docs/INDEX.md`
+的「PR 报告存档」登记（新文档入场规则），PR 描述放摘要 + 链接。
+`tests/test_pr_report_discipline.py` 对本日期之后的报告强制校验四个必备章节与索引
+登记；历史报告豁免。**豁免**：纯文档/文案/依赖版本号这类不改变运行行为的改动，
+可只保留第 1 条，但必须在 PR 描述里写明豁免理由。
+
+## CI cost discipline (learned 2026-09-06, PR76 CI loop)
+
+CI 反复红的代价极高（每轮 5-10 分钟 + 诊断烧调用额度）。硬性规矩：
+
+- **推送前必过三道本地门**：ruff、全量 pytest（经 `scripts/run_full_suite.py`）、受影响时序测试族的高负载
+  复跑（本地 CPU 打满跑 3 遍）。缝合/脚本化改动后必须重跑 ruff——
+  重复定义/残留 import 这类一眼问题不许交给 CI 去发现。
+- **写时序测试 = CI 优先纪律**：新测试涉及真实线程/Qt 事件循环时，一律
+  事件同步（Event/Condition）+ 宽预算（CI 慢 runner 是本地数倍慢），
+  禁止固定 sleep 猜测时序、禁止赌目录枚举顺序、禁止用 monotonic 绝对值
+  做回拨算术（CI runner 是新开机的，uptime 可能只有几百秒）。
+- **CI 红先读日志再动手**：连续两轮修同一族测试不绿，停止重试，把族
+  隔离出主套件（对齐 webm 生命周期族先例），别在 PR 门禁里赌时序。
+- 诊断类排查能本地复现就不派付费子代理；派子代理必须给齐已知排除项，
+  避免重复劳动烧额度。
+
+Run focused tests before the full suite. Run the full suite through
+`python scripts/run_full_suite.py` — never bare `python -m pytest -q` when
+something waits for the process to exit: on Windows the suite crashes
+intermittently (see `scripts/ci_shards.py`) and a crashed or hung pytest
+process may never exit — one such run sat silent for 37 minutes on
+2026-12-13. The script's watchdog ends the process tree and reports a reason
+instead, and takes the suite with it if the launcher itself is killed. It sets
+`QT_QPA_PLATFORM=offscreen` (set it yourself in other headless runs). A restricted macOS
+sandbox may deny Unix socket creation; rerun QLocalServer tests with local IPC
+permission rather than treating errno 1 as a product failure.
+
+## Fork ledger, upstream policy & status snapshot
+
+- **`UPSTREAM.md`** (repo root) — fork origin, remote layout (`origin` = our
+  repo, only `main`, never tags; `upstream` = MerZlin upstream, fetch only,
+  never merge/push), version scheme `v4.4.N` (N = fork change counter, +1 per
+  merged functional change) and alignment rules.
+- **Fork ledger**: `docs/fork-deltas.md` (generated index: one row per round
+  `R<n>`, one topic per round) + `docs/fork-deltas-archive.md` (archive —
+  authoritative narrative, append-only). D numbers are frozen at D190 and are
+  never issued again. **Every fork change gets one entry**: append to the round
+  it belongs to at the end of that round's entries as
+  `**R<n> / <date> 追加：title**` (no new entry, no new number); only a brand-new
+  topic opens the next round `### ▌R<n> · title` under the matching
+  `## ▌section` (n = max + 1). Then run `python scripts/ledger_index.py` from
+  the repo root to regenerate the index and timeline (`--check` verifies).
+  Never hand-edit either generated block. The archive also holds the full
+  project history up to 2026-12-17, including plugin-side entries of that
+  period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
+  `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
+- **Status snapshot** (update this line in place when the fork changes; do not
+  grow a changelog here): version `v4.4.82` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7455 passed / 0 failed / 15 skipped** (collected 7470,
+  full parallel rerun on 4.4.82 after the last test edits, 2026-12-22, 177.6 s);
+  **v4.4.82 is NOT packaged and NO software Release exists** (old releases
+  v4.4.61–v4.4.77 were withdrawn on 2026-12-22; only the `assets-v1` asset
+  release remains; product name `dsh-pet-standalone`, data dir keeps the old
+  name); license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
+  upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
+  `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
+  initial commit and the old tags / Releases were deleted (user confirmed all
+  earlier downloads were internal tests only; local backup branch
+  `backup/pre-agpl-history` kept, not pushed); `update.json` static fallback
+  removed until the next real Release; character assets (CC BY-NC-SA family)
+  and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
+  next = install the next packaged build and verify on real hardware:
+  (a) 4.4.82: the packaged `_internal/` ships `LICENSE` (AGPL-3.0), `NOTICE`
+  and `THIRD_PARTY_NOTICES.md` (with the MerZlin MIT text); GitHub repo licence
+  badge shows AGPL-3.0; APK assets carry `LICENSE-AGPL-3.0.txt` /
+  `NOTICE-PROJECT.txt`; (b) 4.4.81: global hotkeys fire in LoL (admin-elevated
+  fullscreen) — Raw Input (`RIDEV_INPUTSINK` on a hidden native window)
+  replaced `RegisterHotKey` + `WH_KEYBOARD_LL`, which UIPI blocked for a
+  medium-IL process; raw input only listens (the foreground app also gets the
+  chord); if an anti-cheat still blocks it, enable 「以管理员权限运行」;
+  (c) 4.4.80: Windows portable/setup size drops back to the 4.4.65 class
+  (portable zip ~349.7 MB, only the built-in `dafeiyu` ships; `xiaoke` stays a
+  downloadable pack) — fixed by `scripts/bundle_assets_manifest.py`;
+  (d) 4.4.79: after first start the old `characters/shenshen/` +
+  `sessions*/shenshen/` are renamed to `dafeiyu` (2.0.0 pack and session cache
+  intact, `config-slot-0.json` character becomes `dafeiyu`); the built-in
+  fallback asset shows as `dafeiyu-1.0.0`; the published
+  `dafeiyu-2.0.0-640x360.zip` still installs and its card reads 海沫 · dafeiyu-2.0.0;
+  (e) 4.4.78: with DSH unreachable the AI chat shows empty state (no cached
+  conversations) and switching sessions no longer freezes the window — reports
+  `docs/PR-REPORT-LICENSE-AGPL-4.4.82-2026-12-22.md`,
+  `docs/PR-REPORT-HOTKEY-RAWINPUT-4.4.81-2026-12-22.md`,
+  `docs/PR-REPORT-BUNDLE-EXTRA-CHARACTER-4.4.80-2026-12-22.md`,
+  `docs/PR-REPORT-CHARACTER-ID-DAFEIYU-4.4.79-2026-12-22.md`,
+  `docs/PR-REPORT-CHAT-OFFLINE-EMPTY-4.4.78-2026-12-22.md`; R32 in the archive.
+- **Full-suite runbook** (moved here from the sibling `dsh-pet-suite` repo's
+  `DEVELOPMENT.md` on 2026-12-17; the launcher wraps this standard command):
+  ```
+  CODEBUDDY_SAFE_DELETE_ENABLED=0 QT_QPA_PLATFORM=offscreen \
+    <venv>/Scripts/python -m pytest -q -o faulthandler_timeout=1800 --durations=20
+  ```
+  The `CODEBUDDY_SAFE_DELETE_ENABLED=0` prefix is only needed when bare-running
+  pytest inside a WorkBuddy/CodeBuddy sandbox with the safe-delete hook (it
+  rewrites deletions into the Windows Recycle Bin, can swallow the final summary
+  with `BULK_GUARD_ERROR`, and the bash `rm` shim ignores the switch — clean
+  big temp trees with Python `shutil.rmtree` under that variable). All three
+  full-suite scripts (`run_full_suite.py`, `run_parallel_suite.py`,
+  `ci_shards.py`) force that variable in their child environments since R28.
+  `faulthandler_timeout=900` (pytest.ini default) is a **per-test** watchdog,
+  not a total limit; `-o faulthandler_timeout=1800` leaves headroom; total time
+  is capped by the launcher's `--limit` (default 2700 s). Do not redirect
+  `--basetemp` into the project tree (it breaks tests relying on `tmp_path`
+  layout). Measured: single process ~774 s (2026-12-06) / ~941.7 s in a
+  safe-delete sandbox (2026-12-17). **Faster local pass**:
+  `python scripts/run_parallel_suite.py` — dynamic per-file sharding across
+  min(8, cpu count) pytest processes by default (floor 2), each with its own
+  isolated APPDATA; a crashed task is split in half down to nodeids and rerun
+  in fresh processes; assertion failures are never retried; measured 7235
+  tests in ~164 s at R27, 7297 tests in ~180 s on 4.4.61 and 7327 tests (7312
+  passed / 15 skipped) in ~196 s on 4.4.65 (2026-12-18) vs
+  ~942 s single-process (`--jobs 12` was ~120 s but 16-way
+  runs flaked one load-sensitive chat streaming test, so the default stays 8).
+  Known slow cases: `test_pack_download` retry stubs (52 s/32 s → 5.5 s/1.5 s,
+  D135); the old 30 s `test_low_priority_warm_interaction_yield` case fixed in
+  R27; remaining slowest are two `test_settings_profile_integration` waits on a
+  real directory lock (~10.2 s / 5.2 s, semantic waits, untouched).
+  Environment facts for a full run: non-elevated shells see occasional
+  load-sensitive flakes (`test_slot0_migration_under_real_concurrency`, one
+  detach child test — green in isolation); an **elevated** shell fails
+  `test_elevation::test_decision_on_when_key_set` by design (returns False when
+  already admin); skipped counts float; **shell proxy variables (`http_proxy`
+  etc.) route loopback requests through the proxy** (fake-server tests fail —
+  clear them before a full run / loopback HTTP test); a restricted macOS
+  sandbox may deny Unix socket creation — rerun QLocalServer tests with local
+  IPC permission rather than treating errno 1 as a product failure.
+  `Temp/pytest-of-<user>/garbage-*` build-up slows teardown (1.06 GB / 220k
+  files on 2026-12-06) — never follow directory junctions when cleaning it.
+  Concurrent-lock tests occasionally fail under load (not a regression).
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs use Local Markdown under `.scratch/<feature-slug>/`. See
+`docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five canonical local triage states. See
+`docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use the single-context layout: root `CONTEXT.md` and system ADRs under
+`docs/adr/`. See `docs/agents/domain.md`.
+
+### Qt UI review
+
+Use `.agents/skills/qt-ui-review/SKILL.md` when reviewing settings, menus,
+overlays, QSS, accessibility, or cross-platform desktop presentation.
+
+### Qt UI development
+
+Use `.agents/skills/desktop-pet-ui-style/SKILL.md` when adding or materially
+restyling settings, menus, dialogs, overlays, or desktop widgets.
+
+### Work handoff
+
+For unfinished multi-ticket work, read and refresh the feature's
+`.scratch/<feature-slug>/HANDOFF.md` before ending or resuming work. Keep the
+exact breakpoint there; see `docs/agents/handoff.md`.
+
+## Context pointers
+
+> **fork 阅读纪律（2026-12-04，控 token）**：`docs/` 下约 299 份文件（17MB，绝大多数是上游编年史
+> （PR 报告 / RELEASE 说明 / 截图），**不在自动注入链，但整读会很贵**——遵守三条：
+> ① `docs/INDEX.md`（约 238KB）只当检索目录用：`grep -n` 定位条目后只读目标文件，**不整读**；
+> ② 指向 `PR-REPORT-*` / `RELEASE-*` / `ISSUE-*` 的「when changing」条目：只读**结论段或
+> 目标小节**（`grep -n` 找到再 `Read offset/limit`），不整读；历史报告描述的是上游当时的
+> 决策与事实，**fork 现状以本仓 `docs/fork-deltas.md`（台账目录）为准，冲突时台账优先**；
+> ③ 残留排查 / 口径对齐类全仓 grep 一律加 `--glob '!docs/'`（上游历史文档里的旧口径
+> ——3080、音乐域、灵动岛、本地 LLM 等——会被大量命中，全部不是 fork 现状）。
+> 活规范文档（`ONEDIR_PACKAGING` / `STABLE_BUILDS` / `AGENT_LINK_PROTOCOL` / `ASSET-PIPELINE`）是
+> 「怎么做」的现行规范，改动前照常读。**例外：`SETTINGS-CHANGE-GATES` 只读规范段（准入 / 准入记录 /
+> 准出，约 80 行）和「变更记录」里带 D 编号的 fork 条目**——其余约八成是上游 2026-10 的历史记录，所涉
+> 模块（音乐 / 游戏帧率 / 灵动岛 / 子宠 / harness 自启等）多已在 fork 退役，仅在追溯某条历史决策时读。
+
+找文档先查 `docs/INDEX.md`（全文档入口索引：每条一句话 + 何时必读）；
+新文档入场必须按其中的规则登记并互链。高频专项指针：
+
+- Read `docs/ISSUE-111-WINDOWS-SESSION-END-FFMPEG-2026-09-12.md` when changing
+  ffmpeg spawning (`webm_clip` reader/first-frame/meta/exe probes), warm
+  scheduling, or anything that runs during Windows shutdown/logoff
+  (`session_watcher`, `match_shutdown`, `AppShell._on_session_end`).
+- Read `docs/ONEDIR_PACKAGING.md` when changing PyInstaller specs, bundled
+  resources, or platform build scripts. **三端出包一律照脚本走，不要手写 PyInstaller 命令**：
+  - Windows（安装包 / 绿色包）：`scripts/build_onedir.ps1 -Variant webm-chat`（2026-12-18 起三端只发
+    Chat 变体，无 Chat 的 `webm` / `gif` 变体与 `packaging/pet_entry_no_chat.py` 已删除；`gif-chat`
+    仅本地调试）会自动调用
+    `scripts/slim_bundle_assets.py` 从**产物**剔除 `frameseq/{events,random}` 与
+    `videos/{events,random}`（源码素材树不动，不要手工移走再恢复素材；`-KeepExtraAssets`
+    仅调试用）与 `scripts/slim_bundle.py`（移除零引用的 Qt Quick/QML/Pdf 等），再用 ISCC 按变体
+    `/D` 编译 `packaging/dsh-pet.iss`（`MyAppVersion` 与 `__version__` 同步），最后记录产物大小 / SHA256。
+  - Linux / macOS：`scripts/build_linux.sh` / `scripts/build_macos.sh`（本地与 CI 共用的唯一入口）
+    构建后自动调 `scripts/slim_bundle_posix.py` 做与 Windows 同口径的产物瘦身（带依赖闭包
+    `readelf`/`otool` 与必需清单硬校验；macOS 在 `codesign` 之前）。**不要绕过脚本直接
+    `python -m PyInstaller`**，否则会打出未瘦身的超重包。
+  - 三条 `build-*.yml` 的主套件重试只在退出码 139（原生崩溃）时触发一次，真实测试失败不重试。
+- Read `docs/PR-REPORT-FRAMESEQ-ALPHA-FLOOR-2026-10-16.md` when changing the
+  frame-sequence encode grade or unblend chain
+  (`pet/frameseq_provision.py`: `ENCODER_DESC` / `UNBLEND_MARK` / `unblend_v3` /
+  `floor_faint_alpha`), the build-time material gate
+  (`scripts/check_frameseq_bundle.py`, whose grade constants must stay
+  byte-identical to the runtime ones), or when deciding whether frame-sequence
+  material must be re-generated. Current grade is `unblend-white-v6`
+  (**lossless**, 2026-10-20 起；v5/v3 are history — see
+  `docs/PR-REPORT-ASSET-ARCH-LOSSLESS-2026-10-19.md` for the lossless switch and
+  its bit-exact verification); v4 (hole restore) is suspended and is **not** a
+  grade. The runtime grade string, the build gate, and the material on disk must
+  all agree — a mismatch means the material is re-generated, never the constant.
+  > **D52（fork）**：灵动岛与游戏帧率采集已整体退役——`pet/island/`、PresentMon 后端
+  > （`resources/presentmon/`）、`scripts/verify_presentmon.py`、`pet/fps_permission.py`
+  > 与相关构建门均已删除。上面这条「改 game-FPS 链路前必读」在 fork 中不适用。
+- Read `docs/STABLE_BUILDS.md` when changing release/build workflows.
+- Read `docs/CONTEXT-MENU-RESEARCH-AND-REFACTOR-2026-08-25.md` when changing
+  context-menu structure, styling, interaction, or platform behavior.
+- Read `docs/SETTINGS-CHANGE-GATES.md` before adding, moving, removing, or
+  changing a persistent setting or its settings-page interaction.
+  Read only the normative sections plus the D-numbered fork entries (see the
+  fork reading note under Context pointers); the upstream 2026-10 history is not current.
+- Read `docs/PERSONA-PHRASES-PRESET-STORAGE-2026-09-08.md` before changing
+  dialogue preset files (`pet/persona_presets/*.json`), phrase loading
+  (`persona_phrases.py`), or expression-style semantics
+  (`dialogue_mode`/`dialogue_phrases`).
+- Read `docs/PR-MERGE-LESSONS-2026-09-12.md` before merging PRs: stacked-PR
+  conflicts after squashing the parent, budget/red-line changes that only break
+  when two PRs combine, and timing-test flake discipline (poll state with a wide
+  budget instead of fixed sleeps).
+- Read `docs/NETWORK-PROXY-AND-VPN-2026-09-22.md` when touching any networked
+  feature (edge-tts voice, updater, balance, vision, chat) or when
+  a report sounds like "X worked yesterday and now it doesn't": the Windows
+  system proxy / VPN is a first-class suspect — it made lyric fetching 20-41s
+  (all three sources timed out) on 2026-09-22, while jsdelivr update checks only
+  work *through* the proxy. (fork note 2026-11-23, revised 2026-12-05: the
+  music/lyric feature this paragraph originally described was removed wholesale
+  in D27 — `pet/music/` no longer exists. The direct-first-fallback-once helper
+  it left behind, `pet/http_util.py`, ended up with zero importers once local
+  LLM chat (D45) and the local vision overrides (D83) were retired, and was
+  deleted in D123; the leftover local vision request path itself went in D124.
+  No fork code path implements that fallback today.)
+  routes, and neither does any response carrying `Retry-After`). The fallback
+  only counts when the URL's own scheme (http/https) has a proxy that the system
+  `proxy_bypass` list does not exempt — a `NO_PROXY`-only or other-scheme config
+  is not a second route. Never log proxy addresses, credentials, or raw
+  exception/URL text: route names, exception type, HTTP status and `Retry-After`
+  only. Other features keep following the proxy.
+- Treat `assets/characters/<id>/videos/` plus its manifest as one character
+  package; preserve relative paths and case because packaged platforms differ.
+  The manifest may declare `body_box` (`[x1, y1, x2, y2]` in source pixels,
+  mirror-symmetrized): the stable body rect used as the placement/edge-clamp
+  anchor (`pet/catalog.py character_body_box`); measure it at alpha≥128 to
+  match the mask/visual edge, and omit it to fall back to full-canvas behavior.

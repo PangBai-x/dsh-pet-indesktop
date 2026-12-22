@@ -1,0 +1,368 @@
+# -*- coding: utf-8 -*-
+"""拖文件解读：吃完文件后询问是否交给 AI 解析，心跳进度冒泡，摘要落会话。
+
+边界：本模块绝不修改被拖入的文件；PR1 只直读文本类文件进 prompt（图片/
+PDF 等二进制文档暂不解读，MinerU 后端另批交付）。控制器全程挂 GUI 线程——
+ChatService 的信号链本身是 QueuedConnection（worker→service 已跨线程排队），
+这里不需要自建 worker 线程；pet.chat 的导入必须延迟到方法内（no-chat 打包
+变体 excludes=['pet.chat']，顶层导入会让设置/建窗路径整体炸）。
+"""
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QObject, QTimer
+
+from ..catalog import DEFAULT_CHARACTER
+from ..config import _bool_or_default, _float_or_default
+from .eater import _ScanBudget
+
+logger = logging.getLogger(__name__)
+
+CONFIRM_ALERT_ID = "file_interpret:confirm"
+
+# 文本类后缀：聊天附件白名单（pet/chat/widgets.py _TEXT_EXTENSIONS）∪ 常见代码/配置后缀。
+_TEXT_EXTENSIONS = frozenset({
+    ".txt", ".md", ".json", ".csv", ".log", ".yaml", ".yml", ".xml",
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".sql",
+    ".sh", ".bat", ".ps1", ".ini", ".toml", ".cfg", ".conf",
+    ".java", ".c", ".h", ".cpp", ".go", ".rs", ".rb",
+})
+
+# 单次解读的文本字符预算（与聊天附件 MAX_TEXT_TOTAL_CHARS 同源口径）。
+_MAX_TEXT_CHARS = 200_000
+
+_INTERVAL_DEFAULT_SECONDS = 15.0
+# 控制器侧防呆区间；产品区间 [5,120] 由 Config 归一化保证（测试可用更小值驱动定时器）。
+_INTERVAL_FLOOR_SECONDS = 0.05
+_INTERVAL_CEIL_SECONDS = 3600.0
+
+_INTERPRET_INSTRUCTION = (
+    "请解读以上文件内容：先用两三句话概括它是什么、讲什么，再列出关键信息点；"
+    "如果内容读不懂或像乱码，就直说。"
+)
+
+_PROGRESS_BUBBLE_MS = 3500
+
+# 收集触预算却一个候选都没收到时的提示：如实说明"没看完"，不许谎称读不了（R05）。
+_BUDGET_EXHAUSTED_HINT = "拖进来的文件太多，一次看不过来，少拖几个再试～"
+
+
+def _progress_interval_seconds(cfg: Any) -> float:
+    data = cfg.get("file_interpret") if cfg is not None else None
+    raw = data.get("progress_interval_seconds") if isinstance(data, dict) else None
+    return _float_or_default(raw, _INTERVAL_DEFAULT_SECONDS, _INTERVAL_FLOOR_SECONDS, _INTERVAL_CEIL_SECONDS)
+
+
+def _interpret_enabled(cfg: Any) -> bool:
+    data = cfg.get("file_interpret") if cfg is not None else None
+    if not isinstance(data, dict):
+        return True
+    return _bool_or_default(data.get("enabled", True), True)
+
+
+# ---------------------------------------------------------------------------
+# 纯函数（headless 可测）
+# ---------------------------------------------------------------------------
+
+
+def is_interpretable_file(path: Any) -> bool:
+    """PR1：仅文本类后缀可解读（目录/图片/二进制文档不支持）。"""
+    try:
+        return Path(path).suffix.lower() in _TEXT_EXTENSIONS
+    except (TypeError, ValueError):
+        return False
+
+
+def collect_interpretable(paths: Any, budget: _ScanBudget | None = None) -> list[Path]:
+    """过滤出可解读的本地文件：去重、剔目录与不存在的路径，**且在扫描预算内**。
+
+    ``budget`` 复用投喂扫描那份 ``_ScanBudget``（不另抄一份口径）：它在每个真正
+    要探盘的候选上记一次账（逐项查钟 + 文件数上限）。这里的 ``is_file()`` 与投喂
+    侧一样是 GUI 线程上的同步 syscall——投喂侧一直有预算（B03），解读询问链原先
+    没有，拖进一大批散装文本/慢盘路径时测量停下来了、这条链照样卡死界面（R05）。
+    后缀不符或重复的候选**不记账**：它们不产生 syscall，记进去只会让一堆 .bin 把
+    文本文件的额度吃光。触预算即停并置 ``budget.truncated``，调用方必须据此如实
+    告诉用户"只收了前 N 个"；``budget`` 缺省自建，生产路径永远带预算。
+    """
+    if budget is None:
+        budget = _ScanBudget()
+    result: list[Path] = []
+    seen: set[str] = set()
+    for raw in paths or []:
+        try:
+            path = Path(str(raw))
+        except (TypeError, ValueError):
+            continue
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not is_interpretable_file(path):
+            continue
+        if not budget.account():
+            break
+        if path.is_file():
+            result.append(path)
+    return result
+
+
+def extract_text(paths: list[Path], max_chars: int = _MAX_TEXT_CHARS) -> tuple[str, list[str]]:
+    """顺序读取文本内容，共享字符预算；超预算截断、零预算整文件跳过。
+
+    返回 (拼装内容, 因预算耗尽或读不出被跳过的文件名列表)。读文件失败不中断
+    整批（其余文件照常解读）。**有界读取**：每个文件只读剩余预算的字符数
+    （``fh.read(remaining)``），绝不整文件读入——拖几百 MB 的日志时
+    ``read_text`` 会把 GUI 线程卡死在解码上（#150 性能评估反馈）。
+    """
+    remaining = max(0, int(max_chars))
+    parts: list[str] = []
+    skipped: list[str] = []
+    for path in paths:
+        if remaining <= 0:
+            skipped.append(path.name)
+            continue
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read(remaining)
+                truncated = bool(fh.read(1))
+        except OSError:
+            skipped.append(path.name)
+            continue
+        if truncated:
+            text += "\n…（已截断，超出单次解读预算）"
+            remaining = 0
+        else:
+            remaining -= len(text)
+        parts.append(f"【文件：{path.name}】\n```\n{text}\n```")
+    return "\n\n".join(parts), skipped
+
+
+def build_interpret_user_text(content: str, names: list[str], skipped: list[str] | None = None) -> str:
+    """组装发给模型的 user 消息：文件清单 + 内容 + 解读指令。"""
+    lines = [f"本次拖入的文件：{'、'.join(names) or '（无）'}"]
+    if skipped:
+        lines.append(f"以下文件超出预算，本次未读取：{'、'.join(skipped)}")
+    lines.append("")
+    lines.append(content)
+    lines.append("")
+    lines.append(_INTERPRET_INSTRUCTION)
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 控制器
+# ---------------------------------------------------------------------------
+
+
+class FileInterpretController(QObject):
+    """拖文件解读控制器：确认 → 建会话 → 请求 → 心跳进度 → 摘要。
+
+    只消费 win 的公共面：cfg / show_alert / resolve_alert / show_bubble，
+    不触碰 PetWindow 私有成员（架构红线）。
+    """
+
+    def __init__(self, win, *, service_factory=None, store_factory=None):
+        super().__init__(win)
+        self._win = win
+        self._service_factory = service_factory
+        self._store_factory = store_factory
+        self._service: Any = None
+        self._store: Any = None
+        self._state = "idle"  # idle / awaiting（确认气泡挂起）/ running（请求中）
+        self._pending: list[Path] = []
+        self._request_id: str | None = None
+        self._chars = 0
+        self._started_at = 0.0
+        self._title = ""
+        self._session: Any = None
+        self._heartbeat = QTimer(self)
+        self._heartbeat.timeout.connect(self._on_heartbeat)
+
+    # ---------------------------------------------------------- offer 接缝
+    def offer(self, paths: Any) -> None:
+        """file_eater 吃完后的解读询问入口（由 install_file_interpreter 注入接线）。
+
+        收集走扫描预算（见 ``collect_interpretable``）：两条投喂链
+        （``sprite_feeding`` / legacy ``file_eater``）都从这个入口进来，所以预算对
+        两条链一起生效。
+        """
+        if not _interpret_enabled(self._win.cfg):
+            return
+        if self._state == "running":
+            self._bubble("正在解读上一个文件，先等等它～")
+            return
+        budget = _ScanBudget()
+        eligible = collect_interpretable(paths, budget)
+        if not eligible:
+            self._bubble(_BUDGET_EXHAUSTED_HINT if budget.truncated
+                         else "这些文件我读不了：目前只认文本类文件哦")
+            return
+        self._pending = eligible
+        self._state = "awaiting"
+        subtitle = "内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传"
+        if budget.truncated:
+            subtitle += f"（文件太多，只收了前 {len(eligible)} 个）"
+        names = "、".join(p.name for p in eligible[:3])
+        if len(eligible) > 3:
+            names += "…"
+        self._win.show_alert(
+            f"要解读刚吃掉的 {names} 吗？",
+            subtitle=subtitle,
+            sticky=True,
+            buttons=[("解读", self._on_confirm), ("不用了", self._on_decline)],
+            alert_id=CONFIRM_ALERT_ID,
+            priority=1,
+            alert_type="file_interpret",
+        )
+
+    def _on_confirm(self) -> None:
+        self._win.resolve_alert(CONFIRM_ALERT_ID)
+        self._start(list(self._pending))
+
+    def _on_decline(self) -> None:
+        self._win.resolve_alert(CONFIRM_ALERT_ID)
+        self._state = "idle"
+        self._pending = []
+
+    # ---------------------------------------------------------- 主链路
+    def _start(self, paths: list[Path]) -> None:
+        try:
+            from ..chat.dsh_backend import DSH_NOT_ENABLED_MESSAGE, chat_provider_for, dsh_settings_if_enabled
+            from ..chat.models import ChatMessage
+            from ..chat.service import ChatService
+            from ..chat.session_store import SessionStore
+        except ModuleNotFoundError:
+            logger.warning("file_interpret：pet.chat 缺失（no-chat 变体），解读不可用")
+            self._state = "idle"
+            self._bubble("这个版本没有 AI 对话模块，解读不可用")
+            return
+
+        settings = self._win.cfg.chat_settings()
+        # D124：桌宠没有本地 provider——没连 DSH 就在这里明说，不建会话、不起服务
+        # （M3.2 的「本地 api_key 门」与指向上游设置页的提示一并删除）。
+        if dsh_settings_if_enabled(settings) is None:
+            self._state = "idle"
+            self._bubble(DSH_NOT_ENABLED_MESSAGE)
+            return
+
+        if self._service is None:
+            # 工厂带 provider 构造 + setParent：与测试替身（provider=None 关键字）和真
+            # ChatService 都兼容，生命周期仍随窗口销毁。大脑在 DSH（红线 8）。
+            # D126：文件解读固定走 pet-files 入口（插件为它单列「桌宠·文件识别」会话），
+            # 不再混进 AI 对话的 pet-ai 会话里。
+            self._service = (self._service_factory or ChatService)(
+                provider=chat_provider_for(settings, entry="pet-files")
+            )
+            self._service.setParent(self)
+            self._service.started.connect(self._on_started)
+            self._service.delta.connect(self._on_delta)
+            self._service.finished.connect(self._on_finished)
+            self._service.error.connect(self._on_error)
+            self._service.stopped.connect(self._on_stopped)
+        if self._store is None:
+            self._store = (self._store_factory or SessionStore)(
+                self._win.cfg.dir, getattr(self._win.cfg, "instance_id", "")
+            )
+        character_id = str(self._win.cfg.get("character", DEFAULT_CHARACTER))
+        # 缓存行的 provider_id / system_prompt 自 D124 起恒为空（人格在 DSH）
+        session = self._store.create(character_id)
+        session.custom_title = (
+            f"文件解读：{paths[0].name}" if len(paths) == 1 else f"文件解读：{len(paths)} 个文件"
+        )
+        self._store.save(session)
+
+        content, skipped = extract_text(paths)
+        user_text = build_interpret_user_text(content, [p.name for p in paths], skipped)
+        synced, _absorbed = self._store.append_message(session, ChatMessage("user", user_text))
+        if synced is None:
+            session.messages.append(ChatMessage("user", user_text))
+            self._store.save(session)
+            self._session = session
+        else:
+            self._session = synced
+
+        # D124：历史与人格都在 DSH 会话里，桌宠只发最新这一条用户消息。
+        messages = [{"role": "user", "content": user_text}]
+        self._request_id = self._service.send(messages, None)
+
+        self._state = "running"
+        self._chars = 0
+        self._started_at = time.monotonic()
+        self._title = paths[0].name if len(paths) == 1 else f"{len(paths)} 个文件"
+        self._heartbeat.start(int(_progress_interval_seconds(self._win.cfg) * 1000))
+        self._bubble(f"开始解读《{self._title}》～读完了告诉你")
+
+    # ---------------------------------------------------------- 请求回调
+    def _on_started(self, request_id: str) -> None:
+        if request_id != self._request_id:
+            return
+
+    def _on_delta(self, request_id: str, text: str) -> None:
+        if request_id != self._request_id:
+            return
+        self._chars += len(str(text))
+
+    def _on_finished(self, request_id: str, text: str) -> None:
+        if request_id != self._request_id:
+            return
+        self._request_id = None
+        self._heartbeat.stop()
+        reply = str(text)
+        from ..chat.models import ChatMessage
+
+        synced, _absorbed = self._store.append_message(self._session, ChatMessage("assistant", reply))
+        if synced is None:
+            self._session.messages.append(ChatMessage("assistant", reply))
+            self._store.save(self._session)
+        else:
+            self._session = synced
+        self._state = "idle"
+        text = f"解读完成：{reply}"
+        # 4.4.69：这条解读真的会被念出来时，气泡与语音绑定——最后一句念完才收，
+        # 期间点击桌宠不产生新互动（与点击自言自语同一套门禁）。判据问在用的
+        # 朗读器（``reply_speech_pending``），不只看配置键：朗读器不在时不去等一个
+        # 不会来的「念完了」。
+        try:
+            from ..chat_reply_voice import reply_speech_pending
+
+            speech = reply_speech_pending(reply)
+        except Exception:
+            speech = False
+        if speech:
+            from .. import window_alerts
+            if window_alerts.show_speech_bound_bubble(self._win, text, speech_pending=True):
+                return
+        duration = int(max(6000, min(20000, 4000 + len(reply) * 150)))
+        self._win.show_bubble(text, duration_ms=duration)
+
+    def _on_error(self, request_id: str, message: str) -> None:
+        if request_id != self._request_id:
+            return
+        self._request_id = None
+        self._heartbeat.stop()
+        self._state = "idle"
+        self._win.show_bubble(f"解读失败了：{message}", duration_ms=6000)
+
+    def _on_stopped(self, request_id: str) -> None:
+        if request_id != self._request_id:
+            return
+        self._request_id = None
+        self._heartbeat.stop()
+        self._state = "idle"
+        self._bubble("解读已停止")
+
+    # ---------------------------------------------------------- 心跳
+    def _on_heartbeat(self) -> None:
+        elapsed = max(0, int(time.monotonic() - self._started_at))
+        self._bubble(
+            f"正在解读《{self._title}》…（已读 {self._chars} 字 / {elapsed} 秒）",
+            _PROGRESS_BUBBLE_MS,
+        )
+
+    # ---------------------------------------------------------- 工具
+    def _bubble(self, text: str, duration_ms: int = 3200) -> None:
+        self._win.show_bubble(text, duration_ms=duration_ms)

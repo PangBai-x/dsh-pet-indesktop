@@ -1,0 +1,235 @@
+"""Fullscreen watcher helpers (host-based).
+
+whale.10（2026-11-26 用户裁定）：**「光标隐藏时自动穿透」整体退役**——这里只剩
+全屏探测（隐藏 / 全屏穿透两条分支）。
+
+PetWindow retains thin compatibility methods passing itself as host; the
+watcher thread boundary stays on the window side through the delegating
+methods (thread target = bound delegation), so existing callers and test
+patches keep working unchanged.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+
+import shiboken6
+
+_fs_monotonic = time.monotonic
+
+def start_fs_watch(host) -> None:
+    """启动全屏监视线程（幂等）。
+
+    4.4b：多窗常开化后共享子系统恒建，进程级共享 watcher 一律接管全屏检测
+    （``AppShell`` 建窗时置 ``shared_fullscreen_watcher_active``）；窗口不再自建
+    fs 线程。标记缺席（测试自定义宿主）时保留旧的自建路径，行为逐位不变。
+    """
+    if getattr(host, "shared_fullscreen_watcher_active", False):
+        return
+    if host._fs_thread is not None and host._fs_thread.is_alive():
+        return
+    host._fs_stop.clear()
+    host._fs_thread = threading.Thread(
+        target=host._fs_watch_loop, daemon=True, name="pet-fs-watch")
+    host._fs_thread.start()
+    logging.info("全屏监视线程已启动")
+
+
+def stop_fs_watch(host) -> None:
+    """停止全屏监视线程，并等待其退出（线程不会触碰 Qt UI）。"""
+    host._fs_stop.set()
+    thread = host._fs_thread
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=0.2)
+        if not thread.is_alive():
+            host._fs_thread = None
+
+
+def fs_watch_loop(host, *, monotonic=None) -> None:
+    """后台 1Hz 轮询前台窗口是否全屏。
+
+    ``monotonic`` 是兼容 seam：PetWindow 委托注入 pet.window.time.monotonic
+    （测试 patch 该命名空间的时钟），缺省回退本模块标准库时钟。
+    """
+    clock = monotonic if monotonic is not None else _fs_monotonic
+    stop = host._fs_stop
+    polls = 0
+    next_fullscreen = clock() + 1.0
+    while not stop.wait(0.2):
+        # destroyed 连接使用的是同一个纯 Python Event；在访问 QObject
+        # 包装器前再次检查，覆盖 wait 返回与 Qt 销毁之间的竞态窗口。
+        if stop.is_set():
+            return
+        if shiboken6.isValid(host) is False:
+            return
+        now = clock()
+        # 4.4.62：全屏探测门必须同时认「全屏穿透」——D50 隐藏优先，想用穿透
+        # 必须关掉「全屏时自动隐藏」，旧写法只看 auto_hide_fullscreen 会让
+        # 穿透档永远不探测（全屏穿透不生效）。
+        if not (host.auto_hide_fullscreen
+                or bool(getattr(host, 'fullscreen_passthrough', False))):
+            continue
+        if now < next_fullscreen:
+            continue
+        next_fullscreen = now + 1.0
+        try:
+            hit, detail = host._fg_fullscreen_probe()
+        except Exception:
+            logging.exception("全屏检测异常")
+            continue
+        polls += 1
+        if hit != host._fs_last:
+            host._fs_last = hit
+            logging.info("全屏检测变化 hit=%s (%s)", hit, detail)
+            if shiboken6.isValid(host) is False:
+                return
+            host.fullscreen_changed.emit(hit)
+        elif polls % 15 == 0:
+            logging.info("全屏检测心跳 hit=%s %s", hit, detail)
+
+
+def watch_required(host) -> bool:
+    # Offscreen Qt has no native foreground/fullscreen surface.  Avoid
+    # starting a Windows watcher against a headless QObject, where native
+    # teardown can race the polling thread during test/process shutdown.
+    if os.environ.get('QT_QPA_PLATFORM', '').lower() == 'offscreen':
+        return False
+    return os.name == 'nt' and (
+        host.auto_hide_fullscreen
+        or bool(getattr(host, 'fullscreen_passthrough', False))
+    )
+
+
+def on_fullscreen_changed(host, hit: bool) -> None:
+    """主线程：全屏出现 → 隐藏桌宠（或按 D48 改为整窗穿透）；退出 → 恢复。
+
+    ``fullscreen_passthrough``（D48，2026-11-26）优先于 ``auto_hide_fullscreen``：
+    开启后全屏应用出现时桌宠**不隐藏**，而是整窗鼠标穿透——看得见、点不到，
+    不会挡住游戏/视频的点击。
+    """
+    logging.info("全屏状态变化 hit=%s auto_hidden=%s passthrough=%s visible=%s",
+                 hit, host._auto_hidden,
+                 bool(getattr(host, 'fullscreen_passthrough', False)), host.isVisible())
+    if hit:
+        # 2026-11-26 用户口径：**隐藏优先于穿透**——两项都开时按隐藏处理；
+        # 只有关掉「全屏时自动隐藏」时，穿透才生效。
+        if getattr(host, 'fullscreen_passthrough', False) and not host.auto_hide_fullscreen:
+            # 走穿透档：先解除上一次的全屏隐藏，再置穿透标志
+            if host._auto_hidden:
+                host._auto_hidden = False
+                host.show()
+            host._auto_fullscreen_passthrough = True
+            host._apply_effective_mouse_through()
+            return
+        # 隐藏档（或两项都关）：清掉上一次的自动穿透，防「隐藏了但仍是穿透」
+        if getattr(host, '_auto_fullscreen_passthrough', False):
+            host._auto_fullscreen_passthrough = False
+            host._apply_effective_mouse_through()
+        if not host.auto_hide_fullscreen:
+            return
+        if not host._auto_hidden and host.isVisible():
+            host._auto_hidden = True
+            host._speech_bubble.hide()
+            host.hide(notify=False)  # 自动隐藏是内部语义，不弹"桌宠已隐藏"托盘通知
+        return
+    if getattr(host, '_auto_fullscreen_passthrough', False):
+        host._auto_fullscreen_passthrough = False
+        host._apply_effective_mouse_through()
+    if host._auto_hidden:
+        host._auto_hidden = False
+        host.show()
+
+
+def set_fullscreen_passthrough(host, on: bool) -> None:
+    """全屏时鼠标穿透开关（D48；D50 隐藏优先——需关闭「全屏时自动隐藏」）。"""
+    on = bool(on)
+    host.fullscreen_passthrough = on
+    host.cfg.set('fullscreen_passthrough', on)
+    host.cfg.save()
+    if not on:
+        host._auto_fullscreen_passthrough = False
+        host._apply_effective_mouse_through()
+    if getattr(host, "_fs_last", False):
+        # 开关变化时已处于全屏：按最后一次探测结果立即收敛（穿透开且隐藏关→穿透；
+        # 否则按隐藏优先处理）
+        on_fullscreen_changed(host, True)
+    if host._watch_required():
+        host._start_fs_watch()
+    else:
+        host._stop_fs_watch()
+
+
+def set_hide_from_capture(host, on: bool) -> None:
+    """不出现在截屏/录屏开关（D48，Windows）：立即对当前窗口生效。"""
+    on = bool(on)
+    host.hide_from_capture = on
+    host.cfg.set('hide_from_capture', on)
+    host.cfg.save()
+    apply_capture_exclusion(host)
+
+
+def apply_capture_exclusion(host) -> bool:
+    """把 ``hide_from_capture`` 落到原生窗口（幂等；非 Windows 恒 False）。
+
+    捕获排除是 HWND 属性，窗口重建（置顶/穿透改 flags）后会丢——所以
+    ``showEvent`` 也重放一次（见 ``window.py`` 的 ``_apply_capture_exclusion``）。
+    """
+    if os.name != 'nt':
+        return False
+    apply = getattr(host, '_apply_capture_exclusion', None)
+    if callable(apply):
+        return bool(apply())
+    return False
+
+
+def set_auto_hide_fullscreen(host, on: bool) -> None:
+    """全屏自动隐藏开关（供设置/菜单调用）。"""
+    host.auto_hide_fullscreen = bool(on)
+    host.cfg.set('auto_hide_fullscreen', host.auto_hide_fullscreen)
+    host.cfg.save()
+    if host._watch_required():
+        host._start_fs_watch()
+    else:
+        host._stop_fs_watch()
+    if getattr(host, "_fs_last", False):
+        on_fullscreen_changed(host, True)
+    elif not host.auto_hide_fullscreen and host._auto_hidden:
+        host._auto_hidden = False
+        host.show()
+
+
+def set_stream_capture_mode(host, on: bool) -> None:
+    """直播捕获兼容模式：Tool → 普通顶层窗口 + 标题。
+
+    直播姬/OBS 的窗口捕获会过滤 Tool 窗口（WS_EX_TOOLWINDOW），
+    开启后改为普通窗口并设置可见标题，捕获列表即可看到桌宠；
+    代价是任务栏出现图标。setWindowFlags 会重建原生窗口，随后
+    showEvent 会自动重新应用置顶。
+    """
+    from .window import STREAM_CAPTURE_TITLE, build_window_flags
+    on = bool(on)
+    if on == host._stream_capture_mode:
+        return
+    host._stream_capture_mode = on
+    host.cfg.set('stream_capture_mode', on)
+    host.cfg.save()
+    was_visible = host.isVisible()  # setWindowFlags 重建原生窗口会先隐藏
+    host.setWindowFlags(build_window_flags(host.cfg, host.mouse_through, on))
+    host.setWindowTitle(STREAM_CAPTURE_TITLE if on else '')
+    if was_visible:
+        host.show()  # 只在原本可见时恢复：手动/自动隐藏的桌宠不被意外唤出
+    host._speech_bubble.set_capture_compat(on, host=host)
+    if getattr(host, "_quick_chat_capture_widget", None) is not None and shiboken6.isValid(host._quick_chat_capture_widget):
+        host._quick_chat_capture_widget.set_capture_compat(on, host=host)
+    if not on:
+        host.set_capture_headroom(0)
+
+
+def set_quick_chat_capture_widget(host, widget) -> None:
+    """注册/清空快速对话气泡的捕获子控件引用并同步当前捕获模式。"""
+    host._quick_chat_capture_widget = widget
+    if widget is not None and callable(getattr(widget, "set_capture_compat", None)):
+        widget.set_capture_compat(host._stream_capture_mode, host=host)
