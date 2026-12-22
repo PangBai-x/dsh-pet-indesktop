@@ -11,7 +11,7 @@ namespace pet {
 /// 麦克风录音（M3b）：Windows winmm `waveIn` 采集 16k 单声道 16-bit PCM。
 ///
 /// 与 `AudioOut` 同属平台层：核心只拿 `stop()` 返回的 WAV（标准 44 字节头），
-/// 不直接依赖 winmm。非 Windows 平台 `start()` 显式失败（M4 出包时补各平台实现）。
+/// 不直接依赖 winmm。非 Windows 平台为显式失败桩（`platform/linux|macos/AudioIn.cpp`，M4-T7）。
 /// 上限 60 秒由调用方（AppController）定时取消并丢弃，与旧 Python 版口径一致。
 class AudioIn : public QObject {
     Q_OBJECT

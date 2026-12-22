@@ -11,7 +11,7 @@ namespace pet {
 /// 与 `platform/SoundPlayer`（点击音效）分设备句柄：朗读和点击音效可同时存在，
 /// 各自独立；音量按样本缩放 0-100。播完以 25ms 轮询 `WHDR_DONE` 判完成并发
 /// `finished()`（不用 waveOut 回调，避免回调线程跨线程风险）。
-/// 非 Windows 平台 `play()` 直接返回 false（M4 出包时补各平台实现）。
+/// 非 Windows 平台为显式失败桩（`platform/linux|macos/AudioOut.cpp`，M4-T7）。
 class AudioOut : public VoicePlayer {
     Q_OBJECT
 

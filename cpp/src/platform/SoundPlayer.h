@@ -8,7 +8,8 @@ namespace pet {
 ///
 /// Windows 走 winmm `waveOut` 异步直放 16-bit PCM WAV（按样本缩放音量）；
 /// 不引入 QtMultimedia（避免再带一套精简 FFmpeg 且与随包 FFmpeg 版本不同）。
-/// 非 Windows / 文件缺失 / 格式不支持返回 false，调用方只记日志不阻断交互。
+/// 非 Windows 平台为显式失败桩（`platform/linux|macos/SoundPlayer.cpp`，M4-T7）；
+/// 文件缺失 / 格式不支持返回 false，调用方只记日志不阻断交互。
 class SoundPlayer {
 public:
     /// 播放 `absolutePath`（16-bit PCM WAV，单/双声道）。

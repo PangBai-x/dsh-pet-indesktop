@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.9.1
+    VERSION 0.10.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -47,6 +47,33 @@ if(NOT PET_ONNXRUNTIME_ROOT OR NOT EXISTS "${PET_ONNXRUNTIME_ROOT}/include/onnxr
         "ONNXRUNTIME_ROOT 指定（说明见 cpp/README.md「ONNXRuntime 开发包」一节）。")
 endif()
 message(STATUS "ONNXRuntime root: ${PET_ONNXRUNTIME_ROOT}")
+
+# 平台层（M4-T7）：公共头在 src/platform/，实现按平台分目录，CMake 只编译
+# 当前平台目录。Windows = winmm waveOut/waveIn + Raw Input 热键；Linux/macOS
+# 目前为显式失败桩（行为口径见各文件头注释），待补 ALSA/PulseAudio、CoreAudio、
+# X11/Wayland 热键等实现。
+if(WIN32)
+    set(PET_PLATFORM_SOURCES
+        src/platform/win/AudioOut.cpp
+        src/platform/win/AudioIn.cpp
+        src/platform/win/SoundPlayer.cpp
+        src/platform/win/RawInputHotkeys.cpp
+        src/platform/win/ScreenCapture.cpp)
+elseif(APPLE)
+    set(PET_PLATFORM_SOURCES
+        src/platform/macos/AudioOut.cpp
+        src/platform/macos/AudioIn.cpp
+        src/platform/macos/SoundPlayer.cpp
+        src/platform/macos/RawInputHotkeys.cpp
+        src/platform/macos/ScreenCapture.cpp)
+else()
+    set(PET_PLATFORM_SOURCES
+        src/platform/linux/AudioOut.cpp
+        src/platform/linux/AudioIn.cpp
+        src/platform/linux/SoundPlayer.cpp
+        src/platform/linux/RawInputHotkeys.cpp
+        src/platform/linux/ScreenCapture.cpp)
+endif()
 
 # 可复用的核心库（窗口/配置/日志/动画/后续的语音、DSH、OCR 等都挂这里，便于单测）
 add_library(pet_cpp_core STATIC
@@ -104,14 +131,12 @@ add_library(pet_cpp_core STATIC
     src/core/ClipPlayer.h
     src/core/CharacterLibrary.cpp
     src/core/CharacterLibrary.h
-    src/platform/SoundPlayer.cpp
     src/platform/SoundPlayer.h
-    src/platform/AudioOut.cpp
     src/platform/AudioOut.h
-    src/platform/AudioIn.cpp
     src/platform/AudioIn.h
-    src/platform/RawInputHotkeys.cpp
     src/platform/RawInputHotkeys.h
+    src/platform/ScreenCapture.h
+    ${PET_PLATFORM_SOURCES}
     src/ui/SpeechBubble.cpp
     src/ui/SpeechBubble.h
     src/ui/SettingsDialog.cpp

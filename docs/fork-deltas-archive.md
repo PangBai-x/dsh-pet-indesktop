@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 257 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 258 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -270,6 +270,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.87 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.86 |
 | R32 / 12-23 · C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.85 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T7——平台层按平台拆分与截屏下沉（4.4.95） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.95 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1832,6 +1833,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **验证**：CMake configure 10.9 s + Release 编译成功；`pet_cpp_tests.exe` 8 passed / 0 failed / 27 ms（QtTest 控制台输出在该 Shell 读不到，用 `-o file,txt` 实测）；`--self-test`（offscreen）退出 0、日志 17 行全 PASS；离屏正常启动日志「配置…角色=dafeiyu」「主窗已显示 pos=456,384」，托盘正确降级；`windeployqt` 部署 32 MB，部署目录自检退出 0（踩坑：部署目录仅 qwindows.dll，offscreen 启动会缺 qoffscreen.dll 卡住，已结束进程）。
 - **版本/状态**：`4.4.84`→`4.4.85`（`pet/__init__.py`、`packaging/dsh-pet.iss`；Python 源码/测试/打包未动）；未打包、未发 Release；新增 `cpp/README.md`、`docs/PR-REPORT-CPP-REWRITE-M0-4.4.85-2026-12-23.md`（均已登记 INDEX）；全量并行 372 文件 / 7490 用例 **7475 passed / 0 failed / 15 skipped / 0 errors**（176.2 s，含新报告登记后的复跑）；ruff / diff / ledger（32 轮 / 248 段）净。
 
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T7——平台层按平台拆分与截屏下沉（4.4.95）**。用户口径：多 Agent 协作「其他agent完成了一部分，你来继续吧」（M3 全部完成并推送后，按交接文档 `docs/CPP-REWRITE-AGENT-HANDOVER.md` 推进 M4；本轮做 T7 平台层拆分；只重构桌宠，旧 Python 版与插件未动）。
+
+- **平台层拆分**：`cpp/src/platform/{AudioOut,AudioIn,SoundPlayer,RawInputHotkeys}.cpp` 原样迁入 `platform/win/`（内容零改动、保守卫 `Q_OS_WIN`；4.4.84 WndProc 唯一稳定修法不动）；公共头留 `platform/`（调用方 include 不变）；新增 `platform/linux/`、`platform/macos/` 显式失败桩——语音/录音/音效/热键四类，报错文案带平台与待补实现名（ALSA/PulseAudio、CoreAudio、X11 XGrabKey / Wayland portal、CGEventTap），`RawInputHotkeys::isSupportedPlatform()` false、`apply()` 返回空（红线 7 显式报错不静默）。
+- **CMake 按平台选源**：`PET_PLATFORM_SOURCES` 三分支（WIN32→`platform/win/`、APPLE→`platform/macos/`、else→`platform/linux/`）加入 `pet_cpp_core`。
+- **截屏下沉**：新 `platform/ScreenCapture.h`（`namespace pet::ScreenCapture::capturePrimaryScreen`）+ 三平台实现（当前均 Qt `grabWindow(0)`，行为与 M3c-2 逐字一致）；`AppController::capturePrimaryScreen` 改一行委托、错误文案不变；Win32 DXGI / ScreenCaptureKit / Wayland portal 升级接缝写进各实现文件头注释。
+- **头注释同步**：四个公共头「非 Windows 平台（M4 出包时补各平台实现）」更新为指向 `platform/linux|macos/` 显式失败桩（M4-T7）。
+- **版本**：`4.4.94`→`4.4.95`（`pet/__init__.py`、`packaging/dsh-pet.iss`，BOM 保持）；C++ `0.9.1`→`0.10.0`（`CMakeLists.txt` project VERSION + `test_core.cpp` 的 `x-pet-client-version` 断言）。
+- **验证**：重新 configure + Release 全量编译通过；六套 Qt Test 全绿（35/8/12/11/13/11 passed，前四套各 1 skipped）；`--self-test` 91 PASS（源码离屏 + `build/deploy` 真实平台各一次，0.10.0）；部署目录直接更新为 0.10.0（179 MB）；ruff 净；Python 全量并行 372 文件 / 7508 用例 → 7493 passed / 0 failed / 15 skipped / 0 errors（153.5 s，并发 8）；部署版真实桌面运行 8 秒无告警（0.10.0 启动/主窗/托盘/libvpx-vp9 解码正常）。
+- **报告**：`docs/PR-REPORT-CPP-REWRITE-M4-T7-4.4.95-2026-12-23.md`（登记 `docs/INDEX.md`）。
+- **遗留**：Linux/macOS 为显式失败桩（真实实现待 T9 三端出包前补）；M4 余下 T8 配置全量迁移、T9 三端打包与瘦身待做；M3b/M3c 真机人感确认项不变。
 ## ▌语音与视觉（桌宠 + 插件）
 
 

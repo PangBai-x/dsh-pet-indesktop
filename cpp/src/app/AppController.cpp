@@ -38,6 +38,7 @@
 #include "platform/AudioIn.h"
 #include "platform/AudioOut.h"
 #include "platform/RawInputHotkeys.h"
+#include "platform/ScreenCapture.h"
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
 #include "ui/PetWindow.h"
@@ -948,25 +949,8 @@ void AppController::dispatchScreenshotOnly() {
 }
 
 QImage AppController::capturePrimaryScreen(QString *error) {
-    QScreen *screen = QGuiApplication::primaryScreen();
-    if (screen == nullptr) {
-        if (error != nullptr)
-            *error = QStringLiteral("没有可用的屏幕");
-        return QImage();
-    }
-    const QPixmap shot = screen->grabWindow(0);
-    if (shot.isNull()) {
-        if (error != nullptr)
-            *error = QStringLiteral("截屏返回空图像");
-        return QImage();
-    }
-    const QImage image = shot.toImage();
-    if (image.isNull()) {
-        if (error != nullptr)
-            *error = QStringLiteral("截图转换图像失败");
-        return QImage();
-    }
-    return image;
+    // M4-T7：实现移入平台层（platform/win|linux|macos/ScreenCapture），此处只委托。
+    return ScreenCapture::capturePrimaryScreen(error);
 }
 
 QByteArray AppController::captureScreenshotPng(QString *error) {

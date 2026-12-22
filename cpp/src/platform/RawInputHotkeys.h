@@ -26,7 +26,8 @@ struct HotkeyFailure {
 ///   不经过钩子链/窗口消息权限判定，管理员权限全屏游戏里也能收到；只监听、不吞键。
 /// - Raw Input 不可用/注册失败 → 自动回退旧通道（`RegisterHotKey` + `WH_KEYBOARD_LL`）。
 /// - 同一次按键经多路到达时短窗口去重；回调不在原生消息里直接跑，统一排队回事件循环。
-/// - 非 Windows 平台不支持（`isSupportedPlatform()` 为 false，apply 返回空）。
+/// - 非 Windows 平台为显式失败桩（`platform/linux|macos/RawInputHotkeys.cpp`，M4-T7）：
+///   `isSupportedPlatform()` 为 false，apply 返回空。
 class RawInputHotkeys : public QObject {
     Q_OBJECT
 

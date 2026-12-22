@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M3c-2 / M3c 完成：本地 OCR 与「看看屏幕 / 截图提问」，2026-12-23）
+## 现状（M4-T7：平台层按平台拆分与截屏下沉；M3 全部完成，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -355,11 +355,15 @@ cpp/
 │  │  ├─ ProactiveScheduler.* # 主动播报调度：报时/节日 tick、每日一签流程、主动唤醒轮询与退避
 │  │  ├─ OcrService.*      # 本地 OCR：ONNXRuntime C++ 推理 + RapidOCR 前/后处理 + 阅读行/提示词 + 异步服务
 │  │  └─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
-│  ├─ platform/
-│  │  ├─ SoundPlayer.*     # 音效播放（Windows winmm waveOut 直放 16-bit PCM WAV + 样本音量；其余平台回退）
-│  │  ├─ AudioOut.*        # 语音播放（winmm waveOut 独立设备、25ms 轮询完成、音量缩放；其余平台回退）
-│  │  ├─ AudioIn.*         # 录音（winmm waveIn 16k 单声道 s16，4×100ms 缓冲 + 30ms 轮询；其余平台回退）
-│  │  └─ RawInputHotkeys.* # 全局热键（稳定隐藏窗 WndProc + Raw Input 主通道 + RegisterHotKey/低级钩子回退）
+│  ├─ platform/           # 平台层：公共头在此，实现按平台分目录（M4-T7，CMake 按平台选源）
+│  │  ├─ SoundPlayer.h    # 音效播放 API（win= winmm waveOut；linux/macos= 显式失败桩）
+│  │  ├─ AudioOut.h       # 语音播放 API（win= winmm waveOut 独立设备；其余显式失败）
+│  │  ├─ AudioIn.h        # 录音 API（win= winmm waveIn；其余显式失败）
+│  │  ├─ RawInputHotkeys.h# 全局热键 API（win= Raw Input 主通道 + RegisterHotKey/低级钩子回退；其余显式失败）
+│  │  ├─ ScreenCapture.h  # 主屏截图 API（三平台均为 Qt grabWindow；win DXGI 为可选优化）
+│  │  ├─ win/             # Windows 实现（AudioOut/AudioIn/SoundPlayer/RawInputHotkeys/ScreenCapture.cpp）
+│  │  ├─ linux/           # Linux 显式失败桩（待补 ALSA/PulseAudio、X11/Wayland 热键）
+│  │  └─ macos/           # macOS 显式失败桩（待补 CoreAudio、CGEventTap、ScreenCaptureKit）
 │  ├─ ui/
 │  │  ├─ PetWindow.*       # 透明置顶无边框主窗：动画/命中/点击/拖拽物理/待机动作池/自言自语
 │  │  ├─ SpeechBubble.*    # 头顶气泡：自动隐藏 + hold/release 暂停恢复
@@ -391,9 +395,11 @@ cpp/
 | M3b-2 | 本地 edge 兜底：`EdgeTts`（Qt WebSockets 直连 `wss://speech.platform.bing.com/.../edge/v1`、Sec-MS-GEC v2 令牌、speech.config + SSML、二进制音频帧解析、长文本分片、重试 2 次 + 回落默认音色、磁盘缓存、`NoProxy` 直连）、`AppController` 注入 `VoiceChannel::setFallbackSynth`、`voice_chime_voice/rate/pitch` 配置与设置页「本地兜底音色 / 语速 / 音调」 | ✅ 4.4.92 |
 | M3c-1 | 主动播报与唤醒：`Chime`（六种节奏/中文口播与气泡/台词洗牌/自定义台词）、`Festival` + `FestivalCalendar` + `FestivalTables.h`（46 项节日/节气/西方节日、1900–2100 农历与节气查表、提醒时间/槽位/文案池）、`Divination`（48 支签确定性抽签/一轮不重复/等待→揭签）、`ProactiveScheduler`（20s tick 槽位去重、节日语音让位、通道忙覆盖重试、手动入口）、`DshClient::claimProactive`（R26 取件、5s/60s 轮询、退避 ×2 封顶 ×20）、配置旧平铺键 + 设置页「主动播报」分组 + 右键/托盘三项 | ✅ 4.4.93 |
 | M3c-2 | 本地 OCR（`OcrService`：ONNXRuntime C++ 1.32.0 + `resources/rapidocr_models` det/cls/rec，RapidOCR 预处理/DB 后处理/CTC 复刻，阅读行与提示词对齐旧 Python）、看看屏幕（`pet-screen`）/ 截图提问（`pet-shot`）热键/右键/托盘全链（截主屏 → OCR → 附截图与 OCR 文本发 DSH → 气泡 + 朗读）、ONNXRuntime 许可随包与自检 91 项 | ✅ 4.4.94 |
-| M4 | 主动识屏与截屏（Win32 DXGI，后续平台层）、上下文/配置全量迁移（兼容导入旧 `config.json`）、三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg / 许可文件随包） | 待做 |
+| M4-T7 | 平台层按平台拆分：公共头留 `platform/`（调用方 include 不变）、win 实现原样迁入 `platform/win/`（内容零改动）、`platform/linux|macos/` 显式失败桩、CMake `PET_PLATFORM_SOURCES` 按平台选源、截屏下沉 `ScreenCapture`（AppController 一行委托） | ✅ 4.4.95 |
+| M4-T8 | 上下文/配置全量迁移（兼容导入旧 `config.json`：档/绑定/角色/热键/自言自语/语音/行为键，脏值容错、原子写盘） | 待做 |
+| M4-T9 | 三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg 126 MB / ONNXRuntime 20.6 MB 评估、`resources/rapidocr_models` 随包 + sha256 校验、许可文件随包）；Linux/macOS 桩换真实实现 | 待做 |
 
-> M3c 至此全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；下一步 M4。
+> M3c 至此全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7 平台层拆分完成（4.4.95）；下一步 M4-T8 / T9。
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
 > （看看屏幕、截图提问、语音录音/发送/截图发送）全部依赖 M3 的语音与 OCR/截图能力，
@@ -402,8 +408,8 @@ cpp/
 
 ### M3b-1 已知限制
 
-- 热键「看看屏幕 / 截图提问」已由 M3c-2 接上本地 OCR + DSH 识屏（见 M3c-2 已知限制）；「截图并发送」当前用 Qt 主屏 `grabWindow(0)`（M4 平台层再换 DXGI）。
-- 语音输入依赖 DSH 插件配置的 STT 链；录音设备/占用/无麦克风显式报错；非 Windows 平台录音与热键未实现（M4）。
+- 热键「看看屏幕 / 截图提问」已由 M3c-2 接上本地 OCR + DSH 识屏（见 M3c-2 已知限制）；「截图并发送」当前用 Qt 主屏 `grabWindow(0)`（M4-T7 起经 `platform/ScreenCapture` 下沉，DXGI 为可选优化）。
+- 语音输入依赖 DSH 插件配置的 STT 链；录音设备/占用/无麦克风显式报错；非 Windows 平台录音与热键为显式失败桩（M4-T7，T9 前补真实实现）。
 - 自动朗读只覆盖对话窗回复（`chat_reply_voice_enabled`，默认关）+ 手动「朗读」最近一条回复；语音输入触发的回复强制朗读；语音输入回答气泡 / 主动消息 / 直播回复未接。
 - 播放仅 Windows winmm `waveOut`；语音音量设置 0–100（默认 100，点击音效语音期间 duck 到 30%）；录音上限 60 秒（到上限取消丢弃）。
 - 设置页仍是 Qt 原生控件表单（无分页/主题/搜索）；口令明文存 `cpp-config.json`（尚未接系统钥匙串）；对话窗只拉最近 50 条历史（未做上拉分页）。
