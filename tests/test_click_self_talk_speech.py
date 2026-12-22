@@ -490,3 +490,58 @@ def test_gate_suppresses_click_sound_and_click_feedback(monkeypatch):
     PetWindow.mouseReleaseEvent(pet, _Event(QPoint(12, 12)))
     assert sounds == [("press", 0.7), ("release", 0.7)]
     assert pet.clicks_done == 1 and pet.hint_done == 1
+
+
+def test_click_self_talk_holds_bubble_while_speech_busy_and_releases_after():
+    """语音生成/朗读期间暂停气泡自动隐藏；语音结束后恢复剩余倒计时。
+
+    回归：点击自说自话默认气泡时长 3.2s，TTS 合成+朗读更久时气泡先消失，
+    但点击门禁仍按语音状态守着（用户实测「不可互动遵守了、气泡先没了」）。
+    """
+    from pet import window_alerts
+
+    class _HoldingBubble(_GateBubble):
+        def __init__(self):
+            super().__init__()
+            self.held = 0
+            self.released = 0
+            self.holding = False
+
+        def hold_auto_hide(self):
+            self.held += 1
+            self.holding = True
+            return True
+
+        def release_auto_hide(self):
+            self.released += 1
+            self.holding = False
+            return True
+
+    host = _Host(texts=["今天也要好好吃饭。"])
+    bubble = _HoldingBubble()
+    host._speech_bubble = bubble
+    host.speech_busy = True
+    host.on_self_talk_speaking = lambda: host.speech_busy
+
+    def speaker(text):
+        host.spoken.append(text)
+        return True
+
+    host.on_self_talk_speak = speaker
+
+    assert window_alerts.show_click_self_talk(host, "click-1") is True
+    assert bubble.held == 1 and bubble.holding is True, "语音一开始就暂停气泡倒计时"
+    assert window_alerts.click_interaction_active(host) is True
+
+    window_alerts._poll_click_interaction(host)
+    assert bubble.holding is True, "语音还在进行：保持暂停"
+    assert window_alerts.click_interaction_active(host) is True
+
+    host.speech_busy = False
+    window_alerts._poll_click_interaction(host)
+    assert bubble.released == 1 and bubble.holding is False, "语音结束恢复剩余倒计时"
+    assert window_alerts.click_interaction_active(host) is True, "气泡还在屏上仍不放行"
+
+    bubble.visible = False
+    window_alerts._poll_click_interaction(host)
+    assert window_alerts.click_interaction_active(host) is False

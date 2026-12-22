@@ -3242,9 +3242,29 @@ class AppShell:
                 except Exception:  # noqa: BLE001 - 归属读取失败不阻断朗读
                     logging.exception("读取语音输入会话 id 失败")
                     session_id = ""
-            # 交互应答口径（回应用户刚做的动作，与点击自言自语同）。
-            speak(text, log_tag="语音输入回复", respect_quiet=False,
-                  session_id=session_id)
+            # 语音生成/播放期间暂停这条回答气泡的自动隐藏：兜底时长按字数估，
+            # 慢合成或慢语速下会先到期（与语音绑定气泡同一类缺陷）。
+            from . import window_alerts
+            held = (str(getattr(self, "_voice_reply_bubble_text", "") or "")
+                    == str(text or "").strip())
+            host = None
+            if held:
+                try:
+                    host = self._bubble_host()
+                except Exception:  # noqa: BLE001 - 无气泡宿主的旧壳/单测替身：不暂停
+                    host = None
+            if host is not None:
+                window_alerts.hold_current_bubble_for_speech(host)
+            try:
+                # 交互应答口径（回应用户刚做的动作，与点击自言自语同）。
+                started = bool(speak(text, log_tag="语音输入回复", respect_quiet=False,
+                                     session_id=session_id))
+            except Exception:
+                if host is not None:
+                    window_alerts.release_current_bubble_for_speech(host)
+                raise
+            if host is not None and not started:
+                window_alerts.release_current_bubble_for_speech(host)
 
     # ------------------------------------------------ 语音输入回答气泡（D86）
     def _voice_reply_bubble(self, text: str) -> None:
@@ -3302,6 +3322,7 @@ class AppShell:
             self._voice_reply_bubble_text = ""
             return
         self._voice_reply_bubble_text = ""
+        window_alerts.release_current_bubble_for_speech(host)
         hide = getattr(host, "hide_bubble", None)
         if callable(hide):
             try:

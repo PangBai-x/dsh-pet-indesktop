@@ -412,3 +412,81 @@ def test_every_silent_end_of_a_speak_sentence_reports(tmp_path):
     assert service.speak("新来的句子。", respect_quiet=False) is True
     assert reports == ["被顶掉的旧句子。"], "被顶掉的那句照样回报：等它尾句的气泡别空等"
     assert service._pending_speech == "新来的句子。"
+
+
+# ------------------------------------------------- 语音期间气泡不先消失（4.4.82）
+class _RealBubbleHost:
+    """带真实 PetSpeechBubble 的最小宿主：验证定时器真的被暂停/收起。"""
+
+    def __init__(self):
+        from pet.speech_bubble import PetSpeechBubble
+
+        self._speech_bubble = PetSpeechBubble()
+        self.on_self_talk_speaking = lambda: False
+        self._click_interaction_since = 0.0
+
+    def show_bubble(self, text, duration_ms=3200, **kwargs):
+        self._speech_bubble.show_text(text, __import__("PySide6.QtCore", fromlist=["QRect"]).QRect(0, 0, 120, 120), duration_ms)
+        return True
+
+
+def test_speech_bound_bubble_pauses_auto_hide_until_last_sentence(qapp):
+    """复现缺陷：兜底时长先到期、语音还没念完，气泡先消失；门禁却还守着。
+
+    修复：进入点击门禁/语音绑定时暂停气泡自动隐藏，尾句念完 dismiss 收尾。
+    """
+    host = _RealBubbleHost()
+    try:
+        ok = window_alerts.show_speech_bound_bubble(
+            host, "第一句。第二句。", speech_pending=True)
+        assert ok is True
+        bubble = host._speech_bubble
+        assert bubble.isVisible()
+        assert bubble._hide_timer.isActive() is False, "语音没念完，倒计时必须暂停"
+        assert bubble._held_auto_hide_ms is not None
+        window_alerts.speech_bound_finished("第一句。")
+        assert bubble.isVisible(), "中间句念完不收"
+        assert bubble._hide_timer.isActive() is False
+        window_alerts.speech_bound_finished("第二句。")
+        assert bubble.isVisible() is False, "尾句念完才收"
+        assert window_alerts.click_interaction_active(host) is False
+    finally:
+        host._speech_bubble.dismiss()
+
+
+def test_speech_bound_abort_restores_auto_hide_remaining():
+    """解绑（投喂失败等）不能把气泡永远留在暂停态：恢复剩余倒计时让气泡自己收。"""
+    host = _RealBubbleHost()
+    try:
+        window_alerts.show_speech_bound_bubble(host, "回复全文。", speech_pending=True)
+        bubble = host._speech_bubble
+        assert bubble._hide_timer.isActive() is False
+        window_alerts.speech_bound_abort(host, "回复全文。")
+        assert window_alerts.click_interaction_active(host) is False
+        assert bubble._hide_timer.isActive() is True, "解绑后倒计时继续"
+        assert bubble.isVisible()
+    finally:
+        bubble = host._speech_bubble
+        bubble.dismiss()
+
+
+def test_speech_bound_bubble_trailing_action_still_matches_last_sentence():
+    """回复原文带括号舞台指示：音频通道回报的是清洗后的句子，尾句匹配也要对上。"""
+    host = _Host()
+    text = "没有，那是系统自动加载的……你眼花了吧（尾巴僵直）。"
+    window_alerts.show_speech_bound_bubble(host, text, speech_pending=True)
+    bubble = host._speech_bubble
+    # 朗读器按句末标点/省略号切句，尾句实际回报的就是「你眼花了吧。」（清洗后的最后一句）。
+    assert window_alerts._speech_bound_tail(text).endswith("你眼花了吧")
+    window_alerts.speech_bound_finished("你眼花了吧。")
+    assert bubble.dismissed == 1, "带尾随动作的回复也要在念完后收起"
+    assert window_alerts.click_interaction_active(host) is False
+
+
+def test_speech_bound_abort_with_trailing_action_matches():
+    host = _Host()
+    text = "没有，那是系统自动加载的……你眼花了吧（尾巴僵直）。"
+    window_alerts.show_speech_bound_bubble(host, text, speech_pending=True)
+    window_alerts.speech_bound_abort(host, text)
+    assert window_alerts.click_interaction_active(host) is False
+    assert not window_alerts._SPEECH_BOUND_BUBBLES

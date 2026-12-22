@@ -801,6 +801,38 @@ def _click_speech_busy(host) -> bool:
         return False
 
 
+def _hold_bubble_auto_hide(bubble) -> bool:
+    """暂停气泡自动隐藏倒计时（语音还没念完时气泡不许先消失）。"""
+    holder = getattr(bubble, "hold_auto_hide", None)
+    if not callable(holder):
+        return False
+    try:
+        return bool(holder())
+    except Exception:  # noqa: BLE001 —— 气泡替身/已销毁控件按未暂停处理
+        return False
+
+
+def _release_bubble_auto_hide(bubble) -> bool:
+    """恢复被暂停的气泡自动隐藏倒计时（语音结束/不再等语音时接着走完）。"""
+    releaser = getattr(bubble, "release_auto_hide", None)
+    if not callable(releaser):
+        return False
+    try:
+        return bool(releaser())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def hold_current_bubble_for_speech(host) -> bool:
+    """当前头顶气泡因语音在生成/播放而暂停自动隐藏（语音输入回答气泡用）。"""
+    return _hold_bubble_auto_hide(_click_bubble_widget(host))
+
+
+def release_current_bubble_for_speech(host) -> bool:
+    """恢复当前头顶气泡被暂停的自动隐藏（对应语音结束/不再念）。"""
+    return _release_bubble_auto_hide(_click_bubble_widget(host))
+
+
 def _click_bubble_visible(host) -> bool:
     bubble = getattr(host, "_click_interaction_bubble", None)
     if bubble is None:
@@ -819,6 +851,10 @@ def _click_interaction_done(host) -> bool:
 
 def _clear_click_interaction(host) -> None:
     try:
+        bubble = getattr(host, "_click_interaction_bubble", None)
+        # 门禁结束（含 600s 上限兜底）时别把气泡留在「暂停自动隐藏」态：
+        # 语音已结束/放弃等待，恢复剩余倒计时让气泡按原时长收尾。
+        _release_bubble_auto_hide(bubble)
         host._click_interaction_active = False
         host._click_interaction_speech_pending = False
         host._click_interaction_bubble = None
@@ -843,6 +879,25 @@ def _speech_tail(text: str) -> str:
     return re.sub(r"\s+", "", str(text or "")).rstrip("。！？!?.,，、…")
 
 
+def _speech_bound_tail(text: str) -> str:
+    """一条绑定气泡的「最后会念出的那句」尾巴（按朗读口径清洗后再取尾）。
+
+    气泡里是原始回复（可能带 markdown、括号舞台指示），音频通道回报的是
+    ``clean_for_speech`` / ``split_sentences`` 之后的句子——直接拿原文比尾巴，
+    带 ``（尾巴摇）`` 之类尾随动作的回复会永远对不上，气泡挂到兜底时长。"""
+    raw = str(text or "")
+    try:
+        from .chat_reply_voice import clean_for_speech, split_sentences
+
+        cleaned = clean_for_speech(raw)
+        sentences = split_sentences(cleaned) if cleaned else []
+        if sentences:
+            return _speech_tail(sentences[-1])
+        return _speech_tail(cleaned or raw)
+    except Exception:  # noqa: BLE001 —— 清洗失败退回原文尾比对
+        return _speech_tail(raw)
+
+
 def show_speech_bound_bubble(host, text: str, *, speech_pending: bool = False,
                              **bubble_kwargs) -> bool:
     """显示一条「随语音寿命」的气泡：语音念完才收，期间挡住新的点击互动。
@@ -865,7 +920,10 @@ def show_speech_bound_bubble(host, text: str, *, speech_pending: bool = False,
     if not shown:
         return False
     # 一个宿主只有一个头顶气泡位：新气泡上屏，同宿主先前的绑定就不可能再等到
-    # 它的尾句（多半是被新回复顶掉了），先摘掉——不留永远对不上的旧条目。
+    # 它的尾句（多半是被新回复顶掉了），先摘掉并恢复旧气泡的倒计时——不留永远
+    # 对不上的旧条目，也不把旧气泡留在暂停状态。
+    for other, _old in [(h, b) for h, b in _SPEECH_BOUND_BUBBLES if h is host]:
+        _release_bubble_auto_hide(getattr(other, "_speech_bound_bubble", None))
     _SPEECH_BOUND_BUBBLES[:] = [(other, text_) for other, text_ in _SPEECH_BOUND_BUBBLES
                                 if other is not host]
     try:
@@ -884,7 +942,7 @@ def speech_bound_finished(spoken_text: str) -> None:
     if not tail:
         return
     for host, bound in list(_SPEECH_BOUND_BUBBLES):
-        if not _speech_tail(bound).endswith(tail):
+        if not _speech_bound_tail(bound).endswith(tail):
             continue
         try:
             _SPEECH_BOUND_BUBBLES.remove((host, bound))
@@ -907,16 +965,17 @@ def speech_bound_abort(host, text: str) -> None:
 
     不收气泡：回复本身已经上屏，用户还在读；只是不再等那个不会来的「念完了」。
     """
-    tail = _speech_tail(text)
+    tail = _speech_bound_tail(text)
     if not tail:
         return
     for bound_host, bound in list(_SPEECH_BOUND_BUBBLES):
-        if bound_host is not host or _speech_tail(bound) != tail:
+        if bound_host is not host or _speech_bound_tail(bound) != tail:
             continue
         try:
             _SPEECH_BOUND_BUBBLES.remove((bound_host, bound))
         except ValueError:
             pass
+        _release_bubble_auto_hide(getattr(bound_host, "_speech_bound_bubble", None))
         try:
             host._speech_bound_text = ""
             host._speech_bound_bubble = None
@@ -937,6 +996,7 @@ def speech_bound_release_all() -> None:
             hosts.append(host)
     _SPEECH_BOUND_BUBBLES.clear()
     for host in hosts:
+        _release_bubble_auto_hide(getattr(host, "_speech_bound_bubble", None))
         try:
             host._speech_bound_text = ""
             host._speech_bound_bubble = None
@@ -953,6 +1013,13 @@ def _poll_click_interaction(host) -> None:
         if _click_interaction_done(host):
             _clear_click_interaction(host)
             return
+        # 点击自言自语（不登记文字绑定）的语音结束只由探针得知：语音不再忙就
+        # 恢复气泡剩余倒计时；文字绑定气泡等匹配尾句/解绑出口，别在句间空隙
+        # （通道短暂空闲等下一句滴灌）误恢复而让气泡抢在语音前消失。
+        bound = any(other is host for other, _bound in _SPEECH_BOUND_BUBBLES)
+        if (getattr(host, "_click_interaction_speech_pending", False)
+                and not bound and not _click_speech_busy(host)):
+            _release_bubble_auto_hide(getattr(host, "_click_interaction_bubble", None))
         since = float(getattr(host, "_click_interaction_since", 0.0) or 0.0)
         if since and (time.monotonic() - since) >= _CLICK_GATE_MAX_SECONDS:
             _clear_click_interaction(host)
@@ -979,6 +1046,10 @@ def begin_click_interaction(host, *, speech_pending: bool = False) -> None:
         host._click_interaction_speech_pending = bool(speech_pending)
         host._click_interaction_bubble = _click_bubble_widget(host)
         host._click_interaction_since = time.monotonic()
+        if speech_pending:
+            # 语音还在生成/朗读期间暂停气泡自动隐藏：固定兜底时长可能先到期
+            # （用户实测：不可互动仍守着，但气泡先消失）。念完/解绑后恢复剩余倒计时。
+            _hold_bubble_auto_hide(host._click_interaction_bubble)
     except Exception:  # noqa: BLE001
         return
     _schedule_click_poll(host)

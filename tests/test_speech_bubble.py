@@ -1008,3 +1008,57 @@ def test_accent_paint_smoke():
     anchor = QRect(0, 0, 200, 200)
     bubble.show_text("弹幕回复", anchor, 1000, subtitle="弹幕·回复", accent="#8fd07a")
     assert not bubble.grab().isNull(), "带 accent 走 paintEvent 不崩（边框改色是绘制路径上的改动）"
+
+
+# ----------------------------------------------------- 语音期间暂停自动隐藏（4.4.82）
+def test_hold_and_release_auto_hide_round_trip():
+    """语音没念完时暂停自动隐藏，恢复后接着剩余倒计时（气泡不能先于语音消失）。"""
+    _get_app()
+    bubble = PetSpeechBubble()
+    try:
+        bubble.show_text("很长的回复", QRect(0, 0, 120, 120), 60000)
+        assert bubble.isVisible() and bubble._hide_timer.isActive()
+        assert bubble.hold_auto_hide() is True
+        assert bubble._hide_timer.isActive() is False, "暂停后倒计时不再走"
+        assert bubble._held_auto_hide_ms is not None
+        assert bubble._held_auto_hide_ms > 0
+        assert bubble.hold_auto_hide() is True, "重复暂停幂等：不覆盖剩余时长"
+        assert bubble._held_auto_hide_ms > 0
+        assert bubble.release_auto_hide() is True
+        assert bubble._held_auto_hide_ms is None
+        assert bubble._hide_timer.isActive() is True, "恢复后倒计时接着走"
+        assert bubble.release_auto_hide() is False, "没暂停时恢复是 no-op"
+    finally:
+        bubble.dismiss()
+
+
+def test_release_auto_hide_with_zero_remaining_hides_now():
+    """剩余倒计时已归零（语音比原定气泡时长更久）：恢复即收起，不留窗口。"""
+    _get_app()
+    bubble = PetSpeechBubble()
+    try:
+        bubble.show_text("回复", QRect(0, 0, 120, 120), 3200)
+        assert bubble.hold_auto_hide() is True
+        bubble._held_auto_hide_ms = 0
+        assert bubble.release_auto_hide() is True
+        assert bubble.isVisible() is False
+    finally:
+        bubble.dismiss()
+
+
+def test_show_text_and_dismiss_clear_held_state():
+    """新内容覆盖/主动收起会清掉暂停态，旧暂停不会作用到新气泡上。"""
+    _get_app()
+    bubble = PetSpeechBubble()
+    try:
+        bubble.show_text("旧气泡", QRect(0, 0, 120, 120), 60000)
+        assert bubble.hold_auto_hide() is True
+        bubble.show_text("新气泡", QRect(0, 0, 120, 120), 60000)
+        assert bubble._held_auto_hide_ms is None
+        assert bubble._hide_timer.isActive() is True
+        assert bubble.hold_auto_hide() is True
+        bubble.dismiss()
+        assert bubble._held_auto_hide_ms is None
+        assert bubble.isVisible() is False
+    finally:
+        bubble.dismiss()

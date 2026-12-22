@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 245 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 246 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -258,6 +258,7 @@
 | R32 / 12-22 · 全局热键改用 Raw Input 主通道——LOL 等管理员权限游戏可触发（4.4.81） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.81 |
 | R32 / 12-22 · 许可证与主仓统一为 AGPL-3.0-or-later（保留上游 MIT 声明，4.4.82） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
+| R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1713,6 +1714,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **update.json**：旧静态兜底指向已删除的 v4.4.77（4 条 404 资产链接）→ 移除；当前无软件 Release，GitHub API 与三个 CDN 镜像均 404 → 更新页据实提示「还没有发布过版本」；`tests/test_updater.py` 静态清单守卫改为「存在则校验、已移除则跳过」。
 - **测试**：`tests/test_packaging_keyring_notices.py` 的 NOTICE 断言改 `withdrawn` / `repository history was reset`；定向切片 346 passed（含新增报告后的复跑）；全量并行 371 文件 / 7470 用例 **7455 passed / 0 failed / 15 skipped / 0 errors**（177.6 s）。
 - **未做**：4.4.82 未打包、未发 Release（用户「不需要打包发布」）；当前软件 Release 为空，仅素材 Release `assets-v1`；本地备份分支 `backup/pre-agpl-history` 不推送。
+
+**R32 / 2026-12-22 追加：语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83）**。用户口径：「桌宠生成语音到读完期间不可互动遵守了，但气泡却先消失了。看下有没有其他地方有类似问题」。
+
+- **根因**：点击门禁按音频通道忙碌状态守（`_click_speech_busy` → `channel_idle`），气泡却按固定/估算时长走 `_hide_timer` 自动隐藏——TTS 冷合成/排队/慢速朗读超过估算时，门禁还守着而气泡先没了。
+- **同类排查与修法**：① `window_alerts.show_speech_bound_bubble`（AI 回复 / 文件解读 / 直播回复 / 主动唤醒消息，`_speech_bubble_ms` 4s+300ms/字、8–180s）——`begin_click_interaction(speech_pending=True)` 暂停气泡自动隐藏，尾句念完 dismiss，解绑/覆盖/门禁兜底恢复剩余倒计时；② 点击自言自语（`self_talk_duration_seconds` 默认 3.2s）同门禁一并暂停，`_poll_click_interaction` 仅对无文字绑定者在语音探针空闲后恢复剩余；③ 语音输入回答气泡 `AppShell._voice_reply_speaker` 在 `speak()` 被接受前暂停、播完/未接受/抛异常释放，`_on_voice_speech_finished` 释放后收起；④ 尾句匹配：`speech_bound_finished` / `speech_bound_abort` 新增 `_speech_bound_tail`（`clean_for_speech` + `split_sentences` 后取最后一句再比），原文带 `（尾巴僵直）` 等动作/换行也能对上；⑤ 独立播报（报时 8s / 节日 12s / 每日一签按字数 / 主动识屏）不参与点击门禁，核对不改。
+- **控件面**：`pet/speech_bubble.py` 新增 `_held_auto_hide_ms`、`hold_auto_hide()`、`release_auto_hide()`（停/续 `_hide_timer` 并保留剩余毫秒，剩余 ≤0 恢复即 hide）；`show_text`/`show_image`/`dismiss`/`hideEvent` 清暂停态。`window_alerts` 新增 hold/release 守卫助手，旧测试替身无方法时 no-op；legacy PetWindow / overlay 壳 / 子宠宿主共用 `PetSpeechBubble` 全覆盖。
+- **测试**：新增 11 条（`test_speech_bubble.py` 3、`test_speech_bound_bubble.py` 4、`test_voice_reply_bubble.py` 3、`test_click_self_talk_speech.py` 1）；受影响切片 202 passed。全量并行 371 文件 / 7483 用例，**7468 passed / 0 failed / 15 skipped / 0 errors**（172.3 s）（首跑暴露旧壳单测替身无宿主时 `_voice_reply_speaker` 误调 `_bubble_host()`，加匹配守卫后复跑全绿）；ruff / diff / ledger 净。
+- **版本/状态**：`4.4.82`→`4.4.83`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-SPEECH-BUBBLE-HOLD-4.4.83-2026-12-22.md`（已登记 INDEX）。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

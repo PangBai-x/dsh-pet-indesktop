@@ -163,3 +163,99 @@ def _reset_snapshot():
     fa.reset_snapshot_for_tests()
     yield
     fa.reset_snapshot_for_tests()
+
+# ------------------------------------------------- 语音期间暂停自动隐藏（4.4.82）
+class _HoldBubble(_Bubble):
+    def __init__(self):
+        super().__init__()
+        self.held = 0
+        self.released = 0
+        self.holding = False
+
+    def hold_auto_hide(self):
+        self.held += 1
+        self.holding = True
+        return True
+
+    def release_auto_hide(self):
+        self.released += 1
+        self.holding = False
+        return True
+
+
+class _HoldHost(_Host):
+    def __init__(self):
+        super().__init__()
+        self._speech_bubble = _HoldBubble()
+
+
+class _FakeSpeakService:
+    def __init__(self, result=True, boom=False):
+        self.result = result
+        self.boom = boom
+        self.spoken = []
+
+    def speak(self, text, **kwargs):
+        self.spoken.append((text, kwargs))
+        if self.boom:
+            raise RuntimeError("tts boom")
+        return self.result
+
+
+def _prepare_voice_speaker(shell, host, service, monkeypatch):
+    from pet.app import AppShell
+
+    monkeypatch.setattr(AppShell, "_chat_reply_voice_wanted", lambda self: True)
+    monkeypatch.setattr(AppShell, "ensure_audio_channel", lambda self: service)
+    monkeypatch.setattr(AppShell, "_hotkey_overlay", lambda self: None)
+
+
+def test_voice_reply_speaker_holds_bubble_while_speaking(monkeypatch):
+    """语音生成/朗读期间暂停气泡自动隐藏；播完才收（此前慢合成会先掉气泡）。"""
+    host = _HoldHost()
+    shell = _shell(host)
+    service = _FakeSpeakService()
+    _prepare_voice_speaker(shell, host, service, monkeypatch)
+
+    AppShell._voice_reply_bubble(shell, "回答全文")
+    bubble = host._speech_bubble
+    AppShell._voice_reply_speaker(shell, "回答全文")
+    assert bubble.holding is True and bubble.held == 1
+    assert service.spoken and service.spoken[0][0] == "回答全文"
+
+    AppShell._on_voice_speech_finished(shell, "回答全文")
+    assert bubble.holding is False and bubble.released == 1
+    assert host.hide_calls == 1
+
+
+def test_voice_reply_speaker_releases_when_speak_not_started_or_raises(monkeypatch):
+    """speak 没接受/抛异常时不能把气泡留在暂停态。"""
+    host = _HoldHost()
+    shell = _shell(host)
+    service = _FakeSpeakService(result=False)
+    _prepare_voice_speaker(shell, host, service, monkeypatch)
+
+    AppShell._voice_reply_bubble(shell, "回答全文")
+    bubble = host._speech_bubble
+    AppShell._voice_reply_speaker(shell, "回答全文")
+    assert bubble.held == 1 and bubble.released == 1 and bubble.holding is False
+
+    service2 = _FakeSpeakService(boom=True)
+    _prepare_voice_speaker(shell, host, service2, monkeypatch)
+    AppShell._voice_reply_bubble(shell, "另一条回答")
+    with pytest.raises(RuntimeError):
+        AppShell._voice_reply_speaker(shell, "另一条回答")
+    assert bubble.held == 2 and bubble.released == 2 and bubble.holding is False
+
+
+def test_voice_reply_speaker_without_matching_bubble_does_not_hold(monkeypatch):
+    """没有这条回复的气泡（被提醒让路丢弃）时不碰当前气泡的倒计时。"""
+    host = _HoldHost()
+    host._shown = False
+    shell = _shell(host)
+    service = _FakeSpeakService()
+    _prepare_voice_speaker(shell, host, service, monkeypatch)
+
+    AppShell._voice_reply_bubble(shell, "回答全文")
+    AppShell._voice_reply_speaker(shell, "回答全文")
+    assert host._speech_bubble.held == 0

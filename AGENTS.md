@@ -233,10 +233,10 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.82` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7455 passed / 0 failed / 15 skipped** (collected 7470,
-  full parallel rerun on 4.4.82 after the last test edits, 2026-12-22, 177.6 s);
-  **v4.4.82 is NOT packaged and NO software Release exists** (old releases
+  grow a changelog here): version `v4.4.83` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7468 passed / 0 failed / 15 skipped** (collected 7483,
+  full parallel rerun on 4.4.83 after the last test edits, 2026-12-22, 172.3 s);
+  **v4.4.83 is NOT packaged and NO software Release exists** (old releases
   v4.4.61–v4.4.77 were withdrawn on 2026-12-22; only the `assets-v1` asset
   release remains; product name `dsh-pet-standalone`, data dir keeps the old
   name); license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);

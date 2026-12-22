@@ -444,6 +444,9 @@ class PetSpeechBubble(QFrame):
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self.hide)
+        # 自动隐藏倒计时被暂停时记下剩余毫秒（语音绑定气泡：语音还在生成/朗读，
+        # 气泡不能先消失；见 hold_auto_hide / release_auto_hide）。
+        self._held_auto_hide_ms: int | None = None
 
     @property
     def style_id(self) -> str:
@@ -889,6 +892,7 @@ class PetSpeechBubble(QFrame):
             return
         self._content_kind = "text"
         self._raw_text = text
+        self._held_auto_hide_ms = None
         # 带 subtitle 的气泡是"标题 + 内容"结构，正文里可能自带换行，
         # 必须保留（否则标题与首行会被折行拼接）。
         self._multi_line = bool(str(subtitle or "").strip())
@@ -1105,9 +1109,42 @@ class PetSpeechBubble(QFrame):
         self._interactive_buttons = []
         self._button_row.hide()
 
+    def hold_auto_hide(self) -> bool:
+        """暂停自动隐藏倒计时，返回是否真的停住了一段正在走的倒计时。
+
+        给「语音还没念完」的气泡用：语音在生成或播放期间，固定时长（尤其是
+        按字数估的兜底时长）可能先到期——语音绑定门禁还在等语音，气泡却已经
+        消失（用户实测缺陷）。暂停后剩余毫秒记在 ``_held_auto_hide_ms``，
+        :meth:`release_auto_hide` 接着走完；被新内容覆盖/主动关闭时自然作废。
+        """
+        if self._held_auto_hide_ms is not None:
+            return True
+        timer = self._hide_timer
+        if not timer.isActive():
+            return False
+        remaining = timer.remainingTime()
+        self._held_auto_hide_ms = max(0, int(remaining)) if remaining >= 0 else 0
+        timer.stop()
+        return True
+
+    def release_auto_hide(self) -> bool:
+        """恢复被 :meth:`hold_auto_hide` 暂停的倒计时；剩余为 0 就直接收起。"""
+        held = self._held_auto_hide_ms
+        if held is None:
+            return False
+        self._held_auto_hide_ms = None
+        if not self.isVisible():
+            return False
+        if held <= 0:
+            self.hide()
+            return True
+        self._hide_timer.start(max(1, int(held)))
+        return True
+
     def dismiss(self) -> None:
         """立即关闭当前气泡（停掉自动隐藏/翻页定时器）。供 sticky 气泡主动收尾。"""
         self._hide_timer.stop()
+        self._held_auto_hide_ms = None
         self._page_timer.stop()
         self._reset_paging()
         self._teardown_interactive()
@@ -1115,6 +1152,7 @@ class PetSpeechBubble(QFrame):
 
     def hideEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
         """气泡被隐藏（超时 / dismiss / 父窗口隐藏）时通知上层。"""
+        self._held_auto_hide_ms = None
         super().hideEvent(event)
         self._stop_page_fade()
         self._teardown_interactive()
@@ -1211,6 +1249,7 @@ class PetSpeechBubble(QFrame):
             return False
         self._content_kind = "image"
         self._raw_text = ""
+        self._held_auto_hide_ms = None
         self._source_pixmap = pixmap
         self._pet_scale = pet_scale
         # 用户可调的配图显示尺寸（self_talk_image_scale，百分比/100），双保险钳位
