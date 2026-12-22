@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 256 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 257 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -263,6 +263,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M3a——语音朗读基础：DSH TTS 主链、FFmpeg 解码 PCM、winmm 播放、回复朗读、duck 音效（4.4.90） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.90 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3b-1——全局热键、语音输入与手动朗读（4.4.91） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.91 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3c-1——主动播报与唤醒（报时 / 节日提醒 / 每日一签 / 主动唤醒取件）（4.4.93） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.93 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M3c-2——本地 OCR 与「看看屏幕 / 截图提问」（4.4.94） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.94 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3b-2——本地 edge TTS 兜底（4.4.92） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.92 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.89 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.88 |
@@ -1768,6 +1769,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **配置/设置页**：`Config` 新增旧 Python 同名平铺键 `voice_chime_*`（8 项）、`festival_reminder_*`（10 项）、`festival_custom_quotes_cn/west`、`divination_enabled/speak/hint/state`（缺省默认/脏值忽略/越界夹取）；设置页新增「主动播报（报时 / 节日 / 抽签）」分组（报时节奏+开关、自定义时间点、弹气泡/附台词、节日开关+语音播报、提醒范围、提醒方式+次数/时间点联动、每日一签+点击提示+抽签朗读联动）；`PetWindow` 右键与托盘新增三项手动入口。
 - **测试/验证**：新 `pet_cpp_m3c1_tests` 13 passed（11 用例：报时文本/调度/洗牌向量、农历查表与 2026 全年 24 节气、46 项节日与排序/文案/时间/槽位、48 支签向量与一轮不重复/状态清洗、配置往返、设置页回读、假 HTTP 服务器 `claimProactive`、调度槽位去重/节日让位/启动补提醒/手动入口、抽签提示与等待→揭签流程、轮询/退避、真实 `VoiceChannel` 集成）；`pet_cpp_tests` 35 passed / 1 skipped；`pet_cpp_voice_tests` 8 passed / 1 skipped；`pet_cpp_m3b_tests` 12 passed / 1 skipped；`pet_cpp_m3b2_tests` 11 passed / 1 skipped；`--self-test` **86 PASS**（源码离屏 + `build/deploy` 真实平台 0.9.0）；ruff 净；Python 全量并行 372 文件 / 7506 用例 **7491 passed / 0 failed / 15 skipped / 0 errors**（224.2 s）。
 - **版本/文档**：`4.4.92`→`4.4.93`（C++ 工程 `0.8.0`→`0.9.0`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M3C-1-4.4.93-2026-12-23.md`（登记 `docs/INDEX.md`）；`cpp/README.md` 现状/特性/自检 86 项/五个测试可执行/目录树/路线图拆 M3c-1 ✅ 与 M3c-2 待做/M3c-1 已知限制；`build/deploy` 直接覆盖 0.9.0（删除 `build/deploy-m3b1`、`build/deploy-m3b2`，以后不再建 `deploy-m3bN`）。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M3c-2——本地 OCR 与「看看屏幕 / 截图提问」（4.4.94）**。用户口径：「继续」（M3c-1 收尾后按路线图推进 M3c-2；M3c 至此全部完成；只重构桌宠，旧 Python 版与插件未动）。
+
+- **本地 OCR** `cpp/src/core/OcrService.*`：进程内 ONNXRuntime C++ 1.32.0（NuGet 包 `microsoft.ml.onnxruntime.1.32.0.nupkg`；GitHub Release 直连 ~10 KB/s 改走 NuGet 32 MB/s），CPU-only；Det `PP-OCRv6_det_small.onnx` / Cls `ch_ppocr_mobile_v2.0_cls_mobile.onnx` / Rec `PP-OCRv6_rec_small.onnx` 三模型；逐项复刻 RapidOCR 0.x 预处理/后处理（`resize_within_bounds` max 2000/min 30、`apply_vertical_padding`、Det 限长 736 双线性 + `(v/255-0.5)/0.5` BGR→NCHW、DB 后处理 阈值 0.3→2×2 膨胀→8 邻接连通域→凸包+旋转卡壳 `minAreaRect`→`box_score_fast`≥0.5→`unclip` 1.6→缩回原图→`sorted_boxes` 按 y 分行行内按 x、透视裁剪 `QTransform::quadToQuad`+双线性、高/宽≥1.5 逆时针 90°、Cls 192×48 >0.9 判 180° 翻转、Rec CTC 贪心解码 + rec 元数据内嵌字符表 18710 项 = blank + 18708 行 + 空格；score<0.5 或空文本丢弃）；不引入 OpenCV/NumPy/Python；`OcrEngine` 栈上构造/析构 + `DisableCpuMemArena()` + 1–2 线程 + 关自旋；`OcrService::recognize`（同步）/`recognizeAsync`（单线程池、正忙 false、`recognized` 队列回主线程）/`probe`/`shutdown`。
+- **文本后处理/模型解析/提示词**：`ocr::readingLines`（按 top 排序、竖向重叠 >0.5×min(行高,块高) 同行、行内按 left、行按 `(span_top,min_left)`）、`readingOrder`/`joinInline`（CJK 相邻不插空格其余单空格）/`renderText` 对齐旧 Python `pet/screen_capture/ocr.py`；`resolveModelDir`（显式 > `DSH_PET_OCR_MODEL_DIR` > exe 旁 `resources/rapidocr_models` > 向上 8 级 > cwd）、`modelProblem` 人话文案同旧 Python；`buildLookUserText`/`buildScreenCaptureUserText` 对齐旧 Python `pet/vision.py`（前台应用元数据「进程名 | 标题」或「拿不到前台窗口信息」、回应要求、OCR 附注、含角色名的身份提示）。
+- **看看屏幕 / 截图提问**：`AppController` 接热键 `look_screen`/`screen_capture`（替换占位气泡）、右键与托盘「看看屏幕」「截图提问」；`capturePrimaryScreen`（`grabWindow(0)`）→ PNG → 气泡「让我看看…」/「让我看看这张图…」6000 ms → 本地 OCR → 附 `screenshot.png` 图片附件 + OCR 文本发 DSH（入口 `pet-screen` / `pet-shot`）→ 成功气泡 `max(4000,min(12000,字数×150))` + 投喂 `ReplySpeechReader`（不进对话窗，红线 6）；DSH 未启用显式提示、上一张未看完「上一张还没看完呢…」、4s 限流「喘口气嘛，刚看过啦…」、空回复/非 completed/流失败/截屏失败/OCR 失败全显式「看不清啊…」气泡；Win32 `GetForegroundWindow`+`GetWindowTextW`+`QueryFullProcessImageNameW` 取前台应用。
+- **构建/许可/自检**：`cpp/CMakeLists.txt` 版本 `0.9.0`→`0.9.1`、`PET_ONNXRUNTIME_ROOT`（缓存 > `ONNXRUNTIME_ROOT` > 默认 `F:/onnxruntime/1.32.0`）、链接 `onnxruntime.lib`、POST_BUILD 拷 `onnxruntime.dll`（20,602,168 B）+ `onnxruntime_providers_shared.dll`（21,816 B）；`THIRD_PARTY_NOTICES.md` 新增第 10 节 ONNXRuntime（MIT，Microsoft Corporation）+ 第 6 节 Used by 补 `cpp/src/core/OcrService.cpp`；部署目录新增 `ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt`；`--self-test` 新增 5 项 OCR 检查（**91 PASS**）。
+- **测试/验证**：新 `pet_cpp_m3c2_tests` **11 passed / 0 failed**（6493 ms；阅读行与拼接、模型解析与缺件文案、提示词、错误路径、`probe` 18710 字符、真实整图 OCR 识别出「你好世界 鲸鱼娘 / 今天天气不错 Hello OCR」、白图无文字、异步信号与并发拒绝、假 DSH 服务器 `pet-screen` 附件 + SSE 端到端）；`pet_cpp_tests` 35 passed / 1 skipped；`pet_cpp_voice_tests` 8 passed / 1 skipped；`pet_cpp_m3b_tests` 12 passed / 1 skipped；`pet_cpp_m3b2_tests` 11 passed / 1 skipped；`pet_cpp_m3c1_tests` 13 passed；`--self-test` **91 PASS**（源码离屏 385 ms + `build/deploy` 真实平台 0.9.1）；旧 Python 同一合成图基准 2.71 s；部署目录 178 MB；ruff 净；Python 全量并行 372 文件 / 7508 用例 **7493 passed / 0 failed / 15 skipped / 0 errors**（241.0 s）。
+- **版本/文档**：`4.4.93`→`4.4.94`（C++ 工程 `0.9.0`→`0.9.1`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M3C-2-4.4.94-2026-12-23.md`（登记 INDEX）；`cpp/README.md` 路线图 M3c-2 ✅ / M3c 完成；旧 Python 版保留不动。
 
 **R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M3b-2——本地 edge TTS 兜底（4.4.92）**。用户口径：「请继续完成未完成的任务。」（M3b-1 收尾后接着做 M3b-2；只重构桌宠，旧 Python 版与插件未动）。
 

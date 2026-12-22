@@ -105,6 +105,9 @@ signals:
     void quitRequested();
     void settingsRequested();
     void chatRequested();
+    /// 右键菜单「看看屏幕 / 截图提问」（M3c-2）。
+    void lookScreenRequested();
+    void screenCaptureRequested();
     /// 右键菜单「报时一下 / 今日节日 / 抽支签」（M3c-1）。
     void chimeNowRequested();
     void festivalNowRequested();

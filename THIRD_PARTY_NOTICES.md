@@ -254,8 +254,10 @@ SOFTWARE.
   §4(c)/(d) 的署名与上游声明由 `MODEL_LICENSES.md` 原文满足；§4(b) 的"改动声明"
   不适用——我们没有修改模型文件（原样拷贝，文件名与字节都未变），
   上游对"转换后产物"建议的声明文本随 `NOTICE.md` 一并附上。
-- **Used by**: `pet/screen_capture/ocr.py`（本地 OCR，纯离线）与
-  `pet/screen_capture/actions.py`（「截图 → 提取文字」动作）。
+- **Used by**: `pet/screen_capture/ocr.py`（本地 OCR，纯离线）、
+  `pet/screen_capture/actions.py`（「截图 → 提取文字」动作），以及 C++ 重构版的
+  `cpp/src/core/OcrService.cpp`（进程内 ONNXRuntime C++ 推理，同样本地离线；
+  模型文件与字符表内嵌方式完全相同，见第 10 节）。
   **隐私边界：识别全程在本机内存里完成，不联网、不落盘**——模型与字符表都在
   包里（字符表内嵌在识别模型的 ONNX 元数据里，没有额外的字典文件被下载）；
   加载路径上不存在下载分支（自建 ONNXRuntime 会话注入 rapidocr，短路其"模型路径
@@ -322,3 +324,12 @@ headless，本机两个发行名同版本并存、都提供 `cv2` 顶层模块�
 - **随包文件**：`avcodec-62.dll`、`avformat-62.dll`、`avutil-60.dll`、`swscale-9.dll`、`swresample-6.dll`（动态链接，仅用于解码角色 webm 动画的 VP9+alpha 轨道）。
 - **许可证**：LGPL-3.0-or-later（源码与许可：https://ffmpeg.org/ ；发行包启用了 `--enable-version3`；许可证全文随部署目录 `FFmpeg-LICENSE.txt`，取自发行包 `LICENSE.txt`）。项目自身为 AGPL-3.0-or-later，与本库动态链接兼容；本库未修改。
 - **为何不用 QtMultimedia 内置 FFmpeg**：Qt 6.12.1 自带精简 `avcodec-63.dll` 不含 libvpx，且 `QMediaPlayer`/`QVideoSink` 实测丢失 VP9 alpha（角落像素 alpha=1），无法绘制透明桌宠。
+
+## 10. C++ 重构版随包运行库：ONNXRuntime（MIT，M3c-2 起）
+
+- **适用范围**：`cpp/` C++ 重构版（`cpp/build/deploy` 与后续 C++ 安装包）；旧 Python 版仍用 PyPI `onnxruntime` wheel（见第 6 节），不在此节。
+- **组件**：`Microsoft.ML.OnnxRuntime 1.32.0`（win-x64 CPU-only 开发包，取自 NuGet `https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg`，184,391,411 字节；GitHub Release 直连极慢故改走 NuGet）。
+- **随包文件**：`onnxruntime.dll`（20,602,168 字节）、`onnxruntime_providers_shared.dll`（21,816 字节）；部署目录另随 `ONNXRuntime-LICENSE.txt`（MIT 全文，逐字取自包内 `LICENSE`，1,094 字节）与 `ONNXRuntime-ThirdPartyNotices.txt`（包内 `ThirdPartyNotices.txt` 原文，341,120 字节 / 6,325 行，列出 Microsoft 随库分发的第三方组件声明）。
+- **许可证**：**MIT**（Copyright (c) Microsoft Corporation）。许可全文随部署目录 `ONNXRuntime-LICENSE.txt`；第三方组件声明随 `ONNXRuntime-ThirdPartyNotices.txt`；本库未修改。
+- **用途**：`cpp/src/core/OcrService.*` 的本地 OCR 推理（CPU-only；Det / Cls / Rec 三个 ONNX 会话，1–2 线程、关闭自旋与内存池 arena、禁 GPU）。模型文件仍是第 6 节那三个 `.onnx`（Apache-2.0，字符表内嵌在 rec 元数据里），C++ 版不依赖 Python / RapidOCR / OpenCV / NumPy。
+- **隐私边界**：与旧 Python 版一致——识别全程在本机内存里完成，不联网、不落盘；加载路径上没有下载分支（模型目录由 `DSH_PET_OCR_MODEL_DIR` / 随包 `resources/rapidocr_models` 解析）。

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.9.0
+    VERSION 0.9.1
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -29,6 +29,24 @@ if(NOT PET_FFMPEG_ROOT OR NOT EXISTS "${PET_FFMPEG_ROOT}/include/libavcodec/avco
         "FFMPEG_ROOT 指定（说明见 cpp/README.md「FFmpeg 开发包」一节）。")
 endif()
 message(STATUS "FFmpeg root: ${PET_FFMPEG_ROOT}")
+
+# ONNXRuntime（MIT，1.32.0 C++ 开发包）：本地 OCR（PP-OCRv6 det/rec + cls）。
+# 头文件 + onnxruntime.lib + onnxruntime.dll；运行时 DLL 随构建产物拷贝到可执行
+# 文件旁（部署/打包见 README）。来源与许可见 THIRD_PARTY_NOTICES.md。
+set(PET_ONNXRUNTIME_ROOT "" CACHE PATH "ONNXRuntime C++ 开发包根目录（含 include/ lib/ bin/）")
+if(NOT PET_ONNXRUNTIME_ROOT AND DEFINED ENV{ONNXRUNTIME_ROOT})
+    file(TO_CMAKE_PATH "$ENV{ONNXRUNTIME_ROOT}" _pet_env_ort)
+    set(PET_ONNXRUNTIME_ROOT "${_pet_env_ort}")
+endif()
+if(NOT PET_ONNXRUNTIME_ROOT AND WIN32 AND EXISTS "F:/onnxruntime/1.32.0/include/onnxruntime_cxx_api.h")
+    set(PET_ONNXRUNTIME_ROOT "F:/onnxruntime/1.32.0")
+endif()
+if(NOT PET_ONNXRUNTIME_ROOT OR NOT EXISTS "${PET_ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h")
+    message(FATAL_ERROR
+        "未找到 ONNXRuntime C++ 开发包。请用 -DPET_ONNXRUNTIME_ROOT=<路径> 或环境变量 "
+        "ONNXRUNTIME_ROOT 指定（说明见 cpp/README.md「ONNXRuntime 开发包」一节）。")
+endif()
+message(STATUS "ONNXRuntime root: ${PET_ONNXRUNTIME_ROOT}")
 
 # 可复用的核心库（窗口/配置/日志/动画/后续的语音、DSH、OCR 等都挂这里，便于单测）
 add_library(pet_cpp_core STATIC
@@ -76,6 +94,8 @@ add_library(pet_cpp_core STATIC
     src/core/Divination.h
     src/core/ProactiveScheduler.cpp
     src/core/ProactiveScheduler.h
+    src/core/OcrService.cpp
+    src/core/OcrService.h
     src/core/Logging.cpp
     src/core/Logging.h
     src/core/WebmClip.cpp
@@ -105,6 +125,7 @@ add_library(pet_cpp_core STATIC
 )
 target_include_directories(pet_cpp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/include)
+target_include_directories(pet_cpp_core PRIVATE ${PET_ONNXRUNTIME_ROOT}/include)
 target_link_libraries(pet_cpp_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebSockets)
 if(WIN32)
     # 用导入库全路径：静态库的 PRIVATE 依赖会传给最终可执行文件，链接目录不会。
@@ -114,11 +135,12 @@ if(WIN32)
         "${PET_FFMPEG_ROOT}/lib/avutil.lib"
         "${PET_FFMPEG_ROOT}/lib/swscale.lib"
         "${PET_FFMPEG_ROOT}/lib/swresample.lib"
+        "${PET_ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
         winmm
         user32)
 else()
-    target_link_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/lib)
-    target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale swresample)
+    target_link_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/lib ${PET_ONNXRUNTIME_ROOT}/lib)
+    target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale swresample onnxruntime)
 endif()
 target_compile_definitions(pet_cpp_core PUBLIC PET_CPP_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -146,6 +168,23 @@ function(pet_copy_ffmpeg_runtime target)
     endif()
 endfunction()
 
+function(pet_copy_onnxruntime_runtime target)
+    if(WIN32)
+        set(_pet_ort_dlls
+            "${PET_ONNXRUNTIME_ROOT}/bin/onnxruntime.dll"
+            "${PET_ONNXRUNTIME_ROOT}/bin/onnxruntime_providers_shared.dll")
+        foreach(_dll ${_pet_ort_dlls})
+            if(NOT EXISTS "${_dll}")
+                message(FATAL_ERROR "找不到 ONNXRuntime 运行库 DLL：${_dll}")
+            endif()
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}"
+                        "$<TARGET_FILE_DIR:${target}>/"
+                COMMENT "Copy ONNXRuntime runtime DLLs next to ${target}")
+        endforeach()
+    endif()
+endfunction()
+
 qt_add_executable(whale_pet_cpp WIN32 src/main.cpp)
 set_target_properties(whale_pet_cpp PROPERTIES
     OUTPUT_NAME "whale-pet-cpp"
@@ -153,6 +192,7 @@ set_target_properties(whale_pet_cpp PROPERTIES
 )
 target_link_libraries(whale_pet_cpp PRIVATE pet_cpp_core)
 pet_copy_ffmpeg_runtime(whale_pet_cpp)
+pet_copy_onnxruntime_runtime(whale_pet_cpp)
 if(MSVC)
     target_compile_options(whale_pet_cpp PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
 endif()
@@ -165,6 +205,7 @@ if(BUILD_TESTING)
     target_link_libraries(pet_cpp_tests PRIVATE pet_cpp_core Qt6::Test)
     target_compile_definitions(pet_cpp_tests PRIVATE PET_CPP_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     pet_copy_ffmpeg_runtime(pet_cpp_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_tests)
     if(MSVC)
         target_compile_options(pet_cpp_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     endif()
@@ -176,6 +217,7 @@ if(BUILD_TESTING)
     set_target_properties(pet_cpp_voice_tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(pet_cpp_voice_tests PRIVATE pet_cpp_core Qt6::Test)
     pet_copy_ffmpeg_runtime(pet_cpp_voice_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_voice_tests)
     if(MSVC)
         target_compile_options(pet_cpp_voice_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     endif()
@@ -187,6 +229,7 @@ if(BUILD_TESTING)
     set_target_properties(pet_cpp_m3b_tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(pet_cpp_m3b_tests PRIVATE pet_cpp_core Qt6::Test)
     pet_copy_ffmpeg_runtime(pet_cpp_m3b_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_m3b_tests)
     if(MSVC)
         target_compile_options(pet_cpp_m3b_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     endif()
@@ -198,6 +241,7 @@ if(BUILD_TESTING)
     set_target_properties(pet_cpp_m3b2_tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(pet_cpp_m3b2_tests PRIVATE pet_cpp_core Qt6::Test)
     pet_copy_ffmpeg_runtime(pet_cpp_m3b2_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_m3b2_tests)
     if(MSVC)
         target_compile_options(pet_cpp_m3b2_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     endif()
@@ -209,9 +253,24 @@ if(BUILD_TESTING)
     set_target_properties(pet_cpp_m3c1_tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(pet_cpp_m3c1_tests PRIVATE pet_cpp_core Qt6::Test)
     pet_copy_ffmpeg_runtime(pet_cpp_m3c1_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_m3c1_tests)
     if(MSVC)
         target_compile_options(pet_cpp_m3c1_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     endif()
     add_test(NAME pet_cpp_m3c1_tests COMMAND pet_cpp_m3c1_tests)
     set_tests_properties(pet_cpp_m3c1_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # M3c-2 单测（本地 OCR：阅读顺序 / 模型目录 / 真实模型识别 / 识屏提示词与 DSH 附件链路）。
+    qt_add_executable(pet_cpp_m3c2_tests tests/test_m3c2.cpp)
+    set_target_properties(pet_cpp_m3c2_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_m3c2_tests PRIVATE pet_cpp_core Qt6::Test)
+    target_compile_definitions(pet_cpp_m3c2_tests PRIVATE
+        PET_CPP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    pet_copy_ffmpeg_runtime(pet_cpp_m3c2_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_m3c2_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_m3c2_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_m3c2_tests COMMAND pet_cpp_m3c2_tests)
+    set_tests_properties(pet_cpp_m3c2_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

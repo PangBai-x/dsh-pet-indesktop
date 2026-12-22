@@ -920,6 +920,9 @@ void PetWindow::dropEvent(QDropEvent *event) {
 void PetWindow::showContextMenu(const QPoint &globalPos) {
     QMenu menu(this);
     QAction *chatAct = menu.addAction(QStringLiteral("打开对话…"));
+    QAction *lookAct = menu.addAction(QStringLiteral("看看屏幕"));
+    QAction *shotAct = menu.addAction(QStringLiteral("截图提问"));
+    menu.addSeparator();
     QAction *settingsAct = menu.addAction(QStringLiteral("设置…"));
     menu.addSeparator();
     QAction *chimeAct = menu.addAction(QStringLiteral("报时一下"));
@@ -933,6 +936,10 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     QAction *picked = menu.exec(globalPos);
     if (picked == chatAct) {
         emit chatRequested();
+    } else if (picked == lookAct) {
+        emit lookScreenRequested();
+    } else if (picked == shotAct) {
+        emit screenCaptureRequested();
     } else if (picked == settingsAct) {
         emit settingsRequested();
     } else if (picked == chimeAct) {

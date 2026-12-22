@@ -3,11 +3,13 @@
 #include <QObject>
 
 #include <functional>
+#include <QImage>
 #include <QPoint>
 
 #include "core/Config.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
+#include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/VoiceInput.h"
 
@@ -81,8 +83,18 @@ private:
     void sendVoiceMessage(const QString &text, const QList<dsh::ImageAttachment> &images);
     void dispatchScreenshotOnly();
     QByteArray captureScreenshotPng(QString *error);
+    QImage capturePrimaryScreen(QString *error);
     void showBubble(const QString &text, bool hold = false);
+    void showBubbleFor(const QString &text, int durationMs);
     void releaseBubbleHold();
+    // 识屏（M3c-2）：看看屏幕（pet-screen）/ 截图提问（pet-shot）= 截屏 → 本地 OCR →
+    // 附 OCR 文本与截图发 DSH → 气泡回复 + 投喂朗读。
+    void lookAtScreen();
+    void screenCaptureAsk();
+    void startVisionAsk(const QString &kind);
+    void onOcrRecognized(const pet::OcrResult &result);
+    QString foregroundAppInfo() const;
+    QString characterDisplayName() const;
     // 主动播报与唤醒（M3c-1）：主动唤醒取件呈现（气泡 + 按「念出回复」投喂朗读）。
     void onProactiveItems(const QList<pet::ProactiveItem> &items);
 
@@ -112,6 +124,15 @@ private:
     QString m_replyEntry;
     /// 当前轮回复来自语音输入（M3b）：完成时强制朗读（不受自动朗读开关限制）。
     bool m_replyFromVoice = false;
+    /// 识屏（M3c-2）：当前轮回复来自识屏请求（不进对话窗，气泡 + 朗读）。
+    bool m_replyFromVision = false;
+    OcrService *m_ocr = nullptr;
+    bool m_visionBusy = false;
+    bool m_visionWaitingOcr = false;
+    QString m_visionKind;   ///< "look"（看看屏幕）/ "shot"（截图提问）
+    QString m_visionEntry;  ///< "pet-screen" / "pet-shot"
+    QByteArray m_visionPng;
+    qint64 m_lastLookAtMs = 0;
 };
 
 }  // namespace pet

@@ -30,6 +30,7 @@
 #include "core/HotkeySpec.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
+#include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
 #include "core/ReplySpeechReader.h"
@@ -507,6 +508,45 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                   defaults.festivalReminderMode == QStringLiteral("times") &&
                   defaults.festivalReminderCount == 2,
               QStringLiteral("主动播报默认配置（报时/节日出厂关闭，每日一签开）"));
+    }
+
+    {
+        const QString modelDir = pet::ocr::resolveModelDir();
+        check(!modelDir.isEmpty() && pet::ocr::modelProblem(modelDir).isEmpty(),
+              QStringLiteral("本地 OCR 模型目录就绪：%1").arg(modelDir));
+        check(pet::ocr::modelFiles().size() == 3,
+              QStringLiteral("本地 OCR 模型清单 3 个文件（det/cls/rec）"));
+        int chars = 0;
+        QString ocrError;
+        const bool ocrProbeOk = pet::OcrService::probe(modelDir, &chars, &ocrError);
+        check(ocrProbeOk && chars == 18710,
+              QStringLiteral("本地 OCR 模型可加载（字符表 %1 项）%2")
+                  .arg(chars)
+                  .arg(ocrError.isEmpty() ? QString() : QStringLiteral("：") + ocrError));
+
+        QList<pet::OcrTextBlock> blocks;
+        pet::OcrTextBlock a;
+        a.text = QStringLiteral("world");
+        a.score = 0.9;
+        a.box = {QPointF(100, 10), QPointF(160, 10), QPointF(160, 30), QPointF(100, 30)};
+        pet::OcrTextBlock b;
+        b.text = QStringLiteral("你好");
+        b.score = 0.95;
+        b.box = {QPointF(10, 11), QPointF(70, 11), QPointF(70, 31), QPointF(10, 31)};
+        pet::OcrTextBlock c;
+        c.text = QStringLiteral("第二行");
+        c.score = 0.93;
+        c.box = {QPointF(10, 60), QPointF(90, 60), QPointF(90, 80), QPointF(10, 80)};
+        blocks << a << b << c;
+        check(pet::ocr::renderText(pet::ocr::readingLines(blocks)) ==
+                  QStringLiteral("你好 world\n第二行"),
+              QStringLiteral("本地 OCR 阅读顺序与行内拼接（CJK 不插空格）"));
+        const QString prompt = pet::ocr::buildLookUserText(
+            QStringLiteral("notepad.exe | 记事本"), QStringLiteral("鲸鱼娘"),
+            QStringLiteral("你好世界"));
+        check(prompt.contains(QStringLiteral("你好世界")) &&
+                  prompt.contains(QStringLiteral("「鲸鱼娘」")),
+              QStringLiteral("识屏提示词包含 OCR 文本与身份提示"));
     }
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));
