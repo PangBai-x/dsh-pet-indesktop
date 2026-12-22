@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 246 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 247 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -259,6 +259,7 @@
 | R32 / 12-22 · 许可证与主仓统一为 AGPL-3.0-or-later（保留上游 MIT 声明，4.4.82） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
+| R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1722,6 +1723,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **控件面**：`pet/speech_bubble.py` 新增 `_held_auto_hide_ms`、`hold_auto_hide()`、`release_auto_hide()`（停/续 `_hide_timer` 并保留剩余毫秒，剩余 ≤0 恢复即 hide）；`show_text`/`show_image`/`dismiss`/`hideEvent` 清暂停态。`window_alerts` 新增 hold/release 守卫助手，旧测试替身无方法时 no-op；legacy PetWindow / overlay 壳 / 子宠宿主共用 `PetSpeechBubble` 全覆盖。
 - **测试**：新增 11 条（`test_speech_bubble.py` 3、`test_speech_bound_bubble.py` 4、`test_voice_reply_bubble.py` 3、`test_click_self_talk_speech.py` 1）；受影响切片 202 passed。全量并行 371 文件 / 7483 用例，**7468 passed / 0 failed / 15 skipped / 0 errors**（172.3 s）（首跑暴露旧壳单测替身无宿主时 `_voice_reply_speaker` 误调 `_bubble_host()`，加匹配守卫后复跑全绿）；ruff / diff / ledger 净。
 - **版本/状态**：`4.4.82`→`4.4.83`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-SPEECH-BUBBLE-HOLD-4.4.83-2026-12-22.md`（已登记 INDEX）。
+
+**R32 / 2026-12-22 追加：Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84）**。用户口径：「刚刚桌宠闪退了，什么原因」。
+
+- **根因**：`pet/platform_win.py::_create_raw_input_window` 窗口类 `DshPetRawInputSink` 首次注册后 `lpfnWndProc` 固定为首个 ctypes 回调，而回调对象只存在 `_RAW_WINDOW_HANDLERS[hwnd]`（销毁窗口即 pop 释放）；`GlobalHotkeyService.apply()`（每次设置保存/配置 watcher 都 `_apply_global_hotkeys`）先 `clear()` 销毁再建新窗，从第二次重装起窗口类就是悬空 thunk，消息（WM_NCCREATE / WM_INPUT）到来即 UAF。当晚两次崩溃（pid 25372 4.4.82、pid 16012 4.4.83）WER 均 unknown 模块 `0xc0000005` / `0xc000001d`，偏移低 12 位 `0xfc1` 与实测 ctypes thunk 槽 `0xfc0` 一致；faulthandler 栈顶 `app.exec()`；4.4.83 改动前后均崩，排除气泡改动。
+- **修法**：新增 `_RAW_WINDOW_WNDPROC` 模块全局 + `_raw_window_wndproc()`——进程级唯一、永不释放的 WndProc（`WM_INPUT` 按 hwnd 查 `_RAW_WINDOW_HANDLERS` 的 handler 调用，异常吞掉走 `DefWindowProcW`）；`_create_raw_input_window` 注册类用稳定回调、`_RAW_WINDOW_HANDLERS[hwnd]` 只存 handler；`_destroy_raw_input_window` 只摘 handler；docstring 同步。
+- **测试**：新增 `tests/test_raw_input_window.py` 3 条（类 `lpfnWndProc` 地址 == `_raw_window_wndproc()` 且跨销毁/GC/重建仍是同一对象；销毁旧窗新建后 `WM_INPUT` 只派发给新 handler；handler 抛异常不外泄）；定向 `test_raw_input_window.py test_hotkeys.py` 85 passed；全量并行 372 文件 / 7486 用例 **7471 passed / 0 failed / 15 skipped / 0 errors**（172.0 s）；ruff / diff / ledger 净。
+- **版本/状态**：`4.4.83`→`4.4.84`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`（已登记 INDEX）。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

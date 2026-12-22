@@ -751,6 +751,8 @@ def _unregister_keyboard_raw_input(user32=None) -> bool:
 _RAW_WINDOW_CLASS = "DshPetRawInputSink"
 _RAW_WINDOW_HANDLERS: dict[int, object] = {}
 _RAW_WINDOW_PROC = None
+#: 进程级唯一、模块全局强引用保活的 Raw Input WndProc（见 ``_raw_window_wndproc``）。
+_RAW_WINDOW_WNDPROC = None
 _RAW_WINDOW_USER32 = None
 _RAW_WINDOW_CLASS_REGISTERED = False
 
@@ -797,6 +799,38 @@ def _raw_window_proc_type():
     return _RAW_WINDOW_PROC
 
 
+def _raw_window_wndproc():
+    """进程内唯一、永久保活的 Raw Input 窗口回调（模块级强引用，永不释放）。
+
+    窗口类 ``DshPetRawInputSink`` 的 ``lpfnWndProc`` 只在首次注册时写一次，之后
+    ``_create_raw_input_window`` 每次新建的窗口都沿用类里那份函数指针。原先每个
+    窗口各建一个 ctypes 回调、只存在 ``_RAW_WINDOW_HANDLERS[hwnd]``，窗口销毁时
+    随 ``pop`` 释放——窗口类却仍指向首次注册的那个回调：第二次重装热键起，所有
+    Raw Input 窗口都在调用已释放的 thunk（use-after-free），迟早原生崩在 WndProc
+    （2026-12-22 实测：重复重装热键后主线程 unknown 模块 0xc0000005/0xc000001d，
+    崩溃地址低 12 位 0xfc1 与 ctypes thunk 槽 0xfc0 一致）。回调只按 hwnd 查
+    ``_RAW_WINDOW_HANDLERS`` 的当前 handler，各窗口互不串。
+    """
+    global _RAW_WINDOW_WNDPROC
+    if _RAW_WINDOW_WNDPROC is None:
+        proto = _raw_window_proc_type()
+        u32 = _raw_window_user32()
+
+        def _wndproc(hwnd, msg, wparam, lparam):
+            try:
+                if msg == WM_INPUT:
+                    handler = _RAW_WINDOW_HANDLERS.get(int(hwnd))
+                    if handler is not None:
+                        handler(int(lparam))
+                    return 0
+            except Exception:
+                logging.debug("处理键盘原始输入窗口消息异常", exc_info=True)
+            return u32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        _RAW_WINDOW_WNDPROC = proto(_wndproc)
+    return _RAW_WINDOW_WNDPROC
+
+
 def _create_raw_input_window(handler) -> int:
     """建一个从不显示的原生顶层窗口承载 Raw Input；返回 HWND（失败 0）。
 
@@ -810,20 +844,7 @@ def _create_raw_input_window(handler) -> int:
         return 0
     global _RAW_WINDOW_CLASS_REGISTERED
     u32 = _raw_window_user32()
-    proto = _raw_window_proc_type()
-
-    def _wndproc(hwnd, msg, wparam, lparam):
-        try:
-            if msg == WM_INPUT:
-                entry = _RAW_WINDOW_HANDLERS.get(int(hwnd))
-                if entry is not None:
-                    entry[0](int(lparam))
-                return 0
-        except Exception:
-            logging.debug("处理键盘原始输入窗口消息异常", exc_info=True)
-        return u32.DefWindowProcW(hwnd, msg, wparam, lparam)
-
-    proc = proto(_wndproc)
+    proc = _raw_window_wndproc()
     k32 = ctypes.WinDLL("kernel32")
     k32.GetModuleHandleW.restype = wintypes.HMODULE
     k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
@@ -844,15 +865,16 @@ def _create_raw_input_window(handler) -> int:
     if not hwnd:
         logging.warning("键盘原始输入隐藏窗口创建失败 err=%s", ctypes.get_last_error())
         return 0
-    _RAW_WINDOW_HANDLERS[int(hwnd)] = (handler, proc)
+    _RAW_WINDOW_HANDLERS[int(hwnd)] = handler
     return int(hwnd)
 
 
 def _destroy_raw_input_window(hwnd: int) -> None:
     """销毁承载 Raw Input 的隐藏窗口（幂等）。
 
-    先 DestroyWindow 再摘回调：销毁过程本身会回调 WM_DESTROY/WM_NCDESTROY，
-    提前释放 WndProc 可调用对象有悬空回调风险。
+    先 DestroyWindow 再摘 handler：销毁过程本身会回调 WM_DESTROY/WM_NCDESTROY，
+    窗口还活着时先摘掉 handler 会让同一时刻到达的 WM_INPUT 找不到处理者。WndProc
+    本身是模块级稳定回调（``_raw_window_wndproc``），不随窗口销毁释放。
     """
     if os.name != "nt" or not hwnd:
         _RAW_WINDOW_HANDLERS.pop(int(hwnd), None)
