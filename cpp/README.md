@@ -5,30 +5,54 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M1：动画与点击交互，2026-12-23）
+## 现状（M2a：待机动作池、拖拽物理、自动自言自语与设置页，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
-  解码在后台线程（FFmpeg `libvpx-vp9`，单线程），GUI 线程按素材 fps 取帧；
-  待机循环、点击回应一次性播放、拖拽悬空循环。
+  `facing=right` 时水平镜像（绘制与透明区命中同步镜像）。
+  解码在后台线程（FFmpeg `libvpx-vp9`，单线程），GUI 线程按素材 fps 取帧。
 - **交互**：
   - 左键只在角色不透明像素（alpha ≥ 16）上生效；透明区不响应；
   - 拖动（位移 ≥ 5px）= 移动窗口 + 播拖拽悬空动画，松开回待机并保存位置；
-  - 点击（未移动）= 随机播一条 `click/` 回应 + `assets/sounds/click.wav` 音效；
+  - **拖拽物理**（`drag_physics`，默认关）：开时窗口以过阻尼弹簧跟随鼠标
+    （k=200 / c=30，16 ms tick）并记录 0.15 s 轨迹；松手按 `throw_strength`
+    （gentle 3600 / standard 4800 / strong 7200 / crazy 9000 px/s 软上限）
+    估算初速，≥500 px/s 进入抛掷：重力 1400 px/s²、边界反弹（恢复 0.68）、
+    地面摩擦 2.5/s、低速截止，落地静止后保存位置并回待机；低于死区原地放下；
+  - 点击（未移动）= 随机播一条 `click/` 回应 + `assets/sounds/click.wav` 音效
+    （winmm waveOut 按样本缩放 `click_sound_volume` 0–100，真正生效）；
     可开 `click_show_self_talk` 再弹头顶气泡（默认台词五句、时长 3.2s）；
   - **点击互动门禁**：点击回应未结束（动画没播完 或 气泡还在屏上）时再次点击忽略；
-  - 右键菜单（隐藏到托盘 / 回到右下角 / 退出）与系统托盘沿用 M0。
+- **待机行为链**（待机动画每播完一圈掷骰，概率与旧 Python 版一致）：
+  30% 待机 / 10% 转向（`turn/` 播完才翻转朝向）/ 40% 随机动作（`random/` 一次性）/
+  20% 自动走动（`move/`）。待机/转向按中线滞回带（可达界宽 × 7%）纠正朝向——
+  朝向只跟随移动与转向，不由随机数翻转；`no_move` 跳过移动分支（概率并入动作）。
+  走动：按屏幕可用区与角色 `body_box` 算身体可达界，按边缘可达性选方向，
+  目标位移 [60, 240]px 且不越界；步幅取 `videos/move_strides.json`（缺省
+  120px × 0.72 缩放）做整圈量化，位置由解码帧号与圈内逐帧位移曲线驱动
+  （移动速度 = 步态速度，不打滑），到位保存位置。
+- **自动自言自语**：`self_talk_enabled` 时按 [min, max] 秒随机排程（5–3600，
+  max ≥ min），到点（可见、非点击/拖拽/抛掷中且门禁空闲）弹一条随机台词气泡，
+  下次间隔追加气泡时长；配置重载/显示时重新排程，隐藏时停表。
+- **设置页**（托盘或右键菜单「设置…」）：角色、点击音效开关/音量、点击自言自语、
+  自动自言自语（开关/最小最大间隔/气泡时长/台词编辑，留空回退默认五句，单句
+  截 120 字去重）、拖拽物理/甩出力度/禁止自动走动；保存原子写回
+  `cpp-config.json` 并实时应用到主窗（窗口位置/朝向以主窗实时值为准，不被
+  设置页打开期间的旧快照覆盖）；保存失败弹窗显式提示。
 - **气泡**：`SpeechBubble`（圆角白底 + 小尾巴，自动换行、贴屏内、跟随桌宠），
   自带 `holdAutoHide()` / `releaseAutoHide()` 暂停/恢复自动隐藏剩余倒计时——
-  4.4.83 的「语音生成/朗读期间气泡不先消失」机制在 C++ 侧提前备好，M3 语音直接接。
-- **配置**：`<dataDir>/cpp-config.json` 新增 `click_show_self_talk`、
-  `self_talk_enabled`、`self_talk_texts`、`self_talk_duration_seconds`
-  （键名与旧 Python `config.json` 一致，便于最后切换导入）。
+  4.4.83 的「语音生成/朗读期间气泡不先消失」机制保留，M3 语音直接接。
+- **配置**：`<dataDir>/cpp-config.json` 新增 `drag_physics`、`throw_strength`、
+  `no_move`、`self_talk_min_interval`、`self_talk_max_interval`、`facing`
+  （键名与旧 Python `config.json` 一致，便于最后切换导入；脏值回退默认/越界夹取）。
 - **日志**：`<dataDir>/pet-cpp-<pid>.log`；单实例：`<dataDir>/instance.lock`。
-- `--self-test`：离屏自检 **33 项**（配置、素材索引、首帧解码/alpha、窗口 flags/尺寸、
-  气泡显示/暂停/恢复、托盘图标、日志），退出码 0/1。
-- 单元测试（Qt Test）：**17 项**（配置含自言自语字段、素材索引、webm alpha/rewind、
-  播放器循环/一次性收尾、气泡暂停、点击门禁、真实鼠标点击与抓图透明性）。
+- `--self-test`：离屏自检 **51 项**（配置/行为字段、素材索引与步幅、首帧解码/alpha、
+  窗口 flags/尺寸、气泡显示/暂停/恢复、物理初速/抛掷静止、移动可达界/量化/曲线进度、
+  自言自语排程、托盘图标、日志），退出码 0/1。
+- 单元测试（Qt Test）：**25 项**（含 init/cleanup；新增 8 个用例：行为配置往返与脏值、
+  移动步幅/曲线加载、物理初速估算与抛掷静止、移动可达界/量化/逐帧进度、主窗
+  转向→随机动作→自动走动、自动自言自语到点弹气泡、拖拽物理快甩抛出/慢拖放下、
+  设置页发回配置）。
 
 ### 数据目录（并存期刻意与 Python 版隔离）
 
@@ -69,7 +93,7 @@ Qt 6.12 LTS 与项目 AGPL-3.0-or-later 兼容，按 **LGPLv3 动态链接**使�
   `F:/ffmpeg/8.1/lgpl-shared`（不存在则配置阶段直接报错提示）。
 - **随包运行库**：只拷 5 个 DLL（`avcodec-62` / `avformat-62` / `avutil-60` /
   `swscale-9` / `swresample-6`，合计约 126 MB）到可执行文件旁；不拷
-  `avfilter`/`avdevice`。部署目录当前约 **157 MB**（Qt ~30 MB + FFmpeg ~126 MB）。
+  `avfilter`/`avdevice`。部署目录当前约 **158 MB**（Qt ~30 MB + FFmpeg ~126 MB）。
 - **许可**：该构建启用了 `--enable-version3`，属 **LGPL-3.0-or-later**；动态链接使用，
   与项目 AGPL-3.0-or-later 兼容。部署/打包时须随包携带 `FFmpeg-LICENSE.txt`
   （取自 `F:\ffmpeg\8.1\lgpl-shared\LICENSE.txt`）与 `THIRD_PARTY_NOTICES.md` 第 9 节。
@@ -99,7 +123,7 @@ Get-Content C:\Users\13307\AppData\Local\Temp\petcpp_test.txt
 .\build\Release\whale-pet-cpp.exe
 ```
 
-部署（M1 已产出独立可运行目录约 157 MB）：
+部署（M2a 已产出独立可运行目录约 158 MB）：
 
 ```powershell
 $env:PATH = "F:\Qt\6.12.1\msvc2022_64\bin;$env:PATH"
@@ -129,16 +153,19 @@ cpp/
 │  │  ├─ Logging.*         # Qt 消息处理器 → 文件 + stderr
 │  │  ├─ WebmClip.*        # FFmpeg(libvpx-vp9) 同步解码器，RGBA8888 保留 alpha
 │  │  ├─ ClipPlayer.*      # 后台线程解码 + 有界队列 + GUI 定时取帧（循环/一次性）
-│  │  └─ CharacterLibrary.*# 角色素材索引（idle/click/drag/turn/move/random + manifest）
+│  │  ├─ CharacterLibrary.*# 角色素材索引（idle/click/drag/turn/move/random、manifest、move_strides）
+│  │  ├─ Physics.*         # 拖拽弹簧 / 松手初速估算 / 抛掷积分与边界反弹（纯函数）
+│  │  └─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
 │  ├─ platform/
-│  │  └─ SoundPlayer.*     # 音效播放（Windows winmm PlaySoundW；其余平台回退）
+│  │  └─ SoundPlayer.*     # 音效播放（Windows winmm waveOut 直放 16-bit PCM WAV + 样本音量；其余平台回退）
 │  ├─ ui/
-│  │  ├─ PetWindow.*       # 透明置顶无边框主窗：动画绘制/alpha 命中/拖动/点击/门禁
-│  │  └─ SpeechBubble.*    # 头顶气泡：自动隐藏 + hold/release 暂停恢复
+│  │  ├─ PetWindow.*       # 透明置顶无边框主窗：动画/命中/点击/拖拽物理/待机动作池/自言自语
+│  │  ├─ SpeechBubble.*    # 头顶气泡：自动隐藏 + hold/release 暂停恢复
+│  │  └─ SettingsDialog.*  # 设置页（角色/音效/自言自语/行为）
 │  └─ app/
-│     └─ AppController.*   # 配置 + 主窗 + 托盘 + 位置保存 + 退出收口
+│     └─ AppController.*   # 配置 + 主窗 + 托盘 + 设置页 + 位置/朝向保存 + 退出收口
 └─ tests/
-   └─ test_core.cpp        # Qt Test 单测（17 项）
+   └─ test_core.cpp        # Qt Test 单测（25 项）
 ```
 
 ## 路线图
@@ -147,17 +174,24 @@ cpp/
 |---|---|---|
 | M0 | 工程底座：CMake/Qt 6.12、配置/日志/单实例、透明置顶主窗、托盘、单测、部署冒烟 | ✅ 4.4.85 |
 | M1 | 角色动画渲染（webm VP9+alpha / FFmpeg libvpx-vp9、后台线程解码、循环/一次性）、透明区命中、点击回应、拖拽悬空动画、点击互动门禁、头顶气泡（含 hold/release）、点击自言自语与点击音效（winmm） | ✅ 4.4.86 |
-| M2 | 全局热键（Raw Input 主通道 + 旧通道回退，沿用 4.4.81/4.4.84 修法）、设置页、档/角色/会话、AI 对话与文件解读、DSH HTTP/SSE 桥接、移动/转向/随机动作池与拖拽物理、自动自言自语节奏 | 待做 |
-| M3 | 语音：DSH TTS 主链 + **保留本地 edge 兜底（选 A：桌宠不依赖 DSH 在线；QtWebSockets + SSML + token）** + QtMultimedia/winmm 播放（含音量、duck 音效）；OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）；报时/节日/每日一签/主动唤醒 | 待做 |
+| M2a | 待机动作池（转向/随机动作/自动走动 + 漫游可达界与步幅量化/逐帧曲线）、拖拽惯性物理（弹簧跟随/初速估算/抛掷弹跳）、自动自言自语节奏、设置页（角色/音效音量/自言自语/行为）、点击音效按样本音量（winmm waveOut） | ✅ 4.4.87 |
+| M2b | 档/角色/会话、AI 对话与文件解读（桌宠聊天窗）、DSH HTTP/SSE 桥接 | 待做 |
+| M3 | 语音：DSH TTS 主链 + **保留本地 edge 兜底（选 A：桌宠不依赖 DSH 在线；QtWebSockets + SSML + token）** + 音频播放（含音量、duck 音效）；**全局热键（Raw Input 主通道 + 旧通道回退，沿用 4.4.81/4.4.84 修法；动作：看看屏幕/截图提问/语音三件套）**；OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）；报时/节日/每日一签/主动唤醒 | 待做 |
 | M4 | 主动识屏与截屏（Win32 DXGI，后续平台层）、上下文/配置全量迁移（兼容导入旧 `config.json`）、三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg / 许可文件随包） | 待做 |
 
-### M1 已知限制
+> 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
+> （看看屏幕、截图提问、语音录音/发送/截图发送）全部依赖 M3 的语音与 OCR/截图能力，
+> 所以在 M3 与动作一起接入；M2 拆成 M2a（行为、设置、音效）与 M2b（聊天/DSH）。
 
-- 点击音效走 `PlaySoundW`，`click_sound_volume` 暂未生效；`assets/sounds/duck/*.mp3` 未接（M3 音频引擎）。
-- 拖拽为窗口直接跟随，无惯性/抛掷/落地物理；`turn/`、`move/`、`random/` 尚未播放（素材已索引）。
-- `self_talk_enabled` 只持久化，自动定时自言自语未接（点击自言自语可用）。
-- 本地 `frameseq/` 帧缓存（gitignore 的 Python 转换产物，未入库）不参与；直接解 webm 已满足 24 fps。
-- 包体 157 MB 中 FFmpeg 占 126 MB，M4 打包前评估精简自编译或换 libvpx 直连。
+### M2a 已知限制
+
+- 全局热键、档/角色/会话、AI 对话与文件解读、DSH HTTP/SSE 桥接未接（M2b / M3）。
+- 抛掷边界按整窗矩形限制在屏幕可用区（旧 Python 版按角色身体框）；未接弹弓与「静止放手下落」开关。
+- 走动/动作位置只由解码帧推进（无帧间补点外推）；`events/` 不进主宠。
+- 点击音效仅支持 PCM WAV（8/16-bit，单/双声道）；`assets/sounds/duck/*.mp3` 与多音效池未接。
+- 设置页是 Qt 原生控件的朴素表单（未复刻旧 Python 设置页的分页/主题/搜索），无热键页。
+- 隐藏到托盘时停表并收气泡；隐藏期间若正在走动/动作会中止（恢复显示时回待机）。
+- 包体 158 MB 中 FFmpeg 占 126 MB，M4 打包前评估精简自编译或换 libvpx 直连。
 
 ## 约束
 

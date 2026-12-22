@@ -1,0 +1,222 @@
+#include "ui/SettingsDialog.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+#include "core/CharacterLibrary.h"
+#include "core/Physics.h"
+
+namespace pet {
+
+SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
+                               QWidget *parent)
+    : QDialog(parent), m_base(current) {
+    setWindowTitle(QStringLiteral("鲸鱼娘 · 设置"));
+    setMinimumWidth(480);
+
+    auto *root = new QVBoxLayout(this);
+
+    // ---- 角色 ----
+    auto *characterBox = new QGroupBox(QStringLiteral("角色"), this);
+    auto *characterForm = new QFormLayout(characterBox);
+    m_character = new QComboBox(characterBox);
+    collectCharacters(assetsDir, current.character);
+    characterForm->addRow(QStringLiteral("角色"), m_character);
+    root->addWidget(characterBox);
+
+    // ---- 点击与音效 ----
+    auto *clickBox = new QGroupBox(QStringLiteral("点击与音效"), this);
+    auto *clickForm = new QFormLayout(clickBox);
+    auto *soundRow = new QWidget(clickBox);
+    auto *soundLayout = new QHBoxLayout(soundRow);
+    soundLayout->setContentsMargins(0, 0, 0, 0);
+    m_clickSoundEnabled = new QCheckBox(QStringLiteral("点击音效"), soundRow);
+    m_clickSoundEnabled->setChecked(current.clickSoundEnabled);
+    m_clickSoundVolume = new QSpinBox(soundRow);
+    m_clickSoundVolume->setRange(0, 100);
+    m_clickSoundVolume->setSingleStep(5);
+    m_clickSoundVolume->setSuffix(QStringLiteral(" %"));
+    m_clickSoundVolume->setValue(qBound(0, current.clickSoundVolume, 100));
+    soundLayout->addWidget(m_clickSoundEnabled);
+    soundLayout->addSpacing(16);
+    soundLayout->addWidget(new QLabel(QStringLiteral("音量"), soundRow));
+    soundLayout->addWidget(m_clickSoundVolume);
+    soundLayout->addStretch(1);
+    connect(m_clickSoundEnabled, &QCheckBox::toggled, m_clickSoundVolume,
+            &QSpinBox::setEnabled);
+    m_clickSoundVolume->setEnabled(current.clickSoundEnabled);
+    clickForm->addRow(soundRow);
+
+    m_clickShowSelfTalk = new QCheckBox(QStringLiteral("点击回应时弹一句自言自语"), clickBox);
+    m_clickShowSelfTalk->setChecked(current.clickShowSelfTalk);
+    clickForm->addRow(m_clickShowSelfTalk);
+    root->addWidget(clickBox);
+
+    // ---- 自动自言自语 ----
+    auto *talkBox = new QGroupBox(QStringLiteral("自动自言自语"), this);
+    auto *talkForm = new QFormLayout(talkBox);
+    m_selfTalkEnabled = new QCheckBox(QStringLiteral("启用自动自言自语"), talkBox);
+    m_selfTalkEnabled->setChecked(current.selfTalkEnabled);
+    talkForm->addRow(m_selfTalkEnabled);
+
+    auto *intervalRow = new QWidget(talkBox);
+    auto *intervalLayout = new QHBoxLayout(intervalRow);
+    intervalLayout->setContentsMargins(0, 0, 0, 0);
+    m_selfTalkMin = new QDoubleSpinBox(intervalRow);
+    m_selfTalkMin->setRange(5.0, 3600.0);
+    m_selfTalkMin->setDecimals(0);
+    m_selfTalkMin->setSingleStep(5.0);
+    m_selfTalkMin->setSuffix(QStringLiteral(" 秒"));
+    m_selfTalkMin->setValue(qBound(5.0, current.selfTalkMinInterval, 3600.0));
+    m_selfTalkMax = new QDoubleSpinBox(intervalRow);
+    m_selfTalkMax->setRange(5.0, 3600.0);
+    m_selfTalkMax->setDecimals(0);
+    m_selfTalkMax->setSingleStep(5.0);
+    m_selfTalkMax->setSuffix(QStringLiteral(" 秒"));
+    m_selfTalkMax->setValue(qBound(5.0, current.selfTalkMaxInterval, 3600.0));
+    intervalLayout->addWidget(new QLabel(QStringLiteral("最小间隔"), intervalRow));
+    intervalLayout->addWidget(m_selfTalkMin);
+    intervalLayout->addSpacing(12);
+    intervalLayout->addWidget(new QLabel(QStringLiteral("最大间隔"), intervalRow));
+    intervalLayout->addWidget(m_selfTalkMax);
+    intervalLayout->addStretch(1);
+    talkForm->addRow(QStringLiteral("随机间隔"), intervalRow);
+
+    m_selfTalkDuration = new QDoubleSpinBox(talkBox);
+    m_selfTalkDuration->setRange(1.0, 300.0);
+    m_selfTalkDuration->setDecimals(1);
+    m_selfTalkDuration->setSingleStep(0.5);
+    m_selfTalkDuration->setSuffix(QStringLiteral(" 秒"));
+    m_selfTalkDuration->setValue(qBound(1.0, current.selfTalkDurationSeconds, 300.0));
+    talkForm->addRow(QStringLiteral("气泡停留"), m_selfTalkDuration);
+
+    m_selfTalkTexts = new QPlainTextEdit(talkBox);
+    m_selfTalkTexts->setPlaceholderText(
+        QStringLiteral("每行一句台词（留空使用默认五句，单句最长 120 字）"));
+    m_selfTalkTexts->setPlainText(current.selfTalkTexts.join(QLatin1Char('\n')));
+    m_selfTalkTexts->setMinimumHeight(96);
+    talkForm->addRow(QStringLiteral("台词"), m_selfTalkTexts);
+    root->addWidget(talkBox);
+
+    // ---- 行为 ----
+    auto *behaviorBox = new QGroupBox(QStringLiteral("行为"), this);
+    auto *behaviorForm = new QFormLayout(behaviorBox);
+    m_dragPhysics = new QCheckBox(QStringLiteral("拖拽物理（弹簧跟随鼠标，松手按速度甩出）"),
+                                  behaviorBox);
+    m_dragPhysics->setChecked(current.dragPhysics);
+    behaviorForm->addRow(m_dragPhysics);
+
+    m_throwStrength = new QComboBox(behaviorBox);
+    m_throwStrength->addItem(QStringLiteral("轻"), QStringLiteral("gentle"));
+    m_throwStrength->addItem(QStringLiteral("标准"), QStringLiteral("standard"));
+    m_throwStrength->addItem(QStringLiteral("强"), QStringLiteral("strong"));
+    m_throwStrength->addItem(QStringLiteral("疯狂"), QStringLiteral("crazy"));
+    const int strengthIndex =
+        m_throwStrength->findData(physics::normalizeThrowStrength(current.throwStrength));
+    m_throwStrength->setCurrentIndex(strengthIndex >= 0 ? strengthIndex : 1);
+    behaviorForm->addRow(QStringLiteral("甩出力度"), m_throwStrength);
+    connect(m_dragPhysics, &QCheckBox::toggled, m_throwStrength, &QWidget::setEnabled);
+    m_throwStrength->setEnabled(current.dragPhysics);
+
+    m_noMove = new QCheckBox(QStringLiteral("禁止自动走动（转向与随机动作仍会播放）"),
+                             behaviorBox);
+    m_noMove->setChecked(current.noMove);
+    behaviorForm->addRow(m_noMove);
+    root->addWidget(behaviorBox);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    if (QPushButton *okButton = buttons->button(QDialogButtonBox::Ok))
+        okButton->setText(QStringLiteral("保存"));
+    if (QPushButton *cancelButton = buttons->button(QDialogButtonBox::Cancel))
+        cancelButton->setText(QStringLiteral("取消"));
+    connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    root->addWidget(buttons);
+}
+
+void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &currentId) {
+    const QDir charsDir(QDir(assetsDir).filePath(QStringLiteral("characters")));
+    const QFileInfoList dirs =
+        charsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo &dirInfo : dirs) {
+        const QString id = dirInfo.fileName();
+        QString display = id;
+        QFile manifest(
+            QDir(dirInfo.absoluteFilePath()).filePath(QStringLiteral("videos/manifest.json")));
+        if (manifest.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(manifest.readAll());
+            if (doc.isObject()) {
+                const QString name = doc.object().value(QStringLiteral("name")).toString().trimmed();
+                if (!name.isEmpty())
+                    display = name;
+            }
+        }
+        m_character->addItem(QStringLiteral("%1（%2）").arg(display, id), id);
+    }
+    const QString canonical = CharacterLibrary::canonicalId(currentId);
+    int index = m_character->findData(canonical);
+    if (index < 0) {
+        m_character->addItem(canonical, canonical);
+        index = m_character->count() - 1;
+    }
+    m_character->setCurrentIndex(index);
+}
+
+void SettingsDialog::accept() {
+    const double minInterval = m_selfTalkMin->value();
+    const double maxInterval = m_selfTalkMax->value();
+    if (minInterval > maxInterval) {
+        QMessageBox::warning(this, QStringLiteral("鲸鱼娘 · 设置"),
+                             QStringLiteral("自动自言自语的最小间隔不能大于最大间隔。"));
+        m_selfTalkMin->setFocus();
+        return;
+    }
+
+    Config out = m_base;
+    out.character = m_character->currentData().toString();
+    out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
+    out.clickSoundVolume = m_clickSoundVolume->value();
+    out.clickShowSelfTalk = m_clickShowSelfTalk->isChecked();
+    out.selfTalkEnabled = m_selfTalkEnabled->isChecked();
+    out.selfTalkMinInterval = minInterval;
+    out.selfTalkMaxInterval = maxInterval;
+    out.selfTalkDurationSeconds = m_selfTalkDuration->value();
+
+    QStringList texts;
+    const QStringList lines = m_selfTalkTexts->toPlainText().split(QLatin1Char('\n'));
+    for (const QString &raw : lines) {
+        QString line = raw.trimmed();
+        if (line.isEmpty())
+            continue;
+        if (line.size() > 120)
+            line = line.left(120);
+        if (!texts.contains(line))
+            texts.append(line);
+    }
+    if (texts.isEmpty())
+        texts = Config::defaultSelfTalkTexts();  // 留空回退默认台词（与旧版口径一致）
+    out.selfTalkTexts = texts;
+    out.dragPhysics = m_dragPhysics->isChecked();
+    out.throwStrength = m_throwStrength->currentData().toString();
+    out.noMove = m_noMove->isChecked();
+
+    emit settingsApplied(out);
+    QDialog::accept();
+}
+
+}  // namespace pet

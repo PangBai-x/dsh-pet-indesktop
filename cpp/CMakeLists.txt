@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -36,6 +36,10 @@ add_library(pet_cpp_core STATIC
     src/core/Paths.h
     src/core/Config.cpp
     src/core/Config.h
+    src/core/Physics.cpp
+    src/core/Physics.h
+    src/core/Movement.cpp
+    src/core/Movement.h
     src/core/Logging.cpp
     src/core/Logging.h
     src/core/WebmClip.cpp
@@ -48,6 +52,8 @@ add_library(pet_cpp_core STATIC
     src/platform/SoundPlayer.h
     src/ui/SpeechBubble.cpp
     src/ui/SpeechBubble.h
+    src/ui/SettingsDialog.cpp
+    src/ui/SettingsDialog.h
     src/ui/PetWindow.cpp
     src/ui/PetWindow.h
     src/app/AppController.cpp

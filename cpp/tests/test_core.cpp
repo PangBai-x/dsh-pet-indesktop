@@ -2,16 +2,21 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScreen>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
 #include "core/CharacterLibrary.h"
 #include "core/ClipPlayer.h"
 #include "core/Config.h"
+#include "core/Movement.h"
 #include "core/Paths.h"
+#include "core/Physics.h"
 #include "ui/PetWindow.h"
+#include "ui/SettingsDialog.h"
 #include "ui/SpeechBubble.h"
 
 class TestCore : public QObject {
@@ -33,6 +38,14 @@ private slots:
     void speechBubbleNewContentClearsHold();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
+    void configBehaviorFieldsRoundTripAndClamp();
+    void characterLibraryMoveMotions();
+    void physicsReleaseVelocityAndThrow();
+    void movementReachQuantizeProgress();
+    void petWindowAutoTurnAndMove();
+    void petWindowSelfTalkOnTimeout();
+    void petWindowDragPhysicsThrow();
+    void settingsDialogEmitsAppliedConfig();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -366,6 +379,331 @@ void TestCore::petWindowShowsIdleAndClickByMouse() {
     }
     window.close();
     QVERIFY(!window.isVisible());
+}
+
+void TestCore::configBehaviorFieldsRoundTripAndClamp() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QCOMPARE(store.config().selfTalkMinInterval, 20.0);
+        QCOMPARE(store.config().selfTalkMaxInterval, 60.0);
+        QVERIFY(!store.config().dragPhysics);
+        QVERIFY(!store.config().noMove);
+        QCOMPARE(store.config().throwStrength, QStringLiteral("standard"));
+        QCOMPARE(store.config().facing, QStringLiteral("left"));
+
+        store.config().dragPhysics = true;
+        store.config().noMove = true;
+        store.config().throwStrength = QStringLiteral("crazy");
+        store.config().selfTalkMinInterval = 7.0;
+        store.config().selfTalkMaxInterval = 9.0;
+        store.config().facing = QStringLiteral("right");
+        QVERIFY(store.save());
+    }
+    pet::ConfigStore reloaded(tmp.path());
+    QVERIFY(reloaded.load());
+    QVERIFY(reloaded.config().dragPhysics);
+    QVERIFY(reloaded.config().noMove);
+    QCOMPARE(reloaded.config().throwStrength, QStringLiteral("crazy"));
+    QCOMPARE(reloaded.config().selfTalkMinInterval, 7.0);
+    QCOMPARE(reloaded.config().selfTalkMaxInterval, 9.0);
+    QCOMPARE(reloaded.config().facing, QStringLiteral("right"));
+
+    // 脏字段容错：越界夹取、类型不对回默认、max<min 收成 min。
+    const QJsonObject root{{QStringLiteral("drag_physics"), QStringLiteral("yes")},
+                           {QStringLiteral("no_move"), 1},
+                           {QStringLiteral("throw_strength"), QStringLiteral("ultra")},
+                           {QStringLiteral("facing"), QStringLiteral("up")},
+                           {QStringLiteral("self_talk_min_interval"), 99999.0},
+                           {QStringLiteral("self_talk_max_interval"), 1.0}};
+    const pet::Config cfg = pet::Config::fromJson(root);
+    QVERIFY(!cfg.dragPhysics);
+    QVERIFY(!cfg.noMove);
+    QCOMPARE(cfg.throwStrength, QStringLiteral("standard"));
+    QCOMPARE(cfg.facing, QStringLiteral("left"));
+    QCOMPARE(cfg.selfTalkMinInterval, 3600.0);
+    QCOMPARE(cfg.selfTalkMaxInterval, 3600.0);
+}
+
+void TestCore::characterLibraryMoveMotions() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::CharacterLibrary lib;
+    QVERIFY(lib.load(assets, QStringLiteral("dafeiyu")));
+    QCOMPARE(lib.moveStride(QStringLiteral("螃蟹走路")), 220.0);
+    QCOMPARE(lib.moveStride(QStringLiteral("左转奔跑")), 240.0);
+    QCOMPARE(lib.moveStride(QStringLiteral("漂浮踏步")), 90.0);
+    QCOMPARE(lib.moveStride(QStringLiteral("没有这个动作")), 120.0);
+    const QVector<double> curve = lib.moveCurve(QStringLiteral("左转奔跑"));
+    QVERIFY(curve.size() > 100);
+    QCOMPARE(curve.first(), 0.0);
+    QCOMPARE(curve.last(), 1.0);
+    QVERIFY(lib.moveCurve(QStringLiteral("没有这个动作")).isEmpty());
+}
+
+void TestCore::physicsReleaseVelocityAndThrow() {
+    using namespace pet::physics;
+    const QList<TrailSample> trail{{1.00, 0.0, 0.0},
+                                   {1.03, 33.0, 0.0},
+                                   {1.06, 66.0, 0.0},
+                                   {1.08, 88.0, 0.0},
+                                   {1.10, 110.0, 0.0}};
+    const Velocity v = estimateReleaseVelocity(trail, 1.10, throwSpeedCap(QStringLiteral("standard")));
+    QVERIFY(v.vx > 500.0);
+    QVERIFY(qAbs(v.vy) < 1.0);
+    // 快速甩动被软上限约束（不超过 cap）
+    const Velocity capped = estimateReleaseVelocity(trail, 1.10, 800.0);
+    QVERIFY(capped.speed() <= 800.0);
+    QVERIFY(capped.vx > 0.0);
+    // 停顿/样本不足/时间跨度过短 → 零速
+    QCOMPARE(estimateReleaseVelocity(trail, 1.50).speed(), 0.0);
+    QCOMPARE(estimateReleaseVelocity({TrailSample{1.0, 0.0, 0.0}}, 1.0).speed(), 0.0);
+    QCOMPARE(estimateReleaseVelocity({TrailSample{1.0, 0.0, 0.0}, TrailSample{1.005, 1.0, 0.0}}, 1.005).speed(), 0.0);
+    // 垂直抖动：无可靠方向 → 垂直下落
+    const QList<TrailSample> jitter{{1.0, 10.0, 10.0}, {1.05, 10.0, 10.0}, {1.1, 10.0, 10.0}};
+    const Velocity down = estimateReleaseVelocity(jitter, 1.1);
+    QCOMPARE(down.vx, 0.0);
+    QCOMPARE(down.vy, 0.0);  // 完全没有位移 → base_speed≈0 但 peak=0 → speed 0
+
+    QCOMPARE(normalizeThrowStrength(QStringLiteral(" Gentle ")), QStringLiteral("gentle"));
+    QCOMPARE(normalizeThrowStrength(QStringLiteral("warp")), QStringLiteral("standard"));
+    QCOMPARE(throwSpeedCap(QStringLiteral("gentle")), 3600.0);
+    QCOMPARE(throwSpeedCap(QStringLiteral("standard")), 4800.0);
+    QCOMPARE(throwSpeedCap(QStringLiteral("strong")), 7200.0);
+    QCOMPARE(throwSpeedCap(QStringLiteral("crazy")), 9000.0);
+
+    // 抛掷积分：先下落再在底部反弹，最终落在边界内静止。
+    ThrowState st{200.0, 100.0, 800.0, -300.0, false};
+    const ThrowBounds b{0.0, 0.0, 1000.0, 500.0};
+    bool sawBounce = false;
+    for (int i = 0; i < 3000 && !isAtRest(st, b.bottom); ++i) {
+        st = throwStep(st, 1.0 / 60.0, b);
+        sawBounce = sawBounce || st.bounced;
+    }
+    QVERIFY(sawBounce);
+    QVERIFY(isAtRest(st, b.bottom));
+    QVERIFY(st.px >= -0.01 && st.px <= b.right + 0.01);
+    QVERIFY(st.py <= b.bottom + 0.01);
+    QVERIFY(st.px > 200.0);  // 水平速度把它带向右侧
+
+    // 左墙低速截止：撞墙不反弹（vx 归零沿墙滑落）。
+    ThrowState wall{0.2, 100.0, -30.0, 0.0, false};
+    wall = throwStep(wall, 1.0 / 60.0, b);
+    QCOMPARE(wall.px, b.left);
+    QCOMPARE(wall.vx, 0.0);
+}
+
+void TestCore::movementReachQuantizeProgress() {
+    using namespace pet::movement;
+    const Reach reach = bodyReach(0.0, 799.0, 152.0, 156.0, 20.0);
+    QCOMPARE(reach.cx, 230.0);
+    QCOMPARE(reach.leftBound, 98.0);
+    QCOMPARE(reach.rightBound, 701.0);
+
+    // 两侧都可达 → 掷骰；单侧可达 → 该侧；都不可达 → 0。
+    QCOMPARE(chooseMoveDirection(400.0, 98.0, 701.0, 60.0, []() { return 0.2; }), -1);
+    QCOMPARE(chooseMoveDirection(400.0, 98.0, 701.0, 60.0, []() { return 0.9; }), 1);
+    QCOMPARE(chooseMoveDirection(120.0, 98.0, 701.0, 60.0), 1);
+    QCOMPARE(chooseMoveDirection(680.0, 98.0, 701.0, 60.0), -1);
+    QCOMPARE(chooseMoveDirection(110.0, 98.0, 150.0, 60.0), 0);
+
+    QCOMPARE(inwardFacing(230.0, 98.0, 701.0), QStringLiteral("right"));
+    QCOMPARE(inwardFacing(400.0, 98.0, 701.0), QString());
+    QCOMPARE(inwardFacing(650.0, 98.0, 701.0), QStringLiteral("left"));
+
+    const QuantizedMove q1 = quantizeMove(200.0, 86.4, 500.0, 5.0);
+    QCOMPARE(q1.loops, 2);
+    QVERIFY(qAbs(q1.distance - 172.8) < 0.01);
+    QVERIFY(qAbs(q1.duration - 10.0) < 0.01);
+    const QuantizedMove q2 = quantizeMove(500.0, 86.4, 200.0, 5.0);  // 越界递减圈数
+    QCOMPARE(q2.loops, 2);
+    QVERIFY(qAbs(q2.distance - 172.8) < 0.01);
+    const QuantizedMove q3 = quantizeMove(100.0, 120.0, 50.0, 4.0);  // 单圈仍越界 → 夹到 room
+    QCOMPARE(q3.loops, 1);
+    QCOMPARE(q3.distance, 50.0);
+    QCOMPARE(q3.duration, 4.0);
+
+    QVector<double> linear;
+    QCOMPARE(moveProgressAtFrames(linear, 24, 1, 0.0), 0.0);
+    QVERIFY(qAbs(moveProgressAtFrames(linear, 24, 1, 12.0) - 0.5) < 1e-9);
+    QCOMPARE(moveProgressAtFrames(linear, 24, 1, 23.0), 1.0);
+    QCOMPARE(moveProgressAtFrames(linear, 24, 1, 99.0), 1.0);
+
+    const QVector<double> curve{0.0, 0.0, 0.5, 1.0};
+    QCOMPARE(moveProgressAtFrames(curve, 4, 1, 0.0), 0.0);
+    QCOMPARE(moveProgressAtFrames(curve, 4, 1, 1.0), 0.0);   // 静帧
+    QCOMPARE(moveProgressAtFrames(curve, 4, 1, 2.0), 0.5);
+    QCOMPARE(moveProgressAtFrames(curve, 4, 1, 3.0), 1.0);   // 末拍到位
+    QCOMPARE(moveProgressAtFrames(curve, 4, 2, 4.0), 0.5);   // 第二圈开头
+    QCOMPARE(moveProgressAtFrames(curve, 4, 2, 6.0), 0.75);
+    QCOMPARE(moveProgressAtFrames(curve, 4, 2, 7.0), 1.0);
+
+    // 纵向目标：钉死在 ±25%（至少 40px）并在可达高度内。
+    QCOMPARE(wanderTargetY(300.0, 0.0, 600.0, 100.0, 20.0, [](int, int hi) { return hi; }),
+             qMin(580 - 100, 300 + qMax(40, int((580 - 20 - 100) * 0.25))));
+    QCOMPARE(wanderTargetY(300.0, 0.0, 600.0, 100.0, 20.0, [](int lo, int) { return lo; }),
+             300 - qMax(40, int((580 - 20 - 100) * 0.25)));
+    QCOMPARE(wanderTargetY(50.0, 0.0, 600.0, 100.0, 20.0, [](int, int) { return -9999; }), 20);
+}
+
+void TestCore::petWindowAutoTurnAndMove() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = false;
+    window.applyConfig(cfg);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.animationReady(), 5000);
+
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    QVERIFY(screen != nullptr);
+    const QRect avail = screen->availableGeometry();
+    window.move(avail.center() - QPoint(window.width() / 2, window.height() / 2));
+    QCOMPARE(window.facingName(), QStringLiteral("left"));
+
+    // 转向：播完才翻朝向。
+    QVERIFY(window.beginTurn());
+    QCOMPARE(window.mode(), pet::PetWindow::Mode::Turn);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onClipFinished", Qt::DirectConnection));
+    QCOMPARE(window.facingName(), QStringLiteral("right"));
+    QCOMPARE(window.mode(), pet::PetWindow::Mode::Idle);
+
+    // 随机动作：一次性播完回待机。
+    QVERIFY(window.beginRandomAction());
+    QCOMPARE(window.mode(), pet::PetWindow::Mode::Action);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onClipFinished", Qt::DirectConnection));
+    QCOMPARE(window.mode(), pet::PetWindow::Mode::Idle);
+
+    // 自动走动：屏幕中央有空间 → 建立计划、由解码帧推动窗口位置、朝向跟随方向。
+    const QPoint before = window.pos();
+    QVERIFY2(window.beginMove(), "屏幕中央应能建立移动计划");
+    QCOMPARE(window.mode(), pet::PetWindow::Mode::Move);
+    QTRY_VERIFY_WITH_TIMEOUT(window.pos() != before, 4000);
+    const int dx = window.pos().x() - before.x();
+    QVERIFY(dx != 0);
+    QCOMPARE(window.facingName(), dx > 0 ? QStringLiteral("right") : QStringLiteral("left"));
+    window.close();
+    QVERIFY(!window.isVisible());
+}
+
+void TestCore::petWindowSelfTalkOnTimeout() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = true;
+    cfg.selfTalkTexts = {QStringLiteral("自动一句")};
+    cfg.selfTalkMinInterval = 5.0;
+    cfg.selfTalkMaxInterval = 5.0;
+    cfg.selfTalkDurationSeconds = 30.0;
+    window.applyConfig(cfg);
+    QVERIFY(window.selfTalkScheduled());
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.animationReady(), 5000);
+    QVERIFY(window.selfTalkScheduled());
+
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSelfTalkTimeout", Qt::DirectConnection));
+    QVERIFY(window.bubble()->isVisible());
+    QCOMPARE(window.bubble()->text(), QStringLiteral("自动一句"));
+    QVERIFY(window.selfTalkScheduled());  // 显示后重新排下一次
+
+    // 关闭自动自言自语 → 不再排程；再把气泡收起。
+    cfg.selfTalkEnabled = false;
+    window.applyConfig(cfg);
+    QVERIFY(!window.selfTalkScheduled());
+    window.bubble()->dismiss();
+    window.close();
+}
+
+void TestCore::petWindowDragPhysicsThrow() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = false;
+    cfg.dragPhysics = true;
+    cfg.throwStrength = QStringLiteral("crazy");
+    window.applyConfig(cfg);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.animationReady(), 5000);
+
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    QVERIFY(screen != nullptr);
+    const QRect avail = screen->availableGeometry();
+    window.move(avail.center() - QPoint(window.width() / 2, window.height() / 2));
+    const QPoint startPos = window.pos();
+
+    // 快速向右甩：按下 → 连续快速移动（弹簧跟随 + 轨迹采样）→ 松开。
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230, 130));
+    for (int step = 1; step <= 10; ++step) {
+        QTest::mouseMove(&window, QPoint(230 + step * 40, 130));
+        QTest::qWait(16);
+    }
+    QVERIFY(window.pos() != startPos);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230 + 10 * 40, 130));
+    QVERIFY2(window.mode() == pet::PetWindow::Mode::Thrown,
+             "快速甩动的松手初速应超过死区并进入抛掷");
+
+    // 甩出进入抛掷：在屏幕边界内弹跳后落地回待机，位置不越界。
+    QTRY_COMPARE_WITH_TIMEOUT(window.mode(), pet::PetWindow::Mode::Idle, 20000);
+    QVERIFY(avail.contains(window.frameGeometry().center()));
+    QVERIFY(window.pos().x() >= startPos.x() - window.width());
+    QVERIFY(window.pos().x() <= avail.right());
+
+    // 下方慢速拖拽后松手（低于死区）：原地放下、不进入抛掷、位置落盘。
+    QSignalSpy committed(&window, &pet::PetWindow::positionCommitted);
+    const QPoint beforeSlow = window.pos();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230, 130));
+    for (int step = 1; step <= 4; ++step) {
+        QTest::mouseMove(&window, QPoint(230 + step * 8, 130));
+        QTest::qWait(120);
+    }
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230 + 4 * 8, 130));
+    QCOMPARE(window.mode(), pet::PetWindow::Mode::Idle);
+    QVERIFY(window.pos().x() > beforeSlow.x());
+    QTRY_VERIFY_WITH_TIMEOUT(committed.count() >= 1, 2000);
+    window.close();
+}
+
+void TestCore::settingsDialogEmitsAppliedConfig() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::Config base = pet::Config::defaults();
+    base.clickSoundVolume = 42;
+    base.clickShowSelfTalk = true;
+    base.selfTalkEnabled = true;
+    base.selfTalkMinInterval = 8.0;
+    base.selfTalkMaxInterval = 15.0;
+    base.selfTalkDurationSeconds = 4.5;
+    base.selfTalkTexts = {QStringLiteral("甲"), QStringLiteral("乙")};
+    base.dragPhysics = true;
+    base.throwStrength = QStringLiteral("crazy");
+    base.noMove = true;
+    base.facing = QStringLiteral("right");
+
+    pet::SettingsDialog dialog(assets, base);
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &cfg) {
+                         captured = cfg;
+                         called = true;
+                     });
+    dialog.accept();
+    QVERIFY(called);
+    QCOMPARE(captured.character, base.character);
+    QCOMPARE(captured.clickSoundVolume, 42);
+    QVERIFY(captured.clickShowSelfTalk);
+    QVERIFY(captured.selfTalkEnabled);
+    QCOMPARE(captured.selfTalkMinInterval, 8.0);
+    QCOMPARE(captured.selfTalkMaxInterval, 15.0);
+    QCOMPARE(captured.selfTalkDurationSeconds, 4.5);
+    QCOMPARE(captured.selfTalkTexts, (QStringList{QStringLiteral("甲"), QStringLiteral("乙")}));
+    QVERIFY(captured.dragPhysics);
+    QCOMPARE(captured.throwStrength, QStringLiteral("crazy"));
+    QVERIFY(captured.noMove);
+    QCOMPARE(captured.facing, QStringLiteral("right"));  // 快照字段原样带出，由控制器用主窗值覆盖
 }
 
 QTEST_MAIN(TestCore)

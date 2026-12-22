@@ -29,6 +29,19 @@ struct Config {
     QStringList selfTalkTexts;
     /// 气泡自动隐藏时长（秒，旧版键 self_talk_duration_seconds，默认 3.2）。
     double selfTalkDurationSeconds = 3.2;
+    /// 闲置自动自言自语节奏：随机间隔下限/上限（秒，旧版键 self_talk_min_interval /
+    /// self_talk_max_interval，默认 20 / 60，夹 5–3600，max ≥ min）。
+    double selfTalkMinInterval = 20.0;
+    double selfTalkMaxInterval = 60.0;
+    /// 朝向（"left" / "right"，旧版键 facing，默认 "left" 即不镜像；right 水平镜像）。
+    QString facing = QStringLiteral("left");
+    /// 自动走动禁止（旧版键 no_move，默认 false）。
+    bool noMove = false;
+    /// 拖拽物理（旧版键 drag_physics，默认 false=窗口直接跟随、松手原地放下；
+    /// true=弹簧跟随 + 按松手速度甩出（重力/弹跳/摩擦））。
+    bool dragPhysics = false;
+    /// 甩出力度档位（旧版键 throw_strength：gentle / standard / strong / crazy）。
+    QString throwStrength = QStringLiteral("standard");
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

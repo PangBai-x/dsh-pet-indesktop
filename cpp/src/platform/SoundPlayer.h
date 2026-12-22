@@ -4,15 +4,19 @@
 
 namespace pet {
 
-/// 平台音效播放（M1：点击音效）。Windows 走 winmm ``PlaySoundW`` 异步播放
-/// 标准 WAV（素材 ``assets/sounds/click.wav``）；其它平台或文件缺失返回
-/// false，调用方只记日志不阻断交互。
+/// 平台音效播放（M2a：点击音效，支持 0–100 音量）。
 ///
-/// 说明：音量（``click_sound_volume``）在 M1 暂不生效——PlaySound 没有
-/// 单次播放音量接口；完整音量/多音效池在 M3 音频引擎统一接管。
+/// Windows 走 winmm `waveOut` 异步直放 16-bit PCM WAV（按样本缩放音量）；
+/// 不引入 QtMultimedia（避免再带一套精简 FFmpeg 且与随包 FFmpeg 版本不同）。
+/// 非 Windows / 文件缺失 / 格式不支持返回 false，调用方只记日志不阻断交互。
 class SoundPlayer {
 public:
-    static bool playWav(const QString &absolutePath);
+    /// 播放 `absolutePath`（16-bit PCM WAV，单/双声道）。
+    /// `volumePercent` 0–100：0 静音（仍返回 true），100 原声；越界夹到 0–100。
+    static bool playWav(const QString &absolutePath, int volumePercent = 100);
+
+    /// 停止并释放 waveOut 设备（退出收口，幂等；析构也会调）。
+    static void shutdown();
 };
 
 }  // namespace pet

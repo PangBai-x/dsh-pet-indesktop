@@ -1,44 +1,59 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QIcon>
 #include <QImage>
+#include <QList>
 #include <QPixmap>
 #include <QPoint>
+#include <QPointF>
+#include <QVector>
 #include <QWidget>
 
 #include "core/CharacterLibrary.h"
 #include "core/Config.h"
+#include "core/Physics.h"
 
 class QMouseEvent;
 class QPaintEvent;
+class QTimer;
 
 namespace pet {
 
 class ClipPlayer;
 class SpeechBubble;
 
-/// 桌宠主窗（M1）：
+/// 桌宠主窗（M2a）：
 /// 无边框 / 透明背景 / 置顶 / 不进任务栏 / 不抢前台焦点；显示角色 webm 动画
-/// （保留 alpha，按 640×360 画布 × 0.72 缩放绘制）。
+/// （保留 alpha，按 640×360 画布 × 0.72 缩放绘制；`facing=right` 水平镜像）。
 ///
-/// 交互（与 Python 版口径对齐）：
+/// 交互：
 /// - 左键按在角色不透明像素上才开始拖动/点击（透明区不响应）；
-/// - 位移超过阈值 = 拖动：播放拖拽悬空动画（循环），松开回待机并落盘位置；
-/// - 未拖动 = 点击：随机播一条点击回应（一次性）+ 点击音效；若开启
-///   ``click_show_self_talk`` 再弹气泡。一次点击回应未结束（动画没播完或
+/// - 位移超过阈值 = 拖动：播拖拽悬空动画（循环），松开回待机并落盘位置；
+///   开启 `drag_physics` 时窗口弹簧跟随鼠标、松手按轨迹速度甩出（重力/弹跳/摩擦）；
+/// - 未拖动 = 点击：随机播一条点击回应（一次性）+ 点击音效（按 `click_sound_volume`）；
+///   若开启 `click_show_self_talk` 再弹气泡。一次点击回应未结束（动画没播完或
 ///   气泡还在屏上）时再次点击直接忽略（点击互动门禁）。
-/// - 右键菜单：隐藏到托盘 / 回到右下角 / 退出。
+/// - 待机行为链（每播完一圈待机动画掷骰，与旧 Python 版同概率）：
+///   30% 待机 / 10% 转向（播完翻转朝向）/ 40% 随机动作 / 20% 自动走动
+///   （按屏幕可达空间量化步幅、由解码帧驱动位置；`no_move` 时不走）。
+///   待机/转向按中线滞回带纠正朝向（朝向只跟随移动与转向，不由随机数翻转）。
+/// - 自动自言自语：`self_talk_enabled` 时按 [min,max] 随机间隔弹一条随机台词
+///   气泡，显示后下次间隔追加气泡时长。
+/// - 右键菜单：设置… / 隐藏到托盘 / 回到右下角 / 退出。
 class PetWindow : public QWidget {
     Q_OBJECT
 
 public:
+    enum class Mode { Idle, Click, Drag, Turn, Move, Action, Thrown };
+
     explicit PetWindow(QString assetsDir, QWidget *parent = nullptr);
     ~PetWindow() override;
 
-    /// 收口：停动画解码线程、收起气泡（退出/关闭时调用，幂等）。
+    /// 收口：停动画解码线程、收起气泡、停全部定时器（退出/关闭时调用，幂等）。
     void shutdown();
 
-    /// 应用配置（点击音效/点击自言自语开关与台词/气泡时长）。
+    /// 应用配置（角色/音效/点击自言自语/自动自言自语节奏/行为开关）。
     void applyConfig(const Config &cfg);
 
     /// 恢复窗口位置：合法（落在某个屏幕可见区域内）就照记录恢复，否则回默认右下角。
@@ -57,16 +72,33 @@ public:
     /// 触发一次点击回应（门禁生效/无点击素材时返回 false）。
     bool triggerClickReaction();
 
+    /// 自动行为入口（待机掷骰内部调用；也供测试/后续菜单直接触发）。
+    bool beginTurn();
+    bool beginRandomAction();
+    /// 计划一次走动；`clipName` 空 = 从 move/ 池随机。空间不足/无素材/物理中返回 false。
+    bool beginMove(const QString &clipName = QString());
+
+    Mode mode() const { return m_mode; }
+    /// 当前朝向："left"（原图）或 "right"（水平镜像）。
+    QString facingName() const { return m_facing; }
+    /// 自动自言自语是否已排程（定时器在跑）。
+    bool selfTalkScheduled() const;
+
     /// 当前头顶气泡控件（首次访问时创建）。
     SpeechBubble *bubble();
 
 signals:
-    /// 拖动结束（或「回到右下角」）后位置有变，由控制器落盘。
+    /// 拖动结束 / 移动到位 / 抛掷落地 /「回到右下角」后位置有变，由控制器落盘。
     void positionCommitted(QPoint pos);
+    /// 朝向翻转（转向播完或走动改变朝向），由控制器落盘。
+    void facingChanged(const QString &facing);
     void hideRequested();
     void quitRequested();
+    void settingsRequested();
     void clickReactionStarted(const QString &clipName);
     void animationError(const QString &message);
+    /// 自动自言自语显示了一句（日志/测试观察用）。
+    void selfTalkShown(const QString &text);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -84,9 +116,21 @@ private slots:
     void onClipFinished();
     void onClipFailed(const QString &error);
     void onBubbleHidden();
+    void onIdleRollTimeout();
+    void onSelfTalkTimeout();
+    void onPhysicsTick();
 
 private:
-    enum class Mode { Idle, Click, Drag };
+    struct MovePlan {
+        bool active = false;
+        QPointF startPos;
+        QPointF targetPos;
+        int loops = 1;
+        int framesPerLoop = 1;
+        int totalFrames = 1;
+        QVector<double> curve;
+        int framesPlayed = 0;
+    };
 
     QPoint defaultCornerPos() const;
     bool isOnSomeScreen(const QPoint &topLeft) const;
@@ -94,10 +138,26 @@ private:
     bool alphaHit(const QPoint &widgetPos) const;
     bool playClip(const QString &path, bool loop, Mode mode);
     void playIdle();
+    void scheduleIdleRoll(int durationMs);
+    void rescheduleIdleRollFromCurrent();
+    void rollNextAction();
     void updateModeForDrag();
+    void interruptAutoBehavior();
+    CharacterClip pickClip(const QList<CharacterClip> &clips,
+                           const QString &excludeName) const;
     QPoint bubbleAnchorGlobal() const;
     SpeechBubble *ensureBubble();
     void dismissBubble();
+    void scheduleSelfTalk(bool afterDisplay = false);
+    void cancelMovePlan();
+
+    /// 当前窗口所在屏的可用区 + 身体框局部矩形（已按 0.72 缩放）+ 身体中心可达界。
+    bool moveSpace(double *cx, double *left, double *right, QRect *availOut,
+                   QRect *bodyLocalOut) const;
+    void finishMove();
+
+    double nowSeconds() const;
+    void startThrow(double vx, double vy);
 
     QString m_assetsDir;
     QPixmap m_icon;
@@ -105,6 +165,10 @@ private:
     CharacterLibrary m_library;
     ClipPlayer *m_player = nullptr;
     SpeechBubble *m_bubble = nullptr;
+    QTimer *m_idleTimer = nullptr;
+    QTimer *m_selfTalkTimer = nullptr;
+    QTimer *m_physicsTimer = nullptr;
+    QElapsedTimer m_clock;
     QImage m_frame;
     QPoint m_suggestedPos{-1, -1};
     bool m_dragging = false;
@@ -118,6 +182,27 @@ private:
     bool m_clickBubbleActive = false;
     int m_lastClickIndex = -1;
     QString m_clickSoundPath;
+
+    // 动作池与朝向 / 计划
+    QString m_lastAnim;
+    QString m_currentClipPath;
+    QString m_facing = QStringLiteral("left");
+    MovePlan m_movePlan;
+
+    // 拖拽弹簧 + 抛掷
+    QPoint m_dragTarget;
+    double m_springX = 0.0;
+    double m_springY = 0.0;
+    double m_springVx = 0.0;
+    double m_springVy = 0.0;
+    QList<physics::TrailSample> m_dragTrail;
+    double m_throwPx = 0.0;
+    double m_throwPy = 0.0;
+    double m_throwVx = 0.0;
+    double m_throwVy = 0.0;
+    bool m_throwBounced = false;
+    physics::ThrowBounds m_throwBounds;
+    qint64 m_lastPhysicsNs = 0;
 };
 
 }  // namespace pet

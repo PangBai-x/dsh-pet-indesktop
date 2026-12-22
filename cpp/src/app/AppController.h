@@ -11,8 +11,9 @@ class QSystemTrayIcon;
 namespace pet {
 
 class PetWindow;
+class SettingsDialog;
 
-/// 应用控制器：配置读写 + 主窗 + 托盘 + 位置保存。
+/// 应用控制器：配置读写 + 主窗 + 托盘 + 设置页 + 位置/朝向保存。
 class AppController : public QObject {
     Q_OBJECT
 
@@ -30,11 +31,15 @@ private:
     void setupTray();
     void toggleWindow();
     void savePosition(const QPoint &pos);
+    void saveFacing(const QString &facing);
+    void openSettings();
+    void applySettings(const Config &cfg);
 
     LaunchPaths m_paths;
     ConfigStore m_config;
     PetWindow *m_window = nullptr;
     QSystemTrayIcon *m_tray = nullptr;
+    SettingsDialog *m_settings = nullptr;
 };
 
 }  // namespace pet

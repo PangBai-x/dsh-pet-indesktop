@@ -2,6 +2,7 @@
 
 #include <QCloseEvent>
 #include <QContextMenuEvent>
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
@@ -15,9 +16,11 @@
 #include <QShowEvent>
 #include <QStyle>
 #include <QStyleOption>
+#include <QTimer>
 
 #include "core/ClipPlayer.h"
 #include "core/Logging.h"
+#include "core/Movement.h"
 #include "platform/SoundPlayer.h"
 #include "ui/SpeechBubble.h"
 
@@ -28,6 +31,7 @@ constexpr int kCornerMarginX = 64;
 constexpr int kCornerMarginY = 96;
 constexpr int kDragThreshold = 5;
 constexpr int kHeadTopY = 60;  // 画布坐标（640×360）；manifest 缺失时的气泡锚点
+constexpr int kPhysicsTickMs = 16;
 
 int displayWidth() {
     return qRound(CharacterLibrary::kCanvasWidth * CharacterLibrary::kDefaultScale);
@@ -38,7 +42,12 @@ int displayHeight() {
 }  // namespace
 
 PetWindow::PetWindow(QString assetsDir, QWidget *parent)
-    : QWidget(parent), m_assetsDir(std::move(assetsDir)), m_player(new ClipPlayer(this)) {
+    : QWidget(parent),
+      m_assetsDir(std::move(assetsDir)),
+      m_player(new ClipPlayer(this)),
+      m_idleTimer(new QTimer(this)),
+      m_selfTalkTimer(new QTimer(this)),
+      m_physicsTimer(new QTimer(this)) {
     // 无边框 + 置顶 + 工具窗（Windows 上是 WS_EX_TOOLWINDOW，不进任务栏/Alt-Tab）
     // + 不抢焦点（点击桌宠不应把用户正在用的窗口顶掉前台）。
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool |
@@ -48,6 +57,15 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent)
     setAutoFillBackground(false);
     setFixedSize(displayWidth(), displayHeight());
     setWindowTitle(QStringLiteral("鲸鱼娘 · C++"));
+
+    m_clock.start();
+
+    m_idleTimer->setSingleShot(true);
+    m_selfTalkTimer->setSingleShot(true);
+    m_physicsTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_idleTimer, &QTimer::timeout, this, &PetWindow::onIdleRollTimeout);
+    connect(m_selfTalkTimer, &QTimer::timeout, this, &PetWindow::onSelfTalkTimeout);
+    connect(m_physicsTimer, &QTimer::timeout, this, &PetWindow::onPhysicsTick);
 
     const QString iconPath = QDir(m_assetsDir).filePath(QStringLiteral("icon.ico"));
     if (!m_assetsDir.isEmpty() && QFileInfo::exists(iconPath))
@@ -73,6 +91,10 @@ PetWindow::~PetWindow() {
 }
 
 void PetWindow::shutdown() {
+    m_idleTimer->stop();
+    m_selfTalkTimer->stop();
+    m_physicsTimer->stop();
+    m_movePlan.active = false;
     if (m_bubble != nullptr)
         m_bubble->dismiss();
     if (m_player != nullptr)
@@ -81,12 +103,16 @@ void PetWindow::shutdown() {
 
 void PetWindow::applyConfig(const Config &cfg) {
     m_cfg = cfg;
-    // 换角色时重扫素材（并存期只在启动时应用一次）。
+    if (!m_started)
+        m_facing = cfg.facing == QLatin1String("right") ? QStringLiteral("right")
+                                                        : QStringLiteral("left");
+    // 换角色时重扫素材。
     if (CharacterLibrary::canonicalId(cfg.character) != m_library.characterId()) {
         QString error;
         if (!m_library.load(m_assetsDir, cfg.character, &error))
             qWarning().noquote() << "切换角色素材失败：" << error;
         m_frame = QImage();
+        m_movePlan.active = false;
         m_started = false;
         if (isVisible()) {
             m_started = true;
@@ -94,6 +120,7 @@ void PetWindow::applyConfig(const Config &cfg) {
         }
         update();
     }
+    scheduleSelfTalk(false);
 }
 
 QPoint PetWindow::defaultCornerPos() const {
@@ -135,6 +162,10 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
 
     if (!m_frame.isNull()) {
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        if (m_facing == QLatin1String("right")) {
+            painter.translate(width(), 0);
+            painter.scale(-1.0, 1.0);
+        }
         painter.drawImage(rect(), m_frame);
         return;
     }
@@ -170,7 +201,9 @@ bool PetWindow::alphaHit(const QPoint &widgetPos) const {
     if (widgetPos.x() < 0 || widgetPos.y() < 0 || widgetPos.x() >= width() ||
         widgetPos.y() >= height())
         return false;
-    const int fx = qBound(0, widgetPos.x() * m_frame.width() / width(), m_frame.width() - 1);
+    const int hitX = m_facing == QLatin1String("right") ? width() - 1 - widgetPos.x()
+                                                       : widgetPos.x();
+    const int fx = qBound(0, hitX * m_frame.width() / width(), m_frame.width() - 1);
     const int fy = qBound(0, widgetPos.y() * m_frame.height() / height(), m_frame.height() - 1);
     return qAlpha(m_frame.pixel(fx, fy)) >= 16;
 }
@@ -178,6 +211,7 @@ bool PetWindow::alphaHit(const QPoint &widgetPos) const {
 bool PetWindow::playClip(const QString &path, bool loop, Mode mode) {
     if (path.isEmpty())
         return false;
+    m_idleTimer->stop();
     QString error;
     if (!m_player->playFile(path, loop, 0, &error)) {
         qWarning().noquote() << "播放动画失败：" << error;
@@ -185,17 +219,282 @@ bool PetWindow::playClip(const QString &path, bool loop, Mode mode) {
         return false;
     }
     m_mode = mode;
+    m_currentClipPath = path;
     return true;
 }
 
-void PetWindow::playIdle() {
-    if (m_library.idleClip().path.isEmpty())
+void PetWindow::scheduleIdleRoll(int durationMs) {
+    m_idleTimer->stop();
+    if (durationMs <= 0 || !isVisible() || m_dragging || m_mode != Mode::Idle)
         return;
-    if (!playClip(m_library.idleClip().path, true, Mode::Idle))
+    m_idleTimer->start(qMax(200, durationMs));
+}
+
+void PetWindow::rescheduleIdleRollFromCurrent() {
+    const double duration = m_player->clipInfo().durationSeconds;
+    if (duration > 0.0)
+        scheduleIdleRoll(static_cast<int>(duration * 1000.0 + 0.5));
+    else
+        m_idleTimer->stop();
+}
+
+void PetWindow::playIdle() {
+    const QString idlePath = m_library.idleClip().path;
+    if (idlePath.isEmpty())
+        return;
+    if (m_mode == Mode::Idle && m_currentClipPath == idlePath && m_player->isPlaying()) {
+        rescheduleIdleRollFromCurrent();  // 同一待机素材续播：不重启，只重开掷骰计时
+        return;
+    }
+    if (!playClip(idlePath, true, Mode::Idle)) {
         qWarning() << "待机动画无法播放，保留当前画面";
+        return;
+    }
+    rescheduleIdleRollFromCurrent();
+}
+
+void PetWindow::onIdleRollTimeout() {
+    if (m_mode != Mode::Idle || !isVisible() || m_dragging)
+        return;
+    rollNextAction();
+}
+
+CharacterClip PetWindow::pickClip(const QList<CharacterClip> &clips,
+                                  const QString &excludeName) const {
+    if (clips.isEmpty())
+        return CharacterClip();
+    int index = QRandomGenerator::global()->bounded(static_cast<int>(clips.size()));
+    if (clips.size() > 1 && clips.at(index).name == excludeName)
+        index = (index + 1) % static_cast<int>(clips.size());
+    return clips.at(index);
+}
+
+void PetWindow::rollNextAction() {
+    const bool hasTurns = !m_library.turnClips().isEmpty();
+    const bool hasActs = !m_library.randomClips().isEmpty();
+    const bool hasMoves = !m_library.moveClips().isEmpty();
+    if (!hasActs) {
+        // 没有随机动作素材：待机链退化（只继续待机）。
+        playIdle();
+        return;
+    }
+
+    double cx = 0.0;
+    double left = 0.0;
+    double right = 0.0;
+    QString want;
+    if (moveSpace(&cx, &left, &right, nullptr, nullptr))
+        want = movement::inwardFacing(cx, left, right);
+
+    const double roll = QRandomGenerator::global()->generateDouble();
+    if (roll < movement::kProbIdle) {
+        if (!want.isEmpty() && want != m_facing && hasTurns && beginTurn())
+            return;
+        playIdle();
+        return;
+    }
+    if (roll < movement::kProbTurn) {
+        if (hasTurns && (want.isEmpty() || want != m_facing) && beginTurn())
+            return;
+        playIdle();
+        return;
+    }
+    if (roll < movement::kProbAction) {
+        if (beginRandomAction())
+            return;
+        playIdle();
+        return;
+    }
+    if (!m_cfg.noMove && hasMoves && beginMove())
+        return;
+    if (!beginRandomAction())
+        playIdle();
+}
+
+bool PetWindow::beginTurn() {
+    if (m_library.turnClips().isEmpty() || m_dragging || m_mode == Mode::Drag ||
+        m_mode == Mode::Thrown)
+        return false;
+    const CharacterClip clip = pickClip(m_library.turnClips(), m_lastAnim);
+    if (!playClip(clip.path, false, Mode::Turn))
+        return false;
+    m_lastAnim = clip.name;
+    return true;
+}
+
+bool PetWindow::beginRandomAction() {
+    if (m_library.randomClips().isEmpty() || m_dragging || m_mode == Mode::Drag ||
+        m_mode == Mode::Thrown)
+        return false;
+    const CharacterClip clip = pickClip(m_library.randomClips(), m_lastAnim);
+    if (!playClip(clip.path, false, Mode::Action))
+        return false;
+    m_lastAnim = clip.name;
+    return true;
+}
+
+bool PetWindow::moveSpace(double *cx, double *left, double *right, QRect *availOut,
+                          QRect *bodyLocalOut) const {
+    const QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (screen == nullptr)
+        screen = QGuiApplication::primaryScreen();
+    if (screen == nullptr)
+        return false;
+    const QRect avail = screen->availableGeometry();
+
+    QRect bodyLocal;
+    const QRect box = m_library.bodyBox();
+    if (box.isValid()) {
+        bodyLocal = QRect(qRound(box.x() * CharacterLibrary::kDefaultScale),
+                          qRound(box.y() * CharacterLibrary::kDefaultScale),
+                          qRound(box.width() * CharacterLibrary::kDefaultScale),
+                          qRound(box.height() * CharacterLibrary::kDefaultScale));
+    } else {
+        bodyLocal = QRect(width() / 4, height() / 4, width() / 2, height() / 2);
+    }
+    if (bodyLocal.width() <= 0 || bodyLocal.height() <= 0)
+        return false;
+
+    const movement::Reach reach = movement::bodyReach(
+        avail.left(), avail.right(), x() + bodyLocal.x(), bodyLocal.width());
+    if (cx != nullptr)
+        *cx = reach.cx;
+    if (left != nullptr)
+        *left = reach.leftBound;
+    if (right != nullptr)
+        *right = reach.rightBound;
+    if (availOut != nullptr)
+        *availOut = avail;
+    if (bodyLocalOut != nullptr)
+        *bodyLocalOut = bodyLocal;
+    return true;
+}
+
+void PetWindow::cancelMovePlan() {
+    m_movePlan.active = false;
+}
+
+bool PetWindow::beginMove(const QString &clipName) {
+    if (m_mode == Mode::Drag || m_mode == Mode::Thrown || m_dragging)
+        return false;
+    if (m_library.moveClips().isEmpty())
+        return false;
+
+    double cx = 0.0;
+    double left = 0.0;
+    double right = 0.0;
+    QRect avail;
+    QRect bodyLocal;
+    if (!moveSpace(&cx, &left, &right, &avail, &bodyLocal))
+        return false;
+
+    const int dir = movement::chooseMoveDirection(cx, left, right);
+    if (dir == 0)
+        return false;
+    const double room = dir < 0 ? (cx - left) : (right - cx);
+    if (room < movement::kMinDistancePx)
+        return false;
+
+    CharacterClip clip;
+    if (!clipName.isEmpty()) {
+        for (const CharacterClip &c : m_library.moveClips()) {
+            if (c.name == clipName) {
+                clip = c;
+                break;
+            }
+        }
+        if (clip.path.isEmpty())
+            return false;
+    } else {
+        clip = pickClip(m_library.moveClips(), QString());
+    }
+
+    // 元信息探测（只开容器，毫秒级）；duration 未就绪（<=0）本轮放弃移动。
+    media::ClipInfo info;
+    QString probeError;
+    if (!ClipPlayer::probe(clip.path, &info, nullptr, &probeError)) {
+        qWarning().noquote() << "移动素材探测失败：" << probeError;
+        return false;
+    }
+    const double loopDuration = info.durationSeconds;
+    if (loopDuration <= 0.0)
+        return false;
+
+    const double stride = m_library.moveStride(clip.name) * CharacterLibrary::kDefaultScale;
+    const int maxDistance =
+        qMax(static_cast<int>(movement::kMinDistancePx),
+             static_cast<int>(qMin(movement::kMaxDistancePx, room)));
+    const int wantedDistance =
+        QRandomGenerator::global()->bounded(static_cast<int>(movement::kMinDistancePx),
+                                            maxDistance + 1);
+    const movement::QuantizedMove quantized =
+        movement::quantizeMove(wantedDistance, stride, room, loopDuration);
+
+    const double startBodyTopY = y() + bodyLocal.y();
+    const double targetBodyTopY =
+        movement::wanderTargetY(startBodyTopY, avail.top(), avail.bottom(), bodyLocal.height());
+    const double targetCx = cx + dir * quantized.distance;
+    const QPointF targetPos(qRound(targetCx - bodyLocal.width() / 2.0) - bodyLocal.x(),
+                            qRound(targetBodyTopY) - bodyLocal.y());
+
+    if (!playClip(clip.path, /*loop=*/true, Mode::Move))
+        return false;
+    m_lastAnim = clip.name;
+
+    const QString newFacing = dir > 0 ? QStringLiteral("right") : QStringLiteral("left");
+    if (newFacing != m_facing) {
+        m_facing = newFacing;
+        update();
+        emit facingChanged(m_facing);
+    }
+
+    const int framesPerLoop =
+        qMax(1, static_cast<int>(qRound(info.durationSeconds * info.fps)));
+    m_movePlan = MovePlan();
+    m_movePlan.active = true;
+    m_movePlan.startPos = QPointF(pos());
+    m_movePlan.targetPos = targetPos;
+    m_movePlan.loops = quantized.loops;
+    m_movePlan.framesPerLoop = framesPerLoop;
+    m_movePlan.totalFrames = qMax(1, framesPerLoop * quantized.loops);
+    m_movePlan.curve = m_library.moveCurve(clip.name);
+    m_movePlan.framesPlayed = 0;
+    qInfo().noquote() << QStringLiteral("开始走动：%1 方向=%2 圈数=%3 位移=%4px 目标=%5,%6")
+                             .arg(clip.name, dir < 0 ? QStringLiteral("左") : QStringLiteral("右"))
+                             .arg(quantized.loops)
+                             .arg(qRound(quantized.distance))
+                             .arg(qRound(targetPos.x()))
+                             .arg(qRound(targetPos.y()));
+    return true;
+}
+
+void PetWindow::finishMove() {
+    if (!m_movePlan.active)
+        return;
+    m_movePlan.active = false;
+    const QPoint target(qRound(m_movePlan.targetPos.x()), qRound(m_movePlan.targetPos.y()));
+    if (target != pos())
+        move(target);
+    m_suggestedPos = pos();
+    emit positionCommitted(pos());
+    qInfo().noquote() << QStringLiteral("走动到位：%1,%2").arg(pos().x()).arg(pos().y());
+    playIdle();
 }
 
 void PetWindow::onClipFrame(const QImage &frame) {
+    if (m_mode == Mode::Move && m_movePlan.active) {
+        ++m_movePlan.framesPlayed;
+        const double progress = movement::moveProgressAtFrames(
+            m_movePlan.curve, m_movePlan.framesPerLoop, m_movePlan.loops,
+            static_cast<double>(m_movePlan.framesPlayed));
+        const QPointF p =
+            m_movePlan.startPos + (m_movePlan.targetPos - m_movePlan.startPos) * progress;
+        const QPoint target(qRound(p.x()), qRound(p.y()));
+        if (target != pos())
+            move(target);
+        if (m_movePlan.framesPlayed >= m_movePlan.totalFrames)
+            finishMove();
+    }
     m_frame = frame;
     update();
 }
@@ -209,9 +508,30 @@ void PetWindow::onClipFinished() {
         return;
     }
     if (m_mode == Mode::Drag) {
-        // 拖拽动画正常是循环的；万一被当成一次性播完，回待机。
+        // 拖拽动画正常是循环的；万一被当成一次性播完，松开时再回待机。
         m_mode = Mode::Idle;
         if (!m_dragging)
+            playIdle();
+        return;
+    }
+    if (m_mode == Mode::Turn) {
+        // 转向播完才翻朝向（画面已转向，此刻翻无跳变）。
+        m_facing = m_facing == QLatin1String("left") ? QStringLiteral("right")
+                                                      : QStringLiteral("left");
+        update();
+        emit facingChanged(m_facing);
+        playIdle();
+        return;
+    }
+    if (m_mode == Mode::Action) {
+        playIdle();
+        return;
+    }
+    if (m_mode == Mode::Move) {
+        // 循环素材正常不会 finished；万一一次性播完也收口到目标。
+        if (m_movePlan.active)
+            finishMove();
+        else
             playIdle();
     }
 }
@@ -219,6 +539,7 @@ void PetWindow::onClipFinished() {
 void PetWindow::onClipFailed(const QString &error) {
     qWarning().noquote() << "动画解码失败：" << error;
     emit animationError(error);
+    m_movePlan.active = false;
     if (m_mode == Mode::Click) {
         m_mode = Mode::Idle;
         m_clickReactionActive = false;
@@ -227,6 +548,9 @@ void PetWindow::onClipFailed(const QString &error) {
         m_mode = Mode::Idle;
         if (!m_dragging)
             playIdle();
+    } else if (m_mode == Mode::Turn || m_mode == Mode::Action || m_mode == Mode::Move) {
+        m_mode = Mode::Idle;
+        playIdle();
     }
 }
 
@@ -240,6 +564,10 @@ SpeechBubble *PetWindow::ensureBubble() {
 
 SpeechBubble *PetWindow::bubble() {
     return ensureBubble();
+}
+
+bool PetWindow::selfTalkScheduled() const {
+    return m_selfTalkTimer != nullptr && m_selfTalkTimer->isActive();
 }
 
 void PetWindow::dismissBubble() {
@@ -259,11 +587,45 @@ void PetWindow::onBubbleHidden() {
         m_clickReactionActive = false;
 }
 
+void PetWindow::scheduleSelfTalk(bool afterDisplay) {
+    if (m_selfTalkTimer == nullptr)
+        return;
+    m_selfTalkTimer->stop();
+    if (!m_cfg.selfTalkEnabled || m_cfg.selfTalkTexts.isEmpty())
+        return;
+    const double lo = qMax(5.0, m_cfg.selfTalkMinInterval);
+    const double hi = qMax(lo, m_cfg.selfTalkMaxInterval);
+    double delay = lo + QRandomGenerator::global()->generateDouble() * (hi - lo);
+    if (afterDisplay)
+        delay += m_cfg.selfTalkDurationSeconds;
+    m_selfTalkTimer->start(qMax(1000, static_cast<int>(qRound(delay * 1000.0))));
+}
+
+void PetWindow::onSelfTalkTimeout() {
+    bool displayed = false;
+    const bool blocked = m_dragging || m_mode == Mode::Click || m_mode == Mode::Drag ||
+                         m_mode == Mode::Thrown || m_clickReactionActive;
+    if (m_cfg.selfTalkEnabled && !m_cfg.selfTalkTexts.isEmpty() && isVisible() && !blocked) {
+        const QString text = m_cfg.selfTalkTexts.at(
+            QRandomGenerator::global()->bounded(static_cast<int>(m_cfg.selfTalkTexts.size())));
+        const int durationMs = qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
+        SpeechBubble *speech = ensureBubble();
+        speech->showText(text, bubbleAnchorGlobal(), durationMs);
+        displayed = true;
+        emit selfTalkShown(text);
+        qInfo().noquote() << "自动自言自语：" << text;
+    }
+    scheduleSelfTalk(displayed);
+}
+
 bool PetWindow::triggerClickReaction() {
-    if (m_clickReactionActive)
+    if (m_clickReactionActive || m_mode == Mode::Thrown)
         return false;
     if (m_library.clickClips().isEmpty())
         return false;
+
+    m_movePlan.active = false;
+    m_idleTimer->stop();
 
     const QList<CharacterClip> &clips = m_library.clickClips();
     int index = QRandomGenerator::global()->bounded(static_cast<int>(clips.size()));
@@ -275,11 +637,15 @@ bool PetWindow::triggerClickReaction() {
     m_clickReactionActive = true;
     m_clickBubbleActive = false;
     const bool clipStarted = playClip(clip.path, false, Mode::Click);
-    if (clipStarted)
+    if (clipStarted) {
+        m_lastAnim = clip.name;
         emit clickReactionStarted(clip.name);
+    }
 
-    if (m_cfg.clickSoundEnabled)
-        SoundPlayer::playWav(m_clickSoundPath);
+    if (m_cfg.clickSoundEnabled) {
+        if (!SoundPlayer::playWav(m_clickSoundPath, m_cfg.clickSoundVolume))
+            qWarning().noquote() << "点击音效播放失败：" << m_clickSoundPath;
+    }
 
     bool bubbleShown = false;
     if (m_cfg.clickShowSelfTalk && !m_cfg.selfTalkTexts.isEmpty()) {
@@ -300,35 +666,142 @@ bool PetWindow::triggerClickReaction() {
     return true;
 }
 
+void PetWindow::interruptAutoBehavior() {
+    m_movePlan.active = false;
+    m_idleTimer->stop();
+    if (m_mode == Mode::Thrown) {
+        m_physicsTimer->stop();
+        m_mode = Mode::Idle;
+    }
+}
+
+void PetWindow::updateModeForDrag() {
+    if (m_mode == Mode::Drag)
+        return;
+    m_clickReactionActive = false;
+    m_clickBubbleActive = false;
+    m_movePlan.active = false;
+    m_idleTimer->stop();
+    if (!m_library.dragClip().path.isEmpty()) {
+        if (!playClip(m_library.dragClip().path, true, Mode::Drag)) {
+            m_mode = Mode::Idle;
+            playIdle();
+        }
+        return;
+    }
+    playIdle();  // 没有拖拽素材：把正在播的动画换回待机
+}
+
+double PetWindow::nowSeconds() const {
+    return static_cast<double>(m_clock.nsecsElapsed()) / 1e9;
+}
+
+void PetWindow::startThrow(double vx, double vy) {
+    const QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (screen == nullptr)
+        screen = QGuiApplication::primaryScreen();
+    const QRect avail = screen != nullptr
+                            ? screen->availableGeometry()
+                            : QRect(pos().x() - 2000, pos().y() - 2000, width() + 4000,
+                                    height() + 4000);
+    m_throwBounds.left = avail.left();
+    m_throwBounds.top = avail.top();
+    m_throwBounds.right = qMax(avail.left(), avail.right() - width() + 1);
+    m_throwBounds.bottom = qMax(avail.top(), avail.bottom() - height() + 1);
+    m_throwPx = x();
+    m_throwPy = y();
+    m_throwVx = vx;
+    m_throwVy = vy;
+    m_throwBounced = false;
+    m_mode = Mode::Thrown;
+    m_lastPhysicsNs = m_clock.nsecsElapsed();
+    m_physicsTimer->start(kPhysicsTickMs);
+    qInfo().noquote() << QStringLiteral("甩出：v=(%1,%2) px/s").arg(qRound(vx)).arg(qRound(vy));
+}
+
+void PetWindow::onPhysicsTick() {
+    const qint64 nowNs = m_clock.nsecsElapsed();
+    double dt = static_cast<double>(nowNs - m_lastPhysicsNs) / 1e9;
+    m_lastPhysicsNs = nowNs;
+    dt = qBound(0.0, dt, 0.05);
+    if (dt <= 0.0)
+        return;
+
+    if (m_dragging && m_cfg.dragPhysics && m_mode != Mode::Thrown) {
+        // 过阻尼弹簧跟随鼠标目标（拖拽手感：跟手但不硬绑）。
+        m_springVx = physics::springVelocity(m_springVx, m_springX, m_dragTarget.x(), dt);
+        m_springVy = physics::springVelocity(m_springVy, m_springY, m_dragTarget.y(), dt);
+        m_springX += m_springVx * dt;
+        m_springY += m_springVy * dt;
+        const QPoint p(qRound(m_springX), qRound(m_springY));
+        if (p != pos())
+            move(p);
+        const double t = static_cast<double>(nowNs) / 1e9;
+        m_dragTrail.append(physics::TrailSample{t, static_cast<double>(p.x()),
+                                                static_cast<double>(p.y())});
+        while (!m_dragTrail.isEmpty() &&
+               m_dragTrail.first().t < t - physics::kTrailKeepSeconds)
+            m_dragTrail.removeFirst();
+        return;
+    }
+
+    if (m_mode == Mode::Thrown) {
+        physics::ThrowState state;
+        state.px = m_throwPx;
+        state.py = m_throwPy;
+        state.vx = m_throwVx;
+        state.vy = m_throwVy;
+        state.bounced = m_throwBounced;
+        state = physics::throwStep(state, dt, m_throwBounds);
+        m_throwPx = state.px;
+        m_throwPy = state.py;
+        m_throwVx = state.vx;
+        m_throwVy = state.vy;
+        m_throwBounced = state.bounced;
+        const QPoint p(qRound(m_throwPx), qRound(m_throwPy));
+        if (p != pos())
+            move(p);
+        if (physics::isAtRest(state, m_throwBounds.bottom)) {
+            m_physicsTimer->stop();
+            m_mode = Mode::Idle;
+            m_suggestedPos = pos();
+            emit positionCommitted(pos());
+            qInfo().noquote() << QStringLiteral("抛掷落地：%1,%2").arg(pos().x()).arg(pos().y());
+            playIdle();
+        }
+        return;
+    }
+
+    m_physicsTimer->stop();
+}
+
 void PetWindow::mousePressEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
         if (!alphaHit(event->position().toPoint())) {
             event->ignore();  // 透明区域不响应点击（右键菜单仍可用）
             return;
         }
+        interruptAutoBehavior();
         m_dragging = true;
         m_dragMoved = false;
         m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
         m_pressGlobal = event->globalPosition().toPoint();
+        if (m_cfg.dragPhysics) {
+            m_dragTarget = pos();
+            m_springX = static_cast<double>(x());
+            m_springY = static_cast<double>(y());
+            m_springVx = 0.0;
+            m_springVy = 0.0;
+            m_dragTrail.clear();
+            m_dragTrail.append(physics::TrailSample{nowSeconds(), static_cast<double>(x()),
+                                                    static_cast<double>(y())});
+            m_lastPhysicsNs = m_clock.nsecsElapsed();
+            m_physicsTimer->start(kPhysicsTickMs);
+        }
         event->accept();
         return;
     }
     QWidget::mousePressEvent(event);
-}
-
-void PetWindow::updateModeForDrag() {
-    if (m_mode == Mode::Drag)
-        return;
-    const bool hadClick = m_mode == Mode::Click;
-    m_clickReactionActive = false;
-    m_clickBubbleActive = false;
-    if (!m_library.dragClip().path.isEmpty()) {
-        if (!playClip(m_library.dragClip().path, true, Mode::Drag))
-            m_mode = Mode::Idle;
-        return;
-    }
-    if (hadClick)
-        playIdle();  // 没有拖拽素材：把正在播的点击回应换回待机
 }
 
 void PetWindow::mouseMoveEvent(QMouseEvent *event) {
@@ -342,12 +815,14 @@ void PetWindow::mouseMoveEvent(QMouseEvent *event) {
             m_dragMoved = true;
             updateModeForDrag();
         }
-        const QPoint target = global - m_dragOffset;
-        if (target != pos()) {
-            move(target);
-            if (m_bubble != nullptr && m_bubble->isVisible())
-                m_bubble->moveAnchor(bubbleAnchorGlobal());
+        if (m_cfg.dragPhysics) {
+            m_dragTarget = global - m_dragOffset;
+            event->accept();
+            return;
         }
+        const QPoint target = global - m_dragOffset;
+        if (target != pos())
+            move(target);
         event->accept();
         return;
     }
@@ -361,10 +836,28 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
         if (m_dragMoved) {
             m_dragMoved = false;
             m_suggestedPos = pos();
-            emit positionCommitted(pos());
+            if (m_cfg.dragPhysics) {
+                m_physicsTimer->stop();
+                const physics::Velocity velocity = physics::estimateReleaseVelocity(
+                    m_dragTrail, nowSeconds(), physics::throwSpeedCap(m_cfg.throwStrength));
+                m_dragTrail.clear();
+                if (velocity.speed() >= physics::kDeadZoneSpeed) {
+                    startThrow(velocity.vx, velocity.vy);
+                    return;
+                }
+                m_mode = Mode::Idle;
+                emit positionCommitted(pos());
+                playIdle();
+                return;
+            }
             m_mode = Mode::Idle;
+            emit positionCommitted(pos());
             playIdle();
             return;
+        }
+        if (m_physicsTimer->isActive()) {
+            m_physicsTimer->stop();
+            m_dragTrail.clear();
         }
         triggerClickReaction();
         return;
@@ -379,12 +872,16 @@ void PetWindow::contextMenuEvent(QContextMenuEvent *event) {
 
 void PetWindow::showContextMenu(const QPoint &globalPos) {
     QMenu menu(this);
+    QAction *settingsAct = menu.addAction(QStringLiteral("设置…"));
+    menu.addSeparator();
     QAction *toggleAct = menu.addAction(QStringLiteral("隐藏到托盘"));
     QAction *cornerAct = menu.addAction(QStringLiteral("回到右下角"));
     menu.addSeparator();
     QAction *quitAct = menu.addAction(QStringLiteral("退出"));
     QAction *picked = menu.exec(globalPos);
-    if (picked == toggleAct) {
+    if (picked == settingsAct) {
+        emit settingsRequested();
+    } else if (picked == toggleAct) {
         emit hideRequested();
     } else if (picked == cornerAct) {
         resetToDefaultCorner();
@@ -406,12 +903,26 @@ void PetWindow::showEvent(QShowEvent *event) {
             playIdle();
         else
             qWarning() << "没有可播放的角色素材，显示占位";
+    } else {
+        // 从托盘恢复：继续待机（同一素材续播只重开掷骰计时）。
+        playIdle();
     }
     if (m_bubble != nullptr && m_bubble->isVisible())
         m_bubble->moveAnchor(bubbleAnchorGlobal());
+    scheduleSelfTalk(false);
 }
 
 void PetWindow::hideEvent(QHideEvent *event) {
+    m_idleTimer->stop();
+    m_selfTalkTimer->stop();
+    if (m_physicsTimer->isActive()) {
+        m_physicsTimer->stop();
+        if (m_mode == Mode::Thrown)
+            m_mode = Mode::Idle;
+    }
+    m_dragging = false;
+    m_dragMoved = false;
+    m_movePlan.active = false;
     if (m_bubble != nullptr)
         m_bubble->dismiss();
     QWidget::hideEvent(event);

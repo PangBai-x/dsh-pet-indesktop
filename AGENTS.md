@@ -233,14 +233,14 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.86` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7477 passed / 0 failed / 15 skipped** (collected 7492,
-  full parallel rerun on 4.4.86 after the last doc edits, 2026-12-23, 173.8 s);
-  **v4.4.86 is NOT packaged and NO software Release exists** (old releases
+  grow a changelog here): version `v4.4.87` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7479 passed / 0 failed / 15 skipped** (collected 7494,
+  full parallel rerun on 4.4.87 after the last doc edits, 2026-12-23, 174.1 s);
+  **v4.4.87 is NOT packaged and NO software Release exists** (old releases
   v4.4.61–v4.4.77 were withdrawn on 2026-12-22; only the `assets-v1` asset
   release remains; product name `dsh-pet-standalone`, data dir keeps the old
   name); license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + FFmpeg 8.1 LGPL `libvpx-vp9`, M1) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + FFmpeg 8.1 LGPL `libvpx-vp9`, M2a) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -250,7 +250,11 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
-  (a0000) 4.4.86: C++ M1 — idle/click/drag webm animation renders with
+  (a00000) 4.4.87: C++ M2a — idle action chain (30/10/40/20 roll: idle / turn / random action / auto move with stride-quantized
+  distance and per-frame curve), drag physics (spring follow, release velocity estimate, throw + gravity/bounce/friction),
+  auto self-talk timer, settings dialog (character / click sound volume / self-talk / behaviour), click sound volume via
+  winmm waveOut; `--self-test` 51 PASS, Qt Test 25 passed, deploy `build/deploy-m2a` 158 MB / WS ~56 MB; see
+  `docs/PR-REPORT-CPP-REWRITE-M2A-4.4.87-2026-12-23.md`; (a0000) 4.4.86: C++ M1 — idle/click/drag webm animation renders with
   transparent background, click reaction plays with click sound and is
   ignored while still active (clip or bubble), drag follows cursor and
   returns to idle, `--self-test` 33 PASS, deploy 157 MB / WS ~55 MB; see
@@ -285,6 +289,7 @@ permission rather than treating errno 1 as a product failure.
   `dafeiyu-2.0.0-640x360.zip` still installs and its card reads 海沫 · dafeiyu-2.0.0;
   (e) 4.4.78: with DSH unreachable the AI chat shows empty state (no cached
   conversations) and switching sessions no longer freezes the window — reports
+  `docs/PR-REPORT-CPP-REWRITE-M2A-4.4.87-2026-12-23.md`,
   `docs/PR-REPORT-CPP-REWRITE-M1-4.4.86-2026-12-23.md`,
   `docs/PR-REPORT-CPP-REWRITE-M0-4.4.85-2026-12-23.md`,
   `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`,

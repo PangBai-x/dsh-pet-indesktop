@@ -1,0 +1,50 @@
+#pragma once
+
+#include <QDialog>
+
+#include "core/Config.h"
+
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QPlainTextEdit;
+class QSpinBox;
+
+namespace pet {
+
+/// 设置页（M2a）：角色、点击音效（开关/音量）、点击自言自语、自动自言自语
+/// （开关/间隔/气泡时长/台词）、行为（拖拽物理/甩出力度/禁止自动走动）。
+///
+/// 弹窗编辑一份配置副本，保存时发 `settingsApplied`；调用方落盘并应用到主窗。
+/// 朝向/窗口位置由主窗实时持有，调用方保存时以主窗为准（避免旧快照覆盖）。
+class SettingsDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    SettingsDialog(const QString &assetsDir, const Config &current, QWidget *parent = nullptr);
+
+signals:
+    void settingsApplied(const Config &cfg);
+
+public slots:
+    void accept() override;
+
+private:
+    void collectCharacters(const QString &assetsDir, const QString &currentId);
+
+    Config m_base;
+    QComboBox *m_character = nullptr;
+    QCheckBox *m_clickSoundEnabled = nullptr;
+    QSpinBox *m_clickSoundVolume = nullptr;
+    QCheckBox *m_clickShowSelfTalk = nullptr;
+    QCheckBox *m_selfTalkEnabled = nullptr;
+    QDoubleSpinBox *m_selfTalkMin = nullptr;
+    QDoubleSpinBox *m_selfTalkMax = nullptr;
+    QDoubleSpinBox *m_selfTalkDuration = nullptr;
+    QPlainTextEdit *m_selfTalkTexts = nullptr;
+    QCheckBox *m_dragPhysics = nullptr;
+    QComboBox *m_throwStrength = nullptr;
+    QCheckBox *m_noMove = nullptr;
+};
+
+}  // namespace pet

@@ -111,7 +111,58 @@ bool CharacterLibrary::load(const QString &assetsDir, const QString &characterId
             m_headBox = boxFromJson(obj, QStringLiteral("head_box"));
         }
     }
+
+    // move_strides.json（可选）：每移动动画的步幅与圈内逐帧位移曲线。
+    // "_comment" 等非对象/无 stride 项直接忽略（与旧版库加载口径一致）。
+    QFile stridesFile(QDir(m_videosDir).filePath(QStringLiteral("move_strides.json")));
+    if (stridesFile.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(stridesFile.readAll());
+        if (doc.isObject()) {
+            const QJsonObject obj = doc.object();
+            for (auto it = obj.begin(); it != obj.end(); ++it) {
+                if (!it.value().isObject())
+                    continue;
+                const QJsonObject entry = it.value().toObject();
+                const QJsonValue strideValue = entry.value(QStringLiteral("stride"));
+                if (!strideValue.isDouble() || strideValue.toDouble() <= 0.0)
+                    continue;
+                MoveMotion motion;
+                motion.stridePx = strideValue.toDouble();
+                const QJsonValue curveValue = entry.value(QStringLiteral("curve"));
+                if (curveValue.isArray()) {
+                    const QJsonArray arr = curveValue.toArray();
+                    QVector<double> curve;
+                    curve.reserve(arr.size());
+                    bool allNumbers = true;
+                    for (const QJsonValue &v : arr) {
+                        if (!v.isDouble()) {
+                            allNumbers = false;
+                            break;
+                        }
+                        curve.append(v.toDouble());
+                    }
+                    if (allNumbers && curve.size() >= 2)
+                        motion.curve = curve;
+                }
+                m_moveMotions.insert(it.key(), motion);
+            }
+        }
+    }
     return true;
+}
+
+double CharacterLibrary::moveStride(const QString &clipName) const {
+    const auto it = m_moveMotions.constFind(clipName);
+    if (it != m_moveMotions.constEnd() && it.value().stridePx > 0.0)
+        return it.value().stridePx;
+    return 120.0;
+}
+
+QVector<double> CharacterLibrary::moveCurve(const QString &clipName) const {
+    const auto it = m_moveMotions.constFind(clipName);
+    if (it != m_moveMotions.constEnd())
+        return it.value().curve;
+    return QVector<double>();
 }
 
 }  // namespace pet

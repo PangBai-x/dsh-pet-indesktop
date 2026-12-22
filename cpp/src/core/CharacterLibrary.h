@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QRect>
 #include <QSize>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 namespace pet {
 
@@ -12,6 +14,12 @@ namespace pet {
 struct CharacterClip {
     QString name;
     QString path;
+};
+
+/// 移动动画的步态数据（`videos/move_strides.json` 每素材一项）。
+struct MoveMotion {
+    double stridePx = 120.0;   // scale=1.0 时每圈地面位移（px）
+    QVector<double> curve;     // 圈内逐帧累计位移进度 0..1（可空＝线性）
 };
 
 /// 角色动画素材索引：扫描 ``assets/characters/<id>/videos`` 下的分类目录。
@@ -52,6 +60,11 @@ public:
     const QList<CharacterClip> &moveClips() const { return m_moves; }
     const QList<CharacterClip> &randomClips() const { return m_random; }
 
+    /// 移动动画步幅（scale=1.0，px）；缺 `move_strides.json` 项时回落 120。
+    double moveStride(const QString &clipName) const;
+    /// 移动动画圈内逐帧位移曲线；无数据返回空（调用方按线性进度）。
+    QVector<double> moveCurve(const QString &clipName) const;
+
     int totalClipCount() const;
 
 private:
@@ -66,6 +79,7 @@ private:
     QList<CharacterClip> m_turns;
     QList<CharacterClip> m_moves;
     QList<CharacterClip> m_random;
+    QHash<QString, MoveMotion> m_moveMotions;
 };
 
 }  // namespace pet

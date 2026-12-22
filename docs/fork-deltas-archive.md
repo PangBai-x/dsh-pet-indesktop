@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 249 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 250 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -260,6 +260,7 @@
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.87 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.86 |
 | R32 / 12-23 · C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.85 |
 <!-- ledger:timeline:end -->
@@ -1733,6 +1734,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：新增 `tests/test_raw_input_window.py` 3 条（类 `lpfnWndProc` 地址 == `_raw_window_wndproc()` 且跨销毁/GC/重建仍是同一对象；销毁旧窗新建后 `WM_INPUT` 只派发给新 handler；handler 抛异常不外泄）；定向 `test_raw_input_window.py test_hotkeys.py` 85 passed；全量并行 372 文件 / 7486 用例 **7471 passed / 0 failed / 15 skipped / 0 errors**（172.0 s）；ruff / diff / ledger 净。
 - **版本/状态**：`4.4.83`→`4.4.84`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`（已登记 INDEX）。
 
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87）**。用户口径：「继续」（M1 验收后按 `cpp/README.md` 路线图进入 M2；原 M2 拆 M2a 行为/设置 + M2b 档·会话·聊天·DSH；热键的五个动作都依赖 M3 语音/OCR/截图，故随 M3 一起接入；只重构桌宠，旧 Python 版与插件未动）。
+
+- **待机动作池与自动走动**：`cpp/src/core/Movement.*`（移植 `pet/movement.py`：`bodyReach` 可达界 / `chooseMoveDirection` 单侧不掷骰 / `inwardFacing` 中线滞回 7% / `quantizeMove` 整圈量化 / `moveProgressAtFrames` 圈内逐帧曲线与末拍 1.0 / `wanderTargetY` ±25%≥40px）；`PetWindow` 待机每圈掷骰（30% 待机 / 10% 转向 / 40% 随机动作 / 20% 自动走动，无随机动作素材退化待机），待机/转向按滞回带纠朝向，转向播完翻朝向（`facing` 落盘）；`CharacterLibrary` 加载 `videos/move_strides.json`（螃蟹走路 220 / 左转奔跑 240 / 漂浮踏步 90，缺省 120，×0.72 缩放）；走动方向由边缘可达性选、位移 [60,240] px、窗口位置由解码帧号推进（速度=步态速度）并到位落盘；`no_move` 跳过移动分支；`facing=right` 绘制与 alpha 命中同时水平镜像。
+- **拖拽惯性物理**：`cpp/src/core/Physics.*`（移植 `pet/physics.py`）：弹簧 k=200/c=30、0.15s 轨迹、0.12s 窗口初速估算（峰值 0.5 加权 + 加速增益封顶 0.6 + 软上限）、死区 500px/s、`throw_strength` 四档 cap 3600/4800/7200/9000；抛掷重力 1400、反弹 0.68、侧墙低速截止 60、落地小跳截止 120、地面摩擦 2.5/s；`PetWindow` 16ms tick 弹簧跟随 + 轨迹采样 + 抛掷积分，落地静止落盘回待机；`drag_physics` 默认关保持旧直接跟随。
+- **自动自言自语**：`PetWindow` 单发定时器按 `self_talk_min_interval`/`self_talk_max_interval`（默认 20/60，夹 5–3600，max≥min）随机排程；到点仅在可见、非 Click/Drag/Thrown 且点击门禁空闲时弹随机台词气泡，显示后下次间隔追加气泡时长；配置重载/显示重排、隐藏停表。
+- **设置页**：`cpp/src/ui/SettingsDialog.*` + `AppController::openSettings/applySettings`（托盘与右键菜单「设置…」）：角色（扫描 `assets/characters` + manifest 显示名）、点击音效开关/音量、点击自言自语、自动自言自语（开关/最小最大间隔/气泡停留/台词多行：去空行去重截 120 字、留空默认五句）、拖拽物理/甩出力度/禁止自动走动；`accept` 校验 min≤max；保存以主窗实时位置/朝向覆盖快照 → 原子写盘 → 失败 `QMessageBox::warning`；主窗 `applyConfig` 实时生效。
+- **点击音效音量生效**：`cpp/src/platform/SoundPlayer.*` 由 `PlaySoundW` 改为 winmm `waveOut` 直放 16-bit PCM WAV（8-bit 转 16-bit、单/双声道、样本按 `click_sound_volume` 0–100 缩放、新声顶旧声前 Reset+Unprepare、退出 `shutdown` 释设备）；不引 QtMultimedia（避免第二套 FFmpeg 与随包版本冲突）。
+- **配置**：`cpp/src/core/Config.*` 新增 `drag_physics`、`throw_strength`、`no_move`、`self_talk_min_interval`、`self_talk_max_interval`、`facing`（与旧 `config.json` 同名；越界夹取/脏值回退/max<min 收成 min）。
+- **测试/验证**：Qt Test **25 passed / 0 failed**（5768 ms；新增 8 条：行为配置往返与脏值、移动步幅/曲线、物理初速与抛掷静止、移动可达界/量化/曲线进度、主窗转向→随机动作→自动走动、自动自言自语到点弹泡、拖拽物理真实鼠标快甩断言 `Thrown` 并落地回 `Idle`/慢拖低于死区原地放下、设置页发回配置）；`--self-test` **51 PASS / exit 0**（源码离屏 + 部署目录真实平台）；真实桌面运行约 40 s：10 s 自动命中 `漂浮踏步` 2 圈 130px 后到位落盘，工作集 55.6→55.8 MB / 私有 33.0→33.1 MB / 线程 10，无告警；部署 `build/deploy-m2a` **158 MB**（`build/deploy` 被用户 01:22 启动的 M1 实例（pid 17016）占用、exe 被锁且目录也不能改名，遂新构建落在 `deploy-m2a`，尚未换入 `deploy`）；ruff 净；Python 全量并行 372 文件 / 7494 用例 **7479 passed / 0 failed / 15 skipped / 0 errors**（174.1 s）。版本 `4.4.86`→`4.4.87`（Python 行为未改；C++ 工程 `0.2.0`→`0.3.0`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M2A-4.4.87-2026-12-23.md`（登记 `docs/INDEX.md`）；`cpp/README.md` 现状/目录/路线图（拆 M2a ✅、M2b 待做、M3 含热键）/限制重写。
 **R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86）**。用户口径：「继续吧」（M0 底座验收后按 `cpp/README.md` 路线图进入 M1；只重构桌宠、旧 Python 版原样保留）。
 
 - **动画解码（实测拍板）**：角色素材 640×360@24fps VP9 WebM + WebM alpha（`ALPHA_MODE: 1`）。Qt 6.12.1 `QMediaPlayer`+`QVideoSink` 实测出帧但 `hasAlpha=false`（角落 `ARGB(1,0,0,0)`、rgb24 黑底）；Qt 自带精简 `avcodec-63.dll` 字符串无 libvpx。改引 BtbN **FFmpeg 8.1 LGPL shared**（`F://ffmpeg//8.1//lgpl-shared`，`n8.1.4-43-gfc652537fd-20261222`，`libvpx v1.17.0`），`WebmClip` 走 `avformat_open_input`+`av_find_best_stream`+`avcodec_parameters_to_context(thread_count=1)`+VP9 强制 `libvpx-vp9`+`sws_getCachedContext`→`AV_PIX_FMT_RGBA`→`QImage::Format_RGBA8888`；`rewind()` = `av_seek_frame(0)`+`avcodec_flush_buffers`；错误全部 false+文本不抛异常。

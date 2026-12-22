@@ -40,6 +40,12 @@ QJsonObject Config::toJson() const {
         texts.append(line);
     root.insert(QStringLiteral("self_talk_texts"), texts);
     root.insert(QStringLiteral("self_talk_duration_seconds"), selfTalkDurationSeconds);
+    root.insert(QStringLiteral("self_talk_min_interval"), selfTalkMinInterval);
+    root.insert(QStringLiteral("self_talk_max_interval"), selfTalkMaxInterval);
+    root.insert(QStringLiteral("facing"), facing);
+    root.insert(QStringLiteral("no_move"), noMove);
+    root.insert(QStringLiteral("drag_physics"), dragPhysics);
+    root.insert(QStringLiteral("throw_strength"), throwStrength);
     return root;
 }
 
@@ -96,6 +102,40 @@ Config Config::fromJson(const QJsonObject &obj) {
             cfg.selfTalkDurationSeconds = d;
         else
             cfg.selfTalkDurationSeconds = qBound(1.0, d, 300.0);
+    }
+
+    // 自动自言自语节奏：各夹 5–3600 秒，max 不得小于 min（脏值取默认再比较）。
+    auto intervalOr = [&obj](const QString &key, double fallback) {
+        const QJsonValue v = obj.value(key);
+        if (!v.isDouble())
+            return fallback;
+        const double d = v.toDouble();
+        if (v.isDouble() && (qIsNaN(d) || qIsInf(d)))
+            return fallback;
+        return qBound(5.0, d, 3600.0);
+    };
+    cfg.selfTalkMinInterval = intervalOr(QStringLiteral("self_talk_min_interval"), 20.0);
+    cfg.selfTalkMaxInterval = intervalOr(QStringLiteral("self_talk_max_interval"), 60.0);
+    if (cfg.selfTalkMaxInterval < cfg.selfTalkMinInterval)
+        cfg.selfTalkMaxInterval = cfg.selfTalkMinInterval;
+
+    if (obj.value(QStringLiteral("no_move")).isBool())
+        cfg.noMove = obj.value(QStringLiteral("no_move")).toBool();
+    if (obj.value(QStringLiteral("drag_physics")).isBool())
+        cfg.dragPhysics = obj.value(QStringLiteral("drag_physics")).toBool();
+
+    const QJsonValue facing = obj.value(QStringLiteral("facing"));
+    if (facing.isString() && facing.toString().trimmed().toLower() == QLatin1String("right"))
+        cfg.facing = QStringLiteral("right");
+    else
+        cfg.facing = QStringLiteral("left");
+
+    const QJsonValue strength = obj.value(QStringLiteral("throw_strength"));
+    if (strength.isString()) {
+        const QString s = strength.toString().trimmed().toLower();
+        if (s == QLatin1String("gentle") || s == QLatin1String("standard") ||
+            s == QLatin1String("strong") || s == QLatin1String("crazy"))
+            cfg.throwStrength = s;
     }
     return cfg;
 }
