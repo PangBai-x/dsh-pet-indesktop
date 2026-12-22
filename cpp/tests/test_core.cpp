@@ -13,6 +13,8 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QtEndian>
+#include <QtMath>
 
 #include <functional>
 #include <memory>
@@ -676,7 +678,8 @@ void TestCore::petWindowAutoTurnAndMove() {
     const QPoint before = window.pos();
     QVERIFY2(window.beginMove(), "屏幕中央应能建立移动计划");
     QCOMPARE(window.mode(), pet::PetWindow::Mode::Move);
-    QTRY_VERIFY_WITH_TIMEOUT(window.pos() != before, 4000);
+    // 等「水平位移」出现再量 dx：只等 pos() != before 时，首帧可能仅 y 变了、x 四舍五入还没动
+    QTRY_VERIFY_WITH_TIMEOUT(window.pos().x() != before.x(), 4000);
     const int dx = window.pos().x() - before.x();
     QVERIFY(dx != 0);
     QCOMPARE(window.facingName(), dx > 0 ? QStringLiteral("right") : QStringLiteral("left"));
@@ -1008,7 +1011,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.5.0"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.6.0"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。

@@ -233,14 +233,14 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.89` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7481 passed / 0 failed / 15 skipped** (collected 7496,
-  full parallel rerun on 4.4.89, 2026-12-23, 174.5 s);
-  **v4.4.89 is NOT packaged and NO software Release exists** (old releases
+  grow a changelog here): version `v4.4.90` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7485 passed / 0 failed / 15 skipped** (collected 7500,
+  full parallel rerun on 4.4.90, 2026-12-23, 171.5 s);
+  **v4.4.90 is NOT packaged and NO software Release exists** (old releases
   v4.4.61–v4.4.77 were withdrawn on 2026-12-22; only the `assets-v1` asset
   release remains; product name `dsh-pet-standalone`, data dir keeps the old
   name); license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + FFmpeg 8.1 LGPL `libvpx-vp9`, M2b-2) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + FFmpeg 8.1 LGPL `libvpx-vp9`, M3a) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -250,6 +250,13 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a00000000) 4.4.90: C++ M3a — speech reading foundation: `SpeechText` (strip stage actions/markdown clean/split 80 chars),
+  `DshTts` (POST /pet/v1/tts + audio download + dsh-<key>.mp3 cache + Audio/NothingToSpeak/Refused/Failed verdicts),
+  `AudioClip` (FFmpeg whole-file decode to S16 PCM), `AudioOut` (winmm waveOut device + 25ms poll + volume),
+  `VoiceChannel` (single channel state machine, watchdogs, fallback hook), `ReplySpeechReader` (250ms drip, same-source
+  replace), `chat_reply_voice_enabled` + settings voice section + click-sound duck; real DSH TTS joint test (breeze ring,
+  2208 ms, 24kHz mono); `--self-test` 72 PASS, Qt Test pet_cpp_tests 35 passed + 1 skipped, pet_cpp_voice_tests 8 passed
+  + 1 skipped (real DSH gated 9 passed with 2208 ms real-device playback probe), deploy 158 MB / WS 58.4 MB; see `docs/PR-REPORT-CPP-REWRITE-M3A-4.4.90-2026-12-23.md`;
   (a0000000) 4.4.89: C++ M2b-2 — image attachments (attachment upload + messages.attachments),
   file interpretation (text files -> pet-files entry, 18k char budget), two-phase forget-session
   self-heal on missing session, per-entry session metadata + overview slot lookup; real DSH joint test

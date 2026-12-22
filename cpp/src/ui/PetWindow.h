@@ -56,6 +56,9 @@ public:
     /// 应用配置（角色/音效/点击自言自语/自动自言自语节奏/行为开关）。
     void applyConfig(const Config &cfg);
 
+    /// 语音播放期间压低声效（duck）：点击音效音量降到 30%，语音念完恢复。
+    void setAudioDuck(bool duck);
+
     /// 恢复窗口位置：合法（落在某个屏幕可见区域内）就照记录恢复，否则回默认右下角。
     void restorePosition(const QPoint &saved);
     /// 回到主屏右下角（保留边距）。
@@ -177,6 +180,8 @@ private:
     QImage m_frame;
     QPoint m_suggestedPos{-1, -1};
     bool m_dragging = false;
+    /// 语音播放期间压低点击音效（duck）。
+    bool m_audioDuck = false;
     bool m_dragMoved = false;
     QPoint m_dragOffset;
     QPoint m_pressGlobal;

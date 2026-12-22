@@ -52,6 +52,8 @@ private:
     QLineEdit *m_dshToken = nullptr;
     QLineEdit *m_dshEntry = nullptr;
     QCheckBox *m_fileInterpret = nullptr;
+    // 语音（M3a）：回复朗读开关
+    QCheckBox *m_replyRead = nullptr;
 };
 
 }  // namespace pet

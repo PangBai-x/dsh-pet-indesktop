@@ -185,6 +185,20 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
     m_dshEntry->setEnabled(current.dshEnabled);
     root->addWidget(dshBox);
 
+    // ---- 语音（M3a）----
+    auto *voiceBox = new QGroupBox(QStringLiteral("语音（TTS）"), this);
+    auto *voiceForm = new QFormLayout(voiceBox);
+    auto *voiceHint = new QLabel(
+        QStringLiteral("朗读走 DSH 插件语音合成（供应商 / 音色在 DSH 设置里配）；语音期间点击音效自动压低。"),
+        voiceBox);
+    voiceHint->setWordWrap(true);
+    voiceHint->setStyleSheet(QStringLiteral("color: #6e7781;"));
+    voiceForm->addRow(voiceHint);
+    m_replyRead = new QCheckBox(QStringLiteral("念出回复（自动朗读 AI 回复）"), voiceBox);
+    m_replyRead->setChecked(current.chatReplyVoiceEnabled);
+    voiceForm->addRow(m_replyRead);
+    root->addWidget(voiceBox);
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton *okButton = buttons->button(QDialogButtonBox::Ok))
         okButton->setText(QStringLiteral("保存"));
@@ -265,6 +279,7 @@ void SettingsDialog::accept() {
     out.dshToken = m_dshToken->text().trimmed();
     out.dshEntry = dsh::normalizeEntry(m_dshEntry->text());
     out.fileInterpretEnabled = m_fileInterpret->isChecked();
+    out.chatReplyVoiceEnabled = m_replyRead->isChecked();
 
     emit settingsApplied(out);
     QDialog::accept();

@@ -1,0 +1,79 @@
+#include "core/ReplySpeechReader.h"
+
+#include "core/SpeechText.h"
+
+namespace pet {
+
+namespace {
+constexpr int kPumpIntervalMs = 250;
+constexpr int kMaxSentenceChars = 80;
+}  // namespace
+
+ReplySpeechReader::ReplySpeechReader(QObject *parent) : QObject(parent) {
+    m_timer.setSingleShot(true);
+    m_timer.setInterval(kPumpIntervalMs);
+    connect(&m_timer, &QTimer::timeout, this, [this]() {
+        m_pumpScheduled = false;
+        pump();
+    });
+}
+
+bool ReplySpeechReader::enabled() const {
+    if (!m_enabled)
+        return false;
+    return m_enabled();
+}
+
+void ReplySpeechReader::feed(const QString &text, const QString &sessionId, const QString &entry) {
+    if (!enabled())
+        return;
+    const QStringList sentences = speech::splitSentences(text, kMaxSentenceChars);
+    if (sentences.isEmpty())
+        return;
+    // 只替换同源（主人路径）未播句：新回复作废旧的排队句子，正在播的那句不打断。
+    m_queue.clear();
+    for (const QString &sentence : sentences)
+        m_queue.append(QueuedSentence{sentence, sessionId, entry});
+    emit fed(static_cast<int>(sentences.size()));
+    pump();
+}
+
+void ReplySpeechReader::pump() {
+    m_pumpScheduled = false;
+    if (m_timer.isActive())
+        m_timer.stop();
+    if (!enabled()) {
+        m_queue.clear();
+        return;
+    }
+    if (m_queue.isEmpty())
+        return;
+    if (m_channelIdle && !m_channelIdle()) {
+        schedulePump();
+        return;
+    }
+    if (!m_speak) {
+        m_queue.clear();
+        return;
+    }
+    const QueuedSentence sentence = m_queue.takeFirst();
+    m_speak(sentence.text, sentence.sessionId, sentence.entry);
+    if (!m_queue.isEmpty())
+        schedulePump();
+}
+
+void ReplySpeechReader::stop() {
+    m_pumpScheduled = false;
+    if (m_timer.isActive())
+        m_timer.stop();
+    m_queue.clear();
+}
+
+void ReplySpeechReader::schedulePump() {
+    if (m_pumpScheduled)
+        return;
+    m_pumpScheduled = true;
+    m_timer.start();
+}
+
+}  // namespace pet

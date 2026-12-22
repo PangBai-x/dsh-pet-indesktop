@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 252 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 253 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -260,6 +260,7 @@
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M3a——语音朗读基础：DSH TTS 主链、FFmpeg 解码 PCM、winmm 播放、回复朗读、duck 音效（4.4.90） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.90 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.89 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.88 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.87 |
@@ -1736,6 +1737,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：新增 `tests/test_raw_input_window.py` 3 条（类 `lpfnWndProc` 地址 == `_raw_window_wndproc()` 且跨销毁/GC/重建仍是同一对象；销毁旧窗新建后 `WM_INPUT` 只派发给新 handler；handler 抛异常不外泄）；定向 `test_raw_input_window.py test_hotkeys.py` 85 passed；全量并行 372 文件 / 7486 用例 **7471 passed / 0 failed / 15 skipped / 0 errors**（172.0 s）；ruff / diff / ledger 净。
 - **版本/状态**：`4.4.83`→`4.4.84`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`（已登记 INDEX）。
 
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M3a——语音朗读基础：DSH TTS 主链、FFmpeg 解码 PCM、winmm 播放、回复朗读、duck 音效（4.4.90）**。用户口径：「继续」（M2b-2 收口后进入 M3；M3 拆 M3a 语音朗读基础 + M3b 本地 edge 兜底/热键/语音输入 + M3c OCR/报时节日一签主动唤醒；只重构桌宠，旧 Python 版与插件未动）。
+
+- **文本清洗与切句** `cpp/src/core/SpeechText.*`：移植旧 Python `chat_reply_voice.py` 口径——`stripActions`（全/半角括号舞台指示、嵌套逐层剥、不配对保留、行内代码占位不算、括号后接英文补空格、中日韩/全角标点不补空）、`cleanForSpeech`（代码块→「代码略」、去图片、链接留文字、去表格分隔线/标题/引用/列表/强调/尖括号标签）、`splitSentences`（句末标点切句、80 字软切（就近标点）或硬切、纯标点碎片丢弃）、`tailSentence`；整条都是动作时拆不出句子不出声。
+- **DSH TTS 客户端** `cpp/src/core/DshTts.*`（Qt Network）：`POST /pet/v1/tts` `{text, entry?, session_id?}` + `x-pet-strips-actions: 1` / `authorization` / `x-pet-client-*`；响应 `{url, key, ring, ringName, cached, ms}` → `GET {base}{url}`；`key` 匹配 `^[0-9a-f]{8,64}$` 缓存 `<cacheDir>/dsh-<key>.mp3`（QSaveFile 原子写；同键已有完整文件直接复用不再下载）；音频准入（≥256 字节且 MP3/WAV 魔数）；结论 `Audio` / `NothingToSpeak`（422）/ `Refused`（403 `tts-disabled`）/ `Failed`（其余）+ `fallbackCategory` 归类。
+- **音频解码与播放** `cpp/src/core/AudioClip.*`（FFmpeg libavformat/libavcodec/libswresample 整段解码为 S16 交错 PCM，声道 1/2，>180 秒拒绝）；`cpp/src/platform/AudioOut.*`（winmm `waveOut` 独立设备 + 25ms 轮询 `WHDR_DONE` + 样本缩放音量 + 换格式重开；不引 QtMultimedia）；`cpp/src/core/VoicePlayer.h`（播放后端接口，单测注入假播放器）。
+- **语音通道与回复朗读** `cpp/src/core/VoiceChannel.*`（`Idle→Synthesizing→Playing` 单通道一次一句；忙时 `speak()` false；45s 合成 / 时长+8s 播放看门狗；`stop()` 取消不发 finished；`setFallbackSynth()` 兜底钩子留 M3b；信号 `speechStarted/Finished/Failed/Refused/Skipped/speakingChanged`）；`cpp/src/core/ReplySpeechReader.*`（`feed(text, sessionId, entry)` 拆句替换未播同源队列、通道空闲每 250ms 滴灌一句、`enabled` 热读、`stop()` 清队）。
+- **接线/设置/配置**：`Config` 新增 `chatReplyVoiceEnabled`（键 `chat_reply_voice_enabled`，默认关）；`SettingsDialog` 新增「语音（TTS）」区（念出回复开关）；`AppController` 创建 `AudioOut`+`VoiceChannel`（缓存 `<dataDir>/tts-cache`）+`ReplySpeechReader`，累积 token，`completed` 且开关打开时 `feed(text, cachedSession(entry), entry)`，失败/拒绝在对话窗 `appendNotice`，`speakingChanged` → `PetWindow::setAudioDuck`（点击音效降到 30%），设置保存更新连接、关开关清队停播、`aboutToQuit` 停播。
+- **测试/验证**：`pet_cpp_tests` 35 passed / 1 skipped（6503 ms）；新 `pet_cpp_voice_tests` 8 passed / 1 skipped（1894 ms，6 用例：SpeechText 清洗切句、WAV→PCM 解码、`DshTts` 假服务器与结论分支、`VoiceChannel` 全链路与失败/拒绝/解码失败/未连接/兜底钩子、`ReplySpeechReader` 滴灌/替换/停止、`chat_reply_voice_enabled` 配置）；真实 DSH TTS 门控用例 3 passed（`PET_CPP_DSH_URL=http://192.168.1.170:3001`：环 breeze、2208 ms、24000 Hz 单声道、插件缓存命中）；`--self-test` 72 PASS / exit 0（离屏 + 部署真实平台各一次）；部署 `cpp/build/deploy` 158 MB（0.6.0，无新增 DLL）；真实桌面冒烟 17 s 日志正常，工作集 58.4 MB / 私有 33.9 MB / 线程 10；ruff 净；Python 全量并行 372 文件 / 7500 用例 7485 passed / 0 failed / 15 skipped / 0 errors（171.5 s）。
+- **收尾（T0）**：`petWindowAutoTurnAndMove` 偶发 `dx != 0` 改为等水平位移出现再量 `dx`（首帧可能仅 y 变、x 未跨过取整边界；连跑 6 次通过）；`pet_cpp_voice_tests` 真实 DSH 门控用例加 `PET_CPP_DSH_PLAY=1` 真实设备播放探针（实测 9 passed / 4292 ms，日志「真实设备播放完成：2208ms」）；PR 报告补齐三必备章节（修改文件说明 / 性能分析 / 实机运行记录）。
+- **版本/文档**：`4.4.89`→`4.4.90`（C++ 工程 `0.5.0`→`0.6.0`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M3A-4.4.90-2026-12-23.md`（登记 `docs/INDEX.md`）、`cpp/README.md` 现状/目录/路线图（拆 M3a ✅ / M3b / M3c）/限制重写。
 **R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89）**。用户口径：「我已经连上dsh了，继续吧」（M2b 收口 + 真机联调；旧 Python 版与插件未动）。
 
 - **真实 DSH 联调**：真实插件（DSH 0.3.0 + pet-suite 0.1.0）只监听 `192.168.1.170:3001`（`127.0.0.1` 拒绝连接），`dshRealServerProbe`（`PET_CPP_DSH_URL` 门控，`PET_CPP_DSH_SEND` 才真发）：health `DSH 在线（0.1.0）`、pet-ai 会话解析（`session-ef47bd3c…`，档 桌宠c、角色 小鲸鱼群聊版 proplus+、标题 桌宠·对话）、历史 5 行、真实发送 30 字 → SSE `done completed` 回复「收到。」（9628 ms）。发现并修：真实插件 `POST /sessions` 的 `slot` 是 id 字符串 → `startOverviewLookup` 从 `GET /pet/v1/sessions` 补档名；按入口缓存标题/档/角色（`m_titles`/`m_slots`/`m_cards`），缓存命中发送/拉历史时重发 `sessionResolved`。

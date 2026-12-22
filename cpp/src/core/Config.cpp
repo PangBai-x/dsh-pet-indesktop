@@ -61,6 +61,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("chat"), chat);
     root.insert(QStringLiteral("file_interpret"),
                 QJsonObject{{QStringLiteral("enabled"), fileInterpretEnabled}});
+    root.insert(QStringLiteral("chat_reply_voice_enabled"), chatReplyVoiceEnabled);
     return root;
 }
 
@@ -179,6 +180,8 @@ Config Config::fromJson(const QJsonObject &obj) {
         if (enabled.isBool())
             cfg.fileInterpretEnabled = enabled.toBool();
     }
+    if (obj.value(QStringLiteral("chat_reply_voice_enabled")).isBool())
+        cfg.chatReplyVoiceEnabled = obj.value(QStringLiteral("chat_reply_voice_enabled")).toBool();
     return cfg;
 }
 

@@ -107,6 +107,10 @@ void PetWindow::shutdown() {
         m_player->stop();
 }
 
+void PetWindow::setAudioDuck(bool duck) {
+    m_audioDuck = duck;
+}
+
 void PetWindow::applyConfig(const Config &cfg) {
     m_cfg = cfg;
     if (!m_started)
@@ -649,7 +653,8 @@ bool PetWindow::triggerClickReaction() {
     }
 
     if (m_cfg.clickSoundEnabled) {
-        if (!SoundPlayer::playWav(m_clickSoundPath, m_cfg.clickSoundVolume))
+        const int volume = m_audioDuck ? m_cfg.clickSoundVolume * 30 / 100 : m_cfg.clickSoundVolume;
+        if (!SoundPlayer::playWav(m_clickSoundPath, volume))
             qWarning().noquote() << "点击音效播放失败：" << m_clickSoundPath;
     }
 

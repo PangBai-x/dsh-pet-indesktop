@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.5.0
+    VERSION 0.6.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -46,6 +46,17 @@ add_library(pet_cpp_core STATIC
     src/core/DshClient.h
     src/core/FileInterpret.cpp
     src/core/FileInterpret.h
+    src/core/SpeechText.cpp
+    src/core/SpeechText.h
+    src/core/DshTts.cpp
+    src/core/DshTts.h
+    src/core/AudioClip.cpp
+    src/core/AudioClip.h
+    src/core/VoicePlayer.h
+    src/core/VoiceChannel.cpp
+    src/core/VoiceChannel.h
+    src/core/ReplySpeechReader.cpp
+    src/core/ReplySpeechReader.h
     src/core/Logging.cpp
     src/core/Logging.h
     src/core/WebmClip.cpp
@@ -56,6 +67,8 @@ add_library(pet_cpp_core STATIC
     src/core/CharacterLibrary.h
     src/platform/SoundPlayer.cpp
     src/platform/SoundPlayer.h
+    src/platform/AudioOut.cpp
+    src/platform/AudioOut.h
     src/ui/SpeechBubble.cpp
     src/ui/SpeechBubble.h
     src/ui/SettingsDialog.cpp
@@ -77,10 +90,11 @@ if(WIN32)
         "${PET_FFMPEG_ROOT}/lib/avcodec.lib"
         "${PET_FFMPEG_ROOT}/lib/avutil.lib"
         "${PET_FFMPEG_ROOT}/lib/swscale.lib"
+        "${PET_FFMPEG_ROOT}/lib/swresample.lib"
         winmm)
 else()
     target_link_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/lib)
-    target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale)
+    target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale swresample)
 endif()
 target_compile_definitions(pet_cpp_core PUBLIC PET_CPP_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -132,4 +146,15 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_tests COMMAND pet_cpp_tests)
     set_tests_properties(pet_cpp_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 语音/朗读单测（M3a）：独立可执行（每个 Qt Test 文件只能有一个 QTEST_MAIN）。
+    qt_add_executable(pet_cpp_voice_tests tests/test_voice.cpp)
+    set_target_properties(pet_cpp_voice_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_voice_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_voice_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_voice_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_voice_tests COMMAND pet_cpp_voice_tests)
+    set_tests_properties(pet_cpp_voice_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

@@ -13,6 +13,10 @@
 #include "core/DshClient.h"
 #include "core/FileInterpret.h"
 #include "core/Logging.h"
+#include "core/ReplySpeechReader.h"
+#include "core/VoiceChannel.h"
+#include "core/VoicePlayer.h"
+#include "platform/AudioOut.h"
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
 #include "ui/PetWindow.h"
@@ -79,13 +83,23 @@ bool AppController::start() {
                 m_chat->setSessionContext(slotName, cardName, title);
             });
     connect(m_dsh, &DshClient::tokenReceived, m_chat, &ChatWindow::appendAssistantDelta);
+    connect(m_dsh, &DshClient::tokenReceived, this,
+            [this](const QString &text) { m_replyText += text; });
     connect(m_dsh, &DshClient::activityReceived, m_chat, &ChatWindow::appendActivity);
     connect(m_dsh, &DshClient::streamFinished, this, [this](const QString &reason) {
         m_chat->finishAssistantReply(reason);
         m_chat->setBusy(false);
         qInfo().noquote() << "DSH 回合结束：reason=" << reason;
+        if (reason == QLatin1String("completed") && m_replyReader != nullptr &&
+            m_config.config().chatReplyVoiceEnabled && !m_replyText.trimmed().isEmpty()) {
+            const QString sessionId =
+                m_dsh != nullptr ? m_dsh->cachedSession(m_replyEntry) : QString();
+            m_replyReader->feed(m_replyText, sessionId, m_replyEntry);
+        }
+        m_replyText.clear();
     });
     connect(m_dsh, &DshClient::streamFailed, this, [this](const QString &message) {
+        m_replyText.clear();
         m_chat->showError(message);
         m_chat->setBusy(false);
         qWarning().noquote() << "DSH 失败：" << message;
@@ -103,6 +117,37 @@ bool AppController::start() {
                 else if (operation != QLatin1String("resolve"))
                     qWarning().noquote() << "DSH 操作失败：" << operation << message;
             });
+
+    // 语音通道 + 回复朗读（M3a）：DSH 语音合成为主链；播放用独立 waveOut 设备。
+    auto *audioOut = new AudioOut(this);
+    m_player = audioOut;
+    m_voice = new VoiceChannel(QDir(m_paths.dataDir).filePath(QStringLiteral("tts-cache")),
+                               audioOut, this);
+    m_voice->setConnection(dshConnection());
+    m_replyReader = new ReplySpeechReader(this);
+    m_replyReader->setSpeak([this](const QString &sentence, const QString &sessionId,
+                                   const QString &entry) {
+        return m_voice->speak(sentence, sessionId, entry, QStringLiteral("回复朗读"));
+    });
+    m_replyReader->setIdle([this]() { return m_voice != nullptr && !m_voice->isBusy(); });
+    m_replyReader->setEnabled([this]() { return m_config.config().chatReplyVoiceEnabled; });
+    connect(m_voice, &VoiceChannel::speakingChanged, m_window, &PetWindow::setAudioDuck);
+    connect(m_voice, &VoiceChannel::speechFailed, this, [this](const QString &, const QString &message) {
+        qWarning().noquote() << "语音没念出来：" << message;
+        if (m_chat != nullptr)
+            m_chat->appendNotice(QStringLiteral("语音没念出来：%1").arg(message));
+    });
+    connect(m_voice, &VoiceChannel::speechRefused, this, [this](const QString &, const QString &message) {
+        qInfo().noquote() << "语音未朗读（插件档设置）：" << message;
+        if (m_chat != nullptr)
+            m_chat->appendNotice(QStringLiteral("语音未朗读（插件档设置）：%1").arg(message));
+    });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
+        if (m_replyReader != nullptr)
+            m_replyReader->stop();
+        if (m_voice != nullptr)
+            m_voice->stop();
+    });
 
     setupTray();
     qInfo().noquote() << "主窗已显示 pos="
@@ -251,6 +296,8 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
                                   ? content
                                   : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()));
     m_chat->beginAssistantReply();
+    m_replyText.clear();
+    m_replyEntry = cfg.dshEntry;
     m_dsh->setConnection(dshConnection());
     if (!m_dsh->sendMessage(content, cfg.dshEntry, images)) {
         m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
@@ -294,6 +341,8 @@ void AppController::onInterpretFiles(const QStringList &paths) {
     m_chat->appendUserMessage(QStringLiteral("【文件解读】%1（%2 字）")
                                   .arg(bundle.files.join(QStringLiteral("、"))).arg(bundle.chars));
     m_chat->beginAssistantReply();
+    m_replyText.clear();
+    m_replyEntry = QStringLiteral("pet-files");
     m_dsh->setConnection(dshConnection());
     // D126：文件解读固定走 pet-files 入口（插件单列「桌宠·文件识别」会话），不混进 pet-ai。
     if (!m_dsh->sendMessage(bundle.userText, QStringLiteral("pet-files"))) {
@@ -335,6 +384,14 @@ void AppController::applySettings(const Config &cfg) {
         if (wasDshEnabled && !nowEnabled && m_dsh->isStreaming())
             m_dsh->cancelStream();
         m_dsh->setConnection(dshConnection());
+    }
+    if (m_voice != nullptr)
+        m_voice->setConnection(dshConnection());
+    if (!next.chatReplyVoiceEnabled) {
+        if (m_replyReader != nullptr)
+            m_replyReader->stop();
+        if (m_voice != nullptr)
+            m_voice->stop();
     }
     refreshChatConnection();
 }

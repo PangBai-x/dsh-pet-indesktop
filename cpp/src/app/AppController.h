@@ -15,7 +15,10 @@ struct DshConnection;
 class ChatWindow;
 class DshClient;
 class PetWindow;
+class ReplySpeechReader;
 class SettingsDialog;
+class VoiceChannel;
+class VoicePlayer;
 
 /// 应用控制器：配置读写 + 主窗 + 托盘 + 设置页 + 对话窗 + DSH 客户端 + 位置/朝向保存。
 class AppController : public QObject {
@@ -32,6 +35,7 @@ public:
     PetWindow *window() const { return m_window; }
     DshClient *dshClient() const { return m_dsh; }
     ChatWindow *chatWindow() const { return m_chat; }
+    VoiceChannel *voiceChannel() const { return m_voice; }
 
 private:
     void setupTray();
@@ -54,6 +58,12 @@ private:
     SettingsDialog *m_settings = nullptr;
     DshClient *m_dsh = nullptr;
     ChatWindow *m_chat = nullptr;
+    VoicePlayer *m_player = nullptr;
+    VoiceChannel *m_voice = nullptr;
+    ReplySpeechReader *m_replyReader = nullptr;
+    /// 当前轮回复的流式正文（tokenReceived 累积）与归属（M3a 自动朗读用）。
+    QString m_replyText;
+    QString m_replyEntry;
 };
 
 }  // namespace pet

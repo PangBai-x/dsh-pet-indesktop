@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M2b-2：图片附件、文件解读、会话缺失自愈，2026-12-23）
+## 现状（M3a：语音朗读基础——DSH TTS 主链、音频解码与播放、回复朗读，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -73,6 +73,35 @@
   - **真实插件对齐**：真实插件 `POST /pet/v1/sessions` 的 `slot` 是 id 字符串（不是对象），
     档名改由 `GET /pet/v1/sessions` 总览补查；按入口分别缓存标题/档名/角色卡名，
     切换入口（pet-ai ↔ pet-files）时标题栏随之切换。
+- **语音朗读基础（M3a）**：
+  - **文本清洗与切句** `core/SpeechText.*`：移植旧 Python `chat_reply_voice.py` 口径——
+    `stripActions`（全角/半角括号舞台指示、嵌套逐层剥、不配对保留、行内代码里的括号不算、
+    括号后接英文补空格）、`cleanForSpeech`（代码块→「代码略」占位、去图片、链接留文字、
+    去标题/引用/列表/表格分隔线与强调记号、去尖括号标签）、`splitSentences`（按句末标点切句、
+    单句上限 80 字按就近标点软切或硬切、纯标点碎片丢弃）；整条都是动作时拆不出句子不出声。
+  - **DSH 语音合成客户端** `core/DshTts.*`（Qt Network 异步）：`POST /pet/v1/tts`
+    `{text, entry?, session_id?}` + 请求头 `x-pet-strips-actions: 1` / `authorization`；
+    响应 `{url, key, ring, ringName, cached, ms}` → `GET {base}{url}` 下载音频，
+    `key` 匹配 `^[0-9a-f]{8,64}$` 时缓存为 `<dataDir>/tts-cache/dsh-<key>.mp3`（同键已有完整
+    文件直接复用不再下载）；音频准入（≥256 字节且 MP3/WAV 魔数）不过关一律显式失败。
+    结论三分：403 `tts-disabled` → Refused（停链只出文字）；422 `tts-nothing-to-speak` →
+    NothingToSpeak（没有可念的话，不算失败）；其余（连不上/超时/502 重试耗尽/音频不可播）→
+    Failed（带 `fallbackCategory` 归类，可回退本地引擎）。
+  - **音频解码与播放**：`core/AudioClip.*` 用已随包链接的 FFmpeg（libavformat/avcodec/
+    libswresample）把 mp3/wav 整段解码为 16-bit PCM（单句几毫秒；>180 秒拒绝）；
+    `platform/AudioOut.*` 用 winmm `waveOut` 独立设备异步播放（25ms 轮询 `WHDR_DONE` 判完、
+    按样本缩放音量）；不引入 QtMultimedia（避免第二套 FFmpeg 冲突）。
+  - **语音通道** `core/VoiceChannel.*`：进程内唯一朗读出口，一次一句（Idle → Synthesizing →
+    Playing）；忙时 `speak()` 返回 false（由调用方排队重试）；结论码与失败分别发 `speechRefused`
+    / `speechSkipped` / `speechFailed` / `speechFinished`；合成 45 秒、播放（时长+8 秒）看门狗
+    强制收口；`stop()` 取消在飞合成并停播（不发 finished）；`setFallbackSynth()` 兜底钩子已留
+    （M3b 本地 edge 接入点，当前未注入=失败只出文字并显式提示）。
+  - **回复朗读** `core/ReplySpeechReader.*`：AI 回复流式结束后按句拆开，通道空闲时每 250ms
+    滴灌下一句（单句随带会话 id / 入口名归属，插件按所属档的 TTS 链与音色念）；新回复替换
+    尚未播出的同源排队句、不打断正在播的那句；`chat_reply_voice_enabled` 为热开关（默认关）。
+  - **接线与 duck**：`AppController` 累积流式 token，`completed` 且开关打开时喂给朗读器；
+    失败/拒绝在对话窗追加提示；语音播放期间点击音效自动降到 30%（`PetWindow::setAudioDuck`），
+    念完恢复；设置页新增「语音（TTS）」区：念出回复开关；配置新增 `chat_reply_voice_enabled`。
 - **气泡**：`SpeechBubble`（圆角白底 + 小尾巴，自动换行、贴屏内、跟随桌宠），
   自带 `holdAutoHide()` / `releaseAutoHide()` 暂停/恢复自动隐藏剩余倒计时——
   4.4.83 的「语音生成/朗读期间气泡不先消失」机制保留，M3 语音直接接。
@@ -81,15 +110,17 @@
   （键名与旧 Python `config.json` 一致，便于最后切换导入；脏值回退默认/越界夹取）；
   M2b 起 `chat` / `chat.dsh` / `file_interpret` 也按旧版嵌套形状落盘。
 - **日志**：`<dataDir>/pet-cpp-<pid>.log`；单实例：`<dataDir>/instance.lock`。
-- `--self-test`：离屏自检 **64 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、素材索引与步幅、首帧解码/alpha、
+- `--self-test`：离屏自检 **72 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、语音文本清洗/切句、TTS 音频准入与失败归类、FFmpeg 解码 WAV→PCM、回复朗读器滴灌、语音通道未连接显式失败、素材索引与步幅、首帧解码/alpha、
   窗口 flags/尺寸、气泡显示/暂停/恢复、物理初速/抛掷静止、移动可达界/量化/曲线进度、
   自言自语排程、托盘图标、日志），退出码 0/1。
-- 单元测试（Qt Test）：**36 项**（含 init/cleanup；M2a 新增 8 个用例：行为配置往返与脏值、
-  移动步幅/曲线加载、物理初速估算与抛掷静止、移动可达界/量化/逐帧进度、主窗
-  转向→随机动作→自动走动、自动自言自语到点弹气泡、拖拽物理快甩抛出/慢拖放下、
-  设置页发回配置；DSH 协议/配置/假服务器端到端 SSE 与错误路径/对话窗/设置页 DSH 字段；
-  M2b-2：图片上传与附件引用、会话缺失两段式自愈重试、文件解读拼装/预算/空文件、`file_interpret` 配置；
-  另有 `PET_CPP_DSH_URL` 门控的真实 DSH 联调用例（默认跳过；设 `PET_CPP_DSH_SEND` 才真的发消息））。
+- 单元测试（Qt Test，两个可执行）：
+  - `pet_cpp_tests`：**35 passed / 1 skipped**（含 init/cleanup；M2a：行为配置/移动/物理/主窗动作链/拖拽物理/设置页；
+    DSH 协议/配置/假服务器端到端 SSE 与错误路径/对话窗/设置页 DSH 字段/图片附件/会话自愈/文件解读；
+    另有 `PET_CPP_DSH_URL` 门控的真实 DSH 联调用例：默认跳过，设 `PET_CPP_DSH_SEND` 才真的发消息）。
+  - `pet_cpp_voice_tests`（M3a 新增）：**8 passed / 1 skipped**——SpeechText 清洗与切句、WAV→PCM 解码、
+    `DshTts` 假服务器与结论分支（音频/本地缓存复用/403/422/502/坏音频）、`VoiceChannel` 全链路与
+    失败/拒绝/解码失败/未连接/兜底钩子、`ReplySpeechReader` 滴灌/替换/停止、`chat_reply_voice_enabled` 配置；
+    另有 `PET_CPP_DSH_URL` 门控的真实 TTS 合成+解码用例（真实 DSH 实测：环 breeze / 24kHz 单声道 / 2.2 秒）。
 
 ### 数据目录（并存期刻意与 Python 版隔离）
 
@@ -160,7 +191,7 @@ Get-Content C:\Users\13307\AppData\Local\Temp\petcpp_test.txt
 .\build\Release\whale-pet-cpp.exe
 ```
 
-部署（M2b-2 已产出独立可运行目录约 158 MB，含 `Qt6Network.dll`）：
+部署（M3a 已产出独立可运行目录约 158 MB，含 `Qt6Network.dll`）：
 
 ```powershell
 $env:PATH = "F:\Qt\6.12.1\msvc2022_64\bin;$env:PATH"
@@ -195,18 +226,26 @@ cpp/
 │  │  ├─ DshProtocol.*     # DSH /pet/v1 纯协议：SSE 帧解析/事件映射/历史投影/地址归一化
 │  │  ├─ DshClient.*       # DSH HTTP+SSE 客户端（Qt Network）：会话解析/发消息/附件上传/历史/取消/缺失自愈
 │  │  ├─ FileInterpret.*   # 文件解读：文本后缀白名单/有界读取/预算拼装/图片类型判定
+│  │  ├─ SpeechText.*      # 语音文本：剥括号舞台指示 / markdown 清洗 / 切句（旧 Python 同口径）
+│  │  ├─ DshTts.*          # DSH 语音合成：POST /pet/v1/tts + 下载音频 + 本地缓存 + 结论三分
+│  │  ├─ AudioClip.*       # FFmpeg(mp3/wav) 整段解码 → 16-bit PCM（>180s 拒绝）
+│  │  ├─ VoiceChannel.*    # 语音通道：合成→解码→播放 状态机、看门狗、兜底钩子、显式失败信号
+│  │  ├─ VoicePlayer.h     # 播放后端接口（单测可注入假播放器）
+│  │  ├─ ReplySpeechReader.* # 回复朗读：拆句滴灌、同源替换、热开关
 │  │  └─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
 │  ├─ platform/
-│  │  └─ SoundPlayer.*     # 音效播放（Windows winmm waveOut 直放 16-bit PCM WAV + 样本音量；其余平台回退）
+│  │  ├─ SoundPlayer.*     # 音效播放（Windows winmm waveOut 直放 16-bit PCM WAV + 样本音量；其余平台回退）
+│  │  └─ AudioOut.*        # 语音播放（winmm waveOut 独立设备、25ms 轮询完成、音量缩放；其余平台回退）
 │  ├─ ui/
 │  │  ├─ PetWindow.*       # 透明置顶无边框主窗：动画/命中/点击/拖拽物理/待机动作池/自言自语
 │  │  ├─ SpeechBubble.*    # 头顶气泡：自动隐藏 + hold/release 暂停恢复
-│  │  ├─ SettingsDialog.*  # 设置页（角色/音效/自言自语/行为/DSH 连接）
+│  │  ├─ SettingsDialog.*  # 设置页（角色/音效/自言自语/行为/DSH 连接/语音）
 │  │  └─ ChatWindow.*      # 对话窗（历史/流式回复/工具活动/错误提示/发送与停止/图片附件/文件拖放）
 │  └─ app/
-│     └─ AppController.*   # 配置 + 主窗 + 托盘 + 设置页 + 对话窗/DSH 客户端 + 位置/朝向保存
+│     └─ AppController.*   # 配置 + 主窗 + 托盘 + 设置页 + 对话窗/DSH 客户端 + 语音通道/回复朗读 + 位置/朝向保存
 └─ tests/
-   └─ test_core.cpp        # Qt Test 单测（36 项，含假 DSH 服务器与真实 DSH 门控用例）
+   ├─ test_core.cpp        # Qt Test 单测（主窗/DSH/聊天/文件解读等 + 真实 DSH 门控用例）
+   └─ test_voice.cpp       # Qt Test 单测（M3a 语音：文本/TTS/解码/通道/朗读器 + 真实 TTS 门控用例）
 ```
 
 ## 路线图
@@ -218,7 +257,9 @@ cpp/
 | M2a | 待机动作池（转向/随机动作/自动走动 + 漫游可达界与步幅量化/逐帧曲线）、拖拽惯性物理（弹簧跟随/初速估算/抛掷弹跳）、自动自言自语节奏、设置页（角色/音效音量/自言自语/行为）、点击音效按样本音量（winmm waveOut） | ✅ 4.4.87 |
 | M2b-1 | DSH 连接配置（`chat.dsh`）、`DshProtocol`/`DshClient`（会话解析、SSE 流式、历史、取消、错误显式）、对话窗（档/角色/会话标题、流式回复、工具活动）、设置页 DSH 连接区、托盘/右键「打开对话…」 | ✅ 4.4.88 |
 | M2b-2 | 图片附件上传（`/attachments` + `messages.attachments`，拖入/选择/粘贴）、文件解读（文本文件 → `pet-files` 入口流式解读，18,000 字预算）、会话缺失自愈（两段式 `forget-session` 重置后重试）、真实插件 `slot` 为 id 字符串的档名总览补查 | ✅ 4.4.89 |
-| M3 | 语音：DSH TTS 主链 + **保留本地 edge 兜底（选 A：桌宠不依赖 DSH 在线；QtWebSockets + SSML + token）** + 音频播放（含音量、duck 音效）；**全局热键（Raw Input 主通道 + 旧通道回退，沿用 4.4.81/4.4.84 修法；动作：看看屏幕/截图提问/语音三件套）**；OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）；报时/节日/每日一签/主动唤醒 | 待做 |
+| M3a | 语音朗读基础：`SpeechText` 文本清洗与切句、`DshTts`（`POST /pet/v1/tts` + 音频下载 + 本地缓存 + 结论三分）、`AudioClip` FFmpeg 整段解码 PCM、`AudioOut` winmm waveOut 播放、`VoiceChannel` 单通道状态机（看门狗 + 兜底钩子 + 显式失败）、`ReplySpeechReader` 回复拆句滴灌、`chat_reply_voice_enabled` 自动朗读、设置页「语音（TTS）」区、语音期间点击音效 duck | ✅ 4.4.90 |
+| M3b | 本地 edge 兜底（`VoiceChannel::setFallbackSynth` 接入：自实现 WebSocket over QTcpSocket/QSslSocket 握手 + SSML + Sec-MS-GEC，或评估替代方案）、全局热键（Raw Input 主通道 + 旧通道回退，沿用 4.4.81/4.4.84 修法；动作：看看屏幕/截图提问/语音三件套）、语音输入（`/pet/v1/stt` 或 `.../voice`） | 待做 |
+| M3c | OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）、报时/节日/每日一签/主动唤醒（接语音通道与气泡 hold/release） | 待做 |
 | M4 | 主动识屏与截屏（Win32 DXGI，后续平台层）、上下文/配置全量迁移（兼容导入旧 `config.json`）、三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg / 许可文件随包） | 待做 |
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
@@ -226,20 +267,22 @@ cpp/
 > 所以在 M3 与动作一起接入；M2 拆成 M2a（行为、设置、音效）、M2b-1（DSH 连接/桥接/对话窗）与
 > M2b-2（文件解读/图片附件/自愈）。档与角色卡本体由 DSH 插件管理，桌宠只显示 `sessions` 响应里的档名/角色卡名/标题。
 
-### M2b-2 已知限制
+### M3a 已知限制
 
-- 文件解读/图片附件/会话自愈按旧 Python 口径对齐，但文件解读正文预算改为 18,000 字（插件 `MAX_TEXT`
-  20,000；旧 Python 200,000 会被当前插件 `text-too-large` 拒收）；不支持 PDF/Word 等二进制文档。
-- 对话窗只拉最近 50 条历史（未做上拉分页）；口令明文存 `cpp-config.json`（尚未接系统钥匙串）。
+- 本地 edge 兜底未接（M3b）：DSH 未启用或合成失败时只出文字，并在对话窗追加显式提示；
+  `VoiceChannel::setFallbackSynth()` 兜底钩子与失败分类已预留（单测用假兜底验证过链路）。
+- 自动朗读只覆盖对话窗回复（`chat_reply_voice_enabled`，默认关）；语音输入回答气泡 / 主动消息 /
+  直播回复等入口未接（M3b/M3c）；对话窗暂无手动「朗读 / 停止朗读」按钮。
+- 播放仅实现 Windows winmm `waveOut`（`platform/AudioOut`）；语音音量固定 100%（点击音效在语音期间
+  降到 30%）。
+- 音频整段解码入内存、上限 180 秒（单句 ≤80 字实际 2–10 秒，无压力）。
+- 全局热键、OCR、报时/节日/每日一签/主动唤醒未接（M3b/M3c）。
+- 设置页是 Qt 原生控件的朴素表单（未复刻旧 Python 设置页的分页/主题/搜索），无热键页；
+  口令明文存 `cpp-config.json`（尚未接系统钥匙串）；对话窗只拉最近 50 条历史（未做上拉分页）。
 - 本机 DSH 若只监听局域网地址（如 `192.168.1.170:3001`），设置里的 DSH 地址要填该地址而不是默认
-  `127.0.0.1:3001`（默认口径与旧 Python 版一致）。- 全局热键未接（随 M3 语音/OCR/截图动作一起）。
-- 与真实 DSH 插件的真机联调尚未进行（协议按插件 `api.ts` 与旧 Python 客户端对齐，单测用假服务器覆盖）。
-- 设置页是 Qt 原生控件的朴素表单（未复刻旧 Python 设置页的分页/主题/搜索），无热键页。
-- 抛掷边界按整窗矩形限制在屏幕可用区（旧 Python 版按角色身体框）；未接弹弓与「静止放手下落」开关。
-- 走动/动作位置只由解码帧推进（无帧间补点外推）；`events/` 不进主宠。
-- 点击音效仅支持 PCM WAV（8/16-bit，单/双声道）；`assets/sounds/duck/*.mp3` 与多音效池未接。
-- 设置页是 Qt 原生控件的朴素表单（未复刻旧 Python 设置页的分页/主题/搜索），无热键页。
-- 隐藏到托盘时停表并收气泡；隐藏期间若正在走动/动作会中止（恢复显示时回待机）。
+  `127.0.0.1:3001`（默认口径与旧 Python 版一致）。
+- 抛掷边界按整窗矩形；`events/` 不进主宠；点击音效仅支持 PCM WAV；`assets/sounds/duck/*.mp3` 未接。
+- 已知抖动：`petWindowAutoTurnAndMove` 在离屏高并发/边缘随机方向下偶发 `dx != 0` 断言失败（单跑稳定通过）。
 - 包体 158 MB 中 FFmpeg 占 126 MB，M4 打包前评估精简自编译或换 libvpx 直连。
 
 ## 约束

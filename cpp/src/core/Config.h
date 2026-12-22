@@ -52,6 +52,8 @@ struct Config {
     QString dshEntry = QStringLiteral("pet-ai");
     /// 拖入文本文件解读开关（旧版 config.json `file_interpret.enabled`，默认 true）。
     bool fileInterpretEnabled = true;
+    /// 助手回复朗读（旧版 config.json `chat_reply_voice_enabled`，默认 false=主动打扰型默认关）。
+    bool chatReplyVoiceEnabled = false;
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

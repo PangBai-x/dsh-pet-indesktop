@@ -11,18 +11,26 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QPoint>
+#include <QtEndian>
 
 #include "app/AppController.h"
+#include "core/AudioClip.h"
 #include "core/CharacterLibrary.h"
 #include "core/ClipPlayer.h"
 #include "core/Config.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
+#include "core/DshTts.h"
 #include "core/FileInterpret.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
+#include "core/ReplySpeechReader.h"
+#include "core/SpeechText.h"
+#include "core/VoiceChannel.h"
+#include "core/VoicePlayer.h"
+#include "platform/AudioOut.h"
 #include "ui/ChatWindow.h"
 #include "ui/PetWindow.h"
 #include "ui/SpeechBubble.h"
@@ -260,6 +268,108 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
           QStringLiteral("对话窗待发送图片附件的加入与空图拒绝"));
     dropWindow.clearPendingImages();
     check(pet::Config::defaults().fileInterpretEnabled, QStringLiteral("文件解读默认开启"));
+
+    // ---- M3a：语音文本 / TTS 客户端 / 音频解码 / 语音通道 / 回复朗读器 ----
+    check(!pet::Config::defaults().chatReplyVoiceEnabled, QStringLiteral("念出回复默认关闭"));
+    check(pet::speech::stripActions(QStringLiteral("你好（尾巴摇）世界")) == QStringLiteral("你好世界") &&
+              pet::speech::stripActions(QStringLiteral("（外（内）层）好")) == QStringLiteral("好") &&
+              pet::speech::stripActions(QStringLiteral("Hello (waving) world")) == QStringLiteral("Hello world"),
+          QStringLiteral("语音文本：剥括号舞台指示（嵌套/英文补空格）"));
+    {
+        const QString cleaned = pet::speech::cleanForSpeech(
+            QStringLiteral("## 标题\n**粗体** `code(x)` [链接](http://x.y)\n（笑）好呀。"));
+        const QStringList sentences =
+            pet::speech::splitSentences(QStringLiteral("第一句。第二句！（动作）第三句？"));
+        check(cleaned.contains(QStringLiteral("粗体 code(x) 链接")) &&
+                  !cleaned.contains(QStringLiteral("http://")) &&
+                  !cleaned.contains(QStringLiteral("（笑）")) &&
+                  sentences == QStringList{QStringLiteral("第一句。"), QStringLiteral("第二句！"),
+                                           QStringLiteral("第三句？")} &&
+                  pet::speech::splitSentences(QStringLiteral("（只有动作）")).isEmpty(),
+              QStringLiteral("语音文本：markdown 清洗 + 切句 + 纯动作不出声"));
+    }
+    check(pet::DshTts::looksPlayableAudio(QByteArray("\xff\xf3\xc4\xc4", 4) + QByteArray(400, '\x11')) &&
+              !pet::DshTts::looksPlayableAudio(QByteArray(16, '\x01')) &&
+              pet::DshTts::fallbackCategory(QStringLiteral("DSH /pet/v1/tts HTTP 502：x")) ==
+                  QStringLiteral("插件返回 HTTP 502"),
+          QStringLiteral("TTS 音频准入 + 失败归类"));
+    {
+        QByteArray pcm(1600, '\0');  // 100ms 8kHz mono 16-bit 静音
+        QByteArray wav;
+        auto u32 = [&wav](quint32 v) {
+            uchar b[4];
+            qToLittleEndian<quint32>(v, b);
+            wav.append(reinterpret_cast<const char *>(b), 4);
+        };
+        auto u16 = [&wav](quint16 v) {
+            uchar b[2];
+            qToLittleEndian<quint16>(v, b);
+            wav.append(reinterpret_cast<const char *>(b), 2);
+        };
+        wav += QByteArrayLiteral("RIFF");
+        u32(36 + pcm.size());
+        wav += QByteArrayLiteral("WAVEfmt ");
+        u32(16);
+        u16(1);
+        u16(1);
+        u32(8000);
+        u32(16000);
+        u16(2);
+        u16(16);
+        wav += QByteArrayLiteral("data");
+        u32(pcm.size());
+        wav += pcm;
+        const QString wavPath = QDir(testDataDir).filePath(QStringLiteral("selftest.wav"));
+        QFile wavFile(wavPath);
+        if (wavFile.open(QIODevice::WriteOnly))
+            wavFile.write(wav);
+        wavFile.close();
+        pet::PcmClip clip;
+        QString decodeError;
+        const bool decoded = pet::decodeAudioFile(wavPath, &clip, &decodeError);
+        check(decoded && clip.sampleRate == 8000 && clip.channels == 1 &&
+                  clip.durationMs() >= 95 && clip.durationMs() <= 105,
+              QStringLiteral("FFmpeg 解码音频 → S16 PCM（8000Hz 单声道 ~100ms）"));
+    }
+    {
+        pet::ReplySpeechReader reader;
+        bool idle = true;
+        QStringList spoken;
+        reader.setEnabled([]() { return true; });
+        reader.setIdle([&idle]() { return idle; });
+        reader.setSpeak([&spoken](const QString &sentence, const QString &, const QString &) {
+            spoken.append(sentence);
+            return true;
+        });
+        reader.feed(QStringLiteral("第一句。第二句！"), QStringLiteral("s1"), QStringLiteral("pet-ai"));
+        idle = false;
+        reader.pump();
+        const int pendingWhileBusy = reader.pending();
+        idle = true;
+        reader.pump();
+        check(spoken.size() == 2 && pendingWhileBusy == 1 && reader.pending() == 0 &&
+                  spoken.at(0) == QStringLiteral("第一句。") && spoken.at(1) == QStringLiteral("第二句！"),
+              QStringLiteral("回复朗读器：拆句滴灌 / 通道忙时不丢句"));
+        reader.stop();
+        check(reader.pending() == 0, QStringLiteral("回复朗读器 stop 清队"));
+    }
+    {
+        pet::AudioOut audioOut;
+        pet::VoiceChannel channel(QDir(testDataDir).filePath(QStringLiteral("tts-cache")), &audioOut);
+        bool failedSeen = false;
+        QString failedMessage;
+        QObject::connect(&channel, &pet::VoiceChannel::speechFailed, &channel,
+                         [&failedSeen, &failedMessage](const QString &, const QString &message) {
+                             failedSeen = true;
+                             failedMessage = message;
+                         });
+        channel.setConnection({false, QStringLiteral("http://127.0.0.1:3001"), QString(),
+                               QStringLiteral("pet-ai")});
+        const bool accepted = channel.speak(QStringLiteral("测试。"));
+        check(!channel.isBusy() && accepted && failedSeen &&
+                  failedMessage.contains(QStringLiteral("还没连接 DSH")),
+              QStringLiteral("语音通道：未连接 DSH 时显式失败（不静默、不留忙态）"));
+    }
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));
 
