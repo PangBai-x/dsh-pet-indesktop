@@ -64,6 +64,24 @@ private:
     QLineEdit *m_hotkeyVoiceRecord = nullptr;
     QLineEdit *m_hotkeyVoiceSend = nullptr;
     QLineEdit *m_hotkeyVoiceCapture = nullptr;
+    // 主动播报（M3c-1）：报时 / 节日提醒 / 每日一签
+    QCheckBox *m_chimeEnabled = nullptr;
+    QComboBox *m_chimeSchedule = nullptr;
+    QLineEdit *m_chimeCustomTimes = nullptr;
+    QCheckBox *m_chimeShowBubble = nullptr;
+    QCheckBox *m_chimeShowQuote = nullptr;
+    QCheckBox *m_festivalEnabled = nullptr;
+    QCheckBox *m_festivalCn = nullptr;
+    QCheckBox *m_festivalSolarTerms = nullptr;
+    QCheckBox *m_festivalWest = nullptr;
+    QComboBox *m_festivalMode = nullptr;
+    QSpinBox *m_festivalCount = nullptr;
+    QLineEdit *m_festivalTimes = nullptr;
+    QCheckBox *m_festivalShowQuote = nullptr;
+    QCheckBox *m_festivalSpeak = nullptr;
+    QCheckBox *m_divinationEnabled = nullptr;
+    QCheckBox *m_divinationSpeak = nullptr;
+    QCheckBox *m_divinationHint = nullptr;
 };
 
 }  // namespace pet

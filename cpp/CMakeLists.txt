@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.8.0
+    VERSION 0.9.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -63,6 +63,19 @@ add_library(pet_cpp_core STATIC
     src/core/VoiceChannel.h
     src/core/ReplySpeechReader.cpp
     src/core/ReplySpeechReader.h
+    src/core/ProactiveData.cpp
+    src/core/ProactiveData.h
+    src/core/FestivalTables.h
+    src/core/FestivalCalendar.cpp
+    src/core/FestivalCalendar.h
+    src/core/Chime.cpp
+    src/core/Chime.h
+    src/core/Festival.cpp
+    src/core/Festival.h
+    src/core/Divination.cpp
+    src/core/Divination.h
+    src/core/ProactiveScheduler.cpp
+    src/core/ProactiveScheduler.h
     src/core/Logging.cpp
     src/core/Logging.h
     src/core/WebmClip.cpp
@@ -190,4 +203,15 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_m3b2_tests COMMAND pet_cpp_m3b2_tests)
     set_tests_properties(pet_cpp_m3b2_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # M3c-1 单测（报时 / 节日提醒 / 每日一签 / 主动唤醒取件与调度）：独立可执行。
+    qt_add_executable(pet_cpp_m3c1_tests tests/test_m3c1.cpp)
+    set_target_properties(pet_cpp_m3c1_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_m3c1_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_m3c1_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_m3c1_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_m3c1_tests COMMAND pet_cpp_m3c1_tests)
+    set_tests_properties(pet_cpp_m3c1_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

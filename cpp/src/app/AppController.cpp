@@ -21,6 +21,7 @@
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
 #include "core/Logging.h"
+#include "core/ProactiveScheduler.h"
 #include "core/ReplySpeechReader.h"
 #include "core/VoiceChannel.h"
 #include "core/VoicePlayer.h"
@@ -223,6 +224,46 @@ bool AppController::start() {
     connect(m_chat, &ChatWindow::readAloudRequested, this, &AppController::onChatReadAloud);
     connect(m_chat, &ChatWindow::stopReadRequested, this, &AppController::onChatStopRead);
 
+    // 主动播报与唤醒（M3c-1）：报时 / 节日提醒 / 每日一签 / 主动唤醒取件。
+    m_proactive = new ProactiveScheduler(this);
+    m_proactive->setVoiceChannel(m_voice);
+    m_proactive->setBubbleHandler([this](const QString &text, int durationMs) {
+        if (m_window != nullptr)
+            m_window->showBubbleNotice(text, false, durationMs);
+    });
+    m_proactive->setConfig(m_config.config());
+    connect(m_proactive, &ProactiveScheduler::divinationStateChanged, this,
+            [this](const QJsonObject &state) {
+                m_config.config().divinationState = state;
+                if (!m_config.save())
+                    qWarning().noquote() << "保存抽签状态失败：" << m_config.lastError();
+            });
+    connect(m_proactive, &ProactiveScheduler::claimRequested, this, [this]() {
+        if (m_dsh == nullptr || !m_dsh->enabled()) {
+            m_proactive->onProactiveClaim(true, false, {}, QString());
+            return;
+        }
+        if (!m_dsh->claimProactive())
+            m_proactive->onProactiveClaim(false, false, {},
+                                          QStringLiteral("取件请求未发出（客户端忙）"));
+    });
+    connect(m_dsh, &DshClient::proactiveClaimed, m_proactive,
+            &ProactiveScheduler::onProactiveClaim);
+    connect(m_proactive, &ProactiveScheduler::proactiveItemsArrived, this,
+            &AppController::onProactiveItems);
+    connect(m_window, &PetWindow::chimeNowRequested, m_proactive,
+            &ProactiveScheduler::sayChimeNow);
+    connect(m_window, &PetWindow::festivalNowRequested, m_proactive,
+            &ProactiveScheduler::remindFestivalNow);
+    connect(m_window, &PetWindow::divinationDrawRequested, m_proactive,
+            &ProactiveScheduler::drawDivinationNow);
+    connect(m_window, &PetWindow::clickReactionStarted, this, [this](const QString &) {
+        if (m_proactive != nullptr)
+            m_proactive->hintOnInteraction();
+    });
+    m_proactive->setClaimEnabled(m_config.config().dshEnabled && m_config.config().chatEnabled);
+    m_proactive->start();
+
     // 全局热键 + 语音输入（M3b）：Raw Input 主通道 + 旧通道回退；录音 60 秒上限。
     m_audioIn = new AudioIn(this);
     m_recordTimer = new QTimer(this);
@@ -233,6 +274,8 @@ bool AppController::start() {
     applyHotkeys();
 
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
+        if (m_proactive != nullptr)
+            m_proactive->stop();
         if (m_recording) {
             m_recordTimer->stop();
             m_audioIn->cancel();
@@ -270,6 +313,11 @@ void AppController::setupTray() {
     auto *menu = new QMenu;
     QAction *chatAct = menu->addAction(QStringLiteral("打开对话…"));
     QAction *toggleAct = menu->addAction(QStringLiteral("显示 / 隐藏"));
+    menu->addSeparator();
+    QAction *chimeAct = menu->addAction(QStringLiteral("报时一下"));
+    QAction *festivalAct = menu->addAction(QStringLiteral("今日节日"));
+    QAction *divinationAct = menu->addAction(QStringLiteral("抽支签"));
+    menu->addSeparator();
     QAction *settingsAct = menu->addAction(QStringLiteral("设置…"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
@@ -277,6 +325,18 @@ void AppController::setupTray() {
 
     connect(chatAct, &QAction::triggered, this, &AppController::openChat);
     connect(toggleAct, &QAction::triggered, this, &AppController::toggleWindow);
+    connect(chimeAct, &QAction::triggered, this, [this]() {
+        if (m_proactive != nullptr)
+            m_proactive->sayChimeNow();
+    });
+    connect(festivalAct, &QAction::triggered, this, [this]() {
+        if (m_proactive != nullptr)
+            m_proactive->remindFestivalNow();
+    });
+    connect(divinationAct, &QAction::triggered, this, [this]() {
+        if (m_proactive != nullptr)
+            m_proactive->drawDivinationNow();
+    });
     connect(settingsAct, &QAction::triggered, this, &AppController::openSettings);
     connect(cornerAct, &QAction::triggered, this, [this]() {
         if (m_window == nullptr)
@@ -461,6 +521,8 @@ void AppController::applySettings(const Config &cfg) {
         next.windowPos = m_window->pos();
         next.facing = m_window->facingName();
     }
+    // 抽签状态由调度器实时持有，不让设置页打开期间的旧快照覆盖。
+    next.divinationState = m_config.config().divinationState;
     const bool wasDshEnabled = m_config.config().dshEnabled && m_config.config().chatEnabled;
     m_config.config() = next;
     if (!m_config.save()) {
@@ -507,8 +569,22 @@ void AppController::applySettings(const Config &cfg) {
         if (m_chat != nullptr)
             m_chat->setReadingState(false);
     }
+    if (m_proactive != nullptr) {
+        m_proactive->setConfig(m_config.config());
+        m_proactive->setClaimEnabled(next.dshEnabled && next.chatEnabled);
+    }
     applyHotkeys();
     refreshChatConnection();
+}
+
+void AppController::onProactiveItems(const QList<ProactiveItem> &items) {
+    for (const ProactiveItem &item : items) {
+        if (m_window != nullptr)
+            m_window->showBubbleNotice(item.text, false, 8000);
+        if (m_replyReader != nullptr)
+            m_replyReader->feed(item.text, QString(), item.entry);
+        qInfo().noquote() << QStringLiteral("主动唤醒消息（入口 %1）：%2").arg(item.entry, item.text);
+    }
 }
 
 // ── 全局热键（M3b）───────────────────────────────────────────────────────

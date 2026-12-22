@@ -6,6 +6,7 @@
 #include <QPoint>
 
 #include "core/Config.h"
+#include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/Paths.h"
 #include "core/VoiceInput.h"
@@ -21,6 +22,7 @@ class ChatWindow;
 class DshClient;
 class EdgeTts;
 class PetWindow;
+class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
 class SettingsDialog;
@@ -44,6 +46,7 @@ public:
     ChatWindow *chatWindow() const { return m_chat; }
     VoiceChannel *voiceChannel() const { return m_voice; }
     EdgeTts *edgeTts() const { return m_edgeTts; }
+    ProactiveScheduler *proactiveScheduler() const { return m_proactive; }
 
 private:
     void setupTray();
@@ -80,6 +83,8 @@ private:
     QByteArray captureScreenshotPng(QString *error);
     void showBubble(const QString &text, bool hold = false);
     void releaseBubbleHold();
+    // 主动播报与唤醒（M3c-1）：主动唤醒取件呈现（气泡 + 按「念出回复」投喂朗读）。
+    void onProactiveItems(const QList<pet::ProactiveItem> &items);
 
     LaunchPaths m_paths;
     ConfigStore m_config;
@@ -91,6 +96,7 @@ private:
     VoicePlayer *m_player = nullptr;
     VoiceChannel *m_voice = nullptr;
     EdgeTts *m_edgeTts = nullptr;
+    ProactiveScheduler *m_proactive = nullptr;
     std::function<void(bool, const QString &, const QString &)> m_voiceFallbackDone;
     ReplySpeechReader *m_replyReader = nullptr;
     RawInputHotkeys *m_hotkeys = nullptr;

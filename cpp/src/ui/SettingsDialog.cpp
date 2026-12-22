@@ -22,9 +22,11 @@
 
 #include <functional>
 
+#include "core/Chime.h"
 #include "core/CharacterLibrary.h"
 #include "core/DshProtocol.h"
 #include "core/EdgeTts.h"
+#include "core/Festival.h"
 #include "core/HotkeySpec.h"
 #include "core/Physics.h"
 
@@ -362,6 +364,148 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
         addHotkeyRow(QStringLiteral("voice_capture_send"), current.hotkeyVoiceCapture);
     root->addWidget(hotkeyBox);
 
+    // ---- 主动播报（M3c-1）：报时 / 节日提醒 / 每日一签 ----
+    auto *proactiveBox = new QGroupBox(QStringLiteral("主动播报（报时 / 节日 / 抽签）"), this);
+    auto *proactiveForm = new QFormLayout(proactiveBox);
+    auto *proactiveHint = new QLabel(
+        QStringLiteral("报时、节日提醒与每日一签共用语音通道（音色/语速/音调同上「语音（TTS）」区）；"
+                       "报时与节日到点自动播报，抽签与「今日节日」可从托盘/右键菜单手动触发。"),
+        proactiveBox);
+    proactiveHint->setWordWrap(true);
+    proactiveHint->setStyleSheet(QStringLiteral("color: #6e7781;"));
+    proactiveForm->addRow(proactiveHint);
+
+    // 语音报时
+    auto *chimeRow = new QWidget(proactiveBox);
+    auto *chimeLayout = new QHBoxLayout(chimeRow);
+    chimeLayout->setContentsMargins(0, 0, 0, 0);
+    m_chimeEnabled = new QCheckBox(QStringLiteral("语音报时"), chimeRow);
+    m_chimeEnabled->setChecked(current.chimeEnabled);
+    m_chimeSchedule = new QComboBox(chimeRow);
+    for (const QString &key : chimeScheduleKeys())
+        m_chimeSchedule->addItem(chimeScheduleLabel(key), key);
+    const int scheduleIndex = m_chimeSchedule->findData(cleanChimeSchedule(current.chimeSchedule));
+    m_chimeSchedule->setCurrentIndex(scheduleIndex >= 0 ? scheduleIndex : 0);
+    chimeLayout->addWidget(m_chimeEnabled);
+    chimeLayout->addSpacing(12);
+    chimeLayout->addWidget(m_chimeSchedule);
+    chimeLayout->addStretch(1);
+    proactiveForm->addRow(QStringLiteral("报时节奏"), chimeRow);
+
+    m_chimeCustomTimes = new QLineEdit(proactiveBox);
+    m_chimeCustomTimes->setPlaceholderText(QStringLiteral("自定义时间点（HH:MM，逗号分隔，如 09:00,12:30）"));
+    m_chimeCustomTimes->setText(current.chimeCustomTimes);
+    proactiveForm->addRow(QStringLiteral("自定义时间点"), m_chimeCustomTimes);
+
+    auto *chimeFlagsRow = new QWidget(proactiveBox);
+    auto *chimeFlagsLayout = new QHBoxLayout(chimeFlagsRow);
+    chimeFlagsLayout->setContentsMargins(0, 0, 0, 0);
+    m_chimeShowBubble = new QCheckBox(QStringLiteral("弹气泡"), chimeFlagsRow);
+    m_chimeShowBubble->setChecked(current.chimeShowBubble);
+    m_chimeShowQuote = new QCheckBox(QStringLiteral("附台词/歌词"), chimeFlagsRow);
+    m_chimeShowQuote->setChecked(current.chimeShowQuote);
+    chimeFlagsLayout->addWidget(m_chimeShowBubble);
+    chimeFlagsLayout->addWidget(m_chimeShowQuote);
+    chimeFlagsLayout->addStretch(1);
+    proactiveForm->addRow(chimeFlagsRow);
+
+    // 节日提醒
+    auto *festivalRow = new QWidget(proactiveBox);
+    auto *festivalLayout = new QHBoxLayout(festivalRow);
+    festivalLayout->setContentsMargins(0, 0, 0, 0);
+    m_festivalEnabled = new QCheckBox(QStringLiteral("节日提醒"), festivalRow);
+    m_festivalEnabled->setChecked(current.festivalReminderEnabled);
+    m_festivalSpeak = new QCheckBox(QStringLiteral("语音播报"), festivalRow);
+    m_festivalSpeak->setChecked(current.festivalReminderSpeak);
+    festivalLayout->addWidget(m_festivalEnabled);
+    festivalLayout->addSpacing(12);
+    festivalLayout->addWidget(m_festivalSpeak);
+    festivalLayout->addStretch(1);
+    proactiveForm->addRow(festivalRow);
+
+    auto *festivalCatsRow = new QWidget(proactiveBox);
+    auto *festivalCatsLayout = new QHBoxLayout(festivalCatsRow);
+    festivalCatsLayout->setContentsMargins(0, 0, 0, 0);
+    m_festivalCn = new QCheckBox(QStringLiteral("中国节日"), festivalCatsRow);
+    m_festivalCn->setChecked(current.festivalReminderCn);
+    m_festivalSolarTerms = new QCheckBox(QStringLiteral("24 节气"), festivalCatsRow);
+    m_festivalSolarTerms->setChecked(current.festivalReminderSolarTerms);
+    m_festivalWest = new QCheckBox(QStringLiteral("西方节日"), festivalCatsRow);
+    m_festivalWest->setChecked(current.festivalReminderWest);
+    m_festivalShowQuote = new QCheckBox(QStringLiteral("附文案"), festivalCatsRow);
+    m_festivalShowQuote->setChecked(current.festivalReminderShowQuote);
+    festivalCatsLayout->addWidget(m_festivalCn);
+    festivalCatsLayout->addWidget(m_festivalSolarTerms);
+    festivalCatsLayout->addWidget(m_festivalWest);
+    festivalCatsLayout->addWidget(m_festivalShowQuote);
+    festivalCatsLayout->addStretch(1);
+    proactiveForm->addRow(QStringLiteral("提醒范围"), festivalCatsRow);
+
+    auto *festivalModeRow = new QWidget(proactiveBox);
+    auto *festivalModeLayout = new QHBoxLayout(festivalModeRow);
+    festivalModeLayout->setContentsMargins(0, 0, 0, 0);
+    m_festivalMode = new QComboBox(festivalModeRow);
+    m_festivalMode->addItem(QStringLiteral("按提醒次数"), QStringLiteral("times"));
+    m_festivalMode->addItem(QStringLiteral("自定义时间点"), QStringLiteral("custom"));
+    m_festivalMode->setCurrentIndex(cleanFestivalMode(current.festivalReminderMode) == QLatin1String("custom") ? 1 : 0);
+    m_festivalCount = new QSpinBox(festivalModeRow);
+    m_festivalCount->setRange(kFestivalMinCount, kFestivalMaxCount);
+    m_festivalCount->setValue(qBound(kFestivalMinCount, current.festivalReminderCount, kFestivalMaxCount));
+    m_festivalCount->setSuffix(QStringLiteral(" 次（09:00–21:00 均分）"));
+    m_festivalTimes = new QLineEdit(festivalModeRow);
+    m_festivalTimes->setPlaceholderText(QStringLiteral("HH:MM，逗号分隔，如 09:00,20:00"));
+    m_festivalTimes->setText(current.festivalReminderTimes);
+    festivalModeLayout->addWidget(m_festivalMode);
+    festivalModeLayout->addSpacing(8);
+    festivalModeLayout->addWidget(m_festivalCount);
+    festivalModeLayout->addSpacing(8);
+    festivalModeLayout->addWidget(m_festivalTimes, 1);
+    proactiveForm->addRow(QStringLiteral("提醒时间"), festivalModeRow);
+    const bool festivalTimesMode = m_festivalMode->currentData().toString() == QLatin1String("times");
+    m_festivalCount->setEnabled(current.festivalReminderEnabled && festivalTimesMode);
+    m_festivalTimes->setEnabled(current.festivalReminderEnabled && !festivalTimesMode);
+    connect(m_festivalMode, &QComboBox::currentIndexChanged, this, [this](int) {
+        const bool timesMode = m_festivalMode->currentData().toString() == QLatin1String("times");
+        m_festivalCount->setEnabled(m_festivalEnabled->isChecked() && timesMode);
+        m_festivalTimes->setEnabled(m_festivalEnabled->isChecked() && !timesMode);
+    });
+    auto syncFestivalEnabled = [this](bool enabled) {
+        const bool timesMode = m_festivalMode->currentData().toString() == QLatin1String("times");
+        m_festivalCount->setEnabled(enabled && timesMode);
+        m_festivalTimes->setEnabled(enabled && !timesMode);
+        m_festivalCn->setEnabled(enabled);
+        m_festivalSolarTerms->setEnabled(enabled);
+        m_festivalWest->setEnabled(enabled);
+        m_festivalShowQuote->setEnabled(enabled);
+        m_festivalSpeak->setEnabled(enabled);
+    };
+    connect(m_festivalEnabled, &QCheckBox::toggled, this, syncFestivalEnabled);
+    syncFestivalEnabled(current.festivalReminderEnabled);
+
+    // 每日一签
+    auto *divinationRow = new QWidget(proactiveBox);
+    auto *divinationLayout = new QHBoxLayout(divinationRow);
+    divinationLayout->setContentsMargins(0, 0, 0, 0);
+    m_divinationEnabled = new QCheckBox(QStringLiteral("每日一签"), divinationRow);
+    m_divinationEnabled->setChecked(current.divinationEnabled);
+    m_divinationHint = new QCheckBox(QStringLiteral("当天没看时点击提示"), divinationRow);
+    m_divinationHint->setChecked(current.divinationHint);
+    m_divinationSpeak = new QCheckBox(QStringLiteral("抽签时朗读"), divinationRow);
+    m_divinationSpeak->setChecked(current.divinationSpeak);
+    divinationLayout->addWidget(m_divinationEnabled);
+    divinationLayout->addSpacing(12);
+    divinationLayout->addWidget(m_divinationHint);
+    divinationLayout->addWidget(m_divinationSpeak);
+    divinationLayout->addStretch(1);
+    proactiveForm->addRow(divinationRow);
+    connect(m_divinationEnabled, &QCheckBox::toggled, this, [this](bool on) {
+        m_divinationHint->setEnabled(on);
+        m_divinationSpeak->setEnabled(on);
+    });
+    m_divinationHint->setEnabled(current.divinationEnabled);
+    m_divinationSpeak->setEnabled(current.divinationEnabled);
+    root->addWidget(proactiveBox);
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton *okButton = buttons->button(QDialogButtonBox::Ok))
         okButton->setText(QStringLiteral("保存"));
@@ -452,6 +596,23 @@ void SettingsDialog::accept() {
     out.hotkeyVoiceRecord = hotkey::normalize(m_hotkeyVoiceRecord->text());
     out.hotkeyVoiceSend = hotkey::normalize(m_hotkeyVoiceSend->text());
     out.hotkeyVoiceCapture = hotkey::normalize(m_hotkeyVoiceCapture->text());
+    out.chimeEnabled = m_chimeEnabled->isChecked();
+    out.chimeSchedule = cleanChimeSchedule(m_chimeSchedule->currentData().toString());
+    out.chimeCustomTimes = m_chimeCustomTimes->text().trimmed();
+    out.chimeShowBubble = m_chimeShowBubble->isChecked();
+    out.chimeShowQuote = m_chimeShowQuote->isChecked();
+    out.festivalReminderEnabled = m_festivalEnabled->isChecked();
+    out.festivalReminderCn = m_festivalCn->isChecked();
+    out.festivalReminderSolarTerms = m_festivalSolarTerms->isChecked();
+    out.festivalReminderWest = m_festivalWest->isChecked();
+    out.festivalReminderMode = cleanFestivalMode(m_festivalMode->currentData().toString());
+    out.festivalReminderCount = m_festivalCount->value();
+    out.festivalReminderTimes = m_festivalTimes->text().trimmed();
+    out.festivalReminderShowQuote = m_festivalShowQuote->isChecked();
+    out.festivalReminderSpeak = m_festivalSpeak->isChecked();
+    out.divinationEnabled = m_divinationEnabled->isChecked();
+    out.divinationHint = m_divinationHint->isChecked();
+    out.divinationSpeak = m_divinationSpeak->isChecked();
 
     emit settingsApplied(out);
     QDialog::accept();

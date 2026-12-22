@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 255 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 256 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -262,6 +262,7 @@
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3a——语音朗读基础：DSH TTS 主链、FFmpeg 解码 PCM、winmm 播放、回复朗读、duck 音效（4.4.90） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.90 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3b-1——全局热键、语音输入与手动朗读（4.4.91） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.91 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M3c-1——主动播报与唤醒（报时 / 节日提醒 / 每日一签 / 主动唤醒取件）（4.4.93） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.93 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M3b-2——本地 edge TTS 兜底（4.4.92） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.92 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.89 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.88 |
@@ -1756,6 +1757,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **手动朗读/音量**：对话窗「朗读/停止朗读」按钮（`lastAssistantText`、`setReadingState`）；`ReplySpeechReader::speakNow` 无视自动开关；`Config.chatReplyVoiceVolume`（`chat_reply_voice_volume` 0–100 默认 100）+ `VoiceChannel::setVolume`；设置页语音音量与「全局快捷键」区（`HotkeyEdit` 录制/清除，五个 `hotkey_*` 键归一）。
 - **测试/验证**：`pet_cpp_tests` 35 passed / 1 skipped（8351 ms）；`pet_cpp_voice_tests` 8 passed / 1 skipped（1874 ms）；新 `pet_cpp_m3b_tests` 12 passed（780 ms；含真实 `AudioIn` 设备录音 200ms、Raw Input 生效/旧通道回退/重装 100 次无崩溃）；`PET_CPP_DSH_URL=http://192.168.1.170:3001` 真实 STT 门控 13 passed（日志「真实 DSH STT：转写=。」）；`--self-test` 76 PASS / exit 0（源码离屏 + `build/deploy-m3b1` 真实平台；`build/deploy` 被运行中的 0.6.0 实例锁定）；部署 158 MB / 0.7.0；ruff 净；Python 全量并行 372 文件 / 7502 用例 7487 passed / 0 failed / 15 skipped / 0 errors（170.9 s）。
 - **版本/文档**：`4.4.90`→`4.4.91`（C++ 工程 `0.6.0`→`0.7.0`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M3B-1-4.4.91-2026-12-23.md`（登记 `docs/INDEX.md`）、`cpp/README.md` 现状/目录/路线图（M3b 拆 M3b-1 ✅ / M3b-2 待做）/限制重写。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M3c-1——主动播报与唤醒（报时 / 节日提醒 / 每日一签 / 主动唤醒取件）（4.4.93）**。用户口径：「继续吧，之后打包就还用deploy，删除m3b1、m3b2」（M3b-2 收尾后按路线图推进 M3c；M3c 拆 M3c-1 主动播报与唤醒 + M3c-2 OCR；部署目录直接更新 `build/deploy`，不再建 `deploy-m3bN`；旧 Python 版与插件未动）。
+
+- **语音报时** `cpp/src/core/Chime.*`：对齐旧 Python `pet/voice_chime.py`——六种节奏 `hourly`/`every_30`/`every_15`/`every_5`/`every_minute`/`custom`；`isChimeMinute`/`nextChimeInSeconds`/`chimeSlot = YYYY-MM-DDTHH:MM#模式`/`chimeIndexInDay`；中文口播「现在是上午九点整」/「现在上午九点05分」、气泡「现在下午 15:45」；台词库中文 120 条/英文 96 条（按音色 `zh` 前缀选库、自定义非空整体替换），64 位 LCG + Fisher–Yates 按日期确定性洗牌（跨进程一致），气泡 8000 ms；配置清洗（时间点/台词 120 字去重/音量 0..100/语速 −100..100/音调 −50..50），音色/语速/音调沿用 `edgeTts*`（空音色回落晓晓）。
+- **节日提醒** `cpp/src/core/Festival.*` + `FestivalCalendar.*` + `FestivalTables.h`：46 项（中国 14 + 24 节气 + 西方 8；清明 `qingming`/「清明节」带 `solar_term`+`cn`；西方为情人节/愚人节/复活节/母亲节/父亲节/万圣节/平安夜/圣诞节，不含感恩节/小年）；农历/节气用 `lunar-python` 一次性生成 1900–2100 查表（春节表 + 农历年信息表 + 24 节气日表，运行期零依赖）；复活节 Anonymous Gregorian、`nthWeekday`；命中排序 中国→节气→西方→同类按名字；`festivalReminderTimes` times 模式 1..6 次 09:00–21:00 均分、custom 模式自定义（空回落 09:00）；文案池 中国/节气 `QUOTES_CN`（38 节 199 条）、西方公有领域+电影+游戏+歌曲（8 节 48+35+22+10 条）、自定义追加；`pickQuote = (dayOrdinal+index) % len`；`buildFestivalText`「今天是X、Y。文案」；槽位 `YYYY-MM-DDTHH:MM` 与启动补提醒 `YYYY-MM-DD#startup`（已过首个提醒点才补）；`noFestivalText`「今天没有特别的节日或节气。」。
+- **每日一签** `cpp/src/core/Divination.*`：48 支签（签号=下标+1 只增）、档位 `上上/上/中平/下` 权重 4/18/56/22；`splitmix64` 种子 = `_splitmix64(toordinal×0x2545F4914F6CDD1D)`；剩余档位加权选档 `(seed>>11)%total` + `splitmix64(seed ^ tierIndex) % len(candidates)`（不用 `hash(tier)`）；同一天同一支、一轮 48 天不重复、走满清空重开；状态 `{date,quote_id,hint_date,drawn[]}` 清洗/落盘；气泡两行〔档〕签题+解签、详版签头+四句+`解签：…`、播报「今日X签，签题。签文：…。解签：…」；「抽签中...」与点击提示文案。
+- **调度与接线** `cpp/src/core/ProactiveScheduler.*`：20 秒 tick 驱动报时/节日（槽位去重，同一分钟只播一次；同分钟节日要语音时报时让位；节日启动补提醒并盖戳本分钟槽位不双播）；每日一签当天锁定、先冒/念「抽签中...」→ 等通道空闲（150 ms 轮询、6 s 上限）→ 静 2.8 s 揭签（card_lines 气泡 + 按 `divination_speak` 播报），揭签期间重入拒绝；点击 `hintOnInteraction` 一天一次；手动入口 `sayChimeNow`/`remindFestivalNow`/`drawDivinationNow`（右键与托盘菜单「报时一下」「今日节日」「抽支签」）；语音通道忙时只留最新一条待播（覆盖旧请求）每 500 ms 重试，不叠音。
+- **主动唤醒取件（R26）**：`DshClient::claimProactive()` `POST /pet/v1/proactive/claim` body `{}` → `{ok,enabled,items:[{id,text,createdAt,entry,slotId}]}`（空 text 丢弃；错误显式 `proactiveClaimed(false,…)`）；`ProactiveScheduler` 插件 `enabled=true` 5 秒快轮询、否则 60 秒慢轮询，失败指数退避 ×2 封顶 ×20、成功归 1，停用即停表；`AppController::onProactiveItems` 冒气泡 8000 ms + 按「念出回复」投喂 `ReplySpeechReader`（聊天窗不动，红线 6）；取件开关 = DSH 启用 ∧ 对话启用。
+- **配置/设置页**：`Config` 新增旧 Python 同名平铺键 `voice_chime_*`（8 项）、`festival_reminder_*`（10 项）、`festival_custom_quotes_cn/west`、`divination_enabled/speak/hint/state`（缺省默认/脏值忽略/越界夹取）；设置页新增「主动播报（报时 / 节日 / 抽签）」分组（报时节奏+开关、自定义时间点、弹气泡/附台词、节日开关+语音播报、提醒范围、提醒方式+次数/时间点联动、每日一签+点击提示+抽签朗读联动）；`PetWindow` 右键与托盘新增三项手动入口。
+- **测试/验证**：新 `pet_cpp_m3c1_tests` 13 passed（11 用例：报时文本/调度/洗牌向量、农历查表与 2026 全年 24 节气、46 项节日与排序/文案/时间/槽位、48 支签向量与一轮不重复/状态清洗、配置往返、设置页回读、假 HTTP 服务器 `claimProactive`、调度槽位去重/节日让位/启动补提醒/手动入口、抽签提示与等待→揭签流程、轮询/退避、真实 `VoiceChannel` 集成）；`pet_cpp_tests` 35 passed / 1 skipped；`pet_cpp_voice_tests` 8 passed / 1 skipped；`pet_cpp_m3b_tests` 12 passed / 1 skipped；`pet_cpp_m3b2_tests` 11 passed / 1 skipped；`--self-test` **86 PASS**（源码离屏 + `build/deploy` 真实平台 0.9.0）；ruff 净；Python 全量并行 372 文件 / 7506 用例 **7491 passed / 0 failed / 15 skipped / 0 errors**（224.2 s）。
+- **版本/文档**：`4.4.92`→`4.4.93`（C++ 工程 `0.8.0`→`0.9.0`；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M3C-1-4.4.93-2026-12-23.md`（登记 `docs/INDEX.md`）；`cpp/README.md` 现状/特性/自检 86 项/五个测试可执行/目录树/路线图拆 M3c-1 ✅ 与 M3c-2 待做/M3c-1 已知限制；`build/deploy` 直接覆盖 0.9.0（删除 `build/deploy-m3b1`、`build/deploy-m3b2`，以后不再建 `deploy-m3bN`）。
 
 **R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M3b-2——本地 edge TTS 兜底（4.4.92）**。用户口径：「请继续完成未完成的任务。」（M3b-1 收尾后接着做 M3b-2；只重构桌宠，旧 Python 版与插件未动）。
 

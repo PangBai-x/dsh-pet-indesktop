@@ -67,6 +67,32 @@ struct Config {
     QString hotkeyVoiceRecord;
     QString hotkeyVoiceSend;
     QString hotkeyVoiceCapture;
+    /// 主动播报（M3c-1）：语音报时 / 节日提醒 / 每日一签（键名沿用旧 Python 平铺键；
+    /// 音色/语速/音调沿用 `voice_chime_voice/rate/pitch` 即上面的 edgeTts* 字段）。
+    bool chimeEnabled = false;
+    QString chimeSchedule = QStringLiteral("hourly");
+    QString chimeCustomTimes;
+    int chimeVolume = 80;
+    bool chimeShowBubble = true;
+    bool chimeShowQuote = true;
+    QString chimeCustomQuotesZh;
+    QString chimeCustomQuotesEn;
+    bool festivalReminderEnabled = false;
+    bool festivalReminderCn = true;
+    bool festivalReminderSolarTerms = true;
+    bool festivalReminderWest = true;
+    QString festivalReminderMode = QStringLiteral("times");
+    int festivalReminderCount = 2;
+    QString festivalReminderTimes = QStringLiteral("09:00");
+    bool festivalReminderShowQuote = true;
+    bool festivalReminderSpeak = false;
+    QString festivalCustomQuotesCn;
+    QString festivalCustomQuotesWest;
+    bool divinationEnabled = true;
+    bool divinationSpeak = false;
+    bool divinationHint = true;
+    /// 抽签状态（`divination_state`：date / quote_id / hint_date / drawn）。
+    QJsonObject divinationState;
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

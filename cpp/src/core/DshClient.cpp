@@ -67,7 +67,8 @@ DshClient::~DshClient() {
     const QList<QNetworkReply *> replies{m_streamReply.data(), m_resolveReply.data(),
                                          m_historyReply.data(), m_healthReply.data(),
                                          m_uploadReply.data(), m_resetReply.data(),
-                                         m_overviewReply.data(), m_sttReply.data()};
+                                         m_overviewReply.data(), m_sttReply.data(),
+                                         m_claimReply.data()};
     for (QNetworkReply *reply : replies) {
         if (reply != nullptr) {
             reply->disconnect(this);
@@ -884,6 +885,70 @@ void DshClient::onSttFinished() {
         return;
     }
     emit transcriptionFailed(QStringLiteral("DSH 语音识别请求失败：%1").arg(errorString));
+}
+
+bool DshClient::claimProactive() {
+    if (!m_conn.enabled)
+        return false;
+    if (!m_claimReply.isNull())
+        return false;
+    const QByteArray body = "{}";
+    const QString path = QStringLiteral("/pet/v1/proactive/claim");
+    QNetworkReply *reply =
+        m_nam.post(makeRequest(path, "application/json", true, body, kDefaultTimeoutMs), body);
+    m_claimReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onClaimFinished);
+    return true;
+}
+
+void DshClient::onClaimFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_claimReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_claimReply = nullptr;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    const QString errorString = reply->errorString();
+    const QNetworkReply::NetworkError netErr = reply->error();
+    reply->deleteLater();
+
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    const QJsonObject obj = doc.isObject() ? doc.object() : QJsonObject{};
+    if (status == 200 && netErr == QNetworkReply::NoError &&
+        obj.value(QStringLiteral("ok")).toBool()) {
+        const bool enabled = obj.value(QStringLiteral("enabled")).toBool();
+        QList<ProactiveItem> items;
+        const QJsonValue itemsValue = obj.value(QStringLiteral("items"));
+        if (itemsValue.isArray()) {
+            for (const QJsonValue &value : itemsValue.toArray()) {
+                if (!value.isObject())
+                    continue;
+                const QJsonObject item = value.toObject();
+                ProactiveItem entry;
+                entry.id = item.value(QStringLiteral("id")).toString();
+                entry.text = item.value(QStringLiteral("text")).toString().trimmed();
+                entry.entry = item.value(QStringLiteral("entry")).toString();
+                entry.slotId = item.value(QStringLiteral("slotId")).toString();
+                entry.createdAt = static_cast<qint64>(item.value(QStringLiteral("createdAt")).toDouble());
+                if (!entry.text.isEmpty())
+                    items.append(entry);
+            }
+        }
+        emit proactiveClaimed(true, enabled, items, QString());
+        return;
+    }
+    QString message;
+    if (status > 0) {
+        message = dsh::errorMessageFromHttp(status, QStringLiteral("/pet/v1/proactive/claim"),
+                                            QString::fromUtf8(raw), errorString);
+    } else {
+        message = QStringLiteral("DSH 主动唤醒取件失败：%1").arg(errorString);
+    }
+    emit proactiveClaimed(false, false, {}, message);
 }
 
 }  // namespace pet

@@ -24,6 +24,15 @@ struct DshConnection {
     QString entry = QStringLiteral("pet-ai");
 };
 
+/// 主动唤醒待取件（M3c-1，R26）：插件为桌宠对话生成的主动消息（`POST /pet/v1/proactive/claim`）。
+struct ProactiveItem {
+    QString id;
+    QString text;
+    QString entry;
+    QString slotId;
+    qint64 createdAt = 0;
+};
+
 /// DSH 未启用时所有 AI 入口的统一显式提示（红线 7：绝不静默）。
 QString dshNotEnabledMessage();
 
@@ -75,6 +84,8 @@ public:
     /// 语音转写（M3b）：POST /pet/v1/stt `{audio: base64 WAV, entry, session_id?}`。
     /// 未启用 / 正忙 / 空音频返回 false；结果经 transcribed / transcriptionFailed 回传。
     bool transcribe(const QByteArray &wav, const QString &entry = QString());
+    /// 主动唤醒取件（M3c-1）：POST /pet/v1/proactive/claim；未启用 / 正忙返回 false（不产生信号）。
+    bool claimProactive();
 
 signals:
     void healthChecked(bool ok, const QString &detail);
@@ -89,6 +100,9 @@ signals:
     void operationFailed(const QString &operation, const QString &message);
     void transcribed(const QString &text);
     void transcriptionFailed(const QString &message);
+    /// 主动唤醒取件结果：`ok=false` 时 `error` 为显式原因；`enabled` = 插件侧是否有桌宠对话开着主动唤醒。
+    void proactiveClaimed(bool ok, bool enabled, const QList<pet::ProactiveItem> &items,
+                          const QString &error);
 
 private slots:
     void onStreamReadyRead();
@@ -100,6 +114,7 @@ private slots:
     void onResetFinished();
     void onOverviewFinished();
     void onSttFinished();
+    void onClaimFinished();
 
 private:
     enum class ResolvePurpose { None, Send, History, ResolveOnly };
@@ -182,6 +197,8 @@ private:
 
     // 语音转写（M3b）：POST /pet/v1/stt
     QPointer<QNetworkReply> m_sttReply;
+    // 主动唤醒取件（M3c-1）：POST /pet/v1/proactive/claim
+    QPointer<QNetworkReply> m_claimReply;
 };
 
 }  // namespace pet

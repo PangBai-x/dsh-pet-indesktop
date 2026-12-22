@@ -922,6 +922,10 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     QAction *chatAct = menu.addAction(QStringLiteral("打开对话…"));
     QAction *settingsAct = menu.addAction(QStringLiteral("设置…"));
     menu.addSeparator();
+    QAction *chimeAct = menu.addAction(QStringLiteral("报时一下"));
+    QAction *festivalAct = menu.addAction(QStringLiteral("今日节日"));
+    QAction *divinationAct = menu.addAction(QStringLiteral("抽支签"));
+    menu.addSeparator();
     QAction *toggleAct = menu.addAction(QStringLiteral("隐藏到托盘"));
     QAction *cornerAct = menu.addAction(QStringLiteral("回到右下角"));
     menu.addSeparator();
@@ -931,6 +935,12 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         emit chatRequested();
     } else if (picked == settingsAct) {
         emit settingsRequested();
+    } else if (picked == chimeAct) {
+        emit chimeNowRequested();
+    } else if (picked == festivalAct) {
+        emit festivalNowRequested();
+    } else if (picked == divinationAct) {
+        emit divinationDrawRequested();
     } else if (picked == toggleAct) {
         emit hideRequested();
     } else if (picked == cornerAct) {

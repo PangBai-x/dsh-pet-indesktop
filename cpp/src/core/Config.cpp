@@ -72,6 +72,30 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("hotkey_voice_record"), hotkeyVoiceRecord);
     root.insert(QStringLiteral("hotkey_voice_send"), hotkeyVoiceSend);
     root.insert(QStringLiteral("hotkey_voice_capture"), hotkeyVoiceCapture);
+    // 主动播报（M3c-1）：键名与旧 Python config.json 一致。
+    root.insert(QStringLiteral("voice_chime_enabled"), chimeEnabled);
+    root.insert(QStringLiteral("voice_chime_schedule"), chimeSchedule);
+    root.insert(QStringLiteral("voice_chime_custom_times"), chimeCustomTimes);
+    root.insert(QStringLiteral("voice_chime_volume"), chimeVolume);
+    root.insert(QStringLiteral("voice_chime_show_bubble"), chimeShowBubble);
+    root.insert(QStringLiteral("voice_chime_show_quote"), chimeShowQuote);
+    root.insert(QStringLiteral("voice_chime_custom_quotes_zh"), chimeCustomQuotesZh);
+    root.insert(QStringLiteral("voice_chime_custom_quotes_en"), chimeCustomQuotesEn);
+    root.insert(QStringLiteral("festival_reminder_enabled"), festivalReminderEnabled);
+    root.insert(QStringLiteral("festival_reminder_cn"), festivalReminderCn);
+    root.insert(QStringLiteral("festival_reminder_solar_terms"), festivalReminderSolarTerms);
+    root.insert(QStringLiteral("festival_reminder_west"), festivalReminderWest);
+    root.insert(QStringLiteral("festival_reminder_mode"), festivalReminderMode);
+    root.insert(QStringLiteral("festival_reminder_count"), festivalReminderCount);
+    root.insert(QStringLiteral("festival_reminder_times"), festivalReminderTimes);
+    root.insert(QStringLiteral("festival_reminder_show_quote"), festivalReminderShowQuote);
+    root.insert(QStringLiteral("festival_reminder_speak"), festivalReminderSpeak);
+    root.insert(QStringLiteral("festival_custom_quotes_cn"), festivalCustomQuotesCn);
+    root.insert(QStringLiteral("festival_custom_quotes_west"), festivalCustomQuotesWest);
+    root.insert(QStringLiteral("divination_enabled"), divinationEnabled);
+    root.insert(QStringLiteral("divination_speak"), divinationSpeak);
+    root.insert(QStringLiteral("divination_hint"), divinationHint);
+    root.insert(QStringLiteral("divination_state"), divinationState);
     return root;
 }
 
@@ -213,6 +237,40 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.hotkeyVoiceRecord = hotkeyOr(QStringLiteral("hotkey_voice_record"));
     cfg.hotkeyVoiceSend = hotkeyOr(QStringLiteral("hotkey_voice_send"));
     cfg.hotkeyVoiceCapture = hotkeyOr(QStringLiteral("hotkey_voice_capture"));
+    // 主动播报（M3c-1）：缺字段取默认、类型不对忽略、数值越界夹取。
+    auto boolOr = [&obj](const QString &key, bool fallback) {
+        const QJsonValue v = obj.value(key);
+        return v.isBool() ? v.toBool() : fallback;
+    };
+    auto stringOr = [&obj](const QString &key, const QString &fallback) {
+        const QJsonValue v = obj.value(key);
+        return v.isString() ? v.toString() : fallback;
+    };
+    cfg.chimeEnabled = boolOr(QStringLiteral("voice_chime_enabled"), false);
+    cfg.chimeSchedule = stringOr(QStringLiteral("voice_chime_schedule"), QStringLiteral("hourly")).trimmed();
+    cfg.chimeCustomTimes = stringOr(QStringLiteral("voice_chime_custom_times"), QString());
+    cfg.chimeVolume = qBound(0, intOr(obj.value(QStringLiteral("voice_chime_volume")), 80), 100);
+    cfg.chimeShowBubble = boolOr(QStringLiteral("voice_chime_show_bubble"), true);
+    cfg.chimeShowQuote = boolOr(QStringLiteral("voice_chime_show_quote"), true);
+    cfg.chimeCustomQuotesZh = stringOr(QStringLiteral("voice_chime_custom_quotes_zh"), QString());
+    cfg.chimeCustomQuotesEn = stringOr(QStringLiteral("voice_chime_custom_quotes_en"), QString());
+    cfg.festivalReminderEnabled = boolOr(QStringLiteral("festival_reminder_enabled"), false);
+    cfg.festivalReminderCn = boolOr(QStringLiteral("festival_reminder_cn"), true);
+    cfg.festivalReminderSolarTerms = boolOr(QStringLiteral("festival_reminder_solar_terms"), true);
+    cfg.festivalReminderWest = boolOr(QStringLiteral("festival_reminder_west"), true);
+    cfg.festivalReminderMode = stringOr(QStringLiteral("festival_reminder_mode"), QStringLiteral("times")).trimmed();
+    cfg.festivalReminderCount = qBound(1, intOr(obj.value(QStringLiteral("festival_reminder_count")), 2), 6);
+    cfg.festivalReminderTimes = stringOr(QStringLiteral("festival_reminder_times"), QStringLiteral("09:00"));
+    cfg.festivalReminderShowQuote = boolOr(QStringLiteral("festival_reminder_show_quote"), true);
+    cfg.festivalReminderSpeak = boolOr(QStringLiteral("festival_reminder_speak"), false);
+    cfg.festivalCustomQuotesCn = stringOr(QStringLiteral("festival_custom_quotes_cn"), QString());
+    cfg.festivalCustomQuotesWest = stringOr(QStringLiteral("festival_custom_quotes_west"), QString());
+    cfg.divinationEnabled = boolOr(QStringLiteral("divination_enabled"), true);
+    cfg.divinationSpeak = boolOr(QStringLiteral("divination_speak"), false);
+    cfg.divinationHint = boolOr(QStringLiteral("divination_hint"), true);
+    const QJsonValue divState = obj.value(QStringLiteral("divination_state"));
+    if (divState.isObject())
+        cfg.divinationState = divState.toObject();
     return cfg;
 }
 

@@ -16,8 +16,12 @@
 #include "app/AppController.h"
 #include "core/AudioClip.h"
 #include "core/CharacterLibrary.h"
+#include "core/Chime.h"
 #include "core/ClipPlayer.h"
 #include "core/Config.h"
+#include "core/Divination.h"
+#include "core/Festival.h"
+#include "core/FestivalCalendar.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/DshTts.h"
@@ -426,6 +430,84 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
               pet::EdgeTts::cacheKey(QStringLiteral("你好"), pet::EdgeTtsOptions{}) ==
                   pet::EdgeTts::cacheKey(QStringLiteral("你好"), pet::EdgeTtsOptions{}),
           QStringLiteral("本地 edge 兜底：缓存键确定性（sha256）"));
+
+    // ---- M3c-1：主动播报（报时 / 节日 / 每日一签） ----
+    {
+        const pet::LunarDate sf = pet::solarToLunar(QDate(2026, 2, 17));
+        const pet::LunarDate leap = pet::solarToLunar(QDate(2025, 7, 25));
+        check(sf.isValid() && sf.year == 2026 && sf.month == 1 && sf.day == 1 && !sf.isLeap &&
+                  leap.isValid() && leap.month == 6 && leap.day == 1 && leap.isLeap &&
+                  pet::solarTermOn(QDate(2026, 4, 5)) == QStringLiteral("清明") &&
+                  pet::springFestival(2026) == QDate(2026, 2, 17),
+              QStringLiteral("农历查表：春节 / 闰六月 / 清明节气"));
+    }
+    {
+        const QDateTime morning(QDate(2026, 1, 1), QTime(9, 0));
+        const QDateTime minute(QDate(2026, 1, 1), QTime(9, 5));
+        const QDateTime afternoon(QDate(2026, 1, 1), QTime(15, 45));
+        const pet::ChimeConfig cfg = pet::chimeConfigFrom(pet::Config::defaults());
+        check(pet::buildChimeText(morning) == QStringLiteral("现在是上午九点整") &&
+                  pet::buildChimeText(minute) == QStringLiteral("现在上午九点05分") &&
+                  pet::buildChimeBubbleText(afternoon) == QStringLiteral("现在下午 15:45") &&
+                  pet::buildChimeSentence(morning, cfg) ==
+                      QStringLiteral("现在是上午九点整。认真摸鱼，好好生活。"),
+              QStringLiteral("报时文本：中文口播 / 气泡 / 台词（对齐旧 Python 向量）"));
+    }
+    {
+        const QSet<QString> times = pet::cleanCustomTimes(QStringLiteral("9:00, 12:30, 99:99"));
+        pet::ChimeConfig hourly = pet::chimeConfigFrom(pet::Config::defaults());
+        hourly.schedule = QStringLiteral("hourly");
+        pet::ChimeConfig custom = hourly;
+        custom.schedule = QStringLiteral("custom");
+        custom.customTimes = times;
+        const QDateTime nine(QDate(2026, 1, 1), QTime(9, 0));
+        check(times.size() == 2 && times.contains(QStringLiteral("09:00")) &&
+                  times.contains(QStringLiteral("12:30")) &&
+                  pet::isChimeMinute(nine, hourly) &&
+                  !pet::isChimeMinute(nine.addSecs(1800), hourly) &&
+                  pet::chimeSlot(nine, hourly) == QStringLiteral("2026-01-01T09:00#hourly") &&
+                  pet::chimeIndexInDay(QDateTime(QDate(2026, 1, 1), QTime(9, 30)), hourly) == 9 &&
+                  pet::chimeSlot(QDateTime(QDate(2026, 1, 1), QTime(12, 30)), custom) ==
+                      QStringLiteral("2026-01-01T12:30#custom"),
+              QStringLiteral("报时调度：自定义时间点清洗 / 整点判定 / 槽位与日内序号"));
+    }
+    {
+        const pet::FestivalConfig cfg = pet::festivalConfigFrom(pet::Config::defaults());
+        const QVector<const pet::Festival *> spring = pet::festivalsOn(QDate(2026, 2, 17), cfg);
+        const QVector<const pet::Festival *> qingming = pet::festivalsOn(QDate(2026, 4, 5), cfg);
+        check(spring.size() == 1 && spring.first()->id == QStringLiteral("chunjie") &&
+                  pet::buildFestivalText(QDate(2026, 2, 17), cfg) ==
+                      QStringLiteral("今天是春节。对此欢终宴，倾壶待曙光。") &&
+                  qingming.size() == 2 && qingming.at(0)->id == QStringLiteral("qingming") &&
+                  qingming.at(1)->id == QStringLiteral("easter") &&
+                  pet::festivalReminderTimes(cfg) ==
+                      QStringList({QStringLiteral("09:00"), QStringLiteral("21:00")}) &&
+                  pet::festivalReminderSlot(QDateTime(QDate(2026, 2, 17), QTime(9, 0)), cfg) ==
+                      QStringLiteral("2026-02-17T09:00") &&
+                  pet::festivalStartupSlot(QDateTime(QDate(2026, 2, 17), QTime(8, 59)), cfg).isEmpty() &&
+                  pet::festivalStartupSlot(QDateTime(QDate(2026, 2, 17), QTime(12, 0)), cfg) ==
+                      QStringLiteral("2026-02-17#startup"),
+              QStringLiteral("节日提醒：命中与排序（清明+复活节）/ 文案 / 提醒时间与槽位"));
+    }
+    {
+        const pet::DivinationQuote &first = pet::drawDivinationForDay(QDate(2026, 1, 1), {});
+        const pet::DivinationQuote &again = pet::drawDivinationForDay(QDate(2026, 1, 1), {});
+        check(first.id == 37 && first.tier == QStringLiteral("中平") &&
+                  first.title == QStringLiteral("朝三暮四") && again.id == first.id &&
+                  pet::divinationQuotes().size() == 48 &&
+                  pet::divinationSpeechText(first).startsWith(QStringLiteral("今日中平签，朝三暮四。")) &&
+                  pet::noFestivalText() == QStringLiteral("今天没有特别的节日或节气。"),
+              QStringLiteral("每日一签：确定性抽签（旧 Python 向量）/ 签库 48 支 / 播报文本"));
+    }
+    {
+        const pet::Config defaults = pet::Config::defaults();
+        check(!defaults.chimeEnabled && !defaults.festivalReminderEnabled &&
+                  defaults.divinationEnabled && defaults.divinationHint &&
+                  defaults.chimeSchedule == QStringLiteral("hourly") &&
+                  defaults.festivalReminderMode == QStringLiteral("times") &&
+                  defaults.festivalReminderCount == 2,
+              QStringLiteral("主动播报默认配置（报时/节日出厂关闭，每日一签开）"));
+    }
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));
 

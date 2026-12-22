@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M3b-2：本地 edge TTS 兜底，2026-12-23）
+## 现状（M3c-1：主动播报与唤醒——报时 / 节日提醒 / 每日一签 / 主动唤醒取件，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -121,6 +121,39 @@
     避免在失败处理栈内重入播放；退出时取消在飞合成；改设置热更新）；`Config` 新增
     `edgeTtsVoice`/`edgeTtsRate`/`edgeTtsPitch`（键 `voice_chime_voice`/`voice_chime_rate`/`voice_chime_pitch`，
     语速 -100..100、音调 -50..50 夹取）；设置页语音区新增「本地兜底音色」（36 项静态表）与「兜底语速 / 音调」。
+- **主动播报与唤醒（M3c-1）**：
+  - **语音报时** `core/Chime.*`：对齐旧 Python `pet/voice_chime.py`——六种节奏 `hourly` / `every_30` / `every_15` /
+    `every_5` / `every_minute` / `custom`；`isChimeMinute` / `nextChimeInSeconds` / `chimeSlot`（`YYYY-MM-DDTHH:MM#模式`）/
+    `chimeIndexInDay`；中文口播（「现在是上午九点整」/「现在上午九点05分」）与阿拉伯数字气泡（「现在下午 15:45」）；
+    台词库中文 120 条 / 英文 96 条（按音色 `zh` 前缀选库，自定义非空整体替换），64 位 LCG + Fisher–Yates 按日期确定性洗牌
+    （同日跨进程一致）；气泡 8000 ms；配置清洗（时间点 / 台词 120 字去重 / 音量 0..100 / 语速 −100..100 / 音调 −50..50），
+    音色/语速/音调沿用 `edgeTts*`（空音色回落 `zh-CN-XiaoxiaoNeural`）。
+  - **节日提醒** `core/Festival.*` + `core/FestivalCalendar.*` + `core/FestivalTables.h`：46 项（中国 14 + 24 节气 + 西方 8；
+    清明 id `qingming` 名「清明节」同时带 `solar_term` 与 `cn` 类别；西方为情人节/愚人节/复活节/母亲节/父亲节/万圣节/平安夜/圣诞节，
+    不含感恩节、小年）；农历/节气用 `lunar-python` 一次性生成 1900–2100 查表（春节表 + 农历年信息位表 + 24 节气日表，
+    运行期零依赖）；复活节 Anonymous Gregorian、母亲节/父亲节 `nthWeekday`；命中排序 中国节日 → 节气 → 西方节日 → 同类按名字；
+    提醒时间 `times` 模式 1..6 次在 09:00–21:00 均分、`custom` 模式自定义时间点（空回落 09:00）；文案池 中国/节气 `QUOTES_CN`、
+    西方公有领域 + 电影 + 游戏 + 歌曲、自定义追加；`buildFestivalText`「今天是X、Y。文案」；槽位 `YYYY-MM-DDTHH:MM` 与
+    启动补提醒 `YYYY-MM-DD#startup`（已过首个提醒点才补）；无节日手动文案「今天没有特别的节日或节气。」。
+  - **每日一签** `core/Divination.*`：48 支签（签号 = 下标 + 1 只增）、档位 `上上/上/中平/下` 权重 4/18/56/22；
+    `splitmix64` 种子 = `_splitmix64(toordinal × 0x2545F4914F6CDD1D)`；同一天必得同一支、一轮 48 天不重复、走满清空重开；
+    状态 `{date, quote_id, hint_date, drawn[]}` 清洗落盘；气泡两行〔档〕签题 + 解签，详版签头 + 四句 + `解签：…`，
+    播报「今日X签，签题。签文：…。解签：…」；「抽签中...」等待文案；点击提示一天一次。
+  - **调度与接线** `core/ProactiveScheduler.*`：20 秒 tick 驱动报时/节日（槽位去重，同一分钟只播一次；同分钟节日要语音时
+    报时让位；节日启动补提醒并盖戳本分钟槽位不双播）；每日一签当天锁定、先冒/念「抽签中...」→ 等通道空闲（150 ms 轮询、
+    6 s 上限）→ 静 2.8 s 揭签（气泡 card_lines + 按 `divination_speak` 播报），揭签期间重入拒绝；语音通道忙时只留最新一条待播
+    （覆盖旧请求）每 500 ms 重试，不叠音；手动入口 `sayChimeNow` / `remindFestivalNow` / `drawDivinationNow`（右键与托盘
+    「报时一下 / 今日节日 / 抽支签」；报时/节日无视总开关，抽签受 `divination_enabled` 门控）。
+  - **主动唤醒取件（R26）**：`DshClient::claimProactive()` `POST /pet/v1/proactive/claim` body `{}` →
+    `{ok, enabled, items:[{id,text,createdAt,entry,slotId}]}`（空 text 丢弃，错误显式 `proactiveClaimed(false,…)`）；
+    插件 `enabled=true`（有桌宠对话开着主动唤醒）5 秒快轮询、否则 60 秒慢轮询，失败指数退避 ×2 封顶 ×20、成功归 1；
+    `AppController::onProactiveItems` 冒气泡 8000 ms + 按「念出回复」投喂 `ReplySpeechReader`（聊天窗不动，红线 6）；
+    取件开关 = DSH 启用 ∧ 对话启用。
+  - **配置 / 设置页**：`Config` 新增旧 Python 同名平铺键 `voice_chime_*`（8 项）、`festival_reminder_*`（10 项）、
+    `festival_custom_quotes_cn/west`、`divination_enabled/speak/hint/state`（缺省默认 / 脏值忽略 / 越界夹取）；
+    设置页新增「主动播报（报时 / 节日 / 抽签）」分组（报时节奏+开关、自定义时间点、弹气泡/附台词、节日开关+语音播报、
+    提醒范围中国/节气/西方/附文案、提醒方式 times/custom + 次数 + 时间点联动启用、每日一签+点击提示+抽签朗读联动启用）；
+    抽签状态变更经 `divinationStateChanged` 实时写回 `cpp-config.json`。
 - **气泡**：`SpeechBubble`（圆角白底 + 小尾巴，自动换行、贴屏内、跟随桌宠），
   自带 `holdAutoHide()` / `releaseAutoHide()` 暂停/恢复自动隐藏剩余倒计时——
   4.4.83 的「语音生成/朗读期间气泡不先消失」机制保留，M3 语音直接接。
@@ -129,10 +162,10 @@
   （键名与旧 Python `config.json` 一致，便于最后切换导入；脏值回退默认/越界夹取）；
   M2b 起 `chat` / `chat.dsh` / `file_interpret` 也按旧版嵌套形状落盘。
 - **日志**：`<dataDir>/pet-cpp-<pid>.log`；单实例：`<dataDir>/instance.lock`。
-- `--self-test`：离屏自检 **80 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、语音文本清洗/切句、TTS 音频准入与失败归类、FFmpeg 解码 WAV→PCM、回复朗读器滴灌、语音通道未连接显式失败、快捷键文本口径/录制转换、语音输入 WAV/静音/状态机、本地 edge 令牌/SSML/默认配置/缓存键、素材索引与步幅、首帧解码/alpha、
+- `--self-test`：离屏自检 **86 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、语音文本清洗/切句、TTS 音频准入与失败归类、FFmpeg 解码 WAV→PCM、回复朗读器滴灌、语音通道未连接显式失败、快捷键文本口径/录制转换、语音输入 WAV/静音/状态机、本地 edge 令牌/SSML/默认配置/缓存键、农历查表（春节/闰六月/清明）、报时文本与台词、报时调度槽位与自定义时间点、节日命中排序/文案/提醒时间与槽位、每日一签确定性向量、主动播报默认配置、素材索引与步幅、首帧解码/alpha、
   窗口 flags/尺寸、气泡显示/暂停/恢复、物理初速/抛掷静止、移动可达界/量化/曲线进度、
   自言自语排程、托盘图标、日志），退出码 0/1。
-- 单元测试（Qt Test，四个可执行）：
+- 单元测试（Qt Test，五个可执行）：
   - `pet_cpp_tests`：**35 passed / 1 skipped**（含 init/cleanup；M2a：行为配置/移动/物理/主窗动作链/拖拽物理/设置页；
     DSH 协议/配置/假服务器端到端 SSE 与错误路径/对话窗/设置页 DSH 字段/图片附件/会话自愈/文件解读；
     另有 `PET_CPP_DSH_URL` 门控的真实 DSH 联调用例：默认跳过，设 `PET_CPP_DSH_SEND` 才真的发消息）。
@@ -142,6 +175,7 @@
     另有 `PET_CPP_DSH_URL` 门控的真实 TTS 合成+解码用例（真实 DSH 实测：环 breeze / 24kHz 单声道 / 2.2 秒）。
   - `pet_cpp_m3b_tests`（M3b-1 新增）：**12 passed / 1 skipped**（默认）——HotkeySpec 解析/归一/录制转换、WAV 封装/静音判定/状态机、Config 音量与热键往返、对话窗手动朗读按钮、设置页音量/热键、RawInputHotkeys 应用/派发/自动重复/重装 100 次/非法项/清空、旧通道回退、DshClient 假服务器 STT 成功与 403、`speakNow` 绕过自动开关、AudioIn 真实设备录音或显式失败；`PET_CPP_DSH_URL` 门控真实 STT 用例（本机 13 passed，日志「真实 DSH STT：转写=。」）。
   - `pet_cpp_m3b2_tests`（M3b-2 新增）：**11 passed / 1 skipped**（默认）——Sec-MS-GEC v2 令牌（4 组 Python 向量 + 300 秒分桶）、文本清洗/SSML 切分/语速音调/音色归一/请求帧/缓存键、配置与设置页往返、假 WebSocket 服务端端到端合成与缓存命中、重试并回落默认音色、显式失败与取消、长文本分片、`VoiceChannel` 走本地 edge 兜底、403/422 不兜底；`PET_CPP_EDGE_LIVE=1` 门控真实 edge 合成用例（本机 12 passed，日志「真实 edge TTS：音色=zh-CN-XiaoxiaoNeural 时长=2304ms 采样率=24000 尝试=1」）。
+  - `pet_cpp_m3c1_tests`（M3c-1 新增）：**13 passed / 0 skipped**（11 用例 + init/cleanup）——报时文本/六种节奏/槽位/自定义时间点与台词清洗/确定性洗牌向量/中英文与自定义台词、农历查表与 2026 全年 24 节气、46 项节日 id 快照/多命中排序/文案池/提醒时间 1..6 次与槽位、48 支签向量/档位概率/排除已抽/48 天一轮不重复/状态清洗/气泡与播报文本、配置默认与脏值夹取/ConfigStore 往返、设置页回读与抽签状态保留、假 HTTP 服务器 `claimProactive`、调度报时槽位去重/节日语音让位/启动补提醒不双播/手动入口、抽签提示与等待→揭签流程/当天锁定/跨天新签、主动唤醒慢/快轮询与退避封顶、真实 `VoiceChannel` + 假 TTS 服务器集成（报时念出、通道忙待播覆盖、主动唤醒消息经 `ReplySpeechReader` 受开关控制）。
 
 ### 数据目录（并存期刻意与 Python 版隔离）
 
@@ -225,6 +259,10 @@ Copy-Item build\Release\avcodec-62.dll, build\Release\avformat-62.dll, `
 Copy-Item F:\ffmpeg\8.1\lgpl-shared\LICENSE.txt build\deploy\FFmpeg-LICENSE.txt
 ```
 
+**部署目录口径（2026-12-23 起）**：以后里程碑直接更新 `cpp/build/deploy`（覆盖 `whale-pet-cpp.exe` 与新增 DLL），
+不再新建 `deploy-m3bN` 副本；`build/deploy-m3b1` / `build/deploy-m3b2` 已删除。部署目录自检**不要**设
+`QT_QPA_PLATFORM=offscreen`（部署目录无 `qoffscreen.dll`，会 exit 127），直接跑真实 Windows 平台。
+
 注意：`windeployqt` 只带 `platforms/qwindows.dll`；离屏跑部署目录需另拷
 `qoffscreen.dll`（且离屏插件没有字体目录，气泡中文会显示方块，仅测试环境现象），
 真实桌面平台运行 `--self-test` 或直接启动都正常。M3b-2 起工程链接 `Qt6::WebSockets`，
@@ -257,6 +295,13 @@ cpp/
 │  │  ├─ VoiceChannel.*    # 语音通道：合成→解码→播放 状态机、看门狗、兜底钩子、显式失败信号
 │  │  ├─ VoicePlayer.h     # 播放后端接口（单测可注入假播放器）
 │  │  ├─ ReplySpeechReader.* # 回复朗读：拆句滴灌、同源替换、热开关
+│  │  ├─ ProactiveData.*   # 主动播报数据表：报时台词 120 中/96 英、节日文案、48 支签（生成）
+│  │  ├─ FestivalTables.h  # 1900–2100 春节/农历年信息/24 节气日查表（lunar-python 生成）
+│  │  ├─ FestivalCalendar.* # 公历↔农历查表、节气日、春节/除夕/复活节/nthWeekday
+│  │  ├─ Chime.*           # 语音报时：配置清洗、节奏判定、槽位、口播/气泡文本、台词确定性洗牌
+│  │  ├─ Festival.*        # 节日提醒：46 项定义、命中排序、提醒时间/槽位、文案挑选
+│  │  ├─ Divination.*      # 每日一签：splitmix64 抽签引擎、状态清洗、气泡/详版/播报文本
+│  │  ├─ ProactiveScheduler.* # 主动播报调度：报时/节日 tick、每日一签流程、主动唤醒轮询与退避
 │  │  └─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
 │  ├─ platform/
 │  │  ├─ SoundPlayer.*     # 音效播放（Windows winmm waveOut 直放 16-bit PCM WAV + 样本音量；其余平台回退）
@@ -274,7 +319,8 @@ cpp/
    ├─ test_core.cpp        # Qt Test 单测（主窗/DSH/聊天/文件解读等 + 真实 DSH 门控用例）
    ├─ test_voice.cpp       # Qt Test 单测（M3a 语音：文本/TTS/解码/通道/朗读器 + 真实 TTS 门控用例）
    ├─ test_m3b.cpp         # Qt Test 单测（M3b-1：热键/语音输入/手动朗读/音量 + 真实 STT 门控用例）
-   └─ test_m3b2.cpp        # Qt Test 单测（M3b-2：本地 edge 兜底 + 真实 edge 门控用例）
+   ├─ test_m3b2.cpp        # Qt Test 单测（M3b-2：本地 edge 兜底 + 真实 edge 门控用例）
+   └─ test_m3c1.cpp        # Qt Test 单测（M3c-1：报时/节日/每日一签/主动唤醒取件与调度）
 ```
 
 ## 路线图
@@ -289,7 +335,8 @@ cpp/
 | M3a | 语音朗读基础：`SpeechText` 文本清洗与切句、`DshTts`（`POST /pet/v1/tts` + 音频下载 + 本地缓存 + 结论三分）、`AudioClip` FFmpeg 整段解码 PCM、`AudioOut` winmm waveOut 播放、`VoiceChannel` 单通道状态机（看门狗 + 兜底钩子 + 显式失败）、`ReplySpeechReader` 回复拆句滴灌、`chat_reply_voice_enabled` 自动朗读、设置页「语音（TTS）」区、语音期间点击音效 duck | ✅ 4.4.90 |
 | M3b-1 | 全局热键（`HotkeySpec` + `RawInputHotkeys`：稳定隐藏窗 WndProc、Raw Input 主通道、RegisterHotKey+低级钩子回退、设置页录制/清除）、语音输入（`VoiceInput` + `AudioIn` winmm waveIn + `DshClient::transcribe` `/pet/v1/stt`，双击确认/60s 上限/失败 pending 重试/截图并发送/气泡 hold/语音回复强制朗读）、手动朗读/停止按钮与 `chat_reply_voice_volume` | ✅ 4.4.91 |
 | M3b-2 | 本地 edge 兜底：`EdgeTts`（Qt WebSockets 直连 `wss://speech.platform.bing.com/.../edge/v1`、Sec-MS-GEC v2 令牌、speech.config + SSML、二进制音频帧解析、长文本分片、重试 2 次 + 回落默认音色、磁盘缓存、`NoProxy` 直连）、`AppController` 注入 `VoiceChannel::setFallbackSynth`、`voice_chime_voice/rate/pitch` 配置与设置页「本地兜底音色 / 语速 / 音调」 | ✅ 4.4.92 |
-| M3c | OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）、报时/节日/每日一签/主动唤醒（接语音通道与气泡 hold/release） | 待做 |
+| M3c-1 | 主动播报与唤醒：`Chime`（六种节奏/中文口播与气泡/台词洗牌/自定义台词）、`Festival` + `FestivalCalendar` + `FestivalTables.h`（46 项节日/节气/西方节日、1900–2100 农历与节气查表、提醒时间/槽位/文案池）、`Divination`（48 支签确定性抽签/一轮不重复/等待→揭签）、`ProactiveScheduler`（20s tick 槽位去重、节日语音让位、通道忙覆盖重试、手动入口）、`DshClient::claimProactive`（R26 取件、5s/60s 轮询、退避 ×2 封顶 ×20）、配置旧平铺键 + 设置页「主动播报」分组 + 右键/托盘三项 | ✅ 4.4.93 |
+| M3c-2 | OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）、看看屏幕/截图提问热键链路（当前占位显式提示） | 待做 |
 | M4 | 主动识屏与截屏（Win32 DXGI，后续平台层）、上下文/配置全量迁移（兼容导入旧 `config.json`）、三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg / 许可文件随包） | 待做 |
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
@@ -307,6 +354,15 @@ cpp/
 - 本机 DSH 若只监听局域网地址（如 `192.168.1.170:3001`），设置里的 DSH 地址要填该地址而不是默认 `127.0.0.1:3001`。
 - 抛掷边界按整窗矩形；`events/` 不进主宠；点击音效仅支持 PCM WAV；`assets/sounds/duck/*.mp3` 未接。
 - 包体 158 MB 中 FFmpeg 占 126 MB，M4 打包前评估精简自编译或换 libvpx 直连。
+
+### M3c-1 已知限制
+
+- 未接「免打扰 / quiet_mode」与系统通知降级（旧 Python 版有）：到点直接冒气泡 + 走语音通道。
+- 报时/节日/抽签语音走 `VoiceChannel` 的 DSH TTS 主链 + 本地 edge 兜底（沿用 M3a/M3b-2），未按「所属档」单独绑定 TTS（C++ 版尚无档绑定概念）。
+- 抽签气泡用换行展示详版（旧 Python 版有卡片样式）；抽签期间重入被拒绝，跨天自动解锁。
+- 农历/节气查表范围 1900–2100，越界返回无效/空（不崩）；节日表不含感恩节、小年（与旧 Python `festival/data.py` 一致）。
+- 主动唤醒取件的 `enabled` 判定完全依赖插件返回；插件未启动/DSH 未启用时保持 60 秒慢轮询（DSH 未启用时不发请求）。
+- 真实桌面听感、右键/托盘手动入口、真实插件主动唤醒取件待用户真机确认。
 
 ### M3b-2 已知限制
 

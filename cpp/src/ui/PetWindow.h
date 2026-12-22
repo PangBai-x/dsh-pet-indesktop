@@ -105,6 +105,10 @@ signals:
     void quitRequested();
     void settingsRequested();
     void chatRequested();
+    /// 右键菜单「报时一下 / 今日节日 / 抽支签」（M3c-1）。
+    void chimeNowRequested();
+    void festivalNowRequested();
+    void divinationDrawRequested();
     /// 文件拖到桌宠窗口上（M2b-2）：由控制器打开对话窗并按文本/图片分流。
     void filesDropped(const QStringList &paths);
     void clickReactionStarted(const QString &clipName);
