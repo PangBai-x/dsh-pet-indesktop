@@ -1,0 +1,71 @@
+#pragma once
+
+#include <QList>
+#include <QRect>
+#include <QSize>
+#include <QString>
+#include <QStringList>
+
+namespace pet {
+
+/// 一个动画片段（中文名 + 绝对路径）。
+struct CharacterClip {
+    QString name;
+    QString path;
+};
+
+/// 角色动画素材索引：扫描 ``assets/characters/<id>/videos`` 下的分类目录。
+///
+/// 目录约定（与 Python 版 catalog 一致）：
+///   idle/   待机循环（取第一个 webm，默认 待机呼吸休闲.webm）
+///   click/  点击回应（随机挑一条一次性播放）
+///   drag/   被鼠标拖拽悬空反馈（拖动期间循环）
+///   turn/   转向（东张西望）
+///   move/   位移动作（螃蟹走路 / 漂浮踏步 / 左转奔跑）
+///   random/ 动作池（42 条随机动作）
+/// 画布固定 640×360，脚底在 y=330（动画绘制口径）。
+class CharacterLibrary {
+public:
+    static constexpr int kCanvasWidth = 640;
+    static constexpr int kCanvasHeight = 360;
+    static constexpr int kFeetY = 330;
+    static constexpr double kDefaultScale = 0.72;
+
+    /// ``shenshen``（旧角色 id）归一为 ``dafeiyu``；其余原样返回。
+    static QString canonicalId(const QString &id);
+
+    /// 扫描素材。失败返回 false 并把原因写 error；目录缺失不崩（各列表为空）。
+    bool load(const QString &assetsDir, const QString &characterId,
+              QString *error = nullptr);
+
+    bool isValid() const { return !m_videosDir.isEmpty(); }
+    QString videosDir() const { return m_videosDir; }
+    QString characterId() const { return m_characterId; }
+    QString displayName() const { return m_displayName; }
+    QRect bodyBox() const { return m_bodyBox; }
+    QRect headBox() const { return m_headBox; }
+
+    const CharacterClip &idleClip() const { return m_idle; }
+    const QList<CharacterClip> &clickClips() const { return m_clicks; }
+    const CharacterClip &dragClip() const { return m_drag; }
+    const QList<CharacterClip> &turnClips() const { return m_turns; }
+    const QList<CharacterClip> &moveClips() const { return m_moves; }
+    const QList<CharacterClip> &randomClips() const { return m_random; }
+
+    int totalClipCount() const;
+
+private:
+    QString m_characterId;
+    QString m_videosDir;
+    QString m_displayName;
+    QRect m_bodyBox;
+    QRect m_headBox;
+    CharacterClip m_idle;
+    QList<CharacterClip> m_clicks;
+    CharacterClip m_drag;
+    QList<CharacterClip> m_turns;
+    QList<CharacterClip> m_moves;
+    QList<CharacterClip> m_random;
+};
+
+}  // namespace pet

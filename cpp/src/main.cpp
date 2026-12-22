@@ -11,10 +11,13 @@
 #include <QPoint>
 
 #include "app/AppController.h"
+#include "core/CharacterLibrary.h"
+#include "core/ClipPlayer.h"
 #include "core/Config.h"
 #include "core/Logging.h"
 #include "core/Paths.h"
 #include "ui/PetWindow.h"
+#include "ui/SpeechBubble.h"
 
 namespace {
 
@@ -43,6 +46,26 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
     check(reloaded.config().windowPos == QPoint(123, 456), QStringLiteral("窗口位置回读一致"));
     check(reloaded.config().clickSoundVolume == 55, QStringLiteral("音量回读一致"));
 
+    pet::CharacterLibrary library;
+    QString libError;
+    const bool libraryOk = library.load(paths.assetsDir, QStringLiteral("dafeiyu"), &libError);
+    check(libraryOk, QStringLiteral("角色素材索引加载成功 %1").arg(libError));
+    check(!library.idleClip().path.isEmpty(), QStringLiteral("找到待机动画"));
+    check(library.clickClips().size() == 5, QStringLiteral("找到 5 条点击回应动画"));
+    check(!library.dragClip().path.isEmpty(), QStringLiteral("找到拖拽动画"));
+    check(library.bodyBox().isValid(), QStringLiteral("manifest body_box 有效"));
+
+    pet::media::ClipInfo clipInfo;
+    QImage probeFrame;
+    QString probeError;
+    const bool probeOk = pet::ClipPlayer::probe(library.idleClip().path, &clipInfo, &probeFrame,
+                                                &probeError);
+    check(probeOk, QStringLiteral("webm 首帧解码成功 %1").arg(probeError));
+    check(probeFrame.size() == QSize(640, 360), QStringLiteral("首帧 640×360"));
+    check(clipInfo.codec == QStringLiteral("libvpx-vp9"), QStringLiteral("VP9 走 libvpx-vp9"));
+    check(qAlpha(probeFrame.pixel(2, 2)) < 16, QStringLiteral("首帧背景透明（alpha 保留）"));
+    check(qAlpha(probeFrame.pixel(320, 180)) > 200, QStringLiteral("首帧角色区不透明"));
+
     pet::PetWindow window(paths.assetsDir);
     const Qt::WindowFlags flags = window.windowFlags();
     check(flags.testFlag(Qt::FramelessWindowHint), QStringLiteral("主窗无边框"));
@@ -50,7 +73,19 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
     check(flags.testFlag(Qt::Tool), QStringLiteral("主窗为工具窗（不进任务栏）"));
     check(flags.testFlag(Qt::WindowDoesNotAcceptFocus), QStringLiteral("主窗不抢前台焦点"));
     check(window.testAttribute(Qt::WA_TranslucentBackground), QStringLiteral("主窗透明背景"));
+    check(window.size() == QSize(461, 259), QStringLiteral("主窗 640×360 × 0.72 缩放"));
     check(!window.trayIcon().isNull(), QStringLiteral("托盘图标可用"));
+    check(window.library().clickClips().size() == 5, QStringLiteral("主窗素材索引就绪"));
+
+    pet::SpeechBubble bubble;
+    bubble.showText(QStringLiteral("自检气泡"), QPoint(400, 400), 60000);
+    check(bubble.isVisible(), QStringLiteral("气泡显示成功"));
+    check(bubble.holdAutoHide(), QStringLiteral("气泡自动隐藏可暂停"));
+    check(bubble.isHoldingAutoHide(), QStringLiteral("气泡处于暂停态"));
+    const int heldRemaining = bubble.remainingAutoHideMs();
+    check(heldRemaining >= 0 && heldRemaining <= 60000, QStringLiteral("暂停保留剩余时长"));
+    check(bubble.releaseAutoHide(), QStringLiteral("气泡自动隐藏可恢复"));
+    bubble.dismiss();
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));
 
     qInfo().noquote() << QStringLiteral("[self-test] %1").arg(ok ? QStringLiteral("OK") : QStringLiteral("FAILED"));
@@ -66,7 +101,7 @@ int main(int argc, char *argv[]) {
     QCoreApplication::setApplicationVersion(QStringLiteral(PET_CPP_VERSION));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("鲸鱼娘桌宠 C++ 重构版（M0 底座）"));
+    parser.setApplicationDescription(QStringLiteral("鲸鱼娘桌宠 C++ 重构版（M1 动画与点击交互）"));
     parser.addHelpOption();
     parser.addVersionOption();
     const QCommandLineOption selfTestOpt(QStringLiteral("self-test"),

@@ -17,6 +17,11 @@ namespace pet {
 AppController::AppController(LaunchPaths paths, QObject *parent)
     : QObject(parent), m_paths(std::move(paths)), m_config(m_paths.dataDir) {}
 
+AppController::~AppController() {
+    delete m_window;  // 析构里先停解码线程、收气泡（shutdown）
+    m_window = nullptr;
+}
+
 bool AppController::start() {
     if (!m_paths.dataDir.isEmpty())
         QDir().mkpath(m_paths.dataDir);
@@ -29,9 +34,11 @@ bool AppController::start() {
     }
 
     m_window = new PetWindow(m_paths.assetsDir, nullptr);
+    m_window->applyConfig(m_config.config());
     connect(m_window, &PetWindow::positionCommitted, this, &AppController::savePosition);
     connect(m_window, &PetWindow::hideRequested, m_window, &QWidget::hide);
     connect(m_window, &PetWindow::quitRequested, qApp, &QCoreApplication::quit);
+    connect(qApp, &QCoreApplication::aboutToQuit, m_window, &PetWindow::shutdown);
     m_window->restorePosition(m_config.config().windowPos);
     m_window->show();
 

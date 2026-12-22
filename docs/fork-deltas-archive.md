@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 248 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 249 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -260,6 +260,7 @@
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.86 |
 | R32 / 12-23 · C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.85 |
 <!-- ledger:timeline:end -->
 
@@ -1731,6 +1732,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **修法**：新增 `_RAW_WINDOW_WNDPROC` 模块全局 + `_raw_window_wndproc()`——进程级唯一、永不释放的 WndProc（`WM_INPUT` 按 hwnd 查 `_RAW_WINDOW_HANDLERS` 的 handler 调用，异常吞掉走 `DefWindowProcW`）；`_create_raw_input_window` 注册类用稳定回调、`_RAW_WINDOW_HANDLERS[hwnd]` 只存 handler；`_destroy_raw_input_window` 只摘 handler；docstring 同步。
 - **测试**：新增 `tests/test_raw_input_window.py` 3 条（类 `lpfnWndProc` 地址 == `_raw_window_wndproc()` 且跨销毁/GC/重建仍是同一对象；销毁旧窗新建后 `WM_INPUT` 只派发给新 handler；handler 抛异常不外泄）；定向 `test_raw_input_window.py test_hotkeys.py` 85 passed；全量并行 372 文件 / 7486 用例 **7471 passed / 0 failed / 15 skipped / 0 errors**（172.0 s）；ruff / diff / ledger 净。
 - **版本/状态**：`4.4.83`→`4.4.84`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`（已登记 INDEX）。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86）**。用户口径：「继续吧」（M0 底座验收后按 `cpp/README.md` 路线图进入 M1；只重构桌宠、旧 Python 版原样保留）。
+
+- **动画解码（实测拍板）**：角色素材 640×360@24fps VP9 WebM + WebM alpha（`ALPHA_MODE: 1`）。Qt 6.12.1 `QMediaPlayer`+`QVideoSink` 实测出帧但 `hasAlpha=false`（角落 `ARGB(1,0,0,0)`、rgb24 黑底）；Qt 自带精简 `avcodec-63.dll` 字符串无 libvpx。改引 BtbN **FFmpeg 8.1 LGPL shared**（`F://ffmpeg//8.1//lgpl-shared`，`n8.1.4-43-gfc652537fd-20261222`，`libvpx v1.17.0`），`WebmClip` 走 `avformat_open_input`+`av_find_best_stream`+`avcodec_parameters_to_context(thread_count=1)`+VP9 强制 `libvpx-vp9`+`sws_getCachedContext`→`AV_PIX_FMT_RGBA`→`QImage::Format_RGBA8888`；`rewind()` = `av_seek_frame(0)`+`avcodec_flush_buffers`；错误全部 false+文本不抛异常。
+- **播放线程**：`ClipPlayer`（std::thread + 6 帧有界队列 + condition_variable；GUI QTimer 按 `1000/fps` 取帧发 `frameReady`；一次性播完发 `clipFinished`、失败发 `failed`；`stop()` 幂等 join；`playFile` 同步探测元信息定 fps；`probe()` 同步元信息/首帧；`frameLimit` 测试/预览截断）。CMake：`PET_FFMPEG_ROOT`（cache/env `FFMPEG_ROOT`/默认 `F:/ffmpeg/8.1/lgpl-shared`）；Windows 用 `.lib` 全路径链接（静态库的链接目录不传给可执行文件，踩过一次 `LNK1181 avformat.lib`）；POST_BUILD 拷 5 个 DLL（avcodec-62/avformat-62/avutil-60/swscale-9/swresample-6 ≈126 MB，不含 avfilter/avdevice）；`/W4` 下 `onTick` 局部 `failed` 遮蔽信号名 C2064，改 `hasFailed`。
+- **素材与主窗**：`CharacterLibrary` 扫 `videos/{idle,click,drag,turn,move,random}`（dafeiyu：1/5/1/1/3/89=100 条；events 6 条不入主宠）+ `manifest.json`（name/body_box/head_box）+ `shenshen`→`dafeiyu` 归一。`PetWindow` 固定 `640×360×0.72 = 461×259`（`kDefaultScale=0.72`），平滑缩放绘制当前帧（未就绪保留 M0 占位）；`alphaHit()` alpha≥16 才响应左键；拖动位移 ≥5px 切 `drag/` 循环并移动窗口、松开回待机发 `positionCommitted`；未拖动松开 `triggerClickReaction()`：随机 `click/`（尽量不与上条重复）+ `assets/sounds/click.wav`（`SoundPlayer` WinMM `PlaySoundW` 异步 `SND_NODEFAULT`；音量 M1 未生效）；`click_show_self_talk` 开时 `SpeechBubble` 头顶气泡（默认五句/3.2s）；点击门禁 `m_clickReactionActive` = 动画未播完 或 气泡在屏，期间再次点击返回 false；`hideEvent` 收气泡、`moveEvent` 气泡跟随、`shutdown()`（closeEvent 与 `qApp::aboutToQuit`）停线程收气泡；AppController 析构删主窗。
+- **气泡**：`SpeechBubble`（无边框置顶 Tool 透明窗，圆角白底+淡蓝描边+尾巴，最大文本宽 240px 自动换行，按锚点贴屏内）；`holdAutoHide()`/`releaseAutoHide()`/`remainingAutoHideMs()` 暂停/恢复剩余倒计时（重复 hold 幂等不覆盖；剩余≤0 恢复即收；新内容/dismiss/隐藏清暂停态）；`hidden()` 信号联动门禁；M3 语音朗读直接接。
+- **配置**：`Config` 新增 `click_show_self_talk`(false)、`self_talk_enabled`(false)、`self_talk_texts`(默认 5 句)、`self_talk_duration_seconds`(3.2，夹 1–300)，键名兼容旧 `config.json`。
+- **测试/验证**：Qt Test 17 passed / 0 failed（855 ms；新增 9 条：自言自语配置往返+脏字段、素材索引+旧 id 归一、webm alpha/rewind、播放器一次性 3 帧收尾、循环出帧+坏路径拒绝、气泡暂停/幂等/恢复、新内容清暂停态、点击门禁（无气泡/有气泡/气泡消失）、真实鼠标点击+抓图透明性）；`--self-test` 33 PASS exit 0（离屏 + 部署目录真实 qwindows 平台各一次）；真实桌面运行 5 s 无错误；部署目录 157 MB（Qt ~30 MB + FFmpeg 5 DLL ~126 MB，附 `FFmpeg-LICENSE.txt`）；部署版工作集 55.2→55.3 MB / 私有 32.9→32.8 MB / 线程 10；真实 Windows 抓图确认透明背景与气泡中文渲染正常。Python 全量并行 372 文件 / 7492 用例 **7477 passed / 0 failed / 15 skipped / 0 errors**（173.8 s）；ruff/diff/ledger（32 轮 / 249 段）净。
+- **口径/限制**：只重构桌宠、插件与旧 Python 源码未改；TTS 维持选 A（本地 edge 兜底，M3 做）；M1 限制：点击音量未生效、拖拽无物理惯性、move/turn/random 与自动自言自语节奏未接、frameseq 未用、FFmpeg 包体待 M4 优化。
+- **版本/状态**：`4.4.85`→`4.4.86`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步；C++ 工程版本 `0.2.0`）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `cpp/README.md`（重写）、`docs/PR-REPORT-CPP-REWRITE-M1-4.4.86-2026-12-23.md`（已登记 INDEX）；`THIRD_PARTY_NOTICES.md` 第 9 节（FFmpeg LGPLv3 动态链接）。
 
 **R32 / 2026-12-23 追加：C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85）**。用户口径：「保留现在的，新建一个文件夹在里面进行c++的重构。我测完没问题再完全清除旧的，用C++版的」「只重构桌宠」。
 

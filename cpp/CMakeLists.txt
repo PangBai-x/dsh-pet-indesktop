@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -12,7 +12,25 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets)
 qt_standard_project_setup()
 
-# 可复用的核心库（窗口/配置/日志/后续的语音、DSH、OCR 等都挂这里，便于单测）
+# FFmpeg（LGPL 共享开发包，8.x）：只用来解角色 webm 的 VP9+alpha（libvpx-vp9）。
+# QtMultimedia 的播放器实测会丢 alpha，所以解码器直接走 libav*；运行时 DLL
+# 随构建产物拷贝到可执行文件旁（部署/打包见 README）。
+set(PET_FFMPEG_ROOT "" CACHE PATH "FFmpeg 共享开发包根目录（含 include/ lib/ bin/）")
+if(NOT PET_FFMPEG_ROOT AND DEFINED ENV{FFMPEG_ROOT})
+    file(TO_CMAKE_PATH "$ENV{FFMPEG_ROOT}" _pet_env_ffmpeg)
+    set(PET_FFMPEG_ROOT "${_pet_env_ffmpeg}")
+endif()
+if(NOT PET_FFMPEG_ROOT AND WIN32 AND EXISTS "F:/ffmpeg/8.1/lgpl-shared/include/libavcodec/avcodec.h")
+    set(PET_FFMPEG_ROOT "F:/ffmpeg/8.1/lgpl-shared")
+endif()
+if(NOT PET_FFMPEG_ROOT OR NOT EXISTS "${PET_FFMPEG_ROOT}/include/libavcodec/avcodec.h")
+    message(FATAL_ERROR
+        "未找到 FFmpeg 开发包（LGPL 共享版）。请用 -DPET_FFMPEG_ROOT=<路径> 或环境变量 "
+        "FFMPEG_ROOT 指定（说明见 cpp/README.md「FFmpeg 开发包」一节）。")
+endif()
+message(STATUS "FFmpeg root: ${PET_FFMPEG_ROOT}")
+
+# 可复用的核心库（窗口/配置/日志/动画/后续的语音、DSH、OCR 等都挂这里，便于单测）
 add_library(pet_cpp_core STATIC
     src/core/Paths.cpp
     src/core/Paths.h
@@ -20,17 +38,61 @@ add_library(pet_cpp_core STATIC
     src/core/Config.h
     src/core/Logging.cpp
     src/core/Logging.h
+    src/core/WebmClip.cpp
+    src/core/WebmClip.h
+    src/core/ClipPlayer.cpp
+    src/core/ClipPlayer.h
+    src/core/CharacterLibrary.cpp
+    src/core/CharacterLibrary.h
+    src/platform/SoundPlayer.cpp
+    src/platform/SoundPlayer.h
+    src/ui/SpeechBubble.cpp
+    src/ui/SpeechBubble.h
     src/ui/PetWindow.cpp
     src/ui/PetWindow.h
     src/app/AppController.cpp
     src/app/AppController.h
 )
 target_include_directories(pet_cpp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/include)
 target_link_libraries(pet_cpp_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets)
+if(WIN32)
+    # 用导入库全路径：静态库的 PRIVATE 依赖会传给最终可执行文件，链接目录不会。
+    target_link_libraries(pet_cpp_core PRIVATE
+        "${PET_FFMPEG_ROOT}/lib/avformat.lib"
+        "${PET_FFMPEG_ROOT}/lib/avcodec.lib"
+        "${PET_FFMPEG_ROOT}/lib/avutil.lib"
+        "${PET_FFMPEG_ROOT}/lib/swscale.lib"
+        winmm)
+else()
+    target_link_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/lib)
+    target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale)
+endif()
 target_compile_definitions(pet_cpp_core PUBLIC PET_CPP_VERSION="${PROJECT_VERSION}")
 if(MSVC)
     target_compile_options(pet_cpp_core PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
 endif()
+
+# 把 FFmpeg 运行库拷到目标可执行文件旁（只拷实际链接到的 5 个库，不拷 avfilter/avdevice）。
+function(pet_copy_ffmpeg_runtime target)
+    if(WIN32)
+        file(GLOB _pet_ffmpeg_dlls
+            "${PET_FFMPEG_ROOT}/bin/avcodec*.dll"
+            "${PET_FFMPEG_ROOT}/bin/avformat*.dll"
+            "${PET_FFMPEG_ROOT}/bin/avutil*.dll"
+            "${PET_FFMPEG_ROOT}/bin/swscale*.dll"
+            "${PET_FFMPEG_ROOT}/bin/swresample*.dll")
+        if(NOT _pet_ffmpeg_dlls)
+            message(FATAL_ERROR "在 ${PET_FFMPEG_ROOT}/bin 下找不到 FFmpeg 运行库 DLL")
+        endif()
+        foreach(_dll ${_pet_ffmpeg_dlls})
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}"
+                        "$<TARGET_FILE_DIR:${target}>/"
+                COMMENT "Copy FFmpeg runtime DLLs next to ${target}")
+        endforeach()
+    endif()
+endfunction()
 
 qt_add_executable(whale_pet_cpp WIN32 src/main.cpp)
 set_target_properties(whale_pet_cpp PROPERTIES
@@ -38,6 +100,7 @@ set_target_properties(whale_pet_cpp PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 target_link_libraries(whale_pet_cpp PRIVATE pet_cpp_core)
+pet_copy_ffmpeg_runtime(whale_pet_cpp)
 if(MSVC)
     target_compile_options(whale_pet_cpp PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
 endif()
@@ -49,6 +112,7 @@ if(BUILD_TESTING)
     set_target_properties(pet_cpp_tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(pet_cpp_tests PRIVATE pet_cpp_core Qt6::Test)
     target_compile_definitions(pet_cpp_tests PRIVATE PET_CPP_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    pet_copy_ffmpeg_runtime(pet_cpp_tests)
     if(MSVC)
         target_compile_options(pet_cpp_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     endif()

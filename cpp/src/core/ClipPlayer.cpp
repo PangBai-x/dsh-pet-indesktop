@@ -1,0 +1,224 @@
+#include "core/ClipPlayer.h"
+
+#include <QDebug>
+#include <QTimer>
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+
+namespace pet {
+
+namespace {
+constexpr int kMaxQueuedFrames = 6;
+}  // namespace
+
+struct ClipPlayer::Shared {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<QImage> queue;
+    bool abort = false;
+    bool eof = false;
+    bool failed = false;
+    bool loop = false;
+    int frameLimit = 0;
+    QString error;
+    QString path;
+};
+
+ClipPlayer::ClipPlayer(QObject *parent) : QObject(parent), m_timer(new QTimer(this)) {
+    m_timer->setTimerType(Qt::PreciseTimer);
+    connect(m_timer, &QTimer::timeout, this, &ClipPlayer::onTick);
+}
+
+ClipPlayer::~ClipPlayer() {
+    stop();
+}
+
+bool ClipPlayer::isPlaying() const {
+    return m_worker.joinable();
+}
+
+void ClipPlayer::finishWorker() {
+    m_timer->stop();
+    if (m_worker.joinable()) {
+        if (m_state != nullptr) {
+            {
+                std::lock_guard<std::mutex> lock(m_state->mutex);
+                m_state->abort = true;
+            }
+            m_state->cv.notify_all();
+        }
+        m_worker.join();
+    }
+    m_state.reset();
+}
+
+void ClipPlayer::stop() {
+    finishWorker();
+    m_path.clear();
+}
+
+bool ClipPlayer::probe(const QString &path, media::ClipInfo *info, QImage *firstFrame,
+                       QString *error) {
+    media::WebmClip clip;
+    QString err;
+    if (!clip.open(path, &err)) {
+        if (error != nullptr)
+            *error = err;
+        return false;
+    }
+    if (info != nullptr)
+        *info = clip.info();
+    if (firstFrame != nullptr) {
+        QImage frame;
+        if (!clip.decodeNext(&frame)) {
+            if (error != nullptr)
+                *error = QStringLiteral("视频没有可解码的帧：%1").arg(path);
+            return false;
+        }
+        if (info != nullptr)
+            *info = clip.info();  // 首帧解码后 hasAlpha 才是权威值
+        *firstFrame = frame;
+    }
+    return true;
+}
+
+bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QString *error) {
+    stop();
+    if (path.isEmpty()) {
+        if (error != nullptr)
+            *error = QStringLiteral("片段路径为空");
+        return false;
+    }
+
+    // 先在 GUI 线程同步读元信息（只打开容器，不解码帧，毫秒级）：拿到 fps
+    // 才能定下取帧定时器；解码仍在 worker 线程里做。
+    media::ClipInfo info;
+    QString probeError;
+    if (!probe(path, &info, nullptr, &probeError)) {
+        if (error != nullptr)
+            *error = probeError;
+        return false;
+    }
+
+    m_path = path;
+    m_info = info;
+    m_loop = loop;
+    m_fps = info.fps > 1.0 && info.fps < 240.0 ? info.fps : 24.0;
+
+    auto state = std::make_shared<Shared>();
+    state->path = path;
+    state->loop = loop;
+    state->frameLimit = frameLimit;
+    m_state = state;
+
+    m_worker = std::thread([state]() {
+        media::WebmClip clip;
+        QString openError;
+        bool opened = clip.open(state->path, &openError);
+        if (!opened) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->failed = true;
+            state->error = openError;
+            state->cv.notify_all();
+            return;
+        }
+        int produced = 0;
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                if (state->abort)
+                    break;
+            }
+            QImage frame;
+            if (!clip.decodeNext(&frame)) {
+                bool aborted = false;
+                {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    aborted = state->abort;
+                }
+                if (aborted)
+                    break;
+                if (state->loop) {
+                    if (!clip.rewind()) {
+                        // seek 失败就重开容器（极少数容器）：重新来一轮。
+                        clip.close();
+                        QString reopenError;
+                        if (!clip.open(state->path, &reopenError)) {
+                            std::lock_guard<std::mutex> lock(state->mutex);
+                            state->failed = true;
+                            state->error = reopenError;
+                            state->cv.notify_all();
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->eof = true;
+                }
+                state->cv.notify_all();
+                break;
+            }
+            {
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->cv.wait(lock, [&state]() {
+                    return state->abort || state->queue.size() < kMaxQueuedFrames;
+                });
+                if (state->abort)
+                    break;
+                state->queue.push_back(frame);
+                ++produced;
+                if (state->frameLimit > 0 && produced >= state->frameLimit)
+                    state->eof = true;
+            }
+            state->cv.notify_all();
+            if (state->frameLimit > 0 && produced >= state->frameLimit)
+                break;
+        }
+    });
+
+    const int intervalMs = qMax(1, static_cast<int>(1000.0 / m_fps + 0.5));
+    m_timer->start(intervalMs);
+    return true;
+}
+
+void ClipPlayer::onTick() {
+    if (m_state == nullptr)
+        return;
+    auto state = m_state;
+    QImage frame;
+    bool hasFailed = false;
+    bool finished = false;
+    QString error;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        hasFailed = state->failed;
+        error = state->error;
+        if (!hasFailed) {
+            if (!state->queue.empty()) {
+                frame = state->queue.front();
+                state->queue.pop_front();
+            }
+            finished = state->eof && state->queue.empty();
+        }
+    }
+    state->cv.notify_all();
+
+    if (!frame.isNull())
+        emit frameReady(frame);
+    if (hasFailed) {
+        finishWorker();
+        emit failed(error);
+        return;
+    }
+    if (finished) {
+        finishWorker();
+        emit clipFinished();
+    }
+}
+
+}  // namespace pet

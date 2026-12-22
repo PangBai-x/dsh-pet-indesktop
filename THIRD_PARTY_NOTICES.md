@@ -314,3 +314,11 @@ headless，本机两个发行名同版本并存、都提供 `cv2` 顶层模块�
   `scripts/export_android_assets.py::copy_notices`，2026-10-17 起）。
 - 手机使用的 WebP 动画与图标由第 2 节角色素材派生，继续保留其署名和
   个人非商业使用限制。工具与验收说明见 [Android 文档](docs/ANDROID.md)。
+
+## 9. C++ 重构版随包运行库：FFmpeg（LGPL-3.0-or-later，M1 起）
+
+- **适用范围**：`cpp/` C++ 重构版（`cpp/build/deploy` 与后续 C++ 安装包）；旧 Python 版仍用 `imageio-ffmpeg` 自带可执行文件，不在此节。
+- **组件**：FFmpeg 8.1 LGPL shared（BtbN/FFmpeg-Builds `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`，本机实测 `n8.1.4-43-gfc652537fd-20261222`，含 `libvpx v1.17.0` / `libvpx-vp9` 解码器）。
+- **随包文件**：`avcodec-62.dll`、`avformat-62.dll`、`avutil-60.dll`、`swscale-9.dll`、`swresample-6.dll`（动态链接，仅用于解码角色 webm 动画的 VP9+alpha 轨道）。
+- **许可证**：LGPL-3.0-or-later（源码与许可：https://ffmpeg.org/ ；发行包启用了 `--enable-version3`；许可证全文随部署目录 `FFmpeg-LICENSE.txt`，取自发行包 `LICENSE.txt`）。项目自身为 AGPL-3.0-or-later，与本库动态链接兼容；本库未修改。
+- **为何不用 QtMultimedia 内置 FFmpeg**：Qt 6.12.1 自带精简 `avcodec-63.dll` 不含 libvpx，且 `QMediaPlayer`/`QVideoSink` 实测丢失 VP9 alpha（角落像素 alpha=1），无法绘制透明桌宠。

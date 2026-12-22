@@ -4,14 +4,23 @@
 #include <QtGlobal>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <QSaveFile>
 
 namespace pet {
 
+QStringList Config::defaultSelfTalkTexts() {
+    return {QStringLiteral("好女孩……"), QStringLiteral("好模型……"),
+            QStringLiteral("欧鲸鲸……"), QStringLiteral("今天也要认真工作呀。"),
+            QStringLiteral("再陪你一会儿。")};
+}
+
 Config Config::defaults() {
-    return Config{};
+    Config cfg;
+    cfg.selfTalkTexts = defaultSelfTalkTexts();
+    return cfg;
 }
 
 QJsonObject Config::toJson() const {
@@ -24,6 +33,13 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("click_through"), clickThrough);
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
     root.insert(QStringLiteral("click_sound_volume"), clickSoundVolume);
+    root.insert(QStringLiteral("click_show_self_talk"), clickShowSelfTalk);
+    root.insert(QStringLiteral("self_talk_enabled"), selfTalkEnabled);
+    QJsonArray texts;
+    for (const QString &line : selfTalkTexts)
+        texts.append(line);
+    root.insert(QStringLiteral("self_talk_texts"), texts);
+    root.insert(QStringLiteral("self_talk_duration_seconds"), selfTalkDurationSeconds);
     return root;
 }
 
@@ -56,6 +72,31 @@ Config Config::fromJson(const QJsonObject &obj) {
     if (obj.value(QStringLiteral("click_sound_enabled")).isBool())
         cfg.clickSoundEnabled = obj.value(QStringLiteral("click_sound_enabled")).toBool();
     cfg.clickSoundVolume = qBound(0, intOr(obj.value(QStringLiteral("click_sound_volume")), 70), 100);
+    if (obj.value(QStringLiteral("click_show_self_talk")).isBool())
+        cfg.clickShowSelfTalk = obj.value(QStringLiteral("click_show_self_talk")).toBool();
+    if (obj.value(QStringLiteral("self_talk_enabled")).isBool())
+        cfg.selfTalkEnabled = obj.value(QStringLiteral("self_talk_enabled")).toBool();
+
+    const QJsonValue textsValue = obj.value(QStringLiteral("self_talk_texts"));
+    if (textsValue.isArray()) {
+        QStringList texts;
+        for (const QJsonValue &v : textsValue.toArray()) {
+            if (v.isString()) {
+                const QString line = v.toString().trimmed();
+                if (!line.isEmpty())
+                    texts.append(line);
+            }
+        }
+        if (!texts.isEmpty())
+            cfg.selfTalkTexts = texts;
+    }
+    if (obj.value(QStringLiteral("self_talk_duration_seconds")).isDouble()) {
+        const double d = obj.value(QStringLiteral("self_talk_duration_seconds")).toDouble();
+        if (d >= 1.0 && d <= 300.0)
+            cfg.selfTalkDurationSeconds = d;
+        else
+            cfg.selfTalkDurationSeconds = qBound(1.0, d, 300.0);
+    }
     return cfg;
 }
 

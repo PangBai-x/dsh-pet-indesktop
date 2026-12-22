@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QPoint>
 #include <QString>
+#include <QStringList>
 
 namespace pet {
 
@@ -20,7 +21,16 @@ struct Config {
     /// 点击音效开关与音量（0-100）。
     bool clickSoundEnabled = true;
     int clickSoundVolume = 70;
+    /// 点击回应时是否弹自言自语气泡（旧版键 click_show_self_talk，默认关）。
+    bool clickShowSelfTalk = false;
+    /// 闲置自动自言自语开关（M1 只持久化，自动节奏在后续接入）。
+    bool selfTalkEnabled = false;
+    /// 自言自语候选台词（旧版键 self_talk_texts，默认五句）。
+    QStringList selfTalkTexts;
+    /// 气泡自动隐藏时长（秒，旧版键 self_talk_duration_seconds，默认 3.2）。
+    double selfTalkDurationSeconds = 3.2;
 
+    static QStringList defaultSelfTalkTexts();
     static Config defaults();
     QJsonObject toJson() const;
     /// 容错解析：字段缺失/类型不对一律取默认值（不因为一条脏字段崩掉整份配置）。

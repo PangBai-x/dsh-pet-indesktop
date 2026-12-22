@@ -18,6 +18,7 @@ class AppController : public QObject {
 
 public:
     explicit AppController(LaunchPaths paths, QObject *parent = nullptr);
+    ~AppController() override;
 
     /// 加载配置、建窗、装托盘并显示主窗；致命失败返回 false（原因已写日志）。
     bool start();
