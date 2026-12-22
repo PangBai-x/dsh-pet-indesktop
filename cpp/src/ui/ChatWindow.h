@@ -66,6 +66,13 @@ public:
     QString sessionContextText() const;
     bool sendEnabled() const;
 
+    /// 最近一条助手回复正文（手动「朗读」按钮用；流式结束后为完整回复）。
+    QString lastAssistantText() const { return m_lastAssistantText; }
+    /// 朗读状态（按钮可用性由控制器经 speakingChanged / 朗读队列驱动）。
+    void setReadingState(bool reading);
+    bool readAloudEnabled() const;
+    bool stopReadEnabled() const;
+
 public slots:
     void submitInput();
 
@@ -73,6 +80,8 @@ signals:
     void sendRequested(const QString &text, const QList<pet::dsh::ImageAttachment> &images);
     void stopRequested();
     void interpretFilesRequested(const QStringList &paths);
+    void readAloudRequested();
+    void stopReadRequested();
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -84,6 +93,7 @@ private:
     void appendBlock(const QString &html);
     void appendNoticeWithColor(const QString &text, const QString &color);
     void updateAttachLabel();
+    void updateReadButtons();
 
     QLabel *m_connLabel = nullptr;
     QLabel *m_sessionLabel = nullptr;
@@ -93,12 +103,16 @@ private:
     QPushButton *m_send = nullptr;
     QPushButton *m_stop = nullptr;
     QPushButton *m_pickImage = nullptr;
+    QPushButton *m_readAloud = nullptr;
+    QPushButton *m_stopRead = nullptr;
     QLabel *m_status = nullptr;
 
     QList<dsh::ImageAttachment> m_pendingImages;
+    QString m_lastAssistantText;
     bool m_busy = false;
     bool m_replyOpen = false;
     bool m_hasContent = false;
+    bool m_reading = false;
 };
 
 }  // namespace pet

@@ -27,6 +27,7 @@ bool ReplySpeechReader::enabled() const {
 void ReplySpeechReader::feed(const QString &text, const QString &sessionId, const QString &entry) {
     if (!enabled())
         return;
+    m_manual = false;
     const QStringList sentences = speech::splitSentences(text, kMaxSentenceChars);
     if (sentences.isEmpty())
         return;
@@ -38,16 +39,31 @@ void ReplySpeechReader::feed(const QString &text, const QString &sessionId, cons
     pump();
 }
 
+void ReplySpeechReader::speakNow(const QString &text, const QString &sessionId,
+                                 const QString &entry) {
+    const QStringList sentences = speech::splitSentences(text, kMaxSentenceChars);
+    if (sentences.isEmpty())
+        return;
+    m_queue.clear();
+    for (const QString &sentence : sentences)
+        m_queue.append(QueuedSentence{sentence, sessionId, entry});
+    m_manual = true;
+    emit fed(static_cast<int>(sentences.size()));
+    pump();
+}
+
 void ReplySpeechReader::pump() {
     m_pumpScheduled = false;
     if (m_timer.isActive())
         m_timer.stop();
-    if (!enabled()) {
+    if (!enabled() && !m_manual) {
         m_queue.clear();
         return;
     }
-    if (m_queue.isEmpty())
+    if (m_queue.isEmpty()) {
+        m_manual = false;
         return;
+    }
     if (m_channelIdle && !m_channelIdle()) {
         schedulePump();
         return;
@@ -64,6 +80,7 @@ void ReplySpeechReader::pump() {
 
 void ReplySpeechReader::stop() {
     m_pumpScheduled = false;
+    m_manual = false;
     if (m_timer.isActive())
         m_timer.stop();
     m_queue.clear();

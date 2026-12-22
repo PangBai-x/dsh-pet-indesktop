@@ -37,7 +37,7 @@
 #ifndef MyAppVersion
 ; 默认版本与 pet/__init__.py 的 __version__ 一致；CI 构建时通过
 ; /DMyAppVersion=<版本> 从单一来源注入（见 build-windows.yml）。
-#define MyAppVersion "4.4.90"
+#define MyAppVersion "4.4.91"
 #endif
 
 [Setup]

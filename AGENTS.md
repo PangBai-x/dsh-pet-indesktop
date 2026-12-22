@@ -233,14 +233,14 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.90` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7485 passed / 0 failed / 15 skipped** (collected 7500,
-  full parallel rerun on 4.4.90, 2026-12-23, 171.5 s);
-  **v4.4.90 is NOT packaged and NO software Release exists** (old releases
+  grow a changelog here): version `v4.4.91` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7487 passed / 0 failed / 15 skipped** (collected 7502,
+  full parallel rerun on 4.4.91, 2026-12-23, 170.9 s);
+  **v4.4.91 is NOT packaged and NO software Release exists** (old releases
   v4.4.61–v4.4.77 were withdrawn on 2026-12-22; only the `assets-v1` asset
   release remains; product name `dsh-pet-standalone`, data dir keeps the old
   name); license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + FFmpeg 8.1 LGPL `libvpx-vp9`, M3a) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + FFmpeg 8.1 LGPL `libvpx-vp9`, M3b-1) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -250,6 +250,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.91: C++ M3b-1 — global hotkeys (HotkeySpec + RawInputHotkeys: Raw Input main channel, stable hidden-window WndProc, RegisterHotKey + WH_KEYBOARD_LL fallback, 100x reinstall), voice input (AudioIn winmm waveIn 16k mono, VoiceInput WAV/speech/state machine, DshClient::transcribe POST /pet/v1/stt, double-press record confirm, pending retry, capture-and-send full-screen PNG, bubble hold), manual read/stop buttons + chat_reply_voice_volume; real DSH STT probe passed (13 passed), self-test 76 PASS, deploy-m3b1 158 MB / 0.7.0; see `docs/PR-REPORT-CPP-REWRITE-M3B-1-4.4.91-2026-12-23.md`;
   (a00000000) 4.4.90: C++ M3a — speech reading foundation: `SpeechText` (strip stage actions/markdown clean/split 80 chars),
   `DshTts` (POST /pet/v1/tts + audio download + dsh-<key>.mp3 cache + Audio/NothingToSpeak/Refused/Failed verdicts),
   `AudioClip` (FFmpeg whole-file decode to S16 PCM), `AudioOut` (winmm waveOut device + 25ms poll + volume),

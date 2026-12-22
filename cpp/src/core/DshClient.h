@@ -72,6 +72,10 @@ public:
     /// 拉取入口会话历史（GET messages；未解析会先解析；会话缺失自愈一次）。
     void fetchHistory(const QString &entry = QString(), int limit = 50);
 
+    /// 语音转写（M3b）：POST /pet/v1/stt `{audio: base64 WAV, entry, session_id?}`。
+    /// 未启用 / 正忙 / 空音频返回 false；结果经 transcribed / transcriptionFailed 回传。
+    bool transcribe(const QByteArray &wav, const QString &entry = QString());
+
 signals:
     void healthChecked(bool ok, const QString &detail);
     void sessionResolved(const QString &entry, const QString &sessionId, const QString &title,
@@ -83,6 +87,8 @@ signals:
     void streamFailed(const QString &message);
     void historyLoaded(const QString &sessionId, const QList<pet::dsh::HistoryRow> &rows);
     void operationFailed(const QString &operation, const QString &message);
+    void transcribed(const QString &text);
+    void transcriptionFailed(const QString &message);
 
 private slots:
     void onStreamReadyRead();
@@ -93,6 +99,7 @@ private slots:
     void onUploadFinished();
     void onResetFinished();
     void onOverviewFinished();
+    void onSttFinished();
 
 private:
     enum class ResolvePurpose { None, Send, History, ResolveOnly };
@@ -172,6 +179,9 @@ private:
     // 档名补查（真实插件 POST /sessions 的 slot 是 id 字符串，档名需从总览取）
     QPointer<QNetworkReply> m_overviewReply;
     QString m_overviewEntry;
+
+    // 语音转写（M3b）：POST /pet/v1/stt
+    QPointer<QNetworkReply> m_sttReply;
 };
 
 }  // namespace pet

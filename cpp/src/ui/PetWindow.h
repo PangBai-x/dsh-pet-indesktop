@@ -59,6 +59,12 @@ public:
     /// 语音播放期间压低声效（duck）：点击音效音量降到 30%，语音念完恢复。
     void setAudioDuck(bool duck);
 
+    /// 在头顶气泡显示一条提示（语音输入/热键反馈用）；`hold=true` 暂停自动隐藏
+    /// （录音/识别期间常驻，调用 `releaseBubbleHold()` 或新内容替换收尾）。
+    void showBubbleNotice(const QString &text, bool hold = false, int durationMs = 0);
+    /// 释放 `showBubbleNotice(..., hold=true)` 的暂停，让剩余倒计时走完。
+    void releaseBubbleHold();
+
     /// 恢复窗口位置：合法（落在某个屏幕可见区域内）就照记录恢复，否则回默认右下角。
     void restorePosition(const QPoint &saved);
     /// 回到主屏右下角（保留边距）。

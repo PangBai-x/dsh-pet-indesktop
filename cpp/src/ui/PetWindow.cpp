@@ -576,6 +576,23 @@ SpeechBubble *PetWindow::bubble() {
     return ensureBubble();
 }
 
+void PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return;
+    SpeechBubble *speech = ensureBubble();
+    const int ms = durationMs > 0 ? durationMs
+                                  : qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
+    speech->showText(trimmed, bubbleAnchorGlobal(), ms);
+    if (hold)
+        speech->holdAutoHide();
+}
+
+void PetWindow::releaseBubbleHold() {
+    if (m_bubble != nullptr && m_bubble->isHoldingAutoHide())
+        m_bubble->releaseAutoHide();
+}
+
 bool PetWindow::selfTalkScheduled() const {
     return m_selfTalkTimer != nullptr && m_selfTalkTimer->isActive();
 }

@@ -6,15 +6,19 @@
 #include "core/Config.h"
 #include "core/DshProtocol.h"
 #include "core/Paths.h"
+#include "core/VoiceInput.h"
 
 class QSystemTrayIcon;
+class QTimer;
 
 namespace pet {
 
 struct DshConnection;
+class AudioIn;
 class ChatWindow;
 class DshClient;
 class PetWindow;
+class RawInputHotkeys;
 class ReplySpeechReader;
 class SettingsDialog;
 class VoiceChannel;
@@ -44,12 +48,34 @@ private:
     void saveFacing(const QString &facing);
     void openSettings();
     void openChat();
+    void showChatWindow(bool syncHistory);
     void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images);
+    void onChatReadAloud();
+    void onChatStopRead();
+    void updateReadingState();
     void onInterpretFiles(const QStringList &paths);
     void onFilesDropped(const QStringList &paths);
     void refreshChatConnection();
     void applySettings(const Config &cfg);
     DshConnection dshConnection() const;
+
+    // 全局热键（M3b）：Raw Input 主通道 + 旧通道回退；动作先分派接口。
+    void applyHotkeys();
+    void onHotkeyActivated(const QString &action);
+    // 语音输入（M3b）：录音 → /pet/v1/stt → 发消息（可附截图）→ 朗读回答。
+    void onRecordToggle();
+    void onRecordLimit();
+    void startRecording();
+    void cancelRecording();
+    void onVoiceSend(bool capture);
+    void startVoiceTranscribe();
+    void onTranscribed(const QString &text);
+    void onTranscriptionFailed(const QString &message);
+    void sendVoiceMessage(const QString &text, const QList<dsh::ImageAttachment> &images);
+    void dispatchScreenshotOnly();
+    QByteArray captureScreenshotPng(QString *error);
+    void showBubble(const QString &text, bool hold = false);
+    void releaseBubbleHold();
 
     LaunchPaths m_paths;
     ConfigStore m_config;
@@ -61,9 +87,19 @@ private:
     VoicePlayer *m_player = nullptr;
     VoiceChannel *m_voice = nullptr;
     ReplySpeechReader *m_replyReader = nullptr;
+    RawInputHotkeys *m_hotkeys = nullptr;
+    AudioIn *m_audioIn = nullptr;
+    QTimer *m_recordTimer = nullptr;
+    voiceinput::VoiceStateMachine m_voiceState;
+    bool m_recording = false;
+    QByteArray m_pendingVoiceWav;
+    bool m_pendingCapture = false;
+    qint64 m_recordArmAtMs = 0;
     /// 当前轮回复的流式正文（tokenReceived 累积）与归属（M3a 自动朗读用）。
     QString m_replyText;
     QString m_replyEntry;
+    /// 当前轮回复来自语音输入（M3b）：完成时强制朗读（不受自动朗读开关限制）。
+    bool m_replyFromVoice = false;
 };
 
 }  // namespace pet

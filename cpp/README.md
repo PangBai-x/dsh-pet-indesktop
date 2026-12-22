@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M3a：语音朗读基础——DSH TTS 主链、音频解码与播放、回复朗读，2026-12-23）
+## 现状（M3b-1：全局热键、语音输入与手动朗读，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -102,6 +102,12 @@
   - **接线与 duck**：`AppController` 累积流式 token，`completed` 且开关打开时喂给朗读器；
     失败/拒绝在对话窗追加提示；语音播放期间点击音效自动降到 30%（`PetWindow::setAudioDuck`），
     念完恢复；设置页新增「语音（TTS）」区：念出回复开关；配置新增 `chat_reply_voice_enabled`。
+- **全局热键 / 语音输入 / 手动朗读（M3b-1）**：
+  - **全局快捷键** `core/HotkeySpec.*`：文本口径 `Ctrl+Alt+P`（修饰键顺序固定 Ctrl/Alt/Shift/Win；命名键/小键盘/F1..F24 裸键例外；裸字母与无主键/非 ASCII 拒绝；`fromKeyEvent` 供设置页录制）。
+    `platform/RawInputHotkeys.*`：隐藏消息窗类 `lpfnWndProc` 注册后不变、按 `hwnd` 全局表派发；`RIDEV_INPUTSINK` Raw Input 主通道（自动重复过滤、250ms 去重），不可用时自动回退 `RegisterHotKey` + `WH_KEYBOARD_LL`；五个动作（看看屏幕/截图提问显式提示待 M3c；语音三件套已接）；重装热键 100 次无崩溃。
+  - **语音输入** `core/VoiceInput.*`（WAV 封装 / 静音判定（≥100ms 且峰值 ≥200）/ idle→recording→pending→sending 状态机）+ `platform/AudioIn.*`（winmm `waveIn` 16k 单声道 s16，4×100ms 缓冲 + 30ms 轮询，失败显式）。
+    热键录音开关空闲时**连按两下**（600ms 防误触）才开录、录音中再按取消、到 60s 上限整段取消丢弃；发送键结束录音 → `POST /pet/v1/stt` 转写 → 发对话窗（失败保留录音待重试）；截图并发送在发送那刻截主屏 PNG 随消息（无录音只发截图）；录音/识别期间气泡 `holdAutoHide` 常驻；语音触发的回复完成时强制朗读。
+  - **手动朗读/音量**：对话窗「朗读」「停止朗读」按钮（朗读最近一条 AI 回复，`ReplySpeechReader::speakNow` 无视自动朗读开关）；`chat_reply_voice_volume`（0–100 默认 100）+ `VoiceChannel::setVolume`；设置页「语音（TTS）」区音量与「全局快捷键」区（录制/清除）。
 - **气泡**：`SpeechBubble`（圆角白底 + 小尾巴，自动换行、贴屏内、跟随桌宠），
   自带 `holdAutoHide()` / `releaseAutoHide()` 暂停/恢复自动隐藏剩余倒计时——
   4.4.83 的「语音生成/朗读期间气泡不先消失」机制保留，M3 语音直接接。
@@ -110,10 +116,10 @@
   （键名与旧 Python `config.json` 一致，便于最后切换导入；脏值回退默认/越界夹取）；
   M2b 起 `chat` / `chat.dsh` / `file_interpret` 也按旧版嵌套形状落盘。
 - **日志**：`<dataDir>/pet-cpp-<pid>.log`；单实例：`<dataDir>/instance.lock`。
-- `--self-test`：离屏自检 **72 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、语音文本清洗/切句、TTS 音频准入与失败归类、FFmpeg 解码 WAV→PCM、回复朗读器滴灌、语音通道未连接显式失败、素材索引与步幅、首帧解码/alpha、
+- `--self-test`：离屏自检 **76 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、语音文本清洗/切句、TTS 音频准入与失败归类、FFmpeg 解码 WAV→PCM、回复朗读器滴灌、语音通道未连接显式失败、快捷键文本口径/录制转换、语音输入 WAV/静音/状态机、素材索引与步幅、首帧解码/alpha、
   窗口 flags/尺寸、气泡显示/暂停/恢复、物理初速/抛掷静止、移动可达界/量化/曲线进度、
   自言自语排程、托盘图标、日志），退出码 0/1。
-- 单元测试（Qt Test，两个可执行）：
+- 单元测试（Qt Test，三个可执行）：
   - `pet_cpp_tests`：**35 passed / 1 skipped**（含 init/cleanup；M2a：行为配置/移动/物理/主窗动作链/拖拽物理/设置页；
     DSH 协议/配置/假服务器端到端 SSE 与错误路径/对话窗/设置页 DSH 字段/图片附件/会话自愈/文件解读；
     另有 `PET_CPP_DSH_URL` 门控的真实 DSH 联调用例：默认跳过，设 `PET_CPP_DSH_SEND` 才真的发消息）。
@@ -121,6 +127,7 @@
     `DshTts` 假服务器与结论分支（音频/本地缓存复用/403/422/502/坏音频）、`VoiceChannel` 全链路与
     失败/拒绝/解码失败/未连接/兜底钩子、`ReplySpeechReader` 滴灌/替换/停止、`chat_reply_voice_enabled` 配置；
     另有 `PET_CPP_DSH_URL` 门控的真实 TTS 合成+解码用例（真实 DSH 实测：环 breeze / 24kHz 单声道 / 2.2 秒）。
+  - `pet_cpp_m3b_tests`（M3b-1 新增）：**12 passed / 1 skipped**（默认）——HotkeySpec 解析/归一/录制转换、WAV 封装/静音判定/状态机、Config 音量与热键往返、对话窗手动朗读按钮、设置页音量/热键、RawInputHotkeys 应用/派发/自动重复/重装 100 次/非法项/清空、旧通道回退、DshClient 假服务器 STT 成功与 403、`speakNow` 绕过自动开关、AudioIn 真实设备录音或显式失败；`PET_CPP_DSH_URL` 门控真实 STT 用例（本机 13 passed，日志「真实 DSH STT：转写=。」）。
 
 ### 数据目录（并存期刻意与 Python 版隔离）
 
@@ -227,6 +234,8 @@ cpp/
 │  │  ├─ DshClient.*       # DSH HTTP+SSE 客户端（Qt Network）：会话解析/发消息/附件上传/历史/取消/缺失自愈
 │  │  ├─ FileInterpret.*   # 文件解读：文本后缀白名单/有界读取/预算拼装/图片类型判定
 │  │  ├─ SpeechText.*      # 语音文本：剥括号舞台指示 / markdown 清洗 / 切句（旧 Python 同口径）
+│  │  ├─ HotkeySpec.*      # 全局快捷键文本口径（parse/canonical/normalize/fromKeyEvent）
+│  │  ├─ VoiceInput.*      # 语音输入：WAV 封装 / 静音判定 / 录音发送状态机
 │  │  ├─ DshTts.*          # DSH 语音合成：POST /pet/v1/tts + 下载音频 + 本地缓存 + 结论三分
 │  │  ├─ AudioClip.*       # FFmpeg(mp3/wav) 整段解码 → 16-bit PCM（>180s 拒绝）
 │  │  ├─ VoiceChannel.*    # 语音通道：合成→解码→播放 状态机、看门狗、兜底钩子、显式失败信号
@@ -235,7 +244,9 @@ cpp/
 │  │  └─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
 │  ├─ platform/
 │  │  ├─ SoundPlayer.*     # 音效播放（Windows winmm waveOut 直放 16-bit PCM WAV + 样本音量；其余平台回退）
-│  │  └─ AudioOut.*        # 语音播放（winmm waveOut 独立设备、25ms 轮询完成、音量缩放；其余平台回退）
+│  │  ├─ AudioOut.*        # 语音播放（winmm waveOut 独立设备、25ms 轮询完成、音量缩放；其余平台回退）
+│  │  ├─ AudioIn.*         # 录音（winmm waveIn 16k 单声道 s16，4×100ms 缓冲 + 30ms 轮询；其余平台回退）
+│  │  └─ RawInputHotkeys.* # 全局热键（稳定隐藏窗 WndProc + Raw Input 主通道 + RegisterHotKey/低级钩子回退）
 │  ├─ ui/
 │  │  ├─ PetWindow.*       # 透明置顶无边框主窗：动画/命中/点击/拖拽物理/待机动作池/自言自语
 │  │  ├─ SpeechBubble.*    # 头顶气泡：自动隐藏 + hold/release 暂停恢复
@@ -245,7 +256,8 @@ cpp/
 │     └─ AppController.*   # 配置 + 主窗 + 托盘 + 设置页 + 对话窗/DSH 客户端 + 语音通道/回复朗读 + 位置/朝向保存
 └─ tests/
    ├─ test_core.cpp        # Qt Test 单测（主窗/DSH/聊天/文件解读等 + 真实 DSH 门控用例）
-   └─ test_voice.cpp       # Qt Test 单测（M3a 语音：文本/TTS/解码/通道/朗读器 + 真实 TTS 门控用例）
+   ├─ test_voice.cpp       # Qt Test 单测（M3a 语音：文本/TTS/解码/通道/朗读器 + 真实 TTS 门控用例）
+   └─ test_m3b.cpp         # Qt Test 单测（M3b-1：热键/语音输入/手动朗读/音量 + 真实 STT 门控用例）
 ```
 
 ## 路线图
@@ -258,7 +270,8 @@ cpp/
 | M2b-1 | DSH 连接配置（`chat.dsh`）、`DshProtocol`/`DshClient`（会话解析、SSE 流式、历史、取消、错误显式）、对话窗（档/角色/会话标题、流式回复、工具活动）、设置页 DSH 连接区、托盘/右键「打开对话…」 | ✅ 4.4.88 |
 | M2b-2 | 图片附件上传（`/attachments` + `messages.attachments`，拖入/选择/粘贴）、文件解读（文本文件 → `pet-files` 入口流式解读，18,000 字预算）、会话缺失自愈（两段式 `forget-session` 重置后重试）、真实插件 `slot` 为 id 字符串的档名总览补查 | ✅ 4.4.89 |
 | M3a | 语音朗读基础：`SpeechText` 文本清洗与切句、`DshTts`（`POST /pet/v1/tts` + 音频下载 + 本地缓存 + 结论三分）、`AudioClip` FFmpeg 整段解码 PCM、`AudioOut` winmm waveOut 播放、`VoiceChannel` 单通道状态机（看门狗 + 兜底钩子 + 显式失败）、`ReplySpeechReader` 回复拆句滴灌、`chat_reply_voice_enabled` 自动朗读、设置页「语音（TTS）」区、语音期间点击音效 duck | ✅ 4.4.90 |
-| M3b | 本地 edge 兜底（`VoiceChannel::setFallbackSynth` 接入：自实现 WebSocket over QTcpSocket/QSslSocket 握手 + SSML + Sec-MS-GEC，或评估替代方案）、全局热键（Raw Input 主通道 + 旧通道回退，沿用 4.4.81/4.4.84 修法；动作：看看屏幕/截图提问/语音三件套）、语音输入（`/pet/v1/stt` 或 `.../voice`） | 待做 |
+| M3b-1 | 全局热键（`HotkeySpec` + `RawInputHotkeys`：稳定隐藏窗 WndProc、Raw Input 主通道、RegisterHotKey+低级钩子回退、设置页录制/清除）、语音输入（`VoiceInput` + `AudioIn` winmm waveIn + `DshClient::transcribe` `/pet/v1/stt`，双击确认/60s 上限/失败 pending 重试/截图并发送/气泡 hold/语音回复强制朗读）、手动朗读/停止按钮与 `chat_reply_voice_volume` | ✅ 4.4.91 |
+| M3b-2 | 本地 edge 兜底（`VoiceChannel::setFallbackSynth` 接入：自实现 WebSocket over QTcpSocket/QSslSocket 握手 + SSML + Sec-MS-GEC v2，或评估替代方案） | 待做 |
 | M3c | OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）、报时/节日/每日一签/主动唤醒（接语音通道与气泡 hold/release） | 待做 |
 | M4 | 主动识屏与截屏（Win32 DXGI，后续平台层）、上下文/配置全量迁移（兼容导入旧 `config.json`）、三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg / 许可文件随包） | 待做 |
 
@@ -267,22 +280,16 @@ cpp/
 > 所以在 M3 与动作一起接入；M2 拆成 M2a（行为、设置、音效）、M2b-1（DSH 连接/桥接/对话窗）与
 > M2b-2（文件解读/图片附件/自愈）。档与角色卡本体由 DSH 插件管理，桌宠只显示 `sessions` 响应里的档名/角色卡名/标题。
 
-### M3a 已知限制
+### M3b-1 已知限制
 
-- 本地 edge 兜底未接（M3b）：DSH 未启用或合成失败时只出文字，并在对话窗追加显式提示；
-  `VoiceChannel::setFallbackSynth()` 兜底钩子与失败分类已预留（单测用假兜底验证过链路）。
-- 自动朗读只覆盖对话窗回复（`chat_reply_voice_enabled`，默认关）；语音输入回答气泡 / 主动消息 /
-  直播回复等入口未接（M3b/M3c）；对话窗暂无手动「朗读 / 停止朗读」按钮。
-- 播放仅实现 Windows winmm `waveOut`（`platform/AudioOut`）；语音音量固定 100%（点击音效在语音期间
-  降到 30%）。
-- 音频整段解码入内存、上限 180 秒（单句 ≤80 字实际 2–10 秒，无压力）。
-- 全局热键、OCR、报时/节日/每日一签/主动唤醒未接（M3b/M3c）。
-- 设置页是 Qt 原生控件的朴素表单（未复刻旧 Python 设置页的分页/主题/搜索），无热键页；
-  口令明文存 `cpp-config.json`（尚未接系统钥匙串）；对话窗只拉最近 50 条历史（未做上拉分页）。
-- 本机 DSH 若只监听局域网地址（如 `192.168.1.170:3001`），设置里的 DSH 地址要填该地址而不是默认
-  `127.0.0.1:3001`（默认口径与旧 Python 版一致）。
+- 本地 edge 兜底未接（M3b-2）：DSH 未启用或合成失败时只出文字，并在对话窗追加显式提示；`VoiceChannel::setFallbackSynth()` 钩子已留。
+- 热键「看看屏幕 / 截图提问」只分派并显示显式气泡提示，OCR/识屏在 M3c；「截图并发送」当前用 Qt 主屏 `grabWindow(0)`（M4 平台层再换 DXGI）。
+- 语音输入依赖 DSH 插件配置的 STT 链；录音设备/占用/无麦克风显式报错；非 Windows 平台录音与热键未实现（M4）。
+- 自动朗读只覆盖对话窗回复（`chat_reply_voice_enabled`，默认关）+ 手动「朗读」最近一条回复；语音输入触发的回复强制朗读；语音输入回答气泡 / 主动消息 / 直播回复未接。
+- 播放仅 Windows winmm `waveOut`；语音音量设置 0–100（默认 100，点击音效语音期间 duck 到 30%）；录音上限 60 秒（到上限取消丢弃）。
+- 设置页仍是 Qt 原生控件表单（无分页/主题/搜索）；口令明文存 `cpp-config.json`（尚未接系统钥匙串）；对话窗只拉最近 50 条历史（未做上拉分页）。
+- 本机 DSH 若只监听局域网地址（如 `192.168.1.170:3001`），设置里的 DSH 地址要填该地址而不是默认 `127.0.0.1:3001`。
 - 抛掷边界按整窗矩形；`events/` 不进主宠；点击音效仅支持 PCM WAV；`assets/sounds/duck/*.mp3` 未接。
-- 已知抖动：`petWindowAutoTurnAndMove` 在离屏高并发/边缘随机方向下偶发 `dx != 0` 断言失败（单跑稳定通过）。
 - 包体 158 MB 中 FFmpeg 占 126 MB，M4 打包前评估精简自编译或换 libvpx 直连。
 
 ## 约束

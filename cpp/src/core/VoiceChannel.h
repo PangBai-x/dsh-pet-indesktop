@@ -44,6 +44,9 @@ public:
     void setConnection(const DshConnection &conn);
     void setFallbackSynth(FallbackFn fn);
     bool hasFallbackSynth() const { return static_cast<bool>(m_fallback); }
+    /// 语音音量（0-100，默认 100；设置页「语音（TTS）」区可调）。
+    void setVolume(int percent);
+    int volume() const { return m_volume; }
 
     bool isBusy() const { return m_state != State::Idle; }
     bool isSpeaking() const { return m_state == State::Playing; }
@@ -84,6 +87,7 @@ private:
     DshTts *m_tts = nullptr;
     QTimer *m_watchdog = nullptr;
     FallbackFn m_fallback;
+    int m_volume = 100;
     State m_state = State::Idle;
     QString m_text;
     QString m_sessionId;

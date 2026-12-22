@@ -74,12 +74,23 @@ ChatWindow::ChatWindow(QWidget *parent) : QDialog(parent) {
     inputRow->addWidget(m_stop);
     root->addLayout(inputRow);
 
+    auto *bottomRow = new QHBoxLayout;
     m_status = new QLabel(QStringLiteral("空闲"), this);
-    root->addWidget(m_status);
+    bottomRow->addWidget(m_status, 1);
+    m_readAloud = new QPushButton(QStringLiteral("朗读"), this);
+    m_readAloud->setToolTip(QStringLiteral("朗读最近一条 AI 回复（不受自动朗读开关影响）"));
+    m_readAloud->setEnabled(false);
+    m_stopRead = new QPushButton(QStringLiteral("停止朗读"), this);
+    m_stopRead->setEnabled(false);
+    bottomRow->addWidget(m_readAloud);
+    bottomRow->addWidget(m_stopRead);
+    root->addLayout(bottomRow);
 
     connect(m_send, &QPushButton::clicked, this, &ChatWindow::submitInput);
     connect(m_input, &QLineEdit::returnPressed, this, &ChatWindow::submitInput);
     connect(m_stop, &QPushButton::clicked, this, &ChatWindow::stopRequested);
+    connect(m_readAloud, &QPushButton::clicked, this, &ChatWindow::readAloudRequested);
+    connect(m_stopRead, &QPushButton::clicked, this, &ChatWindow::stopReadRequested);
     connect(m_pickImage, &QPushButton::clicked, this, [this]() {
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, QStringLiteral("选择图片"),
@@ -144,6 +155,28 @@ void ChatWindow::clearTranscript() {
     m_view->clear();
     m_hasContent = false;
     m_replyOpen = false;
+    m_lastAssistantText.clear();
+    updateReadButtons();
+}
+
+void ChatWindow::updateReadButtons() {
+    if (m_readAloud == nullptr || m_stopRead == nullptr)
+        return;
+    m_readAloud->setEnabled(!m_reading && !m_lastAssistantText.trimmed().isEmpty());
+    m_stopRead->setEnabled(m_reading);
+}
+
+void ChatWindow::setReadingState(bool reading) {
+    m_reading = reading;
+    updateReadButtons();
+}
+
+bool ChatWindow::readAloudEnabled() const {
+    return m_readAloud != nullptr && m_readAloud->isEnabled();
+}
+
+bool ChatWindow::stopReadEnabled() const {
+    return m_stopRead != nullptr && m_stopRead->isEnabled();
 }
 
 void ChatWindow::appendUserMessage(const QString &text) {
@@ -154,6 +187,8 @@ void ChatWindow::appendUserMessage(const QString &text) {
 
 void ChatWindow::appendAssistantMessage(const QString &text) {
     m_replyOpen = false;
+    m_lastAssistantText = text;
+    updateReadButtons();
     const QString body = text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
     appendBlock(QStringLiteral("<span style=\"color:#8e44ad;\"><b>鲸鱼娘：</b></span>%1").arg(body));
 }
@@ -170,6 +205,8 @@ void ChatWindow::appendHistory(const QList<dsh::HistoryRow> &rows) {
 
 void ChatWindow::beginAssistantReply() {
     m_replyOpen = false;
+    m_lastAssistantText.clear();
+    updateReadButtons();
     QTextCursor cursor(m_view->document());
     cursor.movePosition(QTextCursor::End);
     if (m_hasContent)
@@ -185,6 +222,7 @@ void ChatWindow::appendAssistantDelta(const QString &text) {
         return;
     if (!m_replyOpen)
         beginAssistantReply();
+    m_lastAssistantText += text;
     QTextCursor cursor(m_view->document());
     cursor.movePosition(QTextCursor::End);
     QTextCharFormat format;
@@ -209,6 +247,7 @@ void ChatWindow::appendNotice(const QString &text) {
 
 void ChatWindow::finishAssistantReply(const QString &reason) {
     m_replyOpen = false;
+    updateReadButtons();
     if (reason == QLatin1String("duplicate"))
         appendNotice(QStringLiteral("（这条消息之前已发送过，DSH 未重复处理）"));
     else if (reason == QLatin1String("cancelled"))

@@ -22,6 +22,7 @@
 #include "core/DshProtocol.h"
 #include "core/DshTts.h"
 #include "core/FileInterpret.h"
+#include "core/HotkeySpec.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
@@ -29,6 +30,7 @@
 #include "core/ReplySpeechReader.h"
 #include "core/SpeechText.h"
 #include "core/VoiceChannel.h"
+#include "core/VoiceInput.h"
 #include "core/VoicePlayer.h"
 #include "platform/AudioOut.h"
 #include "ui/ChatWindow.h"
@@ -369,6 +371,37 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
         check(!channel.isBusy() && accepted && failedSeen &&
                   failedMessage.contains(QStringLiteral("还没连接 DSH")),
               QStringLiteral("语音通道：未连接 DSH 时显式失败（不静默、不留忙态）"));
+    }
+
+    // ---- M3b：热键文本口径 / 语音输入辅助 / 配置键 ----
+    check(pet::hotkey::normalize(QStringLiteral("alt+ctrl+p")) == QStringLiteral("Ctrl+Alt+P") &&
+              pet::hotkey::normalize(QStringLiteral("F9")) == QStringLiteral("F9") &&
+              pet::hotkey::normalize(QStringLiteral("P")).isEmpty() &&
+              pet::hotkey::normalize(QStringLiteral("Ctrl+Alt")).isEmpty(),
+          QStringLiteral("全局快捷键：修饰键顺序/裸 F 键放行/裸字母与无主键拒绝"));
+    check(pet::hotkey::display(QString()) == QStringLiteral("未设置") &&
+              pet::hotkey::fromKeyEvent(Qt::Key_P, Qt::ControlModifier | Qt::AltModifier) ==
+                  QStringLiteral("Ctrl+Alt+P"),
+          QStringLiteral("全局快捷键：未设置文案 + Qt 按键录制转换"));
+    {
+        const pet::Config defaults = pet::Config::defaults();
+        check(defaults.chatReplyVoiceVolume == 100 && defaults.hotkeyVoiceRecord.isEmpty() &&
+                  defaults.hotkeyVoiceSend.isEmpty(),
+              QStringLiteral("语音/热键默认配置（音量 100、出厂不绑热键）"));
+    }
+    {
+        QByteArray pcm(3200, '\0');
+        qToLittleEndian<qint16>(1200, reinterpret_cast<uchar *>(pcm.data()));
+        const QByteArray silentWav = pet::voiceinput::pcmToWav(QByteArray(3200, '\0'));
+        const QByteArray speechWav = pet::voiceinput::pcmToWav(pcm);
+        pet::voiceinput::VoiceStateMachine sm;
+        const bool start = sm.toggleRecord().effect == QStringLiteral("start");
+        sm.forceSending();
+        const bool failed = sm.failSend().state == QStringLiteral("pending");
+        const bool retried = sm.captureSend().effect == QStringLiteral("capture_send");
+        check(silentWav.size() == 44 + 3200 && !pet::voiceinput::wavHasSpeech(silentWav) &&
+                  pet::voiceinput::wavHasSpeech(speechWav) && start && failed && retried,
+              QStringLiteral("语音输入：WAV 封装/静音判定/状态机（录音→发送失败待重试）"));
     }
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));

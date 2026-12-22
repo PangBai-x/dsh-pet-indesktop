@@ -67,7 +67,7 @@ DshClient::~DshClient() {
     const QList<QNetworkReply *> replies{m_streamReply.data(), m_resolveReply.data(),
                                          m_historyReply.data(), m_healthReply.data(),
                                          m_uploadReply.data(), m_resetReply.data(),
-                                         m_overviewReply.data()};
+                                         m_overviewReply.data(), m_sttReply.data()};
     for (QNetworkReply *reply : replies) {
         if (reply != nullptr) {
             reply->disconnect(this);
@@ -820,6 +820,70 @@ void DshClient::onHistoryFinished() {
     const QList<dsh::HistoryRow> rows = dsh::parseHistoryMessages(doc.object());
     qInfo().noquote() << QStringLiteral("DSH 历史已加载：session=%1 行=%2").arg(sessionId).arg(rows.size());
     emit historyLoaded(sessionId, rows);
+}
+
+// ── 语音转写（M3b）：POST /pet/v1/stt ────────────────────────────────────
+
+bool DshClient::transcribe(const QByteArray &wav, const QString &entryRaw) {
+    if (!m_conn.enabled) {
+        emit transcriptionFailed(dshNotEnabledMessage());
+        return false;
+    }
+    if (wav.isEmpty()) {
+        emit transcriptionFailed(QStringLiteral("没有可识别的录音内容"));
+        return false;
+    }
+    if (!m_sttReply.isNull())
+        return false;
+    const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
+    QJsonObject payload{{QStringLiteral("audio"), QString::fromLatin1(wav.toBase64())}};
+    if (!entry.isEmpty())
+        payload.insert(QStringLiteral("entry"), entry);
+    const QString sessionId = cachedSession(entry);
+    if (!sessionId.isEmpty())
+        payload.insert(QStringLiteral("session_id"), sessionId);
+    const QByteArray body = compactJson(payload);
+    const QString path = QStringLiteral("/pet/v1/stt");
+    QNetworkReply *reply =
+        m_nam.post(makeRequest(path, "application/json", true, body, kUploadTimeoutMs), body);
+    m_sttReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onSttFinished);
+    return true;
+}
+
+void DshClient::onSttFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_sttReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_sttReply = nullptr;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    const QString errorString = reply->errorString();
+    const QNetworkReply::NetworkError netErr = reply->error();
+    reply->deleteLater();
+
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    const QJsonObject obj = doc.isObject() ? doc.object() : QJsonObject{};
+    if (status == 200 && netErr == QNetworkReply::NoError && obj.value(QStringLiteral("ok")).toBool()) {
+        const QString text = obj.value(QStringLiteral("text")).toString().trimmed();
+        if (text.isEmpty()) {
+            emit transcriptionFailed(QStringLiteral("未识别到语音内容，请再试一次"));
+            return;
+        }
+        emit transcribed(text);
+        return;
+    }
+    if (status > 0) {
+        const QString message = dsh::errorMessageFromHttp(
+            status, QStringLiteral("/pet/v1/stt"), QString::fromUtf8(raw), errorString);
+        emit transcriptionFailed(message);
+        return;
+    }
+    emit transcriptionFailed(QStringLiteral("DSH 语音识别请求失败：%1").arg(errorString));
 }
 
 }  // namespace pet

@@ -52,8 +52,15 @@ private:
     QLineEdit *m_dshToken = nullptr;
     QLineEdit *m_dshEntry = nullptr;
     QCheckBox *m_fileInterpret = nullptr;
-    // 语音（M3a）：回复朗读开关
+    // 语音（M3a/M3b）：回复朗读开关与音量
     QCheckBox *m_replyRead = nullptr;
+    QSpinBox *m_voiceVolume = nullptr;
+    // 全局快捷键（M3b）：五个动作各一行（录制/清除）
+    QLineEdit *m_hotkeyLookScreen = nullptr;
+    QLineEdit *m_hotkeyScreenCapture = nullptr;
+    QLineEdit *m_hotkeyVoiceRecord = nullptr;
+    QLineEdit *m_hotkeyVoiceSend = nullptr;
+    QLineEdit *m_hotkeyVoiceCapture = nullptr;
 };
 
 }  // namespace pet

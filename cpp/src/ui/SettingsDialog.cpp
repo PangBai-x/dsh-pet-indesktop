@@ -11,6 +11,7 @@
 #include <QGroupBox>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -19,11 +20,81 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+#include <functional>
+
 #include "core/CharacterLibrary.h"
 #include "core/DshProtocol.h"
+#include "core/HotkeySpec.h"
 #include "core/Physics.h"
 
 namespace pet {
+
+namespace {
+
+/// 热键录制输入框：只读显示当前规范组合键；点「录制」后按下一个组合键即捕获。
+class HotkeyEdit : public QLineEdit {
+public:
+    explicit HotkeyEdit(QWidget *parent = nullptr) : QLineEdit(parent) {
+        setReadOnly(true);
+        setPlaceholderText(QStringLiteral("未设置"));
+        setMinimumWidth(170);
+    }
+
+    void beginCapture() {
+        m_recording = true;
+        m_previous = text();
+        setPlaceholderText(QStringLiteral("请按下组合键…（Esc 取消）"));
+        clear();
+        setFocus();
+    }
+
+    bool isCapturing() const { return m_recording; }
+
+    std::function<void(const QString &)> captured;
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        if (!m_recording) {
+            QLineEdit::keyPressEvent(event);
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            cancelCapture();
+            event->accept();
+            return;
+        }
+        const QString text = hotkey::fromKeyEvent(event->key(), event->modifiers());
+        if (text.isEmpty()) {
+            // 纯修饰键或未收录按键：继续等（提示保持）。
+            event->accept();
+            return;
+        }
+        m_recording = false;
+        setText(text);
+        setPlaceholderText(QStringLiteral("未设置"));
+        if (captured)
+            captured(text);
+        event->accept();
+    }
+
+    void focusOutEvent(QFocusEvent *event) override {
+        if (m_recording)
+            cancelCapture();
+        QLineEdit::focusOutEvent(event);
+    }
+
+private:
+    void cancelCapture() {
+        m_recording = false;
+        setText(m_previous);
+        setPlaceholderText(QStringLiteral("未设置"));
+    }
+
+    bool m_recording = false;
+    QString m_previous;
+};
+
+}  // namespace
 
 SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
                                QWidget *parent)
@@ -194,10 +265,67 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
     voiceHint->setWordWrap(true);
     voiceHint->setStyleSheet(QStringLiteral("color: #6e7781;"));
     voiceForm->addRow(voiceHint);
-    m_replyRead = new QCheckBox(QStringLiteral("念出回复（自动朗读 AI 回复）"), voiceBox);
+    auto *voiceRow = new QWidget(voiceBox);
+    auto *voiceLayout = new QHBoxLayout(voiceRow);
+    voiceLayout->setContentsMargins(0, 0, 0, 0);
+    m_replyRead = new QCheckBox(QStringLiteral("念出回复（自动朗读 AI 回复）"), voiceRow);
     m_replyRead->setChecked(current.chatReplyVoiceEnabled);
-    voiceForm->addRow(m_replyRead);
+    m_voiceVolume = new QSpinBox(voiceRow);
+    m_voiceVolume->setRange(0, 100);
+    m_voiceVolume->setSingleStep(5);
+    m_voiceVolume->setSuffix(QStringLiteral(" %"));
+    m_voiceVolume->setValue(qBound(0, current.chatReplyVoiceVolume, 100));
+    voiceLayout->addWidget(m_replyRead);
+    voiceLayout->addSpacing(16);
+    voiceLayout->addWidget(new QLabel(QStringLiteral("朗读音量"), voiceRow));
+    voiceLayout->addWidget(m_voiceVolume);
+    voiceLayout->addStretch(1);
+    voiceForm->addRow(voiceRow);
     root->addWidget(voiceBox);
+
+    // ---- 全局快捷键（M3b）----
+    auto *hotkeyBox = new QGroupBox(QStringLiteral("全局快捷键"), this);
+    auto *hotkeyForm = new QFormLayout(hotkeyBox);
+    auto *hotkeyHint = new QLabel(
+        QStringLiteral("留空 = 不绑定；需至少一个修饰键（Ctrl/Alt/Shift/Win），F1–F24 可单键。"
+                       "Raw Input 主通道（管理员权限全屏游戏也生效），不可用时自动回退旧通道。"),
+        hotkeyBox);
+    hotkeyHint->setWordWrap(true);
+    hotkeyHint->setStyleSheet(QStringLiteral("color: #6e7781;"));
+    hotkeyForm->addRow(hotkeyHint);
+    auto addHotkeyRow = [&](const QString &action, const QString &initial) -> QLineEdit * {
+        auto *row = new QWidget(hotkeyBox);
+        auto *lay = new QHBoxLayout(row);
+        lay->setContentsMargins(0, 0, 0, 0);
+        auto *edit = new HotkeyEdit(row);
+        edit->setText(hotkey::normalize(initial));
+        auto *record = new QPushButton(QStringLiteral("录制"), row);
+        auto *clear = new QPushButton(QStringLiteral("清除"), row);
+        lay->addWidget(edit, 1);
+        lay->addWidget(record);
+        lay->addWidget(clear);
+        QObject::connect(record, &QPushButton::clicked, edit, [edit, record]() {
+            edit->beginCapture();
+            record->setText(QStringLiteral("按下组合键…"));
+        });
+        QObject::connect(edit, &QLineEdit::textChanged, record, [record, edit](const QString &) {
+            if (!edit->isCapturing())
+                record->setText(QStringLiteral("录制"));
+        });
+        QObject::connect(clear, &QPushButton::clicked, edit, [edit]() {
+            edit->setText(QString());
+        });
+        hotkeyForm->addRow(hotkey::actionLabel(action), row);
+        return edit;
+    };
+    m_hotkeyLookScreen = addHotkeyRow(QStringLiteral("look_screen"), current.hotkeyLookScreen);
+    m_hotkeyScreenCapture =
+        addHotkeyRow(QStringLiteral("screen_capture"), current.hotkeyScreenCapture);
+    m_hotkeyVoiceRecord = addHotkeyRow(QStringLiteral("voice_record"), current.hotkeyVoiceRecord);
+    m_hotkeyVoiceSend = addHotkeyRow(QStringLiteral("voice_send"), current.hotkeyVoiceSend);
+    m_hotkeyVoiceCapture =
+        addHotkeyRow(QStringLiteral("voice_capture_send"), current.hotkeyVoiceCapture);
+    root->addWidget(hotkeyBox);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton *okButton = buttons->button(QDialogButtonBox::Ok))
@@ -280,6 +408,12 @@ void SettingsDialog::accept() {
     out.dshEntry = dsh::normalizeEntry(m_dshEntry->text());
     out.fileInterpretEnabled = m_fileInterpret->isChecked();
     out.chatReplyVoiceEnabled = m_replyRead->isChecked();
+    out.chatReplyVoiceVolume = m_voiceVolume->value();
+    out.hotkeyLookScreen = hotkey::normalize(m_hotkeyLookScreen->text());
+    out.hotkeyScreenCapture = hotkey::normalize(m_hotkeyScreenCapture->text());
+    out.hotkeyVoiceRecord = hotkey::normalize(m_hotkeyVoiceRecord->text());
+    out.hotkeyVoiceSend = hotkey::normalize(m_hotkeyVoiceSend->text());
+    out.hotkeyVoiceCapture = hotkey::normalize(m_hotkeyVoiceCapture->text());
 
     emit settingsApplied(out);
     QDialog::accept();

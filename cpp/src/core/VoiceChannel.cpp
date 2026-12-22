@@ -41,6 +41,10 @@ void VoiceChannel::setFallbackSynth(FallbackFn fn) {
     m_fallback = std::move(fn);
 }
 
+void VoiceChannel::setVolume(int percent) {
+    m_volume = qBound(0, percent, 100);
+}
+
 bool VoiceChannel::speak(const QString &text, const QString &sessionId, const QString &entry,
                          const QString &logTag) {
     if (m_state != State::Idle || m_player == nullptr)
@@ -114,7 +118,7 @@ void VoiceChannel::startPlayback(const QString &audioPath) {
     const QString text = m_text;
     m_state = State::Playing;
     m_watchdog->start(clip.durationMs() + kPlaybackGraceMs);
-    if (!m_player->play(clip, 100, &error)) {
+    if (!m_player->play(clip, m_volume, &error)) {
         m_watchdog->stop();
         setIdle();
         qWarning().noquote() << QStringLiteral("%1播放失败：%2").arg(m_logTag, error);

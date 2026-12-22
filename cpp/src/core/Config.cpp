@@ -1,6 +1,7 @@
 #include "core/Config.h"
 
 #include "core/DshProtocol.h"
+#include "core/HotkeySpec.h"
 
 #include <QDir>
 #include <QtGlobal>
@@ -62,6 +63,12 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("file_interpret"),
                 QJsonObject{{QStringLiteral("enabled"), fileInterpretEnabled}});
     root.insert(QStringLiteral("chat_reply_voice_enabled"), chatReplyVoiceEnabled);
+    root.insert(QStringLiteral("chat_reply_voice_volume"), chatReplyVoiceVolume);
+    root.insert(QStringLiteral("hotkey_look_screen"), hotkeyLookScreen);
+    root.insert(QStringLiteral("hotkey_screen_capture"), hotkeyScreenCapture);
+    root.insert(QStringLiteral("hotkey_voice_record"), hotkeyVoiceRecord);
+    root.insert(QStringLiteral("hotkey_voice_send"), hotkeyVoiceSend);
+    root.insert(QStringLiteral("hotkey_voice_capture"), hotkeyVoiceCapture);
     return root;
 }
 
@@ -182,6 +189,17 @@ Config Config::fromJson(const QJsonObject &obj) {
     }
     if (obj.value(QStringLiteral("chat_reply_voice_enabled")).isBool())
         cfg.chatReplyVoiceEnabled = obj.value(QStringLiteral("chat_reply_voice_enabled")).toBool();
+    cfg.chatReplyVoiceVolume =
+        qBound(0, intOr(obj.value(QStringLiteral("chat_reply_voice_volume")), 100), 100);
+    auto hotkeyOr = [&obj](const QString &key) {
+        const QJsonValue v = obj.value(key);
+        return v.isString() ? hotkey::normalize(v.toString()) : QString();
+    };
+    cfg.hotkeyLookScreen = hotkeyOr(QStringLiteral("hotkey_look_screen"));
+    cfg.hotkeyScreenCapture = hotkeyOr(QStringLiteral("hotkey_screen_capture"));
+    cfg.hotkeyVoiceRecord = hotkeyOr(QStringLiteral("hotkey_voice_record"));
+    cfg.hotkeyVoiceSend = hotkeyOr(QStringLiteral("hotkey_voice_send"));
+    cfg.hotkeyVoiceCapture = hotkeyOr(QStringLiteral("hotkey_voice_capture"));
     return cfg;
 }
 

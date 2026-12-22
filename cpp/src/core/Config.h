@@ -54,6 +54,15 @@ struct Config {
     bool fileInterpretEnabled = true;
     /// 助手回复朗读（旧版 config.json `chat_reply_voice_enabled`，默认 false=主动打扰型默认关）。
     bool chatReplyVoiceEnabled = false;
+    /// 朗读音量（0-100，默认 100；M3b 新增键 `chat_reply_voice_volume`）。
+    int chatReplyVoiceVolume = 100;
+    /// 全局快捷键（旧版 config.json 同名键，默认都不绑；规范形式如 `Ctrl+Alt+P`，
+    /// 不合法/未绑定 = 空串；裸键仅允许 F1..F24）。
+    QString hotkeyLookScreen;
+    QString hotkeyScreenCapture;
+    QString hotkeyVoiceRecord;
+    QString hotkeyVoiceSend;
+    QString hotkeyVoiceCapture;
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

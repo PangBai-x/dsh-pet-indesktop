@@ -35,6 +35,9 @@ public:
     /// 收到一条完整回复：拆句 → 替换未播句 → 开始/继续念。
     void feed(const QString &text, const QString &sessionId = QString(),
               const QString &entry = QString());
+    /// 手动朗读（对话窗「朗读」按钮）：无视自动朗读开关，强制念完这一条。
+    void speakNow(const QString &text, const QString &sessionId = QString(),
+                  const QString &entry = QString());
     /// 通道空闲就送下一句；忙则排一次重试。
     void pump();
     /// 退订语义：清队列并让还在飞的延迟回调作废（不打断正在播的那句）。
@@ -61,6 +64,7 @@ private:
     QList<QueuedSentence> m_queue;
     QTimer m_timer;
     bool m_pumpScheduled = false;
+    bool m_manual = false;
 };
 
 }  // namespace pet
