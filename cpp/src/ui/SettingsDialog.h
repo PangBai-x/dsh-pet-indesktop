@@ -7,6 +7,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QLineEdit;
 class QPlainTextEdit;
 class QSpinBox;
 
@@ -45,6 +46,11 @@ private:
     QCheckBox *m_dragPhysics = nullptr;
     QComboBox *m_throwStrength = nullptr;
     QCheckBox *m_noMove = nullptr;
+    // DSH 连接（M2b）：启用 / 地址 / 口令 / 入口
+    QCheckBox *m_dshEnabled = nullptr;
+    QLineEdit *m_dshBaseUrl = nullptr;
+    QLineEdit *m_dshToken = nullptr;
+    QLineEdit *m_dshEntry = nullptr;
 };
 
 }  // namespace pet

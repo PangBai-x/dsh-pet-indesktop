@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -19,6 +20,7 @@
 #include <QVBoxLayout>
 
 #include "core/CharacterLibrary.h"
+#include "core/DshProtocol.h"
 #include "core/Physics.h"
 
 namespace pet {
@@ -139,6 +141,44 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
     behaviorForm->addRow(m_noMove);
     root->addWidget(behaviorBox);
 
+    // ---- DSH 连接（M2b）----
+    auto *dshBox = new QGroupBox(QStringLiteral("DSH 连接（对话 / AI 能力）"), this);
+    auto *dshForm = new QFormLayout(dshBox);
+    auto *dshHint = new QLabel(
+        QStringLiteral("所有 AI 能力由 DSH 提供（无本地模型回退）；未启用时对话等入口会显式提示未连接。"),
+        dshBox);
+    dshHint->setWordWrap(true);
+    dshHint->setStyleSheet(QStringLiteral("color: #6e7781;"));
+    dshForm->addRow(dshHint);
+
+    m_dshEnabled = new QCheckBox(QStringLiteral("启用 DSH 原生后端"), dshBox);
+    m_dshEnabled->setChecked(current.dshEnabled);
+    dshForm->addRow(m_dshEnabled);
+
+    m_dshBaseUrl = new QLineEdit(dshBox);
+    m_dshBaseUrl->setPlaceholderText(QStringLiteral("http://127.0.0.1:3001"));
+    m_dshBaseUrl->setText(current.dshBaseUrl);
+    dshForm->addRow(QStringLiteral("DSH 地址"), m_dshBaseUrl);
+
+    m_dshToken = new QLineEdit(dshBox);
+    m_dshToken->setEchoMode(QLineEdit::Password);
+    m_dshToken->setPlaceholderText(QStringLiteral("连接口令（可留空）"));
+    m_dshToken->setText(current.dshToken);
+    dshForm->addRow(QStringLiteral("口令"), m_dshToken);
+
+    m_dshEntry = new QLineEdit(dshBox);
+    m_dshEntry->setPlaceholderText(QStringLiteral("pet-ai"));
+    m_dshEntry->setText(current.dshEntry);
+    dshForm->addRow(QStringLiteral("对话入口"), m_dshEntry);
+
+    connect(m_dshEnabled, &QCheckBox::toggled, m_dshBaseUrl, &QWidget::setEnabled);
+    connect(m_dshEnabled, &QCheckBox::toggled, m_dshToken, &QWidget::setEnabled);
+    connect(m_dshEnabled, &QCheckBox::toggled, m_dshEntry, &QWidget::setEnabled);
+    m_dshBaseUrl->setEnabled(current.dshEnabled);
+    m_dshToken->setEnabled(current.dshEnabled);
+    m_dshEntry->setEnabled(current.dshEnabled);
+    root->addWidget(dshBox);
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton *okButton = buttons->button(QDialogButtonBox::Ok))
         okButton->setText(QStringLiteral("保存"));
@@ -214,6 +254,10 @@ void SettingsDialog::accept() {
     out.dragPhysics = m_dragPhysics->isChecked();
     out.throwStrength = m_throwStrength->currentData().toString();
     out.noMove = m_noMove->isChecked();
+    out.dshEnabled = m_dshEnabled->isChecked();
+    out.dshBaseUrl = dsh::normalizeBaseUrl(m_dshBaseUrl->text());
+    out.dshToken = m_dshToken->text().trimmed();
+    out.dshEntry = dsh::normalizeEntry(m_dshEntry->text());
 
     emit settingsApplied(out);
     QDialog::accept();

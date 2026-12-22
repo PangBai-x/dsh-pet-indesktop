@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 250 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 251 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -260,6 +260,7 @@
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.88 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.87 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.86 |
 | R32 / 12-23 · C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.85 |
@@ -1734,6 +1735,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：新增 `tests/test_raw_input_window.py` 3 条（类 `lpfnWndProc` 地址 == `_raw_window_wndproc()` 且跨销毁/GC/重建仍是同一对象；销毁旧窗新建后 `WM_INPUT` 只派发给新 handler；handler 抛异常不外泄）；定向 `test_raw_input_window.py test_hotkeys.py` 85 passed；全量并行 372 文件 / 7486 用例 **7471 passed / 0 failed / 15 skipped / 0 errors**（172.0 s）；ruff / diff / ledger 净。
 - **版本/状态**：`4.4.83`→`4.4.84`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`（已登记 INDEX）。
 
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88）**。用户口径：「继续」（M2 拆 M2a 行为/设置 + M2b-1 DSH 连接/桥接/对话窗 + M2b-2 文件解读/图片附件/会话自愈；只重构桌宠，旧 Python 版与插件未动）。
+
+- **DSH 连接配置**：`Config` 新增 `chatEnabled`/`dshEnabled`/`dshBaseUrl`(默认 `http://127.0.0.1:3001`)/`dshToken`/`dshEntry`(默认 `pet-ai`)，JSON 以嵌套 `chat`/`chat.dsh` 落盘（与旧 Python `config.json` 同形）；`Config::fromJson` 容错 + `normalizeBaseUrl`（旧端口 `:3080` 迁移 D78、去末尾 `/`）+ `normalizeEntry`（小写）；未启用时对话入口显式提示 `dshNotEnabledMessage()`，无本地模型回退。
+- **协议层** `cpp/src/core/DshProtocol.*`：`SseFrameParser`（增量成帧、CRLF、注释丢弃、无 data 帧不产出）、`mapSseEvent`（token→Text / tool call+result→Activity 参数预览截 120 字加… / done→End / error→Fail `DSH 后端错误（code）：message` / 其余 Skip）、`parseHistoryMessages`（跳过 tool/空行、附件 `[图片 名]` 占位）、`errorMessageFromHttp`（优先插件 `{ok:false,error:{code,message}}` message）。
+- **客户端** `cpp/src/core/DshClient.*`（Qt Network `QNetworkAccessManager`）：`POST /pet/v1/sessions` 解析并缓存入口会话（保存标题/档名/角色卡名，改地址或口令清缓存）；`POST .../messages` 发最新用户文本 + `client_msg_id` 幂等键、消费 SSE（`QStringDecoder` 跨块解码；Content-Type 含 json 走 JSON 分支）；`GET .../messages` 拉历史（limit 夹 1–200）；`cancelStream()` → `streamFinished("cancelled")`；duplicate JSON → `streamFinished("duplicate")`；HTTP 错误/error 帧/无 done 断流/连接失败 → `streamFailed` 显式中文报错；请求头 `x-pet-client-id: pet`、`x-pet-client-version: 0.4.0`、`authorization: Bearer`；超时 30s / 流 600s。
+- **对话窗** `cpp/src/ui/ChatWindow.*`：连接状态条 + 档·角色·会话标题条 + `QTextBrowser` 转写（用户蓝/鲸鱼娘紫/活动灰/错误红）+ 输入框与发送/停止 + 状态栏；忙时禁用输入与发送；`appendHistory` 整屏替换；托盘与主窗右键「打开对话…」，打开即拉历史（正在回复时不覆盖）。
+- **设置页** `cpp/src/ui/SettingsDialog.*`：新增「DSH 连接（对话 / AI 能力）」区（提示、启用开关、地址、口令密码框、对话入口，未启用时禁用输入）；`accept` 归一化后回传。`AppController`：持有 `DshClient`/`ChatWindow`、信号接线（会话元数据/token/活动/结束/失败/历史/操作失败）、发送前校验启用、设置保存后更新连接并在停用/换连接时取消旧流。
+- **构建**：CMake 工程 `0.3.0`→`0.4.0`，`find_package` 与 `pet_cpp_core` 链接增加 `Qt6::Network`；`cpp/README.md` 重写现状/目录/路线图（M2b 拆 M2b-1 ✅ / M2b-2 待做/限制）。
+- **测试/验证**：Qt Test **31 passed / 0 failed**（7991 ms，含 init/cleanup；新增 6 个用例：`dshProtocolSseAndEvents`、`dshConfigFieldsRoundTripAndLegacyUrl`、`dshClientFakeServerResolveAndStream`（内置 `QTcpServer` 假 DSH：解析会话→SSE 2 token+工具活动+done→元数据→历史）、`dshClientErrorPathsAndDuplicate`（未启用/error 帧/401/断流/duplicate）、`chatWindowStreamsAndDisplays`、`settingsDialogDshFields`）；`--self-test` **60 PASS / exit 0**（源码离屏 + 部署目录真实平台各一次）；部署 `cpp/build/deploy` **158 MB**（含 `Qt6Network.dll`；旧 M1 `deploy` 与 `deploy-m2a` 已清理）；真实桌面冒烟 9 s 日志正常（`0.4.0`、托盘可用、`DSH 对话窗就绪`、DSH 未启用）；本机 `127.0.0.1:3001` 未运行 DSH 插件（curl 连接被拒），真机联调未做、由假服务器单测覆盖；ruff 净；Python 全量并行 372 文件 / 7494 用例 **7479 passed / 0 failed / 15 skipped / 0 errors**（189.5 s）。版本 `4.4.87`→`4.4.88`（Python 行为未改；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M2B-4.4.88-2026-12-23.md`（登记 `docs/INDEX.md`）、README 变更日志追加、AGENTS 快照同步。
 **R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87）**。用户口径：「继续」（M1 验收后按 `cpp/README.md` 路线图进入 M2；原 M2 拆 M2a 行为/设置 + M2b 档·会话·聊天·DSH；热键的五个动作都依赖 M3 语音/OCR/截图，故随 M3 一起接入；只重构桌宠，旧 Python 版与插件未动）。
 
 - **待机动作池与自动走动**：`cpp/src/core/Movement.*`（移植 `pet/movement.py`：`bodyReach` 可达界 / `chooseMoveDirection` 单侧不掷骰 / `inwardFacing` 中线滞回 7% / `quantizeMove` 整圈量化 / `moveProgressAtFrames` 圈内逐帧曲线与末拍 1.0 / `wanderTargetY` ±25%≥40px）；`PetWindow` 待机每圈掷骰（30% 待机 / 10% 转向 / 40% 随机动作 / 20% 自动走动，无随机动作素材退化待机），待机/转向按滞回带纠朝向，转向播完翻朝向（`facing` 落盘）；`CharacterLibrary` 加载 `videos/move_strides.json`（螃蟹走路 220 / 左转奔跑 240 / 漂浮踏步 90，缺省 120，×0.72 缩放）；走动方向由边缘可达性选、位移 [60,240] px、窗口位置由解码帧号推进（速度=步态速度）并到位落盘；`no_move` 跳过移动分支；`facing=right` 绘制与 alpha 命中同时水平镜像。

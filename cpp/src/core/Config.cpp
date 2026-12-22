@@ -1,5 +1,7 @@
 #include "core/Config.h"
 
+#include "core/DshProtocol.h"
+
 #include <QDir>
 #include <QtGlobal>
 #include <QFile>
@@ -46,6 +48,17 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("no_move"), noMove);
     root.insert(QStringLiteral("drag_physics"), dragPhysics);
     root.insert(QStringLiteral("throw_strength"), throwStrength);
+    // 聊天与 DSH 连接面：嵌套形状与旧 Python `config.json` 的 chat.dsh 一致，
+    // 便于最后切换时直接导入（无本地 provider 字段）。
+    QJsonObject dsh;
+    dsh.insert(QStringLiteral("enabled"), dshEnabled);
+    dsh.insert(QStringLiteral("base_url"), dshBaseUrl);
+    dsh.insert(QStringLiteral("token"), dshToken);
+    dsh.insert(QStringLiteral("entry"), dshEntry);
+    QJsonObject chat;
+    chat.insert(QStringLiteral("enabled"), chatEnabled);
+    chat.insert(QStringLiteral("dsh"), dsh);
+    root.insert(QStringLiteral("chat"), chat);
     return root;
 }
 
@@ -136,6 +149,27 @@ Config Config::fromJson(const QJsonObject &obj) {
         if (s == QLatin1String("gentle") || s == QLatin1String("standard") ||
             s == QLatin1String("strong") || s == QLatin1String("crazy"))
             cfg.throwStrength = s;
+    }
+
+    // 聊天与 DSH 连接面：缺字段取默认、类型不对忽略、地址/入口归一化（D78 旧端口迁移）。
+    const QJsonValue chatValue = obj.value(QStringLiteral("chat"));
+    if (chatValue.isObject()) {
+        const QJsonObject chat = chatValue.toObject();
+        if (chat.value(QStringLiteral("enabled")).isBool())
+            cfg.chatEnabled = chat.value(QStringLiteral("enabled")).toBool();
+        const QJsonValue dshValue = chat.value(QStringLiteral("dsh"));
+        if (dshValue.isObject()) {
+            const QJsonObject dsh = dshValue.toObject();
+            if (dsh.value(QStringLiteral("enabled")).isBool())
+                cfg.dshEnabled = dsh.value(QStringLiteral("enabled")).toBool();
+            if (dsh.value(QStringLiteral("base_url")).isString())
+                cfg.dshBaseUrl = dsh::normalizeBaseUrl(
+                    dsh.value(QStringLiteral("base_url")).toString());
+            if (dsh.value(QStringLiteral("token")).isString())
+                cfg.dshToken = dsh.value(QStringLiteral("token")).toString().trimmed();
+            if (dsh.value(QStringLiteral("entry")).isString())
+                cfg.dshEntry = dsh::normalizeEntry(dsh.value(QStringLiteral("entry")).toString());
+        }
     }
     return cfg;
 }

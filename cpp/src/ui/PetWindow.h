@@ -95,6 +95,7 @@ signals:
     void hideRequested();
     void quitRequested();
     void settingsRequested();
+    void chatRequested();
     void clickReactionStarted(const QString &clipName);
     void animationError(const QString &message);
     /// 自动自言自语显示了一句（日志/测试观察用）。

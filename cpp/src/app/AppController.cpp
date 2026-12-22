@@ -10,8 +10,10 @@
 #include <QStyle>
 #include <QSystemTrayIcon>
 
+#include "core/DshClient.h"
 #include "core/Logging.h"
 #include "platform/SoundPlayer.h"
+#include "ui/ChatWindow.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
 
@@ -26,6 +28,16 @@ AppController::~AppController() {
     SoundPlayer::shutdown();
 }
 
+DshConnection AppController::dshConnection() const {
+    const Config &cfg = m_config.config();
+    DshConnection conn;
+    conn.enabled = cfg.dshEnabled && cfg.chatEnabled;
+    conn.baseUrl = cfg.dshBaseUrl;
+    conn.token = cfg.dshToken;
+    conn.entry = cfg.dshEntry;
+    return conn;
+}
+
 bool AppController::start() {
     if (!m_paths.dataDir.isEmpty())
         QDir().mkpath(m_paths.dataDir);
@@ -35,7 +47,8 @@ bool AppController::start() {
     } else {
         qInfo().noquote() << "配置：" << m_config.filePath()
                           << "| 角色=" << m_config.config().character
-                          << "| 朝向=" << m_config.config().facing;
+                          << "| 朝向=" << m_config.config().facing
+                          << "| DSH=" << (m_config.config().dshEnabled ? "启用" : "未启用");
     }
 
     m_window = new PetWindow(m_paths.assetsDir, nullptr);
@@ -45,14 +58,54 @@ bool AppController::start() {
     connect(m_window, &PetWindow::hideRequested, m_window, &QWidget::hide);
     connect(m_window, &PetWindow::quitRequested, qApp, &QCoreApplication::quit);
     connect(m_window, &PetWindow::settingsRequested, this, &AppController::openSettings);
+    connect(m_window, &PetWindow::chatRequested, this, &AppController::openChat);
     connect(qApp, &QCoreApplication::aboutToQuit, m_window, &PetWindow::shutdown);
     m_window->restorePosition(m_config.config().windowPos);
     m_window->show();
 
+    // DSH 客户端 + 对话窗（M2b）：单一真相在 DSH，本侧只做桥接与展示。
+    m_dsh = new DshClient(this);
+    m_dsh->setConnection(dshConnection());
+    m_chat = new ChatWindow;
+    refreshChatConnection();
+    connect(m_chat, &ChatWindow::sendRequested, this, &AppController::onChatSend);
+    connect(m_chat, &ChatWindow::stopRequested, m_dsh, &DshClient::cancelStream);
+    connect(m_dsh, &DshClient::sessionResolved, m_chat,
+            [this](const QString &, const QString &, const QString &title,
+                   const QString &slotName, const QString &cardName) {
+                m_chat->setSessionContext(slotName, cardName, title);
+            });
+    connect(m_dsh, &DshClient::tokenReceived, m_chat, &ChatWindow::appendAssistantDelta);
+    connect(m_dsh, &DshClient::activityReceived, m_chat, &ChatWindow::appendActivity);
+    connect(m_dsh, &DshClient::streamFinished, this, [this](const QString &reason) {
+        m_chat->finishAssistantReply(reason);
+        m_chat->setBusy(false);
+        qInfo().noquote() << "DSH 回合结束：reason=" << reason;
+    });
+    connect(m_dsh, &DshClient::streamFailed, this, [this](const QString &message) {
+        m_chat->showError(message);
+        m_chat->setBusy(false);
+        qWarning().noquote() << "DSH 失败：" << message;
+    });
+    connect(m_dsh, &DshClient::historyLoaded, this,
+            [this](const QString &, const QList<dsh::HistoryRow> &rows) {
+                if (m_chat->isBusy())
+                    return;  // 用户在历史返回前已开始新一轮：不覆盖正在进行的对话
+                m_chat->appendHistory(rows);
+            });
+    connect(m_dsh, &DshClient::operationFailed, this,
+            [this](const QString &operation, const QString &message) {
+                if (operation == QLatin1String("history"))
+                    m_chat->showError(message);
+                else if (operation != QLatin1String("resolve"))
+                    qWarning().noquote() << "DSH 操作失败：" << operation << message;
+            });
+
     setupTray();
     qInfo().noquote() << "主窗已显示 pos="
                       << QStringLiteral("%1,%2").arg(m_window->x()).arg(m_window->y())
-                      << "| 托盘=" << (m_tray != nullptr ? "可用" : "不可用（无托盘环境）");
+                      << "| 托盘=" << (m_tray != nullptr ? "可用" : "不可用（无托盘环境）")
+                      << "| DSH 对话窗就绪";
     return true;
 }
 
@@ -69,12 +122,14 @@ void AppController::setupTray() {
     tray->setToolTip(QStringLiteral("鲸鱼娘 · C++ 重构版"));
 
     auto *menu = new QMenu;
+    QAction *chatAct = menu->addAction(QStringLiteral("打开对话…"));
     QAction *toggleAct = menu->addAction(QStringLiteral("显示 / 隐藏"));
     QAction *settingsAct = menu->addAction(QStringLiteral("设置…"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
     QAction *quitAct = menu->addAction(QStringLiteral("退出"));
 
+    connect(chatAct, &QAction::triggered, this, &AppController::openChat);
     connect(toggleAct, &QAction::triggered, this, &AppController::toggleWindow);
     connect(settingsAct, &QAction::triggered, this, &AppController::openSettings);
     connect(cornerAct, &QAction::triggered, this, [this]() {
@@ -144,6 +199,56 @@ void AppController::openSettings() {
     m_settings->activateWindow();
 }
 
+void AppController::refreshChatConnection() {
+    if (m_chat == nullptr)
+        return;
+    const Config &cfg = m_config.config();
+    m_chat->setConnectionState(cfg.dshEnabled && cfg.chatEnabled, cfg.dshBaseUrl, cfg.dshEntry);
+}
+
+void AppController::openChat() {
+    if (m_chat == nullptr)
+        return;
+    refreshChatConnection();
+    if (!m_chat->isVisible()) {
+        m_chat->show();
+        m_chat->raise();
+        m_chat->activateWindow();
+    } else {
+        m_chat->raise();
+        m_chat->activateWindow();
+    }
+    const Config &cfg = m_config.config();
+    if (cfg.dshEnabled && cfg.chatEnabled && !m_dsh->isBusy()) {
+        // 打开即同步 DSH 历史与当前档/角色/会话标题（真相在 DSH）。
+        m_dsh->fetchHistory(cfg.dshEntry);
+    }
+}
+
+void AppController::onChatSend(const QString &text) {
+    const QString content = text.trimmed();
+    if (content.isEmpty() || m_chat == nullptr || m_dsh == nullptr)
+        return;
+    const Config &cfg = m_config.config();
+    if (!cfg.dshEnabled || !cfg.chatEnabled) {
+        m_chat->showError(dshNotEnabledMessage());
+        return;
+    }
+    if (m_dsh->isBusy()) {
+        m_chat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
+        return;
+    }
+    m_chat->clearInput();
+    m_chat->setBusy(true);
+    m_chat->appendUserMessage(content);
+    m_chat->beginAssistantReply();
+    m_dsh->setConnection(dshConnection());
+    if (!m_dsh->sendMessage(content, cfg.dshEntry)) {
+        m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
+        m_chat->setBusy(false);
+    }
+}
+
 void AppController::applySettings(const Config &cfg) {
     Config next = cfg;
     if (m_window != nullptr) {
@@ -151,6 +256,7 @@ void AppController::applySettings(const Config &cfg) {
         next.windowPos = m_window->pos();
         next.facing = m_window->facingName();
     }
+    const bool wasDshEnabled = m_config.config().dshEnabled && m_config.config().chatEnabled;
     m_config.config() = next;
     if (!m_config.save()) {
         qWarning().noquote() << "保存设置失败：" << m_config.lastError();
@@ -165,10 +271,19 @@ void AppController::applySettings(const Config &cfg) {
                           << QStringLiteral("间隔=%1-%2s").arg(next.selfTalkMinInterval).arg(next.selfTalkMaxInterval)
                           << "| 拖拽物理=" << (next.dragPhysics ? "开" : "关")
                           << next.throwStrength
-                          << "| 禁止自动走动=" << (next.noMove ? "是" : "否");
+                          << "| 禁止自动走动=" << (next.noMove ? "是" : "否")
+                          << "| DSH=" << (next.dshEnabled ? "启用" : "未启用")
+                          << next.dshBaseUrl << next.dshEntry;
     }
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
+    if (m_dsh != nullptr) {
+        const bool nowEnabled = next.dshEnabled && next.chatEnabled;
+        if (wasDshEnabled && !nowEnabled && m_dsh->isStreaming())
+            m_dsh->cancelStream();
+        m_dsh->setConnection(dshConnection());
+    }
+    refreshChatConnection();
 }
 
 }  // namespace pet

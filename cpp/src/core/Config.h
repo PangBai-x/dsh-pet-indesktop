@@ -42,6 +42,14 @@ struct Config {
     bool dragPhysics = false;
     /// 甩出力度档位（旧版键 throw_strength：gentle / standard / strong / crazy）。
     QString throwStrength = QStringLiteral("standard");
+    /// 聊天总开关（旧版 config.json `chat.enabled`，默认 true）。
+    bool chatEnabled = true;
+    /// DSH 原生后端连接面（旧版 config.json `chat.dsh`）：未启用时所有 AI 入口显式报错，
+    /// 无本地模型回退；entry = `/pet/v1` 的 channel（pet-ai / pet-files / …）。
+    bool dshEnabled = false;
+    QString dshBaseUrl = QStringLiteral("http://127.0.0.1:3001");
+    QString dshToken;
+    QString dshEntry = QStringLiteral("pet-ai");
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

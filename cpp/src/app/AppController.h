@@ -10,10 +10,13 @@ class QSystemTrayIcon;
 
 namespace pet {
 
+struct DshConnection;
+class ChatWindow;
+class DshClient;
 class PetWindow;
 class SettingsDialog;
 
-/// 应用控制器：配置读写 + 主窗 + 托盘 + 设置页 + 位置/朝向保存。
+/// 应用控制器：配置读写 + 主窗 + 托盘 + 设置页 + 对话窗 + DSH 客户端 + 位置/朝向保存。
 class AppController : public QObject {
     Q_OBJECT
 
@@ -26,6 +29,8 @@ public:
 
     bool trayAvailable() const;
     PetWindow *window() const { return m_window; }
+    DshClient *dshClient() const { return m_dsh; }
+    ChatWindow *chatWindow() const { return m_chat; }
 
 private:
     void setupTray();
@@ -33,13 +38,19 @@ private:
     void savePosition(const QPoint &pos);
     void saveFacing(const QString &facing);
     void openSettings();
+    void openChat();
+    void onChatSend(const QString &text);
+    void refreshChatConnection();
     void applySettings(const Config &cfg);
+    DshConnection dshConnection() const;
 
     LaunchPaths m_paths;
     ConfigStore m_config;
     PetWindow *m_window = nullptr;
     QSystemTrayIcon *m_tray = nullptr;
     SettingsDialog *m_settings = nullptr;
+    DshClient *m_dsh = nullptr;
+    ChatWindow *m_chat = nullptr;
 };
 
 }  // namespace pet

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Network)
 qt_standard_project_setup()
 
 # FFmpeg（LGPL 共享开发包，8.x）：只用来解角色 webm 的 VP9+alpha（libvpx-vp9）。
@@ -40,6 +40,10 @@ add_library(pet_cpp_core STATIC
     src/core/Physics.h
     src/core/Movement.cpp
     src/core/Movement.h
+    src/core/DshProtocol.cpp
+    src/core/DshProtocol.h
+    src/core/DshClient.cpp
+    src/core/DshClient.h
     src/core/Logging.cpp
     src/core/Logging.h
     src/core/WebmClip.cpp
@@ -54,6 +58,8 @@ add_library(pet_cpp_core STATIC
     src/ui/SpeechBubble.h
     src/ui/SettingsDialog.cpp
     src/ui/SettingsDialog.h
+    src/ui/ChatWindow.cpp
+    src/ui/ChatWindow.h
     src/ui/PetWindow.cpp
     src/ui/PetWindow.h
     src/app/AppController.cpp
@@ -61,7 +67,7 @@ add_library(pet_cpp_core STATIC
 )
 target_include_directories(pet_cpp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/include)
-target_link_libraries(pet_cpp_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets)
+target_link_libraries(pet_cpp_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
 if(WIN32)
     # 用导入库全路径：静态库的 PRIVATE 依赖会传给最终可执行文件，链接目录不会。
     target_link_libraries(pet_cpp_core PRIVATE

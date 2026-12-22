@@ -7,6 +7,8 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLockFile>
 #include <QPoint>
 
@@ -14,10 +16,13 @@
 #include "core/CharacterLibrary.h"
 #include "core/ClipPlayer.h"
 #include "core/Config.h"
+#include "core/DshClient.h"
+#include "core/DshProtocol.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
+#include "ui/ChatWindow.h"
 #include "ui/PetWindow.h"
 #include "ui/SpeechBubble.h"
 
@@ -155,6 +160,80 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
     talkCfg.selfTalkEnabled = false;
     schedulerWindow.applyConfig(talkCfg);
     check(!schedulerWindow.selfTalkScheduled(), QStringLiteral("关闭后不排程"));
+
+    // ---- M2b：DSH 协议 / 连接配置 / 对话窗 ----
+    check(!store.config().dshEnabled && store.config().chatEnabled &&
+              store.config().dshBaseUrl == QStringLiteral("http://127.0.0.1:3001") &&
+              store.config().dshEntry == QStringLiteral("pet-ai"),
+          QStringLiteral("默认 DSH 配置（未启用 / 127.0.0.1:3001 / pet-ai）"));
+    store.config().dshEnabled = true;
+    store.config().dshBaseUrl = QStringLiteral("http://127.0.0.1:3080/");
+    store.config().dshToken = QStringLiteral("tok");
+    store.config().dshEntry = QStringLiteral("PET-FILES");
+    check(store.save(), QStringLiteral("DSH 配置保存成功"));
+    pet::ConfigStore dshReloaded(testDataDir);
+    check(dshReloaded.load() && dshReloaded.config().dshEnabled &&
+              dshReloaded.config().dshBaseUrl == QStringLiteral("http://127.0.0.1:3001") &&
+              dshReloaded.config().dshToken == QStringLiteral("tok") &&
+              dshReloaded.config().dshEntry == QStringLiteral("pet-files"),
+          QStringLiteral("DSH 配置回读（旧端口迁移 + 入口归一化）"));
+
+    pet::dsh::SseFrameParser sseParser;
+    const QList<pet::dsh::SseFrame> sseFrames = sseParser.feed(QStringLiteral(
+        "event: token\ndata: {\"text\":\"你好\"}\n\nevent: done\ndata: {\"reason\":\"completed\"}\n\n"));
+    check(sseFrames.size() == 2 && sseFrames[0].event == QStringLiteral("token") &&
+              sseFrames[1].event == QStringLiteral("done"),
+          QStringLiteral("SSE 帧解析：token + done 两帧"));
+    const pet::dsh::MappedEvent tokenMapped = pet::dsh::mapSseEvent(
+        QStringLiteral("token"), QJsonObject{{QStringLiteral("text"), QStringLiteral("你好")}});
+    const pet::dsh::MappedEvent toolMapped = pet::dsh::mapSseEvent(
+        QStringLiteral("tool"), QJsonObject{{QStringLiteral("phase"), QStringLiteral("call")},
+                                             {QStringLiteral("name"), QStringLiteral("memory")}});
+    const pet::dsh::MappedEvent doneMapped = pet::dsh::mapSseEvent(
+        QStringLiteral("done"), QJsonObject{{QStringLiteral("reason"), QStringLiteral("completed")}});
+    const pet::dsh::MappedEvent errorMapped = pet::dsh::mapSseEvent(
+        QStringLiteral("error"), QJsonObject{{QStringLiteral("code"), QStringLiteral("boom")},
+                                              {QStringLiteral("message"), QStringLiteral("炸了")}});
+    check(tokenMapped.kind == pet::dsh::MappedEvent::Kind::Text && tokenMapped.value == QStringLiteral("你好") &&
+              toolMapped.kind == pet::dsh::MappedEvent::Kind::Activity &&
+              toolMapped.value.contains(QStringLiteral("调用工具 memory")) &&
+              doneMapped.kind == pet::dsh::MappedEvent::Kind::End && doneMapped.value == QStringLiteral("completed") &&
+              errorMapped.kind == pet::dsh::MappedEvent::Kind::Fail &&
+              errorMapped.value == QStringLiteral("DSH 后端错误（boom）：炸了"),
+          QStringLiteral("SSE 事件映射：token/tool/done/error"));
+    const QJsonObject historyBody{
+        {QStringLiteral("messages"),
+         QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                                {QStringLiteral("text"), QStringLiteral("在的")}},
+                    QJsonObject{{QStringLiteral("role"), QStringLiteral("tool")},
+                                {QStringLiteral("text"), QStringLiteral("过程")}},
+                    QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                {QStringLiteral("text"), QString()},
+                                {QStringLiteral("attachmentNames"), QJsonArray{QStringLiteral("a.png")}}}}}};
+    const QList<pet::dsh::HistoryRow> historyRows = pet::dsh::parseHistoryMessages(historyBody);
+    check(historyRows.size() == 2 && historyRows[0].text == QStringLiteral("在的") &&
+              historyRows[1].text == QStringLiteral("[图片 a.png]"),
+          QStringLiteral("历史投影：跳过 tool、图片占位保留"));
+    check(pet::dsh::errorMessageFromHttp(
+              409, QStringLiteral("/pet/v1/sessions"),
+              QStringLiteral("{\"ok\":false,\"error\":{\"code\":\"x\",\"message\":\"入口未绑定档\"}}"),
+              QString()) == QStringLiteral("DSH /pet/v1/sessions HTTP 409：入口未绑定档"),
+          QStringLiteral("HTTP 错误提取插件中文 message"));
+
+    pet::DshClient dshClient;
+    check(!dshClient.enabled() && dshClient.cachedSession(QStringLiteral("pet-ai")).isEmpty(),
+          QStringLiteral("DshClient 默认未启用且无会话缓存"));
+    pet::ChatWindow chatWindow;
+    chatWindow.setConnectionState(true, QStringLiteral("http://127.0.0.1:3001"), QStringLiteral("pet-ai"));
+    chatWindow.setSessionContext(QStringLiteral("主档"), QStringLiteral("大肥鱼"), QStringLiteral("聊天"));
+    chatWindow.appendUserMessage(QStringLiteral("你好"));
+    chatWindow.beginAssistantReply();
+    chatWindow.appendAssistantDelta(QStringLiteral("在的"));
+    chatWindow.finishAssistantReply(QStringLiteral("completed"));
+    check(chatWindow.connectionText().contains(QStringLiteral("已连接 DSH")) &&
+              chatWindow.sessionContextText().contains(QStringLiteral("角色：大肥鱼")) &&
+              chatWindow.transcriptPlainText().contains(QStringLiteral("鲸鱼娘：在的")),
+          QStringLiteral("对话窗：连接状态 / 档角色会话标题 / 流式转写"));
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));
 

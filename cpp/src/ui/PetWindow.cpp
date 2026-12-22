@@ -872,6 +872,7 @@ void PetWindow::contextMenuEvent(QContextMenuEvent *event) {
 
 void PetWindow::showContextMenu(const QPoint &globalPos) {
     QMenu menu(this);
+    QAction *chatAct = menu.addAction(QStringLiteral("打开对话…"));
     QAction *settingsAct = menu.addAction(QStringLiteral("设置…"));
     menu.addSeparator();
     QAction *toggleAct = menu.addAction(QStringLiteral("隐藏到托盘"));
@@ -879,7 +880,9 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     menu.addSeparator();
     QAction *quitAct = menu.addAction(QStringLiteral("退出"));
     QAction *picked = menu.exec(globalPos);
-    if (picked == settingsAct) {
+    if (picked == chatAct) {
+        emit chatRequested();
+    } else if (picked == settingsAct) {
         emit settingsRequested();
     } else if (picked == toggleAct) {
         emit hideRequested();
