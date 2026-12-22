@@ -50,6 +50,8 @@ struct Config {
     QString dshBaseUrl = QStringLiteral("http://127.0.0.1:3001");
     QString dshToken;
     QString dshEntry = QStringLiteral("pet-ai");
+    /// 拖入文本文件解读开关（旧版 config.json `file_interpret.enabled`，默认 true）。
+    bool fileInterpretEnabled = true;
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

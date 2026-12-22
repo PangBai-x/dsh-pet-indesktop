@@ -4,6 +4,7 @@
 #include <QPoint>
 
 #include "core/Config.h"
+#include "core/DshProtocol.h"
 #include "core/Paths.h"
 
 class QSystemTrayIcon;
@@ -39,7 +40,9 @@ private:
     void saveFacing(const QString &facing);
     void openSettings();
     void openChat();
-    void onChatSend(const QString &text);
+    void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images);
+    void onInterpretFiles(const QStringList &paths);
+    void onFilesDropped(const QStringList &paths);
     void refreshChatConnection();
     void applySettings(const Config &cfg);
     DshConnection dshConnection() const;

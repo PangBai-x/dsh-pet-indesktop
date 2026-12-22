@@ -22,6 +22,7 @@
 #include "core/Config.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
+#include "core/FileInterpret.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
@@ -39,6 +40,7 @@ struct FakeHttpServer {
         handler;
     QList<QPair<QString, QString>> requests;
     QList<QByteArray> rawRequests;
+    QList<QByteArray> bodies;
 
     bool listen() {
         if (!server.listen(QHostAddress::LocalHost, 0))
@@ -68,6 +70,7 @@ struct FakeHttpServer {
                     const QString path = QString::fromUtf8(firstLine.value(1));
                     requests.append({method, path});
                     rawRequests.append(requestHead);
+                    bodies.append(body);
                     const QByteArray response = handler(method, path, body);
                     sock->write(response);
                     sock->flush();
@@ -134,6 +137,11 @@ private slots:
     void dshClientErrorPathsAndDuplicate();
     void chatWindowStreamsAndDisplays();
     void settingsDialogDshFields();
+    void dshConfigFileInterpretFlag();
+    void dshClientImageAttachments();
+    void dshClientSessionHealRetry();
+    void fileInterpretBuildRequest();
+    void dshRealServerProbe();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -901,7 +909,7 @@ void TestCore::dshProtocolSseAndEvents() {
 void TestCore::dshConfigFieldsRoundTripAndLegacyUrl() {
     QTemporaryDir tmp;
     QVERIFY(tmp.isValid());
-    const QByteArray nested = R"({"chat":{"enabled":false,"dsh":{"enabled":true,"base_url":"http://127.0.0.1:3080/","token":" abc ","entry":" PET-FILES "}}})";
+    const QByteArray nested = R"({"chat":{"enabled":false,"dsh":{"enabled":true,"base_url":"http://127.0.0.1:3080/","token":" abc ","entry":" PET-FILES "}},"file_interpret":{"enabled":false}})";
     QFile file(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(nested);
@@ -914,6 +922,7 @@ void TestCore::dshConfigFieldsRoundTripAndLegacyUrl() {
     QCOMPARE(store.config().dshBaseUrl, QStringLiteral("http://127.0.0.1:3001"));
     QCOMPARE(store.config().dshToken, QStringLiteral("abc"));
     QCOMPARE(store.config().dshEntry, QStringLiteral("pet-files"));
+    QCOMPARE(store.config().fileInterpretEnabled, false);
 
     QVERIFY(store.save());
     QFile reread(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
@@ -926,6 +935,7 @@ void TestCore::dshConfigFieldsRoundTripAndLegacyUrl() {
     QCOMPARE(dsh.value(QStringLiteral("base_url")).toString(), QStringLiteral("http://127.0.0.1:3001"));
     QCOMPARE(dsh.value(QStringLiteral("token")).toString(), QStringLiteral("abc"));
     QCOMPARE(dsh.value(QStringLiteral("entry")).toString(), QStringLiteral("pet-files"));
+    QCOMPARE(root.value(QStringLiteral("file_interpret")).toObject().value(QStringLiteral("enabled")).toBool(true), false);
 
     // 脏值：类型不对取默认，不崩整份配置。
     QTemporaryDir dirtyDir;
@@ -942,6 +952,7 @@ void TestCore::dshConfigFieldsRoundTripAndLegacyUrl() {
     QCOMPARE(dirtyStore.config().dshBaseUrl, QStringLiteral("http://127.0.0.1:3001"));
     QCOMPARE(dirtyStore.config().dshToken, QString());
     QCOMPARE(dirtyStore.config().dshEntry, QStringLiteral("pet-ai"));
+    QCOMPARE(dirtyStore.config().fileInterpretEnabled, true);
 }
 
 void TestCore::dshClientFakeServerResolveAndStream() {
@@ -997,7 +1008,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.4.0"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.5.0"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1118,13 +1129,29 @@ void TestCore::chatWindowStreamsAndDisplays() {
     window.submitInput();
     QCOMPARE(sendSpy.count(), 1);
     QCOMPARE(sendSpy.at(0).at(0).toString(), QStringLiteral("你好"));
+    QVERIFY(sendSpy.at(0).at(1).value<QList<pet::dsh::ImageAttachment>>().isEmpty());
+
+    // 待发送图片：图片文件/数据加入 → 随发送信号带出；清输入时一并清空。
+    QString imageError;
+    QVERIFY(window.addImageData(QStringLiteral("a.png"), QByteArray("PNGDATA"), &imageError));
+    QCOMPARE(window.pendingImages().size(), 1);
+    QCOMPARE(window.pendingImages().at(0).name, QStringLiteral("a.png"));
+    QVERIFY(!window.addImageData(QStringLiteral("empty.png"), QByteArray(), &imageError));
+    QVERIFY(imageError.contains(QStringLiteral("为空")));
+    window.restoreInput(QStringLiteral("看图"));
+    window.submitInput();
+    QCOMPARE(sendSpy.count(), 2);
+    QCOMPARE(sendSpy.at(1).at(0).toString(), QStringLiteral("看图"));
+    QCOMPARE(sendSpy.at(1).at(1).value<QList<pet::dsh::ImageAttachment>>().size(), 1);
+    window.clearInput();
+    QVERIFY(window.pendingImages().isEmpty());
 
     window.setBusy(true);
     QVERIFY(window.isBusy());
     QVERIFY(!window.sendEnabled());
     window.restoreInput(QStringLiteral("忙时"));
     window.submitInput();
-    QCOMPARE(sendSpy.count(), 1);  // 忙时不重复发
+    QCOMPARE(sendSpy.count(), 2);  // 忙时不重复发
     QPushButton *stopButton = nullptr;
     const QList<QPushButton *> buttons = window.findChildren<QPushButton *>();
     for (QPushButton *button : buttons) {
@@ -1151,6 +1178,23 @@ void TestCore::chatWindowStreamsAndDisplays() {
 
     window.showError(QStringLiteral("boom"));
     QVERIFY(window.transcriptPlainText().contains(QStringLiteral("⚠ boom")));
+
+    // 路径分流：文本文件 → interpretFilesRequested；不支持的类型 → 提示；图片 → 待发送。
+    QTemporaryDir dropDir;
+    QVERIFY(dropDir.isValid());
+    const QString txtPath = QDir(dropDir.path()).filePath(QStringLiteral("note.txt"));
+    const QString binPath = QDir(dropDir.path()).filePath(QStringLiteral("blob.bin"));
+    for (const QString &path : {txtPath, binPath}) {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello");
+    }
+    QSignalSpy interpretSpy(&window, &pet::ChatWindow::interpretFilesRequested);
+    window.clearTranscript();
+    window.handlePaths({txtPath, binPath});
+    QCOMPARE(interpretSpy.count(), 1);
+    QCOMPARE(interpretSpy.at(0).at(0).toStringList(), (QStringList{txtPath}));
+    QVERIFY(window.transcriptPlainText().contains(QStringLiteral("不支持的文件类型：blob.bin")));
     window.clearTranscript();
     window.appendHistory({pet::dsh::HistoryRow{QStringLiteral("user"), QStringLiteral("旧问"), 1, 1},
                           pet::dsh::HistoryRow{QStringLiteral("assistant"), QStringLiteral("旧答"), 2, 2}});
@@ -1180,6 +1224,270 @@ void TestCore::settingsDialogDshFields() {
     QCOMPARE(captured.dshBaseUrl, QStringLiteral("http://127.0.0.1:3001"));
     QCOMPARE(captured.dshToken, QStringLiteral("tok"));
     QCOMPARE(captured.dshEntry, QStringLiteral("pet-files"));
+    QVERIFY(captured.fileInterpretEnabled);
+}
+
+void TestCore::dshConfigFileInterpretFlag() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QFile file(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(R"({"file_interpret":{"enabled":false}})");
+    file.close();
+    pet::ConfigStore store(tmp.path());
+    QVERIFY(store.load());
+    QCOMPARE(store.config().fileInterpretEnabled, false);
+    QVERIFY(store.save());
+    QFile reread(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
+    QVERIFY(reread.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(reread.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("file_interpret")).toObject().value(QStringLiteral("enabled")).toBool(true), false);
+
+    QTemporaryDir dirtyDir;
+    QVERIFY(dirtyDir.isValid());
+    QFile dirty(QDir(dirtyDir.path()).filePath(QStringLiteral("cpp-config.json")));
+    QVERIFY(dirty.open(QIODevice::WriteOnly));
+    dirty.write(R"({"file_interpret":{"enabled":"no"}})");
+    dirty.close();
+    pet::ConfigStore dirtyStore(dirtyDir.path());
+    QVERIFY(dirtyStore.load());
+    QCOMPARE(dirtyStore.config().fileInterpretEnabled, true);
+}
+
+void TestCore::dshClientImageAttachments() {
+    FakeHttpServer srv;
+    const QByteArray sse =
+        "event: token\ndata: {\"text\":\"好\"}\n\n"
+        "event: done\ndata: {\"reason\":\"completed\"}\n\n";
+    srv.handler = [sse](const QString &method, const QString &path, const QByteArray &) {
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions")) {
+            return httpResponse(200, "application/json",
+                QByteArray(R"({"ok":true,"sessionId":"s-img","title":"图","slot":{"name":"主档"},"card":{"name":"角色"}})"));
+        }
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions/s-img/attachments")) {
+            return httpResponse(201, "application/json",
+                QByteArray(R"({"ok":true,"kind":"image","attachment":{"attachmentId":"att-1","mediaType":"image/png"}})"));
+        }
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions/s-img/messages"))
+            return httpResponse(200, "text/event-stream", sse);
+        return httpResponse(404, "application/json", QByteArray("{}"));
+    };
+    QVERIFY(srv.listen());
+
+    pet::DshClient client;
+    client.setConnection({true, srv.baseUrl(), QString(), QStringLiteral("pet-ai")});
+    QSignalSpy tokens(&client, &pet::DshClient::tokenReceived);
+    QSignalSpy finished(&client, &pet::DshClient::streamFinished);
+    QSignalSpy failed(&client, &pet::DshClient::streamFailed);
+
+    // 超限/空图片：同步显式报错，不发请求。
+    QByteArray huge(pet::fileinterpret::kMaxImageBytes + 1, 'x');
+    QVERIFY(client.sendMessage(QStringLiteral("x"), QStringLiteral("pet-ai"),
+                               {pet::dsh::ImageAttachment{QStringLiteral("big.png"), huge}}));
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(failed.at(0).at(0).toString().contains(QStringLiteral("10 MB")));
+    QCOMPARE(srv.requests.size(), 0);
+
+    // 空文本 + 1 张图片：文本兜底「请看看这张图片。」→ 解析会话 → 上传附件 → 带引用发消息。
+    pet::DshClient imageClient;
+    imageClient.setConnection({true, srv.baseUrl(), QString(), QStringLiteral("pet-ai")});
+    QSignalSpy imageTokens(&imageClient, &pet::DshClient::tokenReceived);
+    QSignalSpy imageFinished(&imageClient, &pet::DshClient::streamFinished);
+    QSignalSpy imageFailed(&imageClient, &pet::DshClient::streamFailed);
+    QVERIFY(imageClient.sendMessage(
+        QString(), QStringLiteral("pet-ai"),
+        {pet::dsh::ImageAttachment{QStringLiteral("cat.png"), QByteArray("PNGDATA")}}));
+    QTRY_COMPARE_WITH_TIMEOUT(imageFinished.count(), 1, 10000);
+    QCOMPARE(imageFailed.count(), 0);
+    QCOMPARE(imageTokens.count(), 1);
+    QCOMPARE(imageTokens.at(0).at(0).toString(), QStringLiteral("好"));
+    QCOMPARE(imageFinished.at(0).at(0).toString(), QStringLiteral("completed"));
+    QCOMPARE(srv.requests.size(), 3);
+    QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/s-img/attachments"));
+    QCOMPARE(srv.requests.at(2).second, QStringLiteral("/pet/v1/sessions/s-img/messages"));
+
+    const QJsonObject uploadBody = QJsonDocument::fromJson(srv.bodies.at(1)).object();
+    QCOMPARE(uploadBody.value(QStringLiteral("kind")).toString(), QStringLiteral("image"));
+    QCOMPARE(uploadBody.value(QStringLiteral("name")).toString(), QStringLiteral("cat.png"));
+    QCOMPARE(uploadBody.value(QStringLiteral("data")).toString(),
+             QString::fromLatin1(QByteArray("PNGDATA").toBase64()));
+
+    const QJsonObject messageBody = QJsonDocument::fromJson(srv.bodies.at(2)).object();
+    QCOMPARE(messageBody.value(QStringLiteral("text")).toString(), QStringLiteral("请看看这张图片。"));
+    const QJsonArray attachments = messageBody.value(QStringLiteral("attachments")).toArray();
+    QCOMPARE(attachments.size(), 1);
+    const QJsonObject firstRef = attachments.at(0).toObject();
+    QCOMPARE(firstRef.value(QStringLiteral("kind")).toString(), QStringLiteral("image"));
+    QCOMPARE(firstRef.value(QStringLiteral("attachment")).toObject().value(QStringLiteral("attachmentId")).toString(),
+             QStringLiteral("att-1"));
+}
+
+void TestCore::dshClientSessionHealRetry() {
+    FakeHttpServer srv;
+    int sessionsCalls = 0;
+    srv.handler = [&sessionsCalls](const QString &method, const QString &path, const QByteArray &body) {
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions")) {
+            ++sessionsCalls;
+            const QString sessionId = sessionsCalls == 1 ? QStringLiteral("s-old") : QStringLiteral("s-new");
+            const QByteArray json =
+                QStringLiteral(R"({"ok":true,"sessionId":"%1","title":"T","slot":{"name":"主档"}})").arg(sessionId).toUtf8();
+            return httpResponse(200, "application/json", json);
+        }
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions/s-old/messages")) {
+            return httpResponse(404, "application/json",
+                QByteArray(R"({"ok":false,"error":{"code":"session-not-found","message":"会话不在 pet 映射中：s-old"}})"));
+        }
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions/s-new/messages")) {
+            return httpResponse(200, "text/event-stream",
+                QByteArray("event: token\ndata: {\"text\":\"复活\"}\n\nevent: done\ndata: {\"reason\":\"completed\"}\n\n"));
+        }
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/admin/bindings")) {
+            const QJsonObject obj = QJsonDocument::fromJson(body).object();
+            if (obj.value(QStringLiteral("op")).toString() != QLatin1String("forget-session"))
+                return httpResponse(400, "application/json", QByteArray("{}"));
+            if (!obj.contains(QStringLiteral("confirmCode"))) {
+                return httpResponse(409, "application/json",
+                    QByteArray(R"({"ok":false,"code":"confirm-required","confirmCode":"654321","error":"高危操作需要二次确认（60 秒内带码重发）"})"));
+            }
+            if (obj.value(QStringLiteral("confirmCode")).toString() == QLatin1String("654321"))
+                return httpResponse(200, "application/json", QByteArray(R"({"ok":true})"));
+            return httpResponse(409, "application/json", QByteArray(R"({"ok":false,"error":"确认码不对"})"));
+        }
+        return httpResponse(404, "application/json", QByteArray("{}"));
+    };
+    QVERIFY(srv.listen());
+
+    pet::DshClient client;
+    client.setConnection({true, srv.baseUrl(), QString(), QStringLiteral("pet-ai")});
+    QSignalSpy tokens(&client, &pet::DshClient::tokenReceived);
+    QSignalSpy finished(&client, &pet::DshClient::streamFinished);
+    QSignalSpy failed(&client, &pet::DshClient::streamFailed);
+
+    QVERIFY(client.sendMessage(QStringLiteral("重试")));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+    QCOMPARE(failed.count(), 0);  // 404 会话缺失被自愈吞掉，不打扰用户
+    QCOMPARE(tokens.count(), 1);
+    QCOMPARE(tokens.at(0).at(0).toString(), QStringLiteral("复活"));
+    QCOMPARE(finished.at(0).at(0).toString(), QStringLiteral("completed"));
+    QCOMPARE(client.cachedSession(QStringLiteral("pet-ai")), QStringLiteral("s-new"));
+
+    // 请求序列：解析旧会话 → 发旧会话(404) → forget-session 第一段 → 带 confirmCode 第二段 → 重新解析 → 发新会话
+    QCOMPARE(srv.requests.size(), 6);
+    QCOMPARE(srv.requests.at(0).second, QStringLiteral("/pet/v1/sessions"));
+    QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/s-old/messages"));
+    QCOMPARE(srv.requests.at(2).second, QStringLiteral("/pet/v1/admin/bindings"));
+    QCOMPARE(srv.requests.at(3).second, QStringLiteral("/pet/v1/admin/bindings"));
+    QCOMPARE(srv.requests.at(4).second, QStringLiteral("/pet/v1/sessions"));
+    QCOMPARE(srv.requests.at(5).second, QStringLiteral("/pet/v1/sessions/s-new/messages"));
+    QCOMPARE(QJsonDocument::fromJson(srv.bodies.at(3)).object().value(QStringLiteral("confirmCode")).toString(),
+             QStringLiteral("654321"));
+    QCOMPARE(QJsonDocument::fromJson(srv.bodies.at(5)).object().value(QStringLiteral("text")).toString(),
+             QStringLiteral("重试"));
+}
+
+void TestCore::fileInterpretBuildRequest() {
+    QVERIFY(pet::fileinterpret::isInterpretableTextFile(QStringLiteral("a.txt")));
+    QVERIFY(pet::fileinterpret::isInterpretableTextFile(QStringLiteral("dir/B.MD")));
+    QVERIFY(pet::fileinterpret::isInterpretableTextFile(QStringLiteral("x.cpp")));
+    QVERIFY(!pet::fileinterpret::isInterpretableTextFile(QStringLiteral("a.png")));
+    QVERIFY(pet::fileinterpret::isSupportedImageFile(QStringLiteral("a.JPG")));
+    QVERIFY(pet::fileinterpret::isSupportedImageFile(QStringLiteral("b.webp")));
+    QVERIFY(!pet::fileinterpret::isSupportedImageFile(QStringLiteral("b.txt")));
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString smallPath = QDir(tmp.path()).filePath(QStringLiteral("a.txt"));
+    const QString bigPath = QDir(tmp.path()).filePath(QStringLiteral("big.txt"));
+    const QString thirdPath = QDir(tmp.path()).filePath(QStringLiteral("third.txt"));
+    const QString emptyPath = QDir(tmp.path()).filePath(QStringLiteral("empty.txt"));
+    auto writeFile = [](const QString &path, const QByteArray &content) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        return f.write(content) == content.size();
+    };
+    QVERIFY(writeFile(smallPath, QByteArray("hello world")));
+    QVERIFY(writeFile(bigPath, QByteArray(30, 'a')));
+    QVERIFY(writeFile(thirdPath, QByteArray("third")));
+    QVERIFY(writeFile(emptyPath, QByteArray("  \n")));
+
+    const pet::fileinterpret::Bundle single = pet::fileinterpret::buildRequest({smallPath});
+    QVERIFY(single.ok());
+    QCOMPARE(single.chars, 11);
+    QVERIFY(single.skipped.isEmpty());
+    QVERIFY(single.userText.contains(QStringLiteral("本次拖入的文件：a.txt")));
+    QVERIFY(single.userText.contains(QStringLiteral("【文件：a.txt】")));
+    QVERIFY(single.userText.contains(QStringLiteral("hello world")));
+    QVERIFY(single.userText.contains(pet::fileinterpret::interpretInstruction()));
+    QVERIFY(single.userText.contains(QStringLiteral("```")));
+
+    // 预算截断：a.txt 11 字后剩 4 字给 big.txt → 截断并标注，后续文件记 skipped。
+    const pet::fileinterpret::Bundle trimmed =
+        pet::fileinterpret::buildRequest({smallPath, bigPath, thirdPath}, 15);
+    QVERIFY(trimmed.ok());
+    QCOMPARE(trimmed.chars, 15);
+    QCOMPARE(trimmed.skipped, (QStringList{QStringLiteral("third.txt")}));
+    QVERIFY(trimmed.userText.contains(QStringLiteral("已截断，超出单次解读预算")));
+    QVERIFY(trimmed.userText.contains(QStringLiteral("以下文件超出预算，本次未读取：third.txt")));
+
+    // 空文本 / 不存在 / 仅空文件：不出请求。
+    const pet::fileinterpret::Bundle empty =
+        pet::fileinterpret::buildRequest({emptyPath, QDir(tmp.path()).filePath(QStringLiteral("missing.txt"))});
+    QVERIFY(!empty.ok());
+    QCOMPARE(empty.skipped.size(), 2);
+}
+
+void TestCore::dshRealServerProbe() {
+    // 真实 DSH 联调用例：默认跳过；设置 PET_CPP_DSH_URL=http://127.0.0.1:3001 后运行
+    // （只读检查 health + 解析会话 + 拉历史；设 PET_CPP_DSH_SEND=<文本> 才真的发一条消息）。
+    const QString url = qEnvironmentVariable("PET_CPP_DSH_URL").trimmed();
+    if (url.isEmpty())
+        QSKIP("未设置 PET_CPP_DSH_URL，跳过真实 DSH 联调");
+    const QString token = qEnvironmentVariable("PET_CPP_DSH_TOKEN").trimmed();
+
+    pet::DshClient client;
+    client.setConnection({true, url, token, QStringLiteral("pet-ai")});
+    QSignalSpy health(&client, &pet::DshClient::healthChecked);
+    client.checkHealth();
+    QTRY_COMPARE_WITH_TIMEOUT(health.count(), 1, 15000);
+    QVERIFY2(health.at(0).at(0).toBool(), qPrintable(health.at(0).at(1).toString()));
+
+    QList<pet::dsh::HistoryRow> rows;
+    bool historyOk = false;
+    QString historyError;
+    connect(&client, &pet::DshClient::historyLoaded,
+            [&rows, &historyOk](const QString &, const QList<pet::dsh::HistoryRow> &loaded) {
+                rows = loaded;
+                historyOk = true;
+            });
+    connect(&client, &pet::DshClient::operationFailed,
+            [&historyError](const QString &, const QString &message) { historyError = message; });
+    client.fetchHistory(QStringLiteral("pet-ai"), 5);
+    QTRY_VERIFY_WITH_TIMEOUT(historyOk || !historyError.isEmpty(), 15000);
+    QVERIFY2(historyError.isEmpty(), qPrintable(historyError));
+    QVERIFY(!client.cachedSession(QStringLiteral("pet-ai")).isEmpty());
+    qInfo().noquote() << QStringLiteral("真实 DSH：health=%1 | session=%2 | 档=%3 | 角色=%4 | 标题=%5 | 历史行=%6")
+                             .arg(health.at(0).at(1).toString(), client.cachedSession(QStringLiteral("pet-ai")),
+                                  client.sessionSlotName(), client.sessionCardName(), client.sessionTitle())
+                             .arg(rows.size());
+
+    const QString sendText = qEnvironmentVariable("PET_CPP_DSH_SEND").trimmed();
+    if (sendText.isEmpty())
+        return;
+    pet::DshClient sender;
+    sender.setConnection({true, url, token, QStringLiteral("pet-ai")});
+    QStringList tokens;
+    QString finishReason;
+    QString failMessage;
+    connect(&sender, &pet::DshClient::tokenReceived, [&tokens](const QString &text) { tokens.append(text); });
+    connect(&sender, &pet::DshClient::streamFinished, [&finishReason](const QString &reason) { finishReason = reason; });
+    connect(&sender, &pet::DshClient::streamFailed, [&failMessage](const QString &message) { failMessage = message; });
+    QVERIFY(sender.sendMessage(sendText, QStringLiteral("pet-ai")));
+    QTRY_VERIFY_WITH_TIMEOUT(!finishReason.isEmpty() || !failMessage.isEmpty(), 180000);
+    QVERIFY2(failMessage.isEmpty(), qPrintable(failMessage));
+    QCOMPARE(finishReason, QStringLiteral("completed"));
+    QVERIFY(!tokens.isEmpty());
+    qInfo().noquote() << QStringLiteral("真实 DSH 回复：%1").arg(tokens.join(QString()));
 }
 
 QTEST_MAIN(TestCore)

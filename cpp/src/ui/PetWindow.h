@@ -96,6 +96,8 @@ signals:
     void quitRequested();
     void settingsRequested();
     void chatRequested();
+    /// 文件拖到桌宠窗口上（M2b-2）：由控制器打开对话窗并按文本/图片分流。
+    void filesDropped(const QStringList &paths);
     void clickReactionStarted(const QString &clipName);
     void animationError(const QString &message);
     /// 自动自言自语显示了一句（日志/测试观察用）。
@@ -107,6 +109,8 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void moveEvent(QMoveEvent *event) override;

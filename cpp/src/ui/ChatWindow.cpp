@@ -1,9 +1,20 @@
 #include "ui/ChatWindow.h"
 
+#include <QBuffer>
+#include <QClipboard>
 #include <QColor>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QShowEvent>
@@ -11,15 +22,19 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QUrl>
 #include <QVBoxLayout>
+
+#include "core/FileInterpret.h"
 
 namespace pet {
 
 ChatWindow::ChatWindow(QWidget *parent) : QDialog(parent) {
     setWindowTitle(QStringLiteral("鲸鱼娘 · 对话"));
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
-    resize(580, 640);
+    resize(580, 660);
     setMinimumSize(420, 380);
+    setAcceptDrops(true);
 
     auto *root = new QVBoxLayout(this);
 
@@ -38,14 +53,23 @@ ChatWindow::ChatWindow(QWidget *parent) : QDialog(parent) {
     m_view->setReadOnly(true);
     root->addWidget(m_view, 1);
 
+    m_attachLabel = new QLabel(this);
+    m_attachLabel->setWordWrap(true);
+    m_attachLabel->setStyleSheet(QStringLiteral("color: #6e7781;"));
+    m_attachLabel->setVisible(false);
+    root->addWidget(m_attachLabel);
+
     auto *inputRow = new QHBoxLayout;
     m_input = new QLineEdit(this);
-    m_input->setPlaceholderText(QStringLiteral("对鲸鱼娘说点什么…（Enter 发送）"));
+    m_input->setPlaceholderText(QStringLiteral("对鲸鱼娘说点什么…（Enter 发送；可拖入图片/文本文件）"));
+    m_input->installEventFilter(this);
+    m_pickImage = new QPushButton(QStringLiteral("图片…"), this);
     m_send = new QPushButton(QStringLiteral("发送"), this);
     m_send->setDefault(true);
     m_stop = new QPushButton(QStringLiteral("停止"), this);
     m_stop->setEnabled(false);
     inputRow->addWidget(m_input, 1);
+    inputRow->addWidget(m_pickImage);
     inputRow->addWidget(m_send);
     inputRow->addWidget(m_stop);
     root->addLayout(inputRow);
@@ -56,6 +80,14 @@ ChatWindow::ChatWindow(QWidget *parent) : QDialog(parent) {
     connect(m_send, &QPushButton::clicked, this, &ChatWindow::submitInput);
     connect(m_input, &QLineEdit::returnPressed, this, &ChatWindow::submitInput);
     connect(m_stop, &QPushButton::clicked, this, &ChatWindow::stopRequested);
+    connect(m_pickImage, &QPushButton::clicked, this, [this]() {
+        const QStringList paths = QFileDialog::getOpenFileNames(
+            this, QStringLiteral("选择图片"),
+            QString(),
+            QStringLiteral("图片 (*.png *.jpg *.jpeg *.webp *.gif);;文本文件 (*.txt *.md *.json *.csv *.log *.py *.js *.ts *.cpp *.h);;所有文件 (*)"));
+        if (!paths.isEmpty())
+            handlePaths(paths);
+    });
 
     setConnectionState(false, QString(), QString());
 }
@@ -200,14 +232,158 @@ void ChatWindow::setBusy(bool busy) {
     m_busy = busy;
     m_send->setEnabled(!busy);
     m_input->setEnabled(!busy);
+    m_pickImage->setEnabled(!busy);
     m_stop->setEnabled(busy);
     m_status->setText(busy ? QStringLiteral("正在回复…") : QStringLiteral("空闲"));
     if (!busy)
         m_input->setFocus();
 }
 
+// ── 待发送图片与文件拖放（M2b-2）────────────────────────────────────────
+
+bool ChatWindow::addImageData(const QString &name, const QByteArray &bytes, QString *error) {
+    if (bytes.isEmpty()) {
+        if (error != nullptr)
+            *error = QStringLiteral("图片内容为空：%1").arg(name);
+        return false;
+    }
+    if (bytes.size() > fileinterpret::kMaxImageBytes) {
+        if (error != nullptr)
+            *error = QStringLiteral("图片超过 10 MB 上限：%1").arg(name);
+        return false;
+    }
+    if (m_pendingImages.size() >= fileinterpret::kMaxImagesPerMessage) {
+        if (error != nullptr)
+            *error = QStringLiteral("单条消息最多附带 %1 张图片").arg(fileinterpret::kMaxImagesPerMessage);
+        return false;
+    }
+    dsh::ImageAttachment image;
+    image.name = name.trimmed().isEmpty() ? QStringLiteral("image.png") : name.trimmed().left(200);
+    image.data = bytes;
+    m_pendingImages.append(image);
+    updateAttachLabel();
+    return true;
+}
+
+bool ChatWindow::addImageFile(const QString &path, QString *error) {
+    if (!fileinterpret::isSupportedImageFile(path)) {
+        if (error != nullptr)
+            *error = QStringLiteral("不支持的图片类型：%1").arg(QFileInfo(path).fileName());
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error != nullptr)
+            *error = QStringLiteral("读取图片失败：%1").arg(file.errorString());
+        return false;
+    }
+    const QByteArray bytes = file.read(fileinterpret::kMaxImageBytes + 1);
+    return addImageData(QFileInfo(path).fileName(), bytes, error);
+}
+
+void ChatWindow::clearPendingImages() {
+    m_pendingImages.clear();
+    updateAttachLabel();
+}
+
+void ChatWindow::updateAttachLabel() {
+    if (m_pendingImages.isEmpty()) {
+        m_attachLabel->clear();
+        m_attachLabel->setVisible(false);
+        return;
+    }
+    QStringList names;
+    for (const dsh::ImageAttachment &image : m_pendingImages)
+        names.append(image.name);
+    m_attachLabel->setText(QStringLiteral("已附加图片：%1（发送时上传）")
+                               .arg(names.join(QStringLiteral("、"))));
+    m_attachLabel->setVisible(true);
+}
+
+void ChatWindow::handlePaths(const QStringList &paths) {
+    QStringList textFiles;
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        if (!info.isFile()) {
+            appendNotice(QStringLiteral("⚠ 跳过不存在的文件：%1").arg(path));
+            continue;
+        }
+        if (fileinterpret::isSupportedImageFile(path)) {
+            QString error;
+            if (!addImageFile(path, &error))
+                appendNotice(QStringLiteral("⚠ ").append(error));
+            continue;
+        }
+        if (fileinterpret::isInterpretableTextFile(path)) {
+            textFiles.append(path);
+            continue;
+        }
+        appendNotice(QStringLiteral("⚠ 不支持的文件类型：%1（可拖入图片或文本类文件）").arg(info.fileName()));
+    }
+    if (!textFiles.isEmpty())
+        emit interpretFilesRequested(textFiles);
+}
+
+void ChatWindow::dragEnterEvent(QDragEnterEvent *event) {
+    const QMimeData *mime = event->mimeData();
+    if (mime != nullptr && (mime->hasUrls() || mime->hasImage()))
+        event->acceptProposedAction();
+}
+
+void ChatWindow::dropEvent(QDropEvent *event) {
+    const QMimeData *mime = event->mimeData();
+    if (mime == nullptr)
+        return;
+    if (mime->hasUrls()) {
+        QStringList paths;
+        for (const QUrl &url : mime->urls()) {
+            if (url.isLocalFile())
+                paths.append(url.toLocalFile());
+        }
+        handlePaths(paths);
+        event->acceptProposedAction();
+        return;
+    }
+    if (mime->hasImage()) {
+        const QImage image = qvariant_cast<QImage>(mime->imageData());
+        if (!image.isNull()) {
+            QBuffer buffer;
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            QString error;
+            if (!addImageData(QStringLiteral("拖入图片.png"), buffer.data(), &error))
+                appendNotice(QStringLiteral("⚠ ").append(error));
+        }
+        event->acceptProposedAction();
+    }
+}
+
+bool ChatWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_input && event->type() == QEvent::KeyPress) {
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->key() == Qt::Key_V && keyEvent->modifiers().testFlag(Qt::ControlModifier)) {
+            const QClipboard *clipboard = QGuiApplication::clipboard();
+            if (clipboard != nullptr && clipboard->mimeData() != nullptr &&
+                clipboard->mimeData()->hasImage()) {
+                const QImage image = qvariant_cast<QImage>(clipboard->mimeData()->imageData());
+                if (!image.isNull()) {
+                    QBuffer buffer;
+                    buffer.open(QIODevice::WriteOnly);
+                    image.save(&buffer, "PNG");
+                    QString error;
+                    if (!addImageData(QStringLiteral("粘贴图片.png"), buffer.data(), &error))
+                        appendNotice(QStringLiteral("⚠ ").append(error));
+                    return true;
+                }
+            }
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
 void ChatWindow::clearInput() {
     m_input->clear();
+    clearPendingImages();
 }
 
 void ChatWindow::restoreInput(const QString &text) {
@@ -236,10 +412,12 @@ bool ChatWindow::sendEnabled() const {
 }
 
 void ChatWindow::submitInput() {
-    const QString text = m_input->text().trimmed();
-    if (text.isEmpty() || m_busy)
+    if (m_busy)
         return;
-    emit sendRequested(text);
+    const QString text = m_input->text().trimmed();
+    if (text.isEmpty() && m_pendingImages.isEmpty())
+        return;
+    emit sendRequested(text, m_pendingImages);
 }
 
 }  // namespace pet

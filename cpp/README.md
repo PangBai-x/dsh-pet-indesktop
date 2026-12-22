@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M2b-1：DSH 连接与 HTTP/SSE 桥接、对话窗，2026-12-23）
+## 现状（M2b-2：图片附件、文件解读、会话缺失自愈，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -58,20 +58,38 @@
     输入框 Enter 发送、忙时禁用并显示「停止」；打开即拉历史（正在回复时不覆盖）。
   - 设置页新增「DSH 连接」区：启用开关、地址、口令（密码框）、对话入口；保存归一化
     并实时更新客户端连接（改地址/口令会清空会话缓存）。
+- **M2b-2（图片附件、文件解读、会话缺失自愈）**：
+  - **图片附件**：对话窗可拖入图片文件（png/jpg/jpeg/webp/gif）、「图片…」按钮选择、
+    Ctrl+V 粘贴剪贴板图片，最多 5 张、单张 ≤10 MB；显示「已附加图片：…」，发送时
+    逐张 `POST /pet/v1/sessions/{id}/attachments` 上传后把引用随 `messages.attachments`
+    发出（纯图消息文本兜底「请看看这张图片。」——插件要求 text 非空）。
+  - **文件解读**：拖文本类文件到对话窗或桌宠主窗（或「图片…」选文本文件）→ `core/FileInterpret.*`
+    有界读取并拼装「文件清单 + 代码块内容 + 解读指令」，固定发到 `pet-files` 入口（D126，插件
+    单列「桌宠·文件识别」会话）；正文预算 18,000 字（插件 `MAX_TEXT` 20,000 的余量），超预算/读不出
+    的文件显式提示未读取；`file_interpret.enabled` 开关（设置页 DSH 连接区）。
+  - **会话缺失自愈**：发消息或拉历史遇到 404 /「会话不在 pet 映射中」时，走两段式
+    `POST /pet/v1/admin/bindings {op:forget-session}`（自动带 confirmCode 重发）重置该入口会话映射，
+    清缓存后重新解析并重试一次；仍失败才显式报错。
+  - **真实插件对齐**：真实插件 `POST /pet/v1/sessions` 的 `slot` 是 id 字符串（不是对象），
+    档名改由 `GET /pet/v1/sessions` 总览补查；按入口分别缓存标题/档名/角色卡名，
+    切换入口（pet-ai ↔ pet-files）时标题栏随之切换。
 - **气泡**：`SpeechBubble`（圆角白底 + 小尾巴，自动换行、贴屏内、跟随桌宠），
   自带 `holdAutoHide()` / `releaseAutoHide()` 暂停/恢复自动隐藏剩余倒计时——
   4.4.83 的「语音生成/朗读期间气泡不先消失」机制保留，M3 语音直接接。
 - **配置**：`<dataDir>/cpp-config.json` 新增 `drag_physics`、`throw_strength`、
   `no_move`、`self_talk_min_interval`、`self_talk_max_interval`、`facing`
-  （键名与旧 Python `config.json` 一致，便于最后切换导入；脏值回退默认/越界夹取）。
+  （键名与旧 Python `config.json` 一致，便于最后切换导入；脏值回退默认/越界夹取）；
+  M2b 起 `chat` / `chat.dsh` / `file_interpret` 也按旧版嵌套形状落盘。
 - **日志**：`<dataDir>/pet-cpp-<pid>.log`；单实例：`<dataDir>/instance.lock`。
-- `--self-test`：离屏自检 **60 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、对话窗、素材索引与步幅、首帧解码/alpha、
+- `--self-test`：离屏自检 **64 项**（配置/行为字段、DSH 配置与旧端口迁移、SSE 帧/事件映射/历史投影/错误提取、文件解读拼装与图片附件限制、对话窗、素材索引与步幅、首帧解码/alpha、
   窗口 flags/尺寸、气泡显示/暂停/恢复、物理初速/抛掷静止、移动可达界/量化/曲线进度、
   自言自语排程、托盘图标、日志），退出码 0/1。
-- 单元测试（Qt Test）：**31 项**（含 init/cleanup；M2a 新增 8 个用例：行为配置往返与脏值、
+- 单元测试（Qt Test）：**36 项**（含 init/cleanup；M2a 新增 8 个用例：行为配置往返与脏值、
   移动步幅/曲线加载、物理初速估算与抛掷静止、移动可达界/量化/逐帧进度、主窗
   转向→随机动作→自动走动、自动自言自语到点弹气泡、拖拽物理快甩抛出/慢拖放下、
-  设置页发回配置；DSH 协议/配置/假服务器端到端 SSE 与错误路径/对话窗/设置页 DSH 字段）。
+  设置页发回配置；DSH 协议/配置/假服务器端到端 SSE 与错误路径/对话窗/设置页 DSH 字段；
+  M2b-2：图片上传与附件引用、会话缺失两段式自愈重试、文件解读拼装/预算/空文件、`file_interpret` 配置；
+  另有 `PET_CPP_DSH_URL` 门控的真实 DSH 联调用例（默认跳过；设 `PET_CPP_DSH_SEND` 才真的发消息））。
 
 ### 数据目录（并存期刻意与 Python 版隔离）
 
@@ -142,7 +160,7 @@ Get-Content C:\Users\13307\AppData\Local\Temp\petcpp_test.txt
 .\build\Release\whale-pet-cpp.exe
 ```
 
-部署（M2b-1 已产出独立可运行目录约 158 MB，含 `Qt6Network.dll`）：
+部署（M2b-2 已产出独立可运行目录约 158 MB，含 `Qt6Network.dll`）：
 
 ```powershell
 $env:PATH = "F:\Qt\6.12.1\msvc2022_64\bin;$env:PATH"
@@ -175,7 +193,8 @@ cpp/
 │  │  ├─ CharacterLibrary.*# 角色素材索引（idle/click/drag/turn/move/random、manifest、move_strides）
 │  │  ├─ Physics.*         # 拖拽弹簧 / 松手初速估算 / 抛掷积分与边界反弹（纯函数）
 │  │  ├─ DshProtocol.*     # DSH /pet/v1 纯协议：SSE 帧解析/事件映射/历史投影/地址归一化
-│  │  ├─ DshClient.*       # DSH HTTP+SSE 客户端（Qt Network）：会话解析/发消息/历史/取消
+│  │  ├─ DshClient.*       # DSH HTTP+SSE 客户端（Qt Network）：会话解析/发消息/附件上传/历史/取消/缺失自愈
+│  │  ├─ FileInterpret.*   # 文件解读：文本后缀白名单/有界读取/预算拼装/图片类型判定
 │  │  └─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
 │  ├─ platform/
 │  │  └─ SoundPlayer.*     # 音效播放（Windows winmm waveOut 直放 16-bit PCM WAV + 样本音量；其余平台回退）
@@ -183,11 +202,11 @@ cpp/
 │  │  ├─ PetWindow.*       # 透明置顶无边框主窗：动画/命中/点击/拖拽物理/待机动作池/自言自语
 │  │  ├─ SpeechBubble.*    # 头顶气泡：自动隐藏 + hold/release 暂停恢复
 │  │  ├─ SettingsDialog.*  # 设置页（角色/音效/自言自语/行为/DSH 连接）
-│  │  └─ ChatWindow.*      # 对话窗（历史/流式回复/工具活动/错误提示/发送与停止）
+│  │  └─ ChatWindow.*      # 对话窗（历史/流式回复/工具活动/错误提示/发送与停止/图片附件/文件拖放）
 │  └─ app/
 │     └─ AppController.*   # 配置 + 主窗 + 托盘 + 设置页 + 对话窗/DSH 客户端 + 位置/朝向保存
 └─ tests/
-   └─ test_core.cpp        # Qt Test 单测（31 项，含假 DSH 服务器）
+   └─ test_core.cpp        # Qt Test 单测（36 项，含假 DSH 服务器与真实 DSH 门控用例）
 ```
 
 ## 路线图
@@ -198,7 +217,7 @@ cpp/
 | M1 | 角色动画渲染（webm VP9+alpha / FFmpeg libvpx-vp9、后台线程解码、循环/一次性）、透明区命中、点击回应、拖拽悬空动画、点击互动门禁、头顶气泡（含 hold/release）、点击自言自语与点击音效（winmm） | ✅ 4.4.86 |
 | M2a | 待机动作池（转向/随机动作/自动走动 + 漫游可达界与步幅量化/逐帧曲线）、拖拽惯性物理（弹簧跟随/初速估算/抛掷弹跳）、自动自言自语节奏、设置页（角色/音效音量/自言自语/行为）、点击音效按样本音量（winmm waveOut） | ✅ 4.4.87 |
 | M2b-1 | DSH 连接配置（`chat.dsh`）、`DshProtocol`/`DshClient`（会话解析、SSE 流式、历史、取消、错误显式）、对话窗（档/角色/会话标题、流式回复、工具活动）、设置页 DSH 连接区、托盘/右键「打开对话…」 | ✅ 4.4.88 |
-| M2b-2 | 文件解读（拖文本文件 → `pet-files` 入口流式解读）、图片附件上传（`/attachments` 多模态发图）、会话缺失自愈（重置入口会话映射） | 待做 |
+| M2b-2 | 图片附件上传（`/attachments` + `messages.attachments`，拖入/选择/粘贴）、文件解读（文本文件 → `pet-files` 入口流式解读，18,000 字预算）、会话缺失自愈（两段式 `forget-session` 重置后重试）、真实插件 `slot` 为 id 字符串的档名总览补查 | ✅ 4.4.89 |
 | M3 | 语音：DSH TTS 主链 + **保留本地 edge 兜底（选 A：桌宠不依赖 DSH 在线；QtWebSockets + SSML + token）** + 音频播放（含音量、duck 音效）；**全局热键（Raw Input 主通道 + 旧通道回退，沿用 4.4.81/4.4.84 修法；动作：看看屏幕/截图提问/语音三件套）**；OCR（onnxruntime C++ + rapidocr 模型 `resources/rapidocr_models`）；报时/节日/每日一签/主动唤醒 | 待做 |
 | M4 | 主动识屏与截屏（Win32 DXGI，后续平台层）、上下文/配置全量迁移（兼容导入旧 `config.json`）、三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg / 许可文件随包） | 待做 |
 
@@ -207,12 +226,13 @@ cpp/
 > 所以在 M3 与动作一起接入；M2 拆成 M2a（行为、设置、音效）、M2b-1（DSH 连接/桥接/对话窗）与
 > M2b-2（文件解读/图片附件/自愈）。档与角色卡本体由 DSH 插件管理，桌宠只显示 `sessions` 响应里的档名/角色卡名/标题。
 
-### M2b-1 已知限制
+### M2b-2 已知限制
 
-- 文件解读、图片附件上传（多模态发图）、会话缺失自愈（409/404 重置映射）未接（M2b-2）；
-  对话窗只发纯文本，只拉最近 50 条历史（未做上拉分页）。
-- DSH 连接口令明文存在 `cpp-config.json`（数据目录与旧 Python 版隔离）；尚未接系统钥匙串。
-- 全局热键未接（随 M3 语音/OCR/截图动作一起）。
+- 文件解读/图片附件/会话自愈按旧 Python 口径对齐，但文件解读正文预算改为 18,000 字（插件 `MAX_TEXT`
+  20,000；旧 Python 200,000 会被当前插件 `text-too-large` 拒收）；不支持 PDF/Word 等二进制文档。
+- 对话窗只拉最近 50 条历史（未做上拉分页）；口令明文存 `cpp-config.json`（尚未接系统钥匙串）。
+- 本机 DSH 若只监听局域网地址（如 `192.168.1.170:3001`），设置里的 DSH 地址要填该地址而不是默认
+  `127.0.0.1:3001`（默认口径与旧 Python 版一致）。- 全局热键未接（随 M3 语音/OCR/截图动作一起）。
 - 与真实 DSH 插件的真机联调尚未进行（协议按插件 `api.ts` 与旧 Python 客户端对齐，单测用假服务器覆盖）。
 - 设置页是 Qt 原生控件的朴素表单（未复刻旧 Python 设置页的分页/主题/搜索），无热键页。
 - 抛掷边界按整窗矩形限制在屏幕可用区（旧 Python 版按角色身体框）；未接弹弓与「静止放手下落」开关。

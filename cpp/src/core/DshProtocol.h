@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
@@ -42,6 +43,12 @@ struct MappedEvent {
 ///   其余（assistant/message 等非契约事件）→ Skip
 MappedEvent mapSseEvent(const QString &event, const QJsonValue &data);
 
+/// 一张待发送图片（M2b-2 附件上传：POST .../attachments → messages.attachments）。
+struct ImageAttachment {
+    QString name;
+    QByteArray data;
+};
+
 struct HistoryRow {
     QString role;   ///< "user" | "assistant"
     QString text;
@@ -68,5 +75,7 @@ QString errorMessageFromHttp(int status, const QString &path, const QString &bod
 
 }  // namespace pet::dsh
 
+Q_DECLARE_METATYPE(pet::dsh::ImageAttachment)
+Q_DECLARE_METATYPE(QList<pet::dsh::ImageAttachment>)
 Q_DECLARE_METATYPE(pet::dsh::HistoryRow)
 Q_DECLARE_METATYPE(QList<pet::dsh::HistoryRow>)

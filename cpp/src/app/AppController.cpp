@@ -11,6 +11,7 @@
 #include <QSystemTrayIcon>
 
 #include "core/DshClient.h"
+#include "core/FileInterpret.h"
 #include "core/Logging.h"
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
@@ -59,6 +60,7 @@ bool AppController::start() {
     connect(m_window, &PetWindow::quitRequested, qApp, &QCoreApplication::quit);
     connect(m_window, &PetWindow::settingsRequested, this, &AppController::openSettings);
     connect(m_window, &PetWindow::chatRequested, this, &AppController::openChat);
+    connect(m_window, &PetWindow::filesDropped, this, &AppController::onFilesDropped);
     connect(qApp, &QCoreApplication::aboutToQuit, m_window, &PetWindow::shutdown);
     m_window->restorePosition(m_config.config().windowPos);
     m_window->show();
@@ -69,6 +71,7 @@ bool AppController::start() {
     m_chat = new ChatWindow;
     refreshChatConnection();
     connect(m_chat, &ChatWindow::sendRequested, this, &AppController::onChatSend);
+    connect(m_chat, &ChatWindow::interpretFilesRequested, this, &AppController::onInterpretFiles);
     connect(m_chat, &ChatWindow::stopRequested, m_dsh, &DshClient::cancelStream);
     connect(m_dsh, &DshClient::sessionResolved, m_chat,
             [this](const QString &, const QString &, const QString &title,
@@ -225,10 +228,14 @@ void AppController::openChat() {
     }
 }
 
-void AppController::onChatSend(const QString &text) {
-    const QString content = text.trimmed();
-    if (content.isEmpty() || m_chat == nullptr || m_dsh == nullptr)
+void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images) {
+    if (m_chat == nullptr || m_dsh == nullptr)
         return;
+    QString content = text.trimmed();
+    if (content.isEmpty() && images.isEmpty())
+        return;
+    if (content.isEmpty())
+        content = QStringLiteral("请看看这张图片。");
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
         m_chat->showError(dshNotEnabledMessage());
@@ -240,10 +247,56 @@ void AppController::onChatSend(const QString &text) {
     }
     m_chat->clearInput();
     m_chat->setBusy(true);
-    m_chat->appendUserMessage(content);
+    m_chat->appendUserMessage(images.isEmpty()
+                                  ? content
+                                  : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()));
     m_chat->beginAssistantReply();
     m_dsh->setConnection(dshConnection());
-    if (!m_dsh->sendMessage(content, cfg.dshEntry)) {
+    if (!m_dsh->sendMessage(content, cfg.dshEntry, images)) {
+        m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
+        m_chat->setBusy(false);
+    }
+}
+
+void AppController::onFilesDropped(const QStringList &paths) {
+    if (m_chat == nullptr)
+        return;
+    openChat();
+    m_chat->handlePaths(paths);
+}
+
+void AppController::onInterpretFiles(const QStringList &paths) {
+    if (m_chat == nullptr || m_dsh == nullptr || paths.isEmpty())
+        return;
+    const Config &cfg = m_config.config();
+    if (!cfg.fileInterpretEnabled) {
+        m_chat->appendNotice(QStringLiteral("文件解读已在设置 → DSH 连接里关闭"));
+        return;
+    }
+    if (!cfg.dshEnabled || !cfg.chatEnabled) {
+        m_chat->showError(dshNotEnabledMessage());
+        return;
+    }
+    if (m_dsh->isBusy()) {
+        m_chat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
+        return;
+    }
+    const fileinterpret::Bundle bundle = fileinterpret::buildRequest(paths);
+    if (!bundle.ok()) {
+        m_chat->showError(QStringLiteral("文件读不出文本内容：%1").arg(bundle.files.join(QStringLiteral("、"))));
+        return;
+    }
+    if (!bundle.skipped.isEmpty()) {
+        m_chat->appendNotice(QStringLiteral("以下文件超出预算或读不出，本次未读取：%1")
+                                 .arg(bundle.skipped.join(QStringLiteral("、"))));
+    }
+    m_chat->setBusy(true);
+    m_chat->appendUserMessage(QStringLiteral("【文件解读】%1（%2 字）")
+                                  .arg(bundle.files.join(QStringLiteral("、"))).arg(bundle.chars));
+    m_chat->beginAssistantReply();
+    m_dsh->setConnection(dshConnection());
+    // D126：文件解读固定走 pet-files 入口（插件单列「桌宠·文件识别」会话），不混进 pet-ai。
+    if (!m_dsh->sendMessage(bundle.userText, QStringLiteral("pet-files"))) {
         m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
         m_chat->setBusy(false);
     }

@@ -171,6 +171,12 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
     m_dshEntry->setText(current.dshEntry);
     dshForm->addRow(QStringLiteral("对话入口"), m_dshEntry);
 
+    m_fileInterpret = new QCheckBox(QStringLiteral("拖入文本文件时自动解读（pet-files 入口）"), dshBox);
+    m_fileInterpret->setChecked(current.fileInterpretEnabled);
+    dshForm->addRow(m_fileInterpret);
+    connect(m_dshEnabled, &QCheckBox::toggled, m_fileInterpret, &QWidget::setEnabled);
+    m_fileInterpret->setEnabled(current.dshEnabled);
+
     connect(m_dshEnabled, &QCheckBox::toggled, m_dshBaseUrl, &QWidget::setEnabled);
     connect(m_dshEnabled, &QCheckBox::toggled, m_dshToken, &QWidget::setEnabled);
     connect(m_dshEnabled, &QCheckBox::toggled, m_dshEntry, &QWidget::setEnabled);
@@ -258,6 +264,7 @@ void SettingsDialog::accept() {
     out.dshBaseUrl = dsh::normalizeBaseUrl(m_dshBaseUrl->text());
     out.dshToken = m_dshToken->text().trimmed();
     out.dshEntry = dsh::normalizeEntry(m_dshEntry->text());
+    out.fileInterpretEnabled = m_fileInterpret->isChecked();
 
     emit settingsApplied(out);
     QDialog::accept();

@@ -1,5 +1,10 @@
 #include "ui/PetWindow.h"
 
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QUrl>
+
 #include <QCloseEvent>
 #include <QContextMenuEvent>
 #include <QDebug>
@@ -54,6 +59,7 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent)
                    Qt::WindowDoesNotAcceptFocus);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
+    setAcceptDrops(true);
     setAutoFillBackground(false);
     setFixedSize(displayWidth(), displayHeight());
     setWindowTitle(QStringLiteral("鲸鱼娘 · C++"));
@@ -868,6 +874,25 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
 void PetWindow::contextMenuEvent(QContextMenuEvent *event) {
     showContextMenu(event->globalPos());
     event->accept();
+}
+
+void PetWindow::dragEnterEvent(QDragEnterEvent *event) {
+    if (event->mimeData() != nullptr && event->mimeData()->hasUrls())
+        event->acceptProposedAction();
+}
+
+void PetWindow::dropEvent(QDropEvent *event) {
+    if (event->mimeData() == nullptr)
+        return;
+    QStringList paths;
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (url.isLocalFile())
+            paths.append(url.toLocalFile());
+    }
+    if (paths.isEmpty())
+        return;
+    event->acceptProposedAction();
+    emit filesDropped(paths);
 }
 
 void PetWindow::showContextMenu(const QPoint &globalPos) {

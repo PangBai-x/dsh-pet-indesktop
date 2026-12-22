@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 251 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 252 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -260,6 +260,7 @@
 | R32 / 12-22 · 撤回旧 MIT Release + 历史重置为单条 AGPL 初始提交（4.4.82，未打包） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.82 |
 | R32 / 12-22 · 语音生成/朗读期间气泡不再先消失——暂停自动隐藏 + 尾句按朗读口径匹配（4.4.83） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.83 |
 | R32 / 12-22 · Raw Input 隐藏窗口 WndProc 释放后仍被窗口类引用——重装热键后原生闪退（4.4.84） | 2026-12-22 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.84 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.89 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.88 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M2a——待机动作池与自动走动、拖拽惯性物理、自动自言自语节奏、设置页、点击音效音量（4.4.87） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.87 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.86 |
@@ -1735,6 +1736,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：新增 `tests/test_raw_input_window.py` 3 条（类 `lpfnWndProc` 地址 == `_raw_window_wndproc()` 且跨销毁/GC/重建仍是同一对象；销毁旧窗新建后 `WM_INPUT` 只派发给新 handler；handler 抛异常不外泄）；定向 `test_raw_input_window.py test_hotkeys.py` 85 passed；全量并行 372 文件 / 7486 用例 **7471 passed / 0 failed / 15 skipped / 0 errors**（172.0 s）；ruff / diff / ledger 净。
 - **版本/状态**：`4.4.83`→`4.4.84`（`pet/__init__.py`、`packaging/dsh-pet.iss` 同步）；未打包、未发 Release（当前无软件 Release，仅素材 `assets-v1`）；新增 `docs/PR-REPORT-RAWINPUT-WNDPROC-UAF-4.4.84-2026-12-22.md`（已登记 INDEX）。
 
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M2b-2——图片附件、文件解读、会话缺失自愈与真实 DSH 联调（4.4.89）**。用户口径：「我已经连上dsh了，继续吧」（M2b 收口 + 真机联调；旧 Python 版与插件未动）。
+
+- **真实 DSH 联调**：真实插件（DSH 0.3.0 + pet-suite 0.1.0）只监听 `192.168.1.170:3001`（`127.0.0.1` 拒绝连接），`dshRealServerProbe`（`PET_CPP_DSH_URL` 门控，`PET_CPP_DSH_SEND` 才真发）：health `DSH 在线（0.1.0）`、pet-ai 会话解析（`session-ef47bd3c…`，档 桌宠c、角色 小鲸鱼群聊版 proplus+、标题 桌宠·对话）、历史 5 行、真实发送 30 字 → SSE `done completed` 回复「收到。」（9628 ms）。发现并修：真实插件 `POST /sessions` 的 `slot` 是 id 字符串 → `startOverviewLookup` 从 `GET /pet/v1/sessions` 补档名；按入口缓存标题/档/角色（`m_titles`/`m_slots`/`m_cards`），缓存命中发送/拉历史时重发 `sessionResolved`。
+- **图片附件**：`dsh::ImageAttachment{name,data}`；`DshClient::sendMessage(text, entry, images)` 校验 ≤5 张/≤10 MB/非空 → 纯图文本兜底「请看看这张图片。」→ 逐张 `POST /pet/v1/sessions/{id}/attachments`（120s 超时、解析 attachment 引用）→ `messages.attachments`；`ChatWindow` 拖入图片/「图片…」按钮/Ctrl+V 粘贴（转 PNG）、待发送标签、`clearInput` 清附件、`sendRequested(text, images)`。
+- **文件解读**：`core/FileInterpret.*`（文本 29 后缀、图片 5 后缀、18,000 字预算、每文件有界读 `remaining*4+4` 字节、UTF-8 容错、截断标注、空文本/读失败/超预算记 skipped、拼装旧 Python 同格式）；`ChatWindow::handlePaths` 分流（文本→`interpretFilesRequested`，图片→附件，其余提示）；`PetWindow` 加 `setAcceptDrops`+`dragEnterEvent/dropEvent`→`filesDropped`；`AppController::onInterpretFiles` 校验开关/连接/忙 → `buildRequest` → 固定发 `pet-files` 入口；`Config.fileInterpretEnabled`（嵌套 `file_interpret.enabled`）+ 设置页开关。
+- **会话缺失自愈**：`DshClient` 发送/历史遇 404 或「会话不在 pet 映射中」→ `tryHealMissingSession` → `startReset` 两段式 `POST /pet/v1/admin/bindings {op:forget-session}`（首段 409 `confirmCode` → 带码重发）→ 清缓存 → 重新解析 → 重试一次；失败显式 `streamFailed`/`operationFailed("history")`；`cancelStream` 覆盖上传/重置/解析阶段。
+- **构建**：CMake 工程 `0.4.0`→`0.5.0`，加 `FileInterpret.*`；`cpp/README.md` 现状/目录/路线图（M2b-2 ✅ / M2b-2 限制）。
+- **测试/验证**：Qt Test **35 passed / 0 failed / 1 skipped**（6478 ms，含 init/cleanup 36 项；新增 4 用例：`dshClientImageAttachments`、`dshClientSessionHealRetry`（6 请求序列/确认码/最终完成）、`fileInterpretBuildRequest`、`dshConfigFileInterpretFlag`；门控 `dshRealServerProbe` 默认 skip，真实跑 3 passed + 含发送 9628 ms）；`--self-test` **64 PASS / exit 0**（源码离屏 + 部署真实平台各一次）；部署 `cpp/build/deploy` **158 MB**（0.5.0）；内存采样 57.5→57.8 MB / 私有 33.6 MB / 线程 10；ruff 净；Python 全量并行 372 文件 / 7496 用例 **7481 passed / 0 failed / 15 skipped / 0 errors**（174.5 s）。版本 `4.4.88`→`4.4.89`（Python 行为未改；未打包、未发 Release）；新建 `docs/PR-REPORT-CPP-REWRITE-M2B-2-4.4.89-2026-12-23.md`（登记 `docs/INDEX.md`）、README 变更日志、AGENTS 快照。
 **R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M2b-1——DSH 连接与 HTTP/SSE 桥接、对话窗、设置页 DSH 连接（4.4.88）**。用户口径：「继续」（M2 拆 M2a 行为/设置 + M2b-1 DSH 连接/桥接/对话窗 + M2b-2 文件解读/图片附件/会话自愈；只重构桌宠，旧 Python 版与插件未动）。
 
 - **DSH 连接配置**：`Config` 新增 `chatEnabled`/`dshEnabled`/`dshBaseUrl`(默认 `http://127.0.0.1:3001`)/`dshToken`/`dshEntry`(默认 `pet-ai`)，JSON 以嵌套 `chat`/`chat.dsh` 落盘（与旧 Python `config.json` 同形）；`Config::fromJson` 容错 + `normalizeBaseUrl`（旧端口 `:3080` 迁移 D78、去末尾 `/`）+ `normalizeEntry`（小写）；未启用时对话入口显式提示 `dshNotEnabledMessage()`，无本地模型回退。

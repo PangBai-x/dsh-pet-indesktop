@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QJsonArray>
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -36,6 +37,10 @@ QString dshNotEnabledMessage();
 /// （reason=completed/aborted/…）；error 帧 / HTTP 错误 / 连接失败 / 无 done 断流 →
 /// streamFailed（显式中文报错）；主动 cancelStream → streamFinished("cancelled")，
 /// 不算故障。重复发送（插件幂等回 JSON `{duplicate:true}`）→ streamFinished("duplicate")。
+///
+/// M2b-2：图片附件（先 POST .../attachments 上传 → 引用随 messages.attachments 发出）；
+/// 会话缺失自愈（404/「会话不在 pet 映射中」→ 两段式 `forget-session` 重置入口映射 →
+/// 重新解析并重试一次）。
 class DshClient : public QObject {
     Q_OBJECT
 
@@ -47,7 +52,7 @@ public:
     DshConnection connection() const { return m_conn; }
     bool enabled() const { return m_conn.enabled; }
     bool isStreaming() const { return !m_streamReply.isNull(); }
-    bool isBusy() const { return isStreaming() || !m_resolveReply.isNull(); }
+    bool isBusy() const;
 
     /// 已解析的入口会话 id；未解析为空串（只读缓存，不联网）。
     QString cachedSession(const QString &entry = QString()) const;
@@ -58,12 +63,13 @@ public:
 
     /// 健康检查（GET /pet/v1/health）；未启用直接 healthChecked(false, 提示)。
     void checkHealth();
-    /// 发送一条用户文本（自动解析入口会话后 POST messages 并消费 SSE）。
-    /// 空文本 / 正在解析或流式中返回 false（不产生信号）；未启用发 streamFailed。
-    bool sendMessage(const QString &text, const QString &entry = QString());
-    /// 停止当前流（不进 streamFailed）。
+    /// 发送一条用户文本（可附最多 5 张图片：先上传附件再随消息发出）。
+    /// 空文本且无图片 / 正忙返回 false（不产生信号）；未启用发 streamFailed。
+    bool sendMessage(const QString &text, const QString &entry = QString(),
+                     const QList<dsh::ImageAttachment> &images = {});
+    /// 停止当前流或上传/解析（进 streamFinished("cancelled")，不算故障）。
     void cancelStream();
-    /// 拉取入口会话历史（GET messages；未解析会先解析）。
+    /// 拉取入口会话历史（GET messages；未解析会先解析；会话缺失自愈一次）。
     void fetchHistory(const QString &entry = QString(), int limit = 50);
 
 signals:
@@ -84,26 +90,41 @@ private slots:
     void onResolveFinished();
     void onHistoryFinished();
     void onHealthFinished();
+    void onUploadFinished();
+    void onResetFinished();
+    void onOverviewFinished();
 
 private:
     enum class ResolvePurpose { None, Send, History, ResolveOnly };
+    enum class ResetPurpose { None, Send, History };
 
     QNetworkRequest makeRequest(const QString &path, const QByteArray &accept,
                                 bool withJsonBody, const QByteArray &body,
                                 int timeoutMs) const;
     void startResolve(const QString &entry, ResolvePurpose purpose);
-    void startStream(const QString &entry, const QString &sessionId, const QString &text);
+    void startSendFlow(const QString &entry, const QString &sessionId);
+    void startStream(const QString &entry, const QString &sessionId, const QString &text,
+                     const QJsonArray &attachments);
+    void uploadNextImage();
     void startHistory(const QString &entry, const QString &sessionId, int limit);
+    void startOverviewLookup(const QString &entry);
+    void startReset(const QString &entry, ResetPurpose purpose);
+    void finishResetSuccess();
+    void finishResetFailure(const QString &message);
     void processSseChunk(const QByteArray &bytes);
     void finishStream(const QString &reason);
     void failStream(const QString &message);
     void cleanupStreamReply();
     QString networkErrorText(const QString &path, int status, const QString &detail) const;
+    bool tryHealMissingSession(const QString &message);
 
     QNetworkAccessManager m_nam;
     DshConnection m_conn;
 
     QHash<QString, QString> m_sessions;
+    QHash<QString, QString> m_titles;
+    QHash<QString, QString> m_slots;
+    QHash<QString, QString> m_cards;
     QString m_sessionTitle;
     QString m_sessionSlotName;
     QString m_sessionCardName;
@@ -111,8 +132,18 @@ private:
     QPointer<QNetworkReply> m_resolveReply;
     ResolvePurpose m_resolvePurpose = ResolvePurpose::None;
     QString m_resolveEntry;
+
+    // 待发送内容（解析完成 / 附件上传 / 会话自愈重试共用）
+    QString m_pendingEntry;
     QString m_pendingText;
-    int m_pendingHistoryLimit = 50;
+    QList<dsh::ImageAttachment> m_pendingImages;
+    QJsonArray m_pendingAttachments;
+    bool m_healAttempted = false;
+
+    // 图片上传队列
+    QPointer<QNetworkReply> m_uploadReply;
+    int m_uploadNextIndex = 0;
+    QJsonArray m_uploadedRefs;
 
     QPointer<QNetworkReply> m_streamReply;
     pet::dsh::SseFrameParser m_parser;
@@ -126,7 +157,21 @@ private:
     QByteArray m_streamRaw;
 
     QPointer<QNetworkReply> m_historyReply;
+    QString m_historyEntry;
+    int m_historyLimit = 50;
+    bool m_historyHealAttempted = false;
+
     QPointer<QNetworkReply> m_healthReply;
+
+    // 会话缺失自愈（两段式 confirmCode）
+    QPointer<QNetworkReply> m_resetReply;
+    ResetPurpose m_resetPurpose = ResetPurpose::None;
+    QString m_resetEntry;
+    bool m_resetSecondPhase = false;
+
+    // 档名补查（真实插件 POST /sessions 的 slot 是 id 字符串，档名需从总览取）
+    QPointer<QNetworkReply> m_overviewReply;
+    QString m_overviewEntry;
 };
 
 }  // namespace pet

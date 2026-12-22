@@ -1,10 +1,13 @@
 #include "core/DshClient.h"
 
+#include "core/FileInterpret.h"
+
 #include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QUuid>
 
@@ -12,6 +15,7 @@ namespace pet {
 
 namespace {
 constexpr int kDefaultTimeoutMs = 30000;
+constexpr int kUploadTimeoutMs = 120000;
 constexpr int kStreamTimeoutMs = 600000;
 
 QString makeClientMsgId() {
@@ -23,6 +27,34 @@ bool jsonDuplicate(const QByteArray &raw) {
     const QJsonDocument doc = QJsonDocument::fromJson(raw);
     return doc.isObject() && doc.object().value(QStringLiteral("duplicate")).toBool();
 }
+
+bool isMissingSessionMessage(const QString &message) {
+    static const QRegularExpression re(
+        QStringLiteral("session[^\\n]{0,120}?not\\s*found|session-not-found|会话不在\\s*pet\\s*映射中"),
+        QRegularExpression::CaseInsensitiveOption);
+    return re.match(message).hasMatch();
+}
+
+QString adminErrorDetail(const QJsonObject &obj, const QByteArray &raw, int status,
+                         const QString &errorString) {
+    const QJsonValue err = obj.value(QStringLiteral("error"));
+    if (err.isString() && !err.toString().trimmed().isEmpty())
+        return err.toString().trimmed();
+    if (err.isObject()) {
+        const QString msg = err.toObject().value(QStringLiteral("message")).toString().trimmed();
+        if (!msg.isEmpty())
+            return msg;
+    }
+    const QString text = err.toVariant().toString().trimmed();
+    if (!text.isEmpty() && !err.isObject())
+        return text;
+    return dsh::errorMessageFromHttp(status, QStringLiteral("/pet/v1/admin/bindings"),
+                                     QString::fromUtf8(raw), errorString);
+}
+
+QByteArray compactJson(const QJsonObject &obj) {
+    return QJsonDocument(obj).toJson(QJsonDocument::Compact);
+}
 }  // namespace
 
 QString dshNotEnabledMessage() {
@@ -32,8 +64,11 @@ QString dshNotEnabledMessage() {
 DshClient::DshClient(QObject *parent) : QObject(parent) {}
 
 DshClient::~DshClient() {
-    for (QNetworkReply *reply : {m_streamReply.data(), m_resolveReply.data(),
-                                 m_historyReply.data(), m_healthReply.data()}) {
+    const QList<QNetworkReply *> replies{m_streamReply.data(), m_resolveReply.data(),
+                                         m_historyReply.data(), m_healthReply.data(),
+                                         m_uploadReply.data(), m_resetReply.data(),
+                                         m_overviewReply.data()};
+    for (QNetworkReply *reply : replies) {
         if (reply != nullptr) {
             reply->disconnect(this);
             reply->abort();
@@ -48,11 +83,19 @@ void DshClient::setConnection(const DshConnection &conn) {
     if (next.baseUrl != m_conn.baseUrl || next.token != m_conn.token) {
         // 地址或口令变了：旧会话缓存不再可信，下次按新连接重新解析。
         m_sessions.clear();
+        m_titles.clear();
+        m_slots.clear();
+        m_cards.clear();
         m_sessionTitle.clear();
         m_sessionSlotName.clear();
         m_sessionCardName.clear();
     }
     m_conn = next;
+}
+
+bool DshClient::isBusy() const {
+    return !m_streamReply.isNull() || !m_resolveReply.isNull() || !m_uploadReply.isNull() ||
+           !m_resetReply.isNull();
 }
 
 QString DshClient::cachedSession(const QString &entry) const {
@@ -68,12 +111,12 @@ QNetworkRequest DshClient::makeRequest(const QString &path, const QByteArray &ac
     request.setRawHeader("x-pet-client-version", QByteArray(PET_CPP_VERSION));
     if (!m_conn.token.isEmpty())
         request.setRawHeader("authorization", QByteArray("Bearer ") + m_conn.token.toUtf8());
-    if (withJsonBody)
+    if (withJsonBody) {
         request.setHeader(QNetworkRequest::ContentTypeHeader,
                           QStringLiteral("application/json; charset=utf-8"));
-    request.setTransferTimeout(timeoutMs);
-    if (withJsonBody)
         request.setHeader(QNetworkRequest::ContentLengthHeader, body.size());
+    }
+    request.setTransferTimeout(timeoutMs);
     return request;
 }
 
@@ -83,6 +126,8 @@ QString DshClient::networkErrorText(const QString &path, int status,
         return QStringLiteral("DSH 连接失败（%1）：%2").arg(m_conn.baseUrl, detail);
     return dsh::errorMessageFromHttp(status, path, detail, QString());
 }
+
+// ── 健康检查 ─────────────────────────────────────────────────────────────
 
 void DshClient::checkHealth() {
     if (!m_conn.enabled) {
@@ -127,10 +172,11 @@ void DshClient::onHealthFinished() {
                                                status > 0 ? QString::fromUtf8(raw) : errorString));
 }
 
+// ── 会话解析 + 档名补查 ──────────────────────────────────────────────────
+
 void DshClient::startResolve(const QString &entry, ResolvePurpose purpose) {
     const QString path = QStringLiteral("/pet/v1/sessions");
-    const QByteArray body = QJsonDocument(QJsonObject{{QStringLiteral("channel"), entry}})
-                                .toJson(QJsonDocument::Compact);
+    const QByteArray body = compactJson(QJsonObject{{QStringLiteral("channel"), entry}});
     QNetworkReply *reply = m_nam.post(makeRequest(path, "*/*", true, body, kDefaultTimeoutMs), body);
     m_resolveReply = reply;
     m_resolvePurpose = purpose;
@@ -149,15 +195,18 @@ void DshClient::onResolveFinished() {
     m_resolveReply = nullptr;
     const ResolvePurpose purpose = m_resolvePurpose;
     const QString entry = m_resolveEntry;
-    const QString pendingText = m_pendingText;
-    const int historyLimit = m_pendingHistoryLimit;
     m_resolvePurpose = ResolvePurpose::None;
-    m_pendingText.clear();
 
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray raw = reply->readAll();
     const QString errorString = reply->errorString();
     reply->deleteLater();
+
+    if (m_cancelRequested && purpose == ResolvePurpose::Send) {
+        m_cancelRequested = false;
+        emit streamFinished(QStringLiteral("cancelled"));
+        return;
+    }
 
     const QJsonDocument doc = QJsonDocument::fromJson(raw);
     if (status != 200 && status != 201) {
@@ -182,51 +231,228 @@ void DshClient::onResolveFinished() {
     m_sessions.insert(entry, sessionId);
     const QString title = obj.value(QStringLiteral("title")).toString().trimmed();
     if (!title.isEmpty())
-        m_sessionTitle = title;
-    const QString slotName = obj.value(QStringLiteral("slot")).toObject().value(QStringLiteral("name")).toString();
+        m_titles.insert(entry, title);
+    const QJsonValue slotValue = obj.value(QStringLiteral("slot"));
+    QString slotName;
+    if (slotValue.isObject())
+        slotName = slotValue.toObject().value(QStringLiteral("name")).toString();
     if (!slotName.isEmpty())
-        m_sessionSlotName = slotName;
-    const QString cardName = obj.value(QStringLiteral("card")).toObject().value(QStringLiteral("name")).toString();
+        m_slots.insert(entry, slotName);
+    const QString cardName =
+        obj.value(QStringLiteral("card")).toObject().value(QStringLiteral("name")).toString();
     if (!cardName.isEmpty())
-        m_sessionCardName = cardName;
+        m_cards.insert(entry, cardName);
+    m_sessionTitle = m_titles.value(entry);
+    m_sessionSlotName = m_slots.value(entry);
+    m_sessionCardName = m_cards.value(entry);
 
     qInfo().noquote() << QStringLiteral("DSH 会话已解析：entry=%1 session=%2 档=%3 角色=%4 标题=%5")
                              .arg(entry, sessionId, m_sessionSlotName, m_sessionCardName, m_sessionTitle);
     emit sessionResolved(entry, sessionId, m_sessionTitle, m_sessionSlotName, m_sessionCardName);
 
-    if (purpose == ResolvePurpose::Send && !pendingText.isEmpty())
-        startStream(entry, sessionId, pendingText);
+    // 真实插件的 POST /sessions 响应里 slot 是 id 字符串（不是对象）：档名从总览补查
+    // （只读、失败不打扰主流程）。
+    if (slotName.isEmpty())
+        startOverviewLookup(entry);
+
+    if (purpose == ResolvePurpose::Send)
+        startSendFlow(entry, sessionId);
     else if (purpose == ResolvePurpose::History)
-        startHistory(entry, sessionId, historyLimit);
+        startHistory(entry, sessionId, m_historyLimit);
 }
 
-bool DshClient::sendMessage(const QString &text, const QString &entryRaw) {
-    const QString content = text.trimmed();
-    if (content.isEmpty())
-        return false;
+void DshClient::startOverviewLookup(const QString &entry) {
+    if (!m_overviewReply.isNull())
+        return;
+    m_overviewEntry = entry;
+    QNetworkReply *reply = m_nam.get(makeRequest(QStringLiteral("/pet/v1/sessions"),
+                                                 "application/json", false, QByteArray(),
+                                                 kDefaultTimeoutMs));
+    m_overviewReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onOverviewFinished);
+}
+
+void DshClient::onOverviewFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_overviewReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_overviewReply = nullptr;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    const QString entry = m_overviewEntry;
+    m_overviewEntry.clear();
+    reply->deleteLater();
+    if (status != 200)
+        return;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+        return;
+    const QJsonArray rows = doc.object().value(QStringLiteral("sessions")).toArray();
+    for (const QJsonValue &value : rows) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject row = value.toObject();
+        if (row.value(QStringLiteral("entry")).toString() != entry)
+            continue;
+        const QString slotName = row.value(QStringLiteral("slotName")).toString().trimmed();
+        if (!slotName.isEmpty())
+            m_slots.insert(entry, slotName);
+        const QString title = row.value(QStringLiteral("title")).toString().trimmed();
+        if (!title.isEmpty())
+            m_titles.insert(entry, title);
+        m_sessionTitle = m_titles.value(entry);
+        m_sessionSlotName = m_slots.value(entry);
+        m_sessionCardName = m_cards.value(entry);
+        const QString sessionId = m_sessions.value(entry);
+        if (!sessionId.isEmpty())
+            emit sessionResolved(entry, sessionId, m_sessionTitle, m_sessionSlotName, m_sessionCardName);
+        return;
+    }
+}
+
+// ── 发送：解析 → 附件上传 → 消息 SSE ────────────────────────────────────
+
+bool DshClient::sendMessage(const QString &text, const QString &entryRaw,
+                            const QList<dsh::ImageAttachment> &images) {
+    QString content = text.trimmed();
     if (!m_conn.enabled) {
         emit streamFailed(dshNotEnabledMessage());
         return true;
     }
     if (isBusy())
         return false;
-    const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
-    const QString sessionId = m_sessions.value(entry);
-    if (!sessionId.isEmpty()) {
-        startStream(entry, sessionId, content);
+    if (content.isEmpty() && images.isEmpty())
+        return false;
+    if (images.size() > fileinterpret::kMaxImagesPerMessage) {
+        emit streamFailed(QStringLiteral("单条消息最多附带 %1 张图片").arg(fileinterpret::kMaxImagesPerMessage));
         return true;
     }
+    for (const dsh::ImageAttachment &image : images) {
+        if (image.data.isEmpty()) {
+            emit streamFailed(QStringLiteral("图片内容为空：%1").arg(image.name));
+            return true;
+        }
+        if (image.data.size() > fileinterpret::kMaxImageBytes) {
+            emit streamFailed(QStringLiteral("图片超过 10 MB 上限：%1").arg(image.name));
+            return true;
+        }
+    }
+    if (content.isEmpty())
+        content = QStringLiteral("请看看这张图片。");
+
+    const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
+    m_pendingEntry = entry;
     m_pendingText = content;
+    m_pendingImages = images;
+    m_pendingAttachments = QJsonArray();
+    m_healAttempted = false;
+    m_uploadedRefs = QJsonArray();
+    m_uploadNextIndex = 0;
+
+    const QString sessionId = m_sessions.value(entry);
+    if (!sessionId.isEmpty()) {
+        m_sessionTitle = m_titles.value(entry);
+        m_sessionSlotName = m_slots.value(entry);
+        m_sessionCardName = m_cards.value(entry);
+        emit sessionResolved(entry, sessionId, m_sessionTitle, m_sessionSlotName, m_sessionCardName);
+        startSendFlow(entry, sessionId);
+        return true;
+    }
+    m_resolveEntry = entry;
     startResolve(entry, ResolvePurpose::Send);
     return true;
 }
 
-void DshClient::startStream(const QString &entry, const QString &sessionId, const QString &text) {
+void DshClient::startSendFlow(const QString &entry, const QString &sessionId) {
+    if (m_pendingImages.isEmpty()) {
+        startStream(entry, sessionId, m_pendingText, QJsonArray());
+        return;
+    }
+    m_uploadNextIndex = 0;
+    m_uploadedRefs = QJsonArray();
+    m_pendingAttachments = QJsonArray();
+    uploadNextImage();
+}
+
+void DshClient::uploadNextImage() {
+    if (m_uploadNextIndex >= m_pendingImages.size()) {
+        m_pendingAttachments = m_uploadedRefs;
+        startStream(m_pendingEntry, m_sessions.value(m_pendingEntry), m_pendingText,
+                    m_pendingAttachments);
+        return;
+    }
+    const dsh::ImageAttachment &image = m_pendingImages.at(m_uploadNextIndex);
+    QString name = image.name.trimmed();
+    if (name.isEmpty())
+        name = QStringLiteral("image.png");
+    name = name.left(200);
+    const QJsonObject payload{
+        {QStringLiteral("kind"), QStringLiteral("image")},
+        {QStringLiteral("data"), QString::fromLatin1(image.data.toBase64())},
+        {QStringLiteral("name"), name}};
+    const QString sessionId = m_sessions.value(m_pendingEntry);
+    const QString path = QStringLiteral("/pet/v1/sessions/%1/attachments").arg(sessionId);
+    const QByteArray body = compactJson(payload);
+    QNetworkReply *reply = m_nam.post(makeRequest(path, "*/*", true, body, kUploadTimeoutMs), body);
+    m_uploadReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onUploadFinished);
+}
+
+void DshClient::onUploadFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_uploadReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_uploadReply = nullptr;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    const QString errorString = reply->errorString();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString path = reply->url().path();
+    reply->deleteLater();
+
+    if (m_cancelRequested) {
+        m_cancelRequested = false;
+        emit streamFinished(QStringLiteral("cancelled"));
+        return;
+    }
+    if (status != 200 && status != 201) {
+        failStream(status > 0 ? dsh::errorMessageFromHttp(status, path, QString::fromUtf8(raw), errorString)
+                              : networkErrorText(path, 0, errorString));
+        return;
+    }
+    if (networkError != QNetworkReply::NoError) {
+        failStream(networkErrorText(path, 0, errorString));
+        return;
+    }
+    const QJsonObject obj = QJsonDocument::fromJson(raw).object();
+    const QJsonObject ref = obj.value(QStringLiteral("attachment")).toObject();
+    if (!ref.contains(QStringLiteral("attachmentId"))) {
+        failStream(QStringLiteral("DSH 附件上传失败：响应缺少 attachmentId"));
+        return;
+    }
+    m_uploadedRefs.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("image")},
+                                      {QStringLiteral("attachment"), ref}});
+    ++m_uploadNextIndex;
+    uploadNextImage();
+}
+
+void DshClient::startStream(const QString &entry, const QString &sessionId, const QString &text,
+                            const QJsonArray &attachments) {
     const QString path = QStringLiteral("/pet/v1/sessions/%1/messages").arg(sessionId);
     const QString clientMsgId = makeClientMsgId();
-    const QByteArray body = QJsonDocument(QJsonObject{{QStringLiteral("text"), text},
-                                                      {QStringLiteral("client_msg_id"), clientMsgId}})
-                                .toJson(QJsonDocument::Compact);
+    QJsonObject payload{{QStringLiteral("text"), text}, {QStringLiteral("client_msg_id"), clientMsgId}};
+    if (!attachments.isEmpty())
+        payload.insert(QStringLiteral("attachments"), attachments);
+    const QByteArray body = compactJson(payload);
+
     m_parser.reset();
     m_decoder = QStringDecoder(QStringDecoder::Utf8);
     m_cancelRequested = false;
@@ -237,22 +463,34 @@ void DshClient::startStream(const QString &entry, const QString &sessionId, cons
     m_streamEntry = entry;
     m_streamSessionId = sessionId;
 
-    QNetworkReply *reply = m_nam.post(makeRequest(path, "text/event-stream", true, body,
-                                                  kStreamTimeoutMs), body);
-    // 幂等重复发送时插件回 200 JSON（非 SSE）：按 Content-Type 走 JSON 分支。
-    m_streamReply = reply;
-    connect(reply, &QNetworkReply::readyRead, this, &DshClient::onStreamReadyRead);
-    connect(reply, &QNetworkReply::finished, this, &DshClient::onStreamFinished);
-    qInfo().noquote() << QStringLiteral("DSH 发送消息：entry=%1 session=%2 len=%3 id=%4")
-                             .arg(entry, sessionId).arg(text.size()).arg(clientMsgId);
+    m_streamReply = m_nam.post(makeRequest(path, "text/event-stream", true, body,
+                                           kStreamTimeoutMs), body);
+    connect(m_streamReply, &QNetworkReply::readyRead, this, &DshClient::onStreamReadyRead);
+    connect(m_streamReply, &QNetworkReply::finished, this, &DshClient::onStreamFinished);
+    qInfo().noquote() << QStringLiteral("DSH 发送消息：entry=%1 session=%2 len=%3 图片=%4 id=%5")
+                             .arg(entry, sessionId).arg(text.size()).arg(attachments.size()).arg(clientMsgId);
     emit streamStarted(entry, sessionId);
 }
 
 void DshClient::cancelStream() {
-    if (m_streamReply.isNull())
-        return;
     m_cancelRequested = true;
-    m_streamReply->abort();
+    if (!m_streamReply.isNull()) {
+        m_streamReply->abort();
+        return;
+    }
+    if (!m_uploadReply.isNull()) {
+        m_uploadReply->abort();
+        return;
+    }
+    if (!m_resetReply.isNull()) {
+        m_resetReply->abort();
+        return;
+    }
+    if (!m_resolveReply.isNull() && m_resolvePurpose == ResolvePurpose::Send) {
+        m_resolveReply->abort();
+        return;
+    }
+    m_cancelRequested = false;
 }
 
 void DshClient::cleanupStreamReply() {
@@ -270,10 +508,139 @@ void DshClient::finishStream(const QString &reason) {
 }
 
 void DshClient::failStream(const QString &message) {
+    if (tryHealMissingSession(message))
+        return;
     cleanupStreamReply();
     m_cancelRequested = false;
     emit streamFailed(message);
 }
+
+// ── 会话缺失自愈：两段式 confirmCode 重置入口映射 → 重新解析 → 重试一次 ──
+
+bool DshClient::tryHealMissingSession(const QString &message) {
+    if (m_healAttempted || m_pendingEntry.isEmpty() || m_pendingText.isEmpty())
+        return false;
+    if (!isMissingSessionMessage(message))
+        return false;
+    m_healAttempted = true;
+    qWarning().noquote() << "DSH 会话缺失，重置入口会话映射后重试：" << m_pendingEntry << message;
+    cleanupStreamReply();
+    if (QNetworkReply *upload = m_uploadReply.data()) {
+        m_uploadReply = nullptr;
+        upload->disconnect(this);
+        upload->abort();
+        upload->deleteLater();
+    }
+    startReset(m_pendingEntry, ResetPurpose::Send);
+    return true;
+}
+
+void DshClient::startReset(const QString &entry, ResetPurpose purpose) {
+    m_resetPurpose = purpose;
+    m_resetEntry = entry;
+    m_resetSecondPhase = false;
+    const QByteArray body = compactJson(QJsonObject{{QStringLiteral("op"), QStringLiteral("forget-session")},
+                                                    {QStringLiteral("entry"), entry}});
+    QNetworkReply *reply = m_nam.post(
+        makeRequest(QStringLiteral("/pet/v1/admin/bindings"), "*/*", true, body, kDefaultTimeoutMs),
+        body);
+    m_resetReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onResetFinished);
+}
+
+void DshClient::onResetFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_resetReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_resetReply = nullptr;
+    const bool secondPhase = m_resetSecondPhase;
+    const ResetPurpose purpose = m_resetPurpose;
+    const QString entry = m_resetEntry;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    const QString errorString = reply->errorString();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    reply->deleteLater();
+
+    if (m_cancelRequested) {
+        m_cancelRequested = false;
+        m_resetPurpose = ResetPurpose::None;
+        m_resetSecondPhase = false;
+        m_resetEntry.clear();
+        if (purpose == ResetPurpose::Send)
+            emit streamFinished(QStringLiteral("cancelled"));
+        return;
+    }
+    if (status <= 0 && networkError != QNetworkReply::NoError) {
+        finishResetFailure(networkErrorText(QStringLiteral("/pet/v1/admin/bindings"), 0, errorString));
+        return;
+    }
+    const QJsonObject obj = QJsonDocument::fromJson(raw).object();
+    if (status == 200 && obj.value(QStringLiteral("ok")).toBool()) {
+        finishResetSuccess();
+        return;
+    }
+    if (!secondPhase) {
+        const QString code = obj.value(QStringLiteral("confirmCode")).toString().trimmed();
+        if (!code.isEmpty()) {
+            const QByteArray body =
+                compactJson(QJsonObject{{QStringLiteral("op"), QStringLiteral("forget-session")},
+                                        {QStringLiteral("entry"), entry},
+                                        {QStringLiteral("confirmCode"), code}});
+            QNetworkReply *second = m_nam.post(
+                makeRequest(QStringLiteral("/pet/v1/admin/bindings"), "*/*", true, body,
+                            kDefaultTimeoutMs),
+                body);
+            m_resetSecondPhase = true;
+            m_resetReply = second;
+            connect(second, &QNetworkReply::finished, this, &DshClient::onResetFinished);
+            return;
+        }
+    }
+    finishResetFailure(QStringLiteral("DSH 重置入口会话失败：%1")
+                           .arg(adminErrorDetail(obj, raw, status, errorString)));
+}
+
+void DshClient::finishResetSuccess() {
+    const QString entry = m_resetEntry;
+    const ResetPurpose purpose = m_resetPurpose;
+    m_resetPurpose = ResetPurpose::None;
+    m_resetSecondPhase = false;
+    m_resetEntry.clear();
+    m_sessions.remove(entry);
+    m_titles.remove(entry);
+    m_slots.remove(entry);
+    m_cards.remove(entry);
+    m_sessionTitle.clear();
+    m_sessionSlotName.clear();
+    m_sessionCardName.clear();
+    qWarning().noquote() << "DSH 入口会话已重置（forget-session），重新解析：" << entry;
+    if (purpose == ResetPurpose::Send) {
+        m_resolveEntry = entry;
+        startResolve(entry, ResolvePurpose::Send);
+    } else if (purpose == ResetPurpose::History) {
+        m_resolveEntry = entry;
+        startResolve(entry, ResolvePurpose::History);
+    }
+}
+
+void DshClient::finishResetFailure(const QString &message) {
+    const ResetPurpose purpose = m_resetPurpose;
+    m_resetPurpose = ResetPurpose::None;
+    m_resetSecondPhase = false;
+    m_resetEntry.clear();
+    qWarning().noquote() << message;
+    if (purpose == ResetPurpose::Send)
+        emit streamFailed(message);
+    else if (purpose == ResetPurpose::History)
+        emit operationFailed(QStringLiteral("history"), message);
+}
+
+// ── SSE 消费 ─────────────────────────────────────────────────────────────
 
 void DshClient::processSseChunk(const QByteArray &bytes) {
     if (bytes.isEmpty() || m_streamReply.isNull())
@@ -343,7 +710,6 @@ void DshClient::onStreamFinished() {
     const QByteArray tail = reply->readAll();
     const QString path = m_streamPath;
 
-    // 收尾：处理完 readyRead 之后残留的最后一段（若未 done）。
     if (!m_doneSeen && !m_streamJson && status == 200 && reply->error() == QNetworkReply::NoError &&
         !tail.isEmpty()) {
         processSseChunk(tail);
@@ -381,21 +747,30 @@ void DshClient::onStreamFinished() {
     cleanupStreamReply();
 }
 
+// ── 历史 ─────────────────────────────────────────────────────────────────
+
 void DshClient::fetchHistory(const QString &entryRaw, int limit) {
     if (!m_conn.enabled) {
         emit operationFailed(QStringLiteral("history"), dshNotEnabledMessage());
         return;
     }
-    if (!m_historyReply.isNull() || !m_resolveReply.isNull())
+    if (!m_historyReply.isNull() || isBusy())
         return;
     const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
     const int clamped = qBound(1, limit, 200);
+    m_historyEntry = entry;
+    m_historyLimit = clamped;
+    m_historyHealAttempted = false;
     const QString sessionId = m_sessions.value(entry);
     if (!sessionId.isEmpty()) {
+        m_sessionTitle = m_titles.value(entry);
+        m_sessionSlotName = m_slots.value(entry);
+        m_sessionCardName = m_cards.value(entry);
+        emit sessionResolved(entry, sessionId, m_sessionTitle, m_sessionSlotName, m_sessionCardName);
         startHistory(entry, sessionId, clamped);
         return;
     }
-    m_pendingHistoryLimit = clamped;
+    m_resolveEntry = entry;
     startResolve(entry, ResolvePurpose::History);
 }
 
@@ -424,10 +799,16 @@ void DshClient::onHistoryFinished() {
     const QString path = reply->url().path();
     reply->deleteLater();
     if (status != 200 || networkError != QNetworkReply::NoError) {
-        emit operationFailed(QStringLiteral("history"),
-                             status > 0 ? dsh::errorMessageFromHttp(status, path,
-                                                                    QString::fromUtf8(raw), errorString)
-                                        : networkErrorText(path, 0, errorString));
+        const QString message = status > 0
+            ? dsh::errorMessageFromHttp(status, path, QString::fromUtf8(raw), errorString)
+            : networkErrorText(path, 0, errorString);
+        if (!m_historyHealAttempted && isMissingSessionMessage(message) && !m_historyEntry.isEmpty()) {
+            m_historyHealAttempted = true;
+            qWarning().noquote() << "DSH 历史会话缺失，重置入口会话映射后重试：" << m_historyEntry << message;
+            startReset(m_historyEntry, ResetPurpose::History);
+            return;
+        }
+        emit operationFailed(QStringLiteral("history"), message);
         return;
     }
     const QJsonDocument doc = QJsonDocument::fromJson(raw);

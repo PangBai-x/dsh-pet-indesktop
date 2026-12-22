@@ -18,6 +18,7 @@
 #include "core/Config.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
+#include "core/FileInterpret.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
@@ -234,6 +235,31 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
               chatWindow.sessionContextText().contains(QStringLiteral("角色：大肥鱼")) &&
               chatWindow.transcriptPlainText().contains(QStringLiteral("鲸鱼娘：在的")),
           QStringLiteral("对话窗：连接状态 / 档角色会话标题 / 流式转写"));
+
+    // ---- M2b-2：文件解读 / 图片附件限制 ----
+    check(pet::fileinterpret::isInterpretableTextFile(QStringLiteral("a.txt")) &&
+              pet::fileinterpret::isSupportedImageFile(QStringLiteral("a.png")) &&
+              !pet::fileinterpret::isInterpretableTextFile(QStringLiteral("a.png")),
+          QStringLiteral("文件解读/图片类型分类"));
+    const QString samplePath = QDir(testDataDir).filePath(QStringLiteral("sample.txt"));
+    {
+        QFile sample(samplePath);
+        if (sample.open(QIODevice::WriteOnly))
+            sample.write("hello whale");
+    }
+    const pet::fileinterpret::Bundle sampleBundle = pet::fileinterpret::buildRequest({samplePath});
+    check(sampleBundle.ok() && sampleBundle.chars == 11 &&
+              sampleBundle.userText.contains(QStringLiteral("【文件：sample.txt】")) &&
+              sampleBundle.userText.contains(QStringLiteral("hello whale")) &&
+              sampleBundle.userText.contains(pet::fileinterpret::interpretInstruction()),
+          QStringLiteral("文件解读请求拼装：清单+内容+指令"));
+    pet::ChatWindow dropWindow;
+    QString dropError;
+    check(dropWindow.addImageData(QStringLiteral("x.png"), QByteArray("PNG"), &dropError) &&
+              dropWindow.pendingImages().size() == 1 && !dropWindow.addImageData(QStringLiteral("e.png"), QByteArray(), &dropError),
+          QStringLiteral("对话窗待发送图片附件的加入与空图拒绝"));
+    dropWindow.clearPendingImages();
+    check(pet::Config::defaults().fileInterpretEnabled, QStringLiteral("文件解读默认开启"));
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));
 

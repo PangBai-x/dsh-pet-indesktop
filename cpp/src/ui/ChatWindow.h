@@ -15,6 +15,9 @@ namespace pet {
 /// 对话窗（M2b）：展示 DSH 历史与流式回复、工具活动行、错误提示；
 /// 输入框发送/停止由控制器转给 DshClient。
 ///
+/// M2b-2：拖入图片文件 / 从剪贴板粘贴图片 → 作为待发送附件随下一条消息发出；
+/// 拖入文本文件 → 通过 `interpretFilesRequested` 交给控制器走 pet-files 文件解读。
+///
 /// 本窗只做界面：不联网、不持有配置；连接状态与结果由 AppController 驱动。
 class ChatWindow : public QDialog {
     Q_OBJECT
@@ -46,6 +49,15 @@ public:
     void setBusy(bool busy);
     bool isBusy() const { return m_busy; }
 
+    // ---- 待发送图片附件（最多 5 张、单张 ≤10 MiB）----
+    bool addImageFile(const QString &path, QString *error = nullptr);
+    bool addImageData(const QString &name, const QByteArray &bytes, QString *error = nullptr);
+    void clearPendingImages();
+    QList<dsh::ImageAttachment> pendingImages() const { return m_pendingImages; }
+
+    /// 处理本地路径（拖放 / 选择文件）：文本 → 请求解读；图片 → 加入待发送；其余提示。
+    void handlePaths(const QStringList &paths);
+
     void clearInput();
     void restoreInput(const QString &text);
     QString inputText() const;
@@ -58,24 +70,32 @@ public slots:
     void submitInput();
 
 signals:
-    void sendRequested(const QString &text);
+    void sendRequested(const QString &text, const QList<pet::dsh::ImageAttachment> &images);
     void stopRequested();
+    void interpretFilesRequested(const QStringList &paths);
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void appendBlock(const QString &html);
     void appendNoticeWithColor(const QString &text, const QString &color);
+    void updateAttachLabel();
 
     QLabel *m_connLabel = nullptr;
     QLabel *m_sessionLabel = nullptr;
     QTextBrowser *m_view = nullptr;
+    QLabel *m_attachLabel = nullptr;
     QLineEdit *m_input = nullptr;
     QPushButton *m_send = nullptr;
     QPushButton *m_stop = nullptr;
+    QPushButton *m_pickImage = nullptr;
     QLabel *m_status = nullptr;
 
+    QList<dsh::ImageAttachment> m_pendingImages;
     bool m_busy = false;
     bool m_replyOpen = false;
     bool m_hasContent = false;

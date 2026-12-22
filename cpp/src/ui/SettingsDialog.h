@@ -51,6 +51,7 @@ private:
     QLineEdit *m_dshBaseUrl = nullptr;
     QLineEdit *m_dshToken = nullptr;
     QLineEdit *m_dshEntry = nullptr;
+    QCheckBox *m_fileInterpret = nullptr;
 };
 
 }  // namespace pet

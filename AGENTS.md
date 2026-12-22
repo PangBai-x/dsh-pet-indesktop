@@ -233,14 +233,14 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.88` (`pet/__init__.py` `__version__`);
-  full pytest baseline **7479 passed / 0 failed / 15 skipped** (collected 7494,
-  full parallel rerun on 4.4.88, 2026-12-23, 189.5 s);
-  **v4.4.88 is NOT packaged and NO software Release exists** (old releases
+  grow a changelog here): version `v4.4.89` (`pet/__init__.py` `__version__`);
+  full pytest baseline **7481 passed / 0 failed / 15 skipped** (collected 7496,
+  full parallel rerun on 4.4.89, 2026-12-23, 174.5 s);
+  **v4.4.89 is NOT packaged and NO software Release exists** (old releases
   v4.4.61–v4.4.77 were withdrawn on 2026-12-22; only the `assets-v1` asset
   release remains; product name `dsh-pet-standalone`, data dir keeps the old
   name); license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + FFmpeg 8.1 LGPL `libvpx-vp9`, M2b-1) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + FFmpeg 8.1 LGPL `libvpx-vp9`, M2b-2) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -250,7 +250,12 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
-  (a000000) 4.4.88: C++ M2b-1 — DSH connection config (`chat.dsh` nested like old config.json),
+  (a0000000) 4.4.89: C++ M2b-2 — image attachments (attachment upload + messages.attachments),
+  file interpretation (text files -> pet-files entry, 18k char budget), two-phase forget-session
+  self-heal on missing session, per-entry session metadata + overview slot lookup; real DSH joint test
+  done against 192.168.1.170:3001 (health/resolve/history + one real send replied 收到。);
+  `--self-test` 64 PASS, Qt Test 35 passed + 1 skipped (real probe gated), deploy 158 MB / WS ~58 MB; see
+  `docs/PR-REPORT-CPP-REWRITE-M2B-2-4.4.89-2026-12-23.md`; (a000000) 4.4.88: C++ M2b-1 — DSH connection config (`chat.dsh` nested like old config.json),
   `DshProtocol` (SSE incremental parser, token/tool/done/error mapping, history projection, URL/entry
   normalisation) + `DshClient` (Qt Network: resolve session, stream messages, fetch history, cancel,
   duplicate JSON, explicit errors) + `ChatWindow` (connection/slot/card/title header, streaming transcript,
@@ -295,6 +300,7 @@ permission rather than treating errno 1 as a product failure.
   `dafeiyu-2.0.0-640x360.zip` still installs and its card reads 海沫 · dafeiyu-2.0.0;
   (e) 4.4.78: with DSH unreachable the AI chat shows empty state (no cached
   conversations) and switching sessions no longer freezes the window — reports
+  `docs/PR-REPORT-CPP-REWRITE-M2B-2-4.4.89-2026-12-23.md`,
   `docs/PR-REPORT-CPP-REWRITE-M2B-4.4.88-2026-12-23.md`,
   `docs/PR-REPORT-CPP-REWRITE-M2A-4.4.87-2026-12-23.md`,
   `docs/PR-REPORT-CPP-REWRITE-M1-4.4.86-2026-12-23.md`,

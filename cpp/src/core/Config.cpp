@@ -59,6 +59,8 @@ QJsonObject Config::toJson() const {
     chat.insert(QStringLiteral("enabled"), chatEnabled);
     chat.insert(QStringLiteral("dsh"), dsh);
     root.insert(QStringLiteral("chat"), chat);
+    root.insert(QStringLiteral("file_interpret"),
+                QJsonObject{{QStringLiteral("enabled"), fileInterpretEnabled}});
     return root;
 }
 
@@ -170,6 +172,12 @@ Config Config::fromJson(const QJsonObject &obj) {
             if (dsh.value(QStringLiteral("entry")).isString())
                 cfg.dshEntry = dsh::normalizeEntry(dsh.value(QStringLiteral("entry")).toString());
         }
+    }
+    const QJsonValue interpretValue = obj.value(QStringLiteral("file_interpret"));
+    if (interpretValue.isObject()) {
+        const QJsonValue enabled = interpretValue.toObject().value(QStringLiteral("enabled"));
+        if (enabled.isBool())
+            cfg.fileInterpretEnabled = enabled.toBool();
     }
     return cfg;
 }
