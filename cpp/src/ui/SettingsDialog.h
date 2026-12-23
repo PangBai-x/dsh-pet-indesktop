@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QHash>
 
 #include "core/Config.h"
 #include "ui/UiTheme.h"
@@ -19,6 +20,8 @@ class QStackedWidget;
 class QVBoxLayout;
 
 namespace pet {
+
+class MenuLayoutEditor;
 
 /// 设置窗（M2a）：角色、点击音效（开关/音量）、点击自言自语、自动自言自语
 /// （开关/间隔/气泡时长/台词）、行为（拖拽物理/甩出力度/禁止自动走动）。
@@ -73,6 +76,17 @@ private:
     int translationCardIndex(const QString &id) const;
     QList<TranslationCard> m_translationCards;
     QStringList m_removedTranslationIds;
+    // ---- 菜单（M4-T21）：菜单外观 + 菜单编排 ----
+    QComboBox *m_menuTheme = nullptr;
+    QComboBox *m_menuDensity = nullptr;
+    QComboBox *m_menuRadius = nullptr;
+    QComboBox *m_menuFont = nullptr;
+    QComboBox *m_menuFontSize = nullptr;
+    QCheckBox *m_menuTranslucent = nullptr;
+    QDoubleSpinBox *m_menuOpacity = nullptr;
+    QHash<QString, QLineEdit *> m_menuColorEdits;
+    MenuLayoutEditor *m_menuEditor = nullptr;
+
     QComboBox *m_translationAdd = nullptr;
     QWidget *m_translationListHost = nullptr;
     QVBoxLayout *m_translationListLayout = nullptr;

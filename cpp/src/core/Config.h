@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringList>
 
+#include "core/MenuAppearance.h"
+
 namespace pet {
 
 /// 截图翻译供应商条目（M4-T20，移植自旧版 D93 形态）：同一家可以重复添加
@@ -162,6 +164,12 @@ struct Config {
     /// 截图翻译供应商（M4-T20，旧版 config.json `translation.providers` 嵌套；
     /// 出厂默认空列表——新装用户自己点「添加」，密钥不入配置只存钥匙串）。
     QList<TranslationProvider> translationProviders;
+    /// 右键菜单布局覆写（M4-T21，旧版 `context_menu_layout`）：空对象 = 用内置
+    /// 默认布局 `modern-default-v1`。非空是 `{schema_version:1, layout_id:"user",
+    /// nodes:[...]}`（见 core/MenuLayout.h）。
+    QJsonObject menuLayout;
+    /// 右键菜单外观（M4-T21，旧版 `context_menu_appearance` 同名同形）。
+    MenuAppearance menuAppearance;
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

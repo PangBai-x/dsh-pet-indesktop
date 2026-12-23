@@ -1,6 +1,7 @@
 #include "ui/SettingsDialog.h"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -10,6 +11,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QFrame>
 #include <QJsonDocument>
@@ -37,10 +39,12 @@
 #include "core/EdgeTts.h"
 #include "core/Festival.h"
 #include "core/HotkeySpec.h"
+#include "core/MenuLayout.h"
 #include "core/Physics.h"
 #include "core/TranslateService.h"
 #include "platform/AutoStart.h"
 #include "platform/SecretStore.h"
+#include "ui/MenuLayoutEditor.h"
 
 #ifndef PET_CPP_VERSION
 #define PET_CPP_VERSION "unknown"
@@ -132,6 +136,44 @@ private:
     QString m_previous;
 };
 
+/// 菜单字体下拉（M4-T21）：首次展开才枚举系统字体库（旧版「字体多时首帧阻塞数秒」的
+/// 同款惰性口径），未展开直接保存时保留当前自定义字体不静默重置。
+class LazyFontCombo : public QComboBox {
+public:
+    explicit LazyFontCombo(QWidget *parent = nullptr) : QComboBox(parent) {
+        addItem(QStringLiteral("系统默认"), QStringLiteral("system"));
+    }
+
+    /// 预置一个当前字体值（配置里已有的字体；不触发枚举）。
+    void preselect(const QString &family) {
+        if (family.isEmpty() || family == QLatin1String("system"))
+            return;
+        if (findData(family) < 0)
+            addItem(family, family);
+        setCurrentIndex(findData(family));
+    }
+
+    void showPopup() override {
+        if (!m_populated) {
+            m_populated = true;
+            const QString current = currentData().toString();
+            for (const QString &family : QFontDatabase::families()) {
+                if (family.compare(QLatin1String("system"), Qt::CaseInsensitive) == 0)
+                    continue;
+                if (findData(family) < 0)
+                    addItem(family, family);
+            }
+            const int index = findData(current);
+            if (index >= 0)
+                setCurrentIndex(index);
+        }
+        QComboBox::showPopup();
+    }
+
+private:
+    bool m_populated = false;
+};
+
 /// 空表单容器：QFormLayout 由调用方直接安装到该 widget（一个 widget 只能有一个
 /// layout，这里不能再预设 QVBoxLayout，否则表单布局安装失败、控件全部失控）。
 QWidget *formHost(QWidget *parent) {
@@ -220,8 +262,9 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     m_sidebar = new QListWidget(sidebarPane);
     m_sidebar->setObjectName(QStringLiteral("settingsSidebar"));
     for (const QString &label : {QStringLiteral("常规"), QStringLiteral("桌宠行为"),
-                                 QStringLiteral("互动"), QStringLiteral("DSH 连接"),
-                                 QStringLiteral("功能"), QStringLiteral("更新与关于")})
+                                 QStringLiteral("互动"), QStringLiteral("菜单"),
+                                 QStringLiteral("DSH 连接"), QStringLiteral("功能"),
+                                 QStringLiteral("更新与关于")})
         m_sidebar->addItem(label);
     sideLayout->addWidget(m_sidebar, 1);  // 列表吃满剩余高度（全部分类可见）
     body->addWidget(sidebarPane);
@@ -512,6 +555,141 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             {makeCard(QStringLiteral("点击与音效"), clickHost),
              makeCard(QStringLiteral("自言自语"), talkHost),
              makeCard(QStringLiteral("全局快捷键"), hotkeyHost)}));
+    }
+
+    // ════ 菜单：菜单外观 + 菜单编排（M4-T21，旧版「菜单」页外观/内容与布局口径）════
+    {
+        const MenuAppearance appearance = current.menuAppearance;
+
+        QWidget *appearanceHost = formHost(this);
+        auto *appearanceForm = new QFormLayout(appearanceHost);
+        m_menuTheme = new QComboBox(appearanceHost);
+        m_menuTheme->setObjectName(QStringLiteral("menuThemeSelect"));
+        m_menuTheme->addItem(QStringLiteral("跟随角色主题"), QStringLiteral("theme"));
+        m_menuTheme->addItem(QStringLiteral("跟随系统"), QStringLiteral("system"));
+        m_menuTheme->addItem(QStringLiteral("浅色"), QStringLiteral("light"));
+        m_menuTheme->addItem(QStringLiteral("深色"), QStringLiteral("dark"));
+        m_menuTheme->setCurrentIndex(qMax(0, m_menuTheme->findData(appearance.theme)));
+        appearanceForm->addRow(QStringLiteral("颜色主题"), m_menuTheme);
+        appearanceForm->addRow(makeHint(QStringLiteral(
+            "「跟随角色主题」= 菜单配色随角色（大肥鱼蓝白 / 小克橙白）；选浅色/深色/跟随系统时"
+            "改用下面浅色/深色主题的三色配色。")));
+
+        m_menuDensity = new QComboBox(appearanceHost);
+        m_menuDensity->setObjectName(QStringLiteral("menuDensitySelect"));
+        m_menuDensity->addItem(QStringLiteral("紧凑"), QStringLiteral("compact"));
+        m_menuDensity->addItem(QStringLiteral("标准"), QStringLiteral("standard"));
+        m_menuDensity->addItem(QStringLiteral("宽松"), QStringLiteral("spacious"));
+        m_menuDensity->setCurrentIndex(qMax(0, m_menuDensity->findData(appearance.density)));
+        appearanceForm->addRow(QStringLiteral("菜单密度"), m_menuDensity);
+
+        m_menuRadius = new QComboBox(appearanceHost);
+        m_menuRadius->setObjectName(QStringLiteral("menuRadiusSelect"));
+        for (int radius : {8, 12, 16, 18})
+            m_menuRadius->addItem(QStringLiteral("%1 px").arg(radius), radius);
+        if (m_menuRadius->findData(appearance.cornerRadius) < 0)
+            m_menuRadius->addItem(QStringLiteral("%1 px").arg(appearance.cornerRadius),
+                                  appearance.cornerRadius);
+        m_menuRadius->setCurrentIndex(qMax(0, m_menuRadius->findData(appearance.cornerRadius)));
+        appearanceForm->addRow(QStringLiteral("圆角大小"), m_menuRadius);
+
+        auto *fontCombo = new LazyFontCombo(appearanceHost);
+        fontCombo->setObjectName(QStringLiteral("menuFontSelect"));
+        fontCombo->preselect(appearance.uiFont);
+        m_menuFont = fontCombo;
+        appearanceForm->addRow(QStringLiteral("UI 字体"), m_menuFont);
+
+        m_menuFontSize = new QComboBox(appearanceHost);
+        m_menuFontSize->setObjectName(QStringLiteral("menuFontSizeSelect"));
+        for (int size = 10; size <= 18; ++size)
+            m_menuFontSize->addItem(QStringLiteral("%1 px").arg(size), size);
+        m_menuFontSize->setCurrentIndex(qMax(0, m_menuFontSize->findData(appearance.uiFontSize)));
+        appearanceForm->addRow(QStringLiteral("UI 字号"), m_menuFontSize);
+
+        auto *translucentRow = new QWidget(appearanceHost);
+        auto *translucentLayout = new QHBoxLayout(translucentRow);
+        translucentLayout->setContentsMargins(0, 0, 0, 0);
+        translucentLayout->setSpacing(10);
+        m_menuTranslucent = new QCheckBox(QStringLiteral("半透明菜单"), translucentRow);
+        m_menuTranslucent->setChecked(appearance.translucent);
+        translucentLayout->addWidget(m_menuTranslucent);
+        translucentLayout->addWidget(new QLabel(QStringLiteral("表面不透明度"), translucentRow));
+        m_menuOpacity = new QDoubleSpinBox(translucentRow);
+        m_menuOpacity->setRange(0.72, 1.0);
+        m_menuOpacity->setSingleStep(0.02);
+        m_menuOpacity->setDecimals(2);
+        m_menuOpacity->setValue(appearance.opacity);
+        m_menuOpacity->setEnabled(appearance.translucent);
+        translucentLayout->addWidget(m_menuOpacity);
+        translucentLayout->addStretch(1);
+        connect(m_menuTranslucent, &QCheckBox::toggled, m_menuOpacity, &QWidget::setEnabled);
+        appearanceForm->addRow(translucentRow);
+
+        auto addColorRows = [&](const QString &sectionTitle, const QString &prefix,
+                                const QString &bg, const QString &fg, const QString &hover) {
+            QWidget *host = formHost(this);
+            auto *form = new QFormLayout(host);
+            const struct {
+                QString label;
+                QString key;
+                QString value;
+            } rows[] = {
+                {QStringLiteral("背景色"), prefix + QStringLiteral("_background"), bg},
+                {QStringLiteral("文字色"), prefix + QStringLiteral("_foreground"), fg},
+                {QStringLiteral("悬停色"), prefix + QStringLiteral("_hover"), hover},
+            };
+            for (const auto &row : rows) {
+                auto *line = new QWidget(host);
+                auto *lineLayout = new QHBoxLayout(line);
+                lineLayout->setContentsMargins(0, 0, 0, 0);
+                lineLayout->setSpacing(6);
+                auto *edit = new QLineEdit(row.value, line);
+                edit->setObjectName(QStringLiteral("menuColor_") + row.key);
+                edit->setMaximumWidth(110);
+                edit->setPlaceholderText(QStringLiteral("#rrggbb"));
+                auto *pick = new QPushButton(QStringLiteral("选色…"), line);
+                pick->setAutoDefault(false);
+                pick->setDefault(false);
+                lineLayout->addWidget(edit);
+                lineLayout->addWidget(pick);
+                lineLayout->addStretch(1);
+                connect(pick, &QPushButton::clicked, this, [this, edit]() {
+                    const QColor initial(edit->text().trimmed());
+                    const QColor picked = QColorDialog::getColor(
+                        initial.isValid() ? initial : QColor(Qt::white), this,
+                        QStringLiteral("选择菜单颜色"));
+                    if (picked.isValid())
+                        edit->setText(picked.name());
+                });
+                m_menuColorEdits.insert(row.key, edit);
+                form->addRow(row.label, line);
+            }
+            return makeCard(sectionTitle, host);
+        };
+        QWidget *lightCard = addColorRows(QStringLiteral("浅色主题"),
+                                          QStringLiteral("light"), appearance.lightBackground,
+                                          appearance.lightForeground, appearance.lightHover);
+        QWidget *darkCard = addColorRows(QStringLiteral("深色主题"), QStringLiteral("dark"),
+                                         appearance.darkBackground, appearance.darkForeground,
+                                         appearance.darkHover);
+
+        // 菜单编排：可视化树编辑 + 右侧实时预览
+        auto *editorHost = formHost(this);
+        auto *editorLayout = new QVBoxLayout(editorHost);
+        editorLayout->setContentsMargins(0, 0, 0, 0);
+        editorLayout->setSpacing(8);
+        editorLayout->addWidget(makeHint(QStringLiteral(
+            "左边编辑右键菜单的显示项、顺序、名称与子菜单，右边是实时预览。"
+            "保存后立即生效；「恢复默认」回到内置菜单。")));
+        m_menuEditor = new MenuLayoutEditor(editorHost);
+        m_menuEditor->setObjectName(QStringLiteral("menuLayoutEditor"));
+        m_menuEditor->setLayoutOverride(current.menuLayout);
+        editorLayout->addWidget(m_menuEditor);
+
+        m_pages->addWidget(makePage(
+            QStringLiteral("菜单"),
+            {makeCard(QStringLiteral("菜单外观"), appearanceHost), lightCard, darkCard,
+             makeCard(QStringLiteral("菜单编排"), editorHost)}));
     }
 
     // ════ DSH 连接：AI 对话 + 回复朗读（旧版朗读行在 DSH 域）════
@@ -1298,6 +1476,38 @@ void SettingsDialog::accept() {
                 secret::removeSecret(secret::secretRefFor(removedId));
         }
         m_removedTranslationIds.clear();
+    }
+
+    // 菜单外观 + 菜单编排（M4-T21）：外观按控件收集；布局与默认等价时编辑器返回空=无覆写。
+    {
+        const MenuAppearance defaults;
+        out.menuAppearance.theme = m_menuTheme->currentData().toString();
+        out.menuAppearance.density = m_menuDensity->currentData().toString();
+        out.menuAppearance.cornerRadius = m_menuRadius->currentData().toInt();
+        out.menuAppearance.uiFont = m_menuFont->currentData().toString();
+        out.menuAppearance.uiFontSize = m_menuFontSize->currentData().toInt();
+        out.menuAppearance.translucent = m_menuTranslucent->isChecked();
+        out.menuAppearance.opacity = qBound(0.72, m_menuOpacity->value(), 1.0);
+        out.menuAppearance.lightBackground = MenuAppearance::cleanColor(
+            m_menuColorEdits.value(QStringLiteral("light_background"))->text(),
+            defaults.lightBackground);
+        out.menuAppearance.lightForeground = MenuAppearance::cleanColor(
+            m_menuColorEdits.value(QStringLiteral("light_foreground"))->text(),
+            defaults.lightForeground);
+        out.menuAppearance.lightHover = MenuAppearance::cleanColor(
+            m_menuColorEdits.value(QStringLiteral("light_hover"))->text(),
+            defaults.lightHover);
+        out.menuAppearance.darkBackground = MenuAppearance::cleanColor(
+            m_menuColorEdits.value(QStringLiteral("dark_background"))->text(),
+            defaults.darkBackground);
+        out.menuAppearance.darkForeground = MenuAppearance::cleanColor(
+            m_menuColorEdits.value(QStringLiteral("dark_foreground"))->text(),
+            defaults.darkForeground);
+        out.menuAppearance.darkHover = MenuAppearance::cleanColor(
+            m_menuColorEdits.value(QStringLiteral("dark_hover"))->text(),
+            defaults.darkHover);
+        out.menuLayout =
+            m_menuEditor != nullptr ? m_menuEditor->layoutOverride() : QJsonObject();
     }
 
     // 开机自启（M4-T10-1）：即时写系统（注册表），不走 Config。失败显式提示。

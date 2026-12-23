@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QComboBox>
+#include <QTreeWidget>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -35,12 +36,15 @@
 #include "core/MemoryTrim.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
+#include "core/MenuLayout.h"
+#include "core/MenuAppearance.h"
 #include "core/Physics.h"
 #include "core/QuietMode.h"
 #include "core/TranslateService.h"
 #include "core/Updater.h"
 #include "ui/ChatWindow.h"
 #include "ui/SelectionOverlay.h"
+#include "ui/MenuLayoutEditor.h"
 #include "ui/TranslatePanel.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
@@ -176,6 +180,12 @@ private slots:
     void secretStoreRoundTrip();
     void translatePanelShowsResult();
     void settingsDialogTranslationSection();
+    // M4-T21 菜单布局编辑器 + 菜单外观
+    void menuLayoutResolve();
+    void menuLayoutLegacyShapes();
+    void menuAppearanceCleanAndStyle();
+    void configMenuRoundTrip();
+    void menuLayoutEditorOperations();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1073,7 +1083,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.15"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.16"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -2559,6 +2569,462 @@ void TestCore::settingsDialogTranslationSection() {
     QCOMPARE(captured.translationProviders.at(0).cred, QStringLiteral("app-1"));
     QCOMPARE(captured.translationProviders.at(1).id, QStringLiteral("aliyun"));
     QCOMPARE(captured.translationProviders.at(1).type, QStringLiteral("aliyun"));
+}
+
+void TestCore::menuLayoutResolve() {
+    using namespace pet::menulayout;
+    const QSet<QString> all = registeredIds();
+    QVERIFY(all.contains(QStringLiteral("ojingjing")));
+    QVERIFY(all.contains(QStringLiteral("modern_settings")));
+    QCOMPARE(defaultLabel(QStringLiteral("chat")), QStringLiteral("AI 对话"));
+    QCOMPARE(defaultLabel(QStringLiteral("modern_settings")), QStringLiteral("桌宠设置"));
+    QCOMPARE(defaultLabel(QStringLiteral("voice_chime_toggle")), QStringLiteral("语音报时"));
+
+    // 默认布局：无覆写 → source=default，首项厉害了我的鲸，含现代设置与退出
+    const Resolved dflt = resolve(QJsonObject(), all);
+    QCOMPARE(dflt.source, QStringLiteral("default"));
+    QVERIFY(dflt.diagnostics.isEmpty());
+    QCOMPARE(dflt.nodes.first().id, QStringLiteral("ojingjing"));
+    QCOMPARE(dflt.nodes.last().id, QStringLiteral("quit"));
+    QCOMPARE(dflt.nodes.at(dflt.nodes.size() - 2).id, QStringLiteral("modern_settings"));
+
+    // 可用集过滤：彩蛋关闭 → ojingjing 不出现（不得以 disabled 占位）
+    QSet<QString> noEgg = all;
+    noEgg.remove(QStringLiteral("ojingjing"));
+    const Resolved filtered = resolve(QJsonObject(), noEgg);
+    for (const Node &node : filtered.nodes)
+        QVERIFY(node.id != QLatin1String("ojingjing"));
+    QVERIFY(!filtered.nodes.isEmpty());
+    QVERIFY(filtered.nodes.last().id != QLatin1String("separator"));
+
+    // 用户覆写：隐藏 chat + 改名 look_screen → 生效
+    QList<Node> nodes = defaultNodes();
+    for (Node &node : nodes) {
+        if (node.id == QLatin1String("chat"))
+            node.visible = false;
+        if (node.id == QLatin1String("look_screen"))
+            node.alias = QStringLiteral("看看我在干嘛");
+    }
+    const Resolved user = resolve(toOverrideLayout(nodes), all);
+    QCOMPARE(user.source, QStringLiteral("user"));
+    bool sawChat = false, sawAlias = false;
+    for (const Node &node : user.nodes) {
+        if (node.id == QLatin1String("chat"))
+            sawChat = true;
+        if (node.id == QLatin1String("look_screen") && node.alias == QStringLiteral("看看我在干嘛"))
+            sawAlias = true;
+    }
+    QVERIFY(!sawChat);
+    QVERIFY(sawAlias);
+
+    // 未知动作丢弃 + 规范化诊断
+    QList<Node> unknownNodes = defaultNodes();
+    Node bogus;
+    bogus.type = QString::fromLatin1(kTypeAction);
+    bogus.id = QStringLiteral("nope");
+    unknownNodes.insert(1, bogus);
+    const Resolved dropped = resolve(toOverrideLayout(unknownNodes), all);
+    QCOMPARE(dropped.source, QStringLiteral("normalized"));
+    QVERIFY(dropped.normalization.contains(QStringLiteral("unknown-action:nope")));
+    for (const Node &node : dropped.nodes)
+        QVERIFY(node.id != QLatin1String("nope"));
+
+    // 重复动作 → 回退安全集（只有桌宠设置+退出）
+    QList<Node> dup = defaultNodes();
+    Node again;
+    again.type = QString::fromLatin1(kTypeAction);
+    again.id = QStringLiteral("chat");
+    dup.append(again);
+    const Resolved dupResolved = resolve(toOverrideLayout(dup), all);
+    QCOMPARE(dupResolved.source, QStringLiteral("fallback"));
+    QCOMPARE(dupResolved.diagnostics, (QStringList{QStringLiteral("duplicate-action:chat")}));
+    QCOMPARE(dupResolved.nodes.size(), 2);
+    QCOMPARE(dupResolved.nodes.at(0).id, QStringLiteral("modern_settings"));
+    QCOMPARE(dupResolved.nodes.at(1).id, QStringLiteral("quit"));
+
+    // 二层子菜单 → 回退安全集
+    QList<Node> nested;
+    Node outer;
+    outer.type = QString::fromLatin1(kTypeSubmenu);
+    outer.id = QStringLiteral("outer");
+    outer.label = QStringLiteral("外层");
+    Node inner = outer;
+    inner.id = QStringLiteral("inner");
+    inner.label = QStringLiteral("内层");
+    inner.children.clear();
+    outer.children.append(inner);
+    nested.append(outer);
+    nested.append(defaultNodes().at(0));
+    const Resolved nestedResolved = resolve(toOverrideLayout(nested), all);
+    QCOMPARE(nestedResolved.source, QStringLiteral("fallback"));
+    QVERIFY(nestedResolved.diagnostics.join(QLatin1Char(',')).contains(
+        QStringLiteral("submenu-depth-exceeded:inner")));
+
+    // schema 版本不对 → 回退
+    QJsonObject wrongSchema = toOverrideLayout(defaultNodes());
+    wrongSchema.insert(QStringLiteral("schema_version"), 2);
+    const Resolved schemaResolved = resolve(wrongSchema, all);
+    QCOMPARE(schemaResolved.source, QStringLiteral("fallback"));
+    QVERIFY(schemaResolved.diagnostics.first().startsWith(QStringLiteral("unsupported-schema:")));
+
+    // 必需动作被藏/删：恢复并记 normalization
+    QList<Node> onlyChat;
+    Node chat;
+    chat.type = QString::fromLatin1(kTypeAction);
+    chat.id = QStringLiteral("chat");
+    onlyChat.append(chat);
+    const Resolved restored = resolve(toOverrideLayout(onlyChat), all);
+    QCOMPARE(restored.source, QStringLiteral("normalized"));
+    QVERIFY(restored.normalization.contains(
+        QStringLiteral("required-action-restored:modern_settings")));
+    QVERIFY(restored.normalization.contains(QStringLiteral("required-action-restored:quit")));
+    // 旧覆写缺席的其它默认动作也按锚点补回（旧版 merge 语义），必需项补在末尾
+    QVERIFY(restored.normalization.contains(QStringLiteral("default-action-added:ojingjing")));
+    bool hasChat = false, hasSettings = false, hasQuit = false;
+    for (const Node &node : restored.nodes) {
+        if (node.id == QLatin1String("chat"))
+            hasChat = true;
+        if (node.id == QLatin1String("modern_settings"))
+            hasSettings = true;
+        if (node.id == QLatin1String("quit"))
+            hasQuit = true;
+    }
+    QVERIFY(hasChat && hasSettings && hasQuit);
+    QCOMPARE(restored.nodes.last().id, QStringLiteral("quit"));
+
+    // 旧覆写缺少「后来新增的默认动作」→ 自动补回（weather）
+    QList<Node> older = defaultNodes();
+    for (int i = older.size() - 1; i >= 0; --i) {
+        if (older.at(i).id == QLatin1String("weather"))
+            older.removeAt(i);
+    }
+    const Resolved merged = resolve(toOverrideLayout(older), all);
+    bool sawWeather = false;
+    for (const Node &node : merged.nodes)
+        if (node.id == QLatin1String("weather"))
+            sawWeather = true;
+    QVERIFY(sawWeather);
+    QVERIFY(merged.normalization.contains(QStringLiteral("default-action-added:weather")));
+}
+
+void TestCore::menuLayoutLegacyShapes() {
+    using namespace pet::menulayout;
+    // section 隐式分段 → 显式分割线节点（旧版布局升级）
+    const QJsonObject legacy = QJsonDocument::fromJson(QStringLiteral(R"({
+        "schema_version": 1, "layout_id": "user",
+        "nodes": [
+            {"type":"action","id":"chat","visible":true,"section":"interaction"},
+            {"type":"action","id":"look_screen","visible":true,"section":"interaction"},
+            {"type":"action","id":"weather","visible":true,"section":"tools"},
+            {"type":"action","id":"modern_settings","visible":true,"section":"system"},
+            {"type":"action","id":"quit","visible":true,"section":"system"}
+        ]})").toUtf8()).object();
+    const QJsonObject upgraded = materializeImplicitSeparators(legacy);
+    const QList<Node> nodes = parseNodes(upgraded);
+    // 5 个动作 + interaction→tools、tools→system 两条隐式分段分割线 = 7 个节点
+    QCOMPARE(nodes.size(), 7);
+    QCOMPARE(nodes.at(2).type, QStringLiteral("separator"));
+    QVERIFY(nodes.at(2).id.startsWith(QStringLiteral("user.separator-")));
+    QCOMPARE(nodes.at(3).id, QStringLiteral("weather"));
+    QCOMPARE(nodes.at(4).type, QStringLiteral("separator"));
+    // 幂等：已有显式分割线不再加
+    QCOMPARE(parseNodes(materializeImplicitSeparators(upgraded)).size(), 7);
+
+    // 退役动作 mouse_through 读入即丢
+    const QJsonObject removed = QJsonDocument::fromJson(QStringLiteral(R"({
+        "schema_version": 1, "layout_id": "user",
+        "nodes": [
+            {"type":"action","id":"chat","visible":true},
+            {"type":"action","id":"mouse_through","visible":true},
+            {"type":"action","id":"modern_settings","visible":true},
+            {"type":"action","id":"quit","visible":true}
+        ]})").toUtf8()).object();
+    const QJsonObject cleaned = sanitizeOverride(removed);
+    const QList<Node> cleanedNodes = parseNodes(cleaned);
+    QCOMPARE(cleanedNodes.size(), 3);
+    for (const Node &node : cleanedNodes)
+        QVERIFY(node.id != QLatin1String("mouse_through"));
+
+    // 空/坏形状 → 空覆写（回落默认布局）
+    QVERIFY(sanitizeOverride(QJsonObject()).isEmpty());
+    QVERIFY(sanitizeOverride(QJsonDocument::fromJson("{\"nodes\": 1}").object()).isEmpty());
+    QVERIFY(toOverrideLayout(defaultNodes()).value(QStringLiteral("layout_id")).toString()
+            == QStringLiteral("user"));
+    QVERIFY(nodesEqual(defaultNodes(), editableNodes(QJsonObject())));
+    // editableNodes：旧覆写 → 物化 + 补新默认动作
+    const QList<Node> editable = editableNodes(legacy);
+    QVERIFY(editable.size() > 5);
+    for (const Node &node : editable)
+        QVERIFY(node.type != QLatin1String("separator")
+                || node.id.startsWith(QStringLiteral("user.separator-"))
+                || node.id.startsWith(QStringLiteral("default.separator-")));
+}
+
+void TestCore::menuAppearanceCleanAndStyle() {
+    using pet::MenuAppearance;
+    const MenuAppearance defaults = MenuAppearance::defaults();
+    QCOMPARE(defaults.theme, QStringLiteral("theme"));
+    QCOMPARE(defaults.cornerRadius, 12);
+    QCOMPARE(defaults.opacity, 0.94);
+
+    // 旧版默认形状（theme=system）能读入；范围钳制 / 非法颜色回落 / 未知枚举回落
+    const QJsonObject legacy = QJsonDocument::fromJson(QStringLiteral(R"({
+        "theme":"system","density":"spacious","corner_radius":99,
+        "ui_font":"Microsoft YaHei UI","ui_font_size":5,"translucent":false,
+        "opacity":2.0,"light_background":"#ABCDEF","light_foreground":"red",
+        "light_hover":"#12345","dark_background":"#111111"
+    })").toUtf8()).object();
+    const MenuAppearance parsed = MenuAppearance::fromJson(legacy);
+    QCOMPARE(parsed.theme, QStringLiteral("system"));
+    QCOMPARE(parsed.density, QStringLiteral("spacious"));
+    QCOMPARE(parsed.cornerRadius, 18);
+    QCOMPARE(parsed.uiFont, QStringLiteral("Microsoft YaHei UI"));
+    QCOMPARE(parsed.uiFontSize, 10);
+    QVERIFY(!parsed.translucent);
+    QCOMPARE(parsed.opacity, 1.0);
+    QCOMPARE(parsed.lightBackground, QStringLiteral("#abcdef"));
+    QCOMPARE(parsed.lightForeground, defaults.lightForeground);
+    QCOMPARE(parsed.lightHover, defaults.lightHover);
+    QCOMPARE(parsed.darkBackground, QStringLiteral("#111111"));
+    QCOMPARE(parsed.darkHover, defaults.darkHover);
+    QCOMPARE(parsed.toJson().value(QStringLiteral("density")).toString(),
+             QStringLiteral("spacious"));
+
+    // 未知主题回落 theme；非对象回落全默认
+    QCOMPARE(MenuAppearance::fromJson(QJsonDocument::fromJson(
+                 "{\"theme\":\"neon\"}").object()).theme,
+             QStringLiteral("theme"));
+    QCOMPARE(MenuAppearance::fromJson(QJsonValue(42)).theme, QStringLiteral("theme"));
+    QCOMPARE(MenuAppearance::cleanColor(QStringLiteral("#GGGGGG"), QStringLiteral("#000000")),
+             QStringLiteral("#000000"));
+
+    // 样式：默认外观 == 单参重载；外观字段真的进入 QSS
+    const pet::uitheme::Theme theme = pet::uitheme::themeForCharacter(
+        QStringLiteral("dafeiyu"), QString(), QStringLiteral("大肥鱼"));
+    QCOMPARE(pet::uitheme::menuStyleSheet(theme),
+             pet::uitheme::menuStyleSheet(theme, MenuAppearance::defaults(), false));
+    const QString anime = pet::uitheme::menuStyleSheet(theme);
+    QVERIFY(anime.contains(theme.accent));
+
+    MenuAppearance custom = MenuAppearance::defaults();
+    custom.cornerRadius = 16;
+    custom.uiFontSize = 15;
+    custom.translucent = false;
+    const QString customAnime = pet::uitheme::menuStyleSheet(theme, custom, false);
+    QVERIFY(customAnime.contains(QStringLiteral("border-radius: 16px")));
+    QVERIFY(customAnime.contains(QStringLiteral("font-size: 15px")));
+    QVERIFY(customAnime.contains(QStringLiteral("background: #ffffff")));
+
+    // 深色主题：用 dark_background / dark_foreground，不再用角色主色
+    MenuAppearance dark = MenuAppearance::defaults();
+    dark.theme = QStringLiteral("dark");
+    dark.translucent = false;
+    dark.cornerRadius = 8;
+    dark.darkBackground = QStringLiteral("#101112");
+    dark.darkForeground = QStringLiteral("#f0f0f0");
+    const QString darkSheet = pet::uitheme::menuStyleSheet(theme, dark, false);
+    QVERIFY(darkSheet.contains(QStringLiteral("#101112")));
+    QVERIFY(darkSheet.contains(QStringLiteral("#f0f0f0")));
+    QVERIFY(darkSheet.contains(QStringLiteral("border-radius: 8px")));
+    QVERIFY(!darkSheet.contains(theme.accent));
+
+    // 跟随系统：systemDark 切换明暗
+    MenuAppearance system = MenuAppearance::defaults();
+    system.theme = QStringLiteral("system");
+    system.translucent = false;
+    const QString systemLight = pet::uitheme::menuStyleSheet(theme, system, false);
+    const QString systemDark = pet::uitheme::menuStyleSheet(theme, system, true);
+    QVERIFY(systemLight.contains(QStringLiteral("#ffffff")));
+    QVERIFY(systemDark.contains(QStringLiteral("#252525")));
+
+    // 半透明 + 不透明度 → rgba 背景
+    MenuAppearance translucent = MenuAppearance::defaults();
+    translucent.theme = QStringLiteral("light");
+    translucent.opacity = 0.8;
+    const QString sheet = pet::uitheme::menuStyleSheet(theme, translucent, false);
+    QVERIFY(sheet.contains(QStringLiteral("rgba(255, 255, 255, 204)")));
+
+    // 字体
+    QCOMPARE(pet::uitheme::menuFont(custom).pixelSize(), 15);
+}
+
+void TestCore::configMenuRoundTrip() {
+    pet::Config cfg = pet::Config::defaults();
+    QVERIFY(cfg.menuLayout.isEmpty());
+    QCOMPARE(cfg.menuAppearance.theme, QStringLiteral("theme"));
+    const QJsonObject jsonDefault = cfg.toJson();
+    QVERIFY(jsonDefault.value(QStringLiteral("context_menu_layout")).isNull());
+    QVERIFY(jsonDefault.value(QStringLiteral("context_menu_appearance")).isObject());
+
+    // 改布局 + 外观 → 往返
+    QList<pet::menulayout::Node> nodes = pet::menulayout::defaultNodes();
+    for (pet::menulayout::Node &node : nodes) {
+        if (node.id == QLatin1String("chat"))
+            node.visible = false;
+        if (node.id == QLatin1String("weather"))
+            node.alias = QStringLiteral("今天天气");
+    }
+    cfg.menuLayout = pet::menulayout::toOverrideLayout(nodes);
+    cfg.menuAppearance.theme = QStringLiteral("dark");
+    cfg.menuAppearance.density = QStringLiteral("compact");
+    cfg.menuAppearance.cornerRadius = 16;
+    cfg.menuAppearance.uiFont = QStringLiteral("Microsoft YaHei UI");
+    cfg.menuAppearance.uiFontSize = 16;
+    cfg.menuAppearance.translucent = false;
+    cfg.menuAppearance.opacity = 0.8;
+    cfg.menuAppearance.darkHover = QStringLiteral("#334455");
+    const QJsonObject json = cfg.toJson();
+    QVERIFY(json.value(QStringLiteral("context_menu_layout")).isObject());
+    const pet::Config round = pet::Config::fromJson(json);
+    QCOMPARE(round.menuAppearance.theme, QStringLiteral("dark"));
+    QCOMPARE(round.menuAppearance.density, QStringLiteral("compact"));
+    QCOMPARE(round.menuAppearance.cornerRadius, 16);
+    QCOMPARE(round.menuAppearance.uiFont, QStringLiteral("Microsoft YaHei UI"));
+    QCOMPARE(round.menuAppearance.uiFontSize, 16);
+    QVERIFY(!round.menuAppearance.translucent);
+    QCOMPARE(round.menuAppearance.opacity, 0.8);
+    QCOMPARE(round.menuAppearance.darkHover, QStringLiteral("#334455"));
+    const QList<pet::menulayout::Node> roundNodes = pet::menulayout::parseNodes(round.menuLayout);
+    bool chatHidden = false, weatherAliased = false;
+    for (const pet::menulayout::Node &node : roundNodes) {
+        if (node.id == QLatin1String("chat") && !node.visible)
+            chatHidden = true;
+        if (node.id == QLatin1String("weather") && node.alias == QStringLiteral("今天天气"))
+            weatherAliased = true;
+    }
+    QVERIFY(chatHidden);
+    QVERIFY(weatherAliased);
+
+    // 旧 config.json 导入键清单含菜单两键
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("context_menu_layout")));
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("context_menu_appearance")));
+}
+
+void TestCore::menuLayoutEditorOperations() {
+    using namespace pet::menulayout;
+    pet::MenuLayoutEditor editor;
+    QCOMPARE(editor.nodes().size(), defaultNodes().size());
+    QVERIFY(editor.layoutOverride().isEmpty());  // 默认布局 → 无覆写
+    QVERIFY(editor.previewWidget()->topLevelItemCount() > 0);
+
+    // 选中第 0 项（厉害了我的鲸）→ 隐藏 → 覆写非空、该项 visible=false
+    QTreeWidget *tree = editor.treeWidget();
+    tree->setCurrentItem(tree->topLevelItem(0));
+    editor.toggleSelectedVisible();
+    QVERIFY(!editor.nodes().at(0).visible);
+    const QJsonObject override = editor.layoutOverride();
+    QVERIFY(!override.isEmpty());
+    QCOMPARE(override.value(QStringLiteral("layout_id")).toString(), QStringLiteral("user"));
+    const QList<Node> saved = parseNodes(override);
+    QCOMPARE(saved.at(0).id, QStringLiteral("ojingjing"));
+    QVERIFY(!saved.at(0).visible);
+    // 预览里被隐藏的项不出现
+    bool previewHasOjingjing = false;
+    for (int i = 0; i < editor.previewWidget()->topLevelItemCount(); ++i) {
+        if (editor.previewWidget()->topLevelItem(i)->text(0) == QStringLiteral("厉害了我的鲸"))
+            previewHasOjingjing = true;
+    }
+    QVERIFY(!previewHasOjingjing);
+
+    // 恢复默认 → 空覆写
+    editor.resetToDefault();
+    QVERIFY(editor.layoutOverride().isEmpty());
+    QVERIFY(editor.nodes().at(0).visible);
+
+    // 上移/下移：选中第 1 项（分割线）下移一位 → 与 chat 互换
+    tree = editor.treeWidget();
+    tree->setCurrentItem(tree->topLevelItem(1));
+    const QString beforeSecond = editor.nodes().at(2).id;
+    editor.moveSelected(+1);
+    QCOMPARE(editor.nodes().at(1).id, beforeSecond);
+    QCOMPARE(editor.nodes().at(2).id, QStringLiteral("default.separator-profile"));
+    editor.moveSelected(-1);
+    QCOMPARE(editor.nodes().at(1).id, QStringLiteral("default.separator-profile"));
+
+    // 加分割线：选中第 0 项 → 其后插入 user.separator-N；再删掉 → 回到默认（空覆写）
+    tree = editor.treeWidget();
+    tree->setCurrentItem(tree->topLevelItem(0));
+    const int sizeBefore = editor.nodes().size();
+    editor.insertSeparator();
+    QCOMPARE(editor.nodes().size(), sizeBefore + 1);
+    QCOMPARE(editor.nodes().at(1).type, QStringLiteral("separator"));
+    QVERIFY(editor.nodes().at(1).id.startsWith(QStringLiteral("user.separator-")));
+    QVERIFY(!editor.layoutOverride().isEmpty());
+    // 选中仍是刚插入的分割线 → 删除
+    tree = editor.treeWidget();
+    QCOMPARE(tree->currentItem()->data(0, Qt::UserRole).toJsonObject()
+                 .value(QStringLiteral("id")).toString(),
+             editor.nodes().at(1).id);
+    editor.deleteSelected();
+    QCOMPARE(editor.nodes().size(), sizeBefore);
+    QVERIFY(editor.layoutOverride().isEmpty());
+
+    // 动作不能删（只能隐藏）
+    tree = editor.treeWidget();
+    tree->setCurrentItem(tree->topLevelItem(0));
+    const int sizeBeforeDelete = editor.nodes().size();
+    editor.deleteSelected();
+    QCOMPARE(editor.nodes().size(), sizeBeforeDelete);
+
+    // 子菜单项：选中 pet_controls 里的第一个子项（拖动物理）可上移/隐藏
+    bool foundSubmenu = false;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        const QJsonObject data = tree->topLevelItem(i)->data(0, Qt::UserRole).toJsonObject();
+        if (data.value(QStringLiteral("type")).toString() == QStringLiteral("submenu")
+            && data.value(QStringLiteral("id")).toString() == QStringLiteral("pet_controls")) {
+            foundSubmenu = true;
+            tree->setCurrentItem(tree->topLevelItem(i)->child(0));
+            editor.moveSelected(+1);
+            for (const Node &node : editor.nodes()) {
+                if (node.id == QLatin1String("pet_controls")) {
+                    QCOMPARE(node.children.at(0).id, QStringLiteral("no_move"));
+                    QCOMPARE(node.children.at(1).id, QStringLiteral("drag_physics"));
+                }
+            }
+            break;
+        }
+    }
+    QVERIFY(foundSubmenu);
+
+    // 载入用户覆写：编辑器读到隐藏项与别名
+    QList<Node> custom = defaultNodes();
+    for (Node &node : custom) {
+        if (node.id == QLatin1String("chat"))
+            node.visible = false;
+        if (node.id == QLatin1String("look_screen"))
+            node.alias = QStringLiteral("看看我在干嘛");
+    }
+    editor.setLayoutOverride(toOverrideLayout(custom));
+    const QList<Node> loaded = editor.nodes();
+    QVERIFY(!loaded.at(2).visible);  // chat 原在索引 2（0 动作/1 分割线）
+    QCOMPARE(loaded.at(2).id, QStringLiteral("chat"));
+    QCOMPARE(loaded.at(3).alias, QStringLiteral("看看我在干嘛"));
+
+    // 设置窗「菜单」页：默认保存 → menuLayout 空；主题下拉 → menuAppearance 生效
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::Config base = pet::Config::defaults();
+    pet::SettingsDialog dialog(
+        pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base);
+    auto *themeCombo = dialog.findChild<QComboBox *>(QStringLiteral("menuThemeSelect"));
+    QVERIFY(themeCombo != nullptr);
+    themeCombo->setCurrentIndex(themeCombo->findData(QStringLiteral("dark")));
+    auto *radiusCombo = dialog.findChild<QComboBox *>(QStringLiteral("menuRadiusSelect"));
+    QVERIFY(radiusCombo != nullptr);
+    radiusCombo->setCurrentIndex(radiusCombo->findData(16));
+    auto *editorInDialog = dialog.findChild<pet::MenuLayoutEditor *>(QStringLiteral("menuLayoutEditor"));
+    QVERIFY(editorInDialog != nullptr);
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &cfg) {
+                         captured = cfg;
+                         called = true;
+                     });
+    dialog.accept();
+    QVERIFY(called);
+    QCOMPARE(captured.menuAppearance.theme, QStringLiteral("dark"));
+    QCOMPARE(captured.menuAppearance.cornerRadius, 16);
+    QVERIFY(captured.menuLayout.isEmpty());  // 未动编辑器 → 不写覆写
 }
 
 QTEST_MAIN(TestCore)

@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 280 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 281 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -293,6 +293,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T18——手动免打扰（4.4.113） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.113 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T19——系统工具「回收内存」（4.4.114） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.114 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T20——截图翻译（4.4.115） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.115 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T21——菜单布局编辑器 + 菜单外观（4.4.116） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.116 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2097,6 +2098,20 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**（test_core **49 passed / 1 skipped**，+5 用例）：`translateServicePrimitives`（百度签名/阿里云签名向量、自动目标判定、别名、分块、目标代码、未配齐显式报错）；`translationConfigRoundTrip`（toJson/fromJson、D92/D15 迁移、空默认丢弃、id 撞车、knownKeys）；`secretStoreRoundTrip`（Windows Credential Manager 真往返 + 清理）；`translatePanelShowsResult`（原文/译文/状态/语言行信号/新一轮复位/加载态/覆盖层翻译按钮闸门）；`settingsDialogTranslationSection`（添加供应商 → 保存写回 Config）。
 - **验证**：全量 Release 编译零错；十一套测试 **49/9/12/11/13/16/12/15/14/9/11** 全绿（0.15.15 断言同步）；离屏截图自检四张（结果面板/未配服务面板/设置功能页/覆盖层动作条）；`cpp/build/deploy` 更新 exe + 自检 **99 PASS**、素材 65.5 MB、部署 157.5 MB、安装包 `whale-pet-cpp-0.15.15-setup.exe` 108.0 MB。
 - **版本/文档**：`4.4.114`→`4.4.115`（C++ `0.15.14`→`0.15.15`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.115。**已知限制**：真实网络翻译（三家 API 在线调用）未在本机自动化端到端（单测只锁签名/分块/配置/面板/设置交互；真机需用户填好编号与密钥验收）；非 Windows 平台钥匙串仅内存桩（T9-3 补）；面板宽度固定 440、无旧版加载小鱼动画与「继续提问」入口；多块总耗时受块间隔与 20s 单块超时叠加影响（与旧版同）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T21——菜单布局编辑器 + 菜单外观（4.4.116）**。用户口径：「继续」（缺口清单第二块：菜单布局编辑器 + 菜单外观；按上轮建议顺序先做这块自包含功能；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/menu_layout.py` + `pet/settings_menu_layout_editor.py` 核心能力 + `pet/context_menus/menu_styles/modern.py` 配色 + `config.DEFAULT_CONTEXT_MENU_APPEARANCE` / `_clean_menu_appearance` + `modern-default-v1` 模板（C++ 能力交集）。
+
+- **布局域 `core/MenuLayout.*`**（新文件）：节点树 action/separator/submenu（单层子菜单）；注册表 26 个 C++ 已实现动作（id 与默认标签逐字对齐旧版 `ACTION_LABELS`：ojingjing/chat/look_screen/screen_capture/animations_hub/character/drag_physics/no_move/on_top/autostart/return_corner/hide_pet/check_update/github_project/voice_chime_now/voice_chime_toggle/festival_now/festival_toggle/divination_draw/weather/weather_cities/todo_panel/quiet_mode/memory_trim/modern_settings/quit）；内置默认布局 = 上轮 T11R2 定稿的右键菜单顺序（显式 default.separator-* 分割线 + 桌宠控制/工具与帮助两个子菜单）。解析契约对齐旧版 `resolve_menu_layout`：无覆写→default；schema≠1 / 重复动作 / 子菜单嵌套超一层→回退安全集（modern_settings+quit）+ 诊断；用户覆写先 `sanitizeOverride`（丢退役 mouse_through）；`materializeImplicitSeparators`（旧 section 隐式分段升级显式分割线，幂等）；`mergeFutureDefaultActions`（旧覆写缺席的新默认动作按模板锚点补回，必需项除外）；运行时按可用集过滤（彩蛋关→无 ojingjing；非 Win→无 memory_trim）、未知动作丢并记 normalization、首尾/连续分割线规范化、必需项缺失补末尾。
+- **外观 `core/MenuAppearance.*`**（新文件）：字段与旧版 `context_menu_appearance` 同名同形（theme/density/corner_radius/ui_font/ui_font_size/translucent/opacity + 浅色与深色各 bg/fg/hover 三色）；`fromJson` 逐条对齐 `_clean_menu_appearance`（范围钳制 6-18 / 10-18 / 0.72-1.0、NaN/Inf 回落、非法色回落默认、未知枚举回落）；C++ 的 `theme` 默认值多一档 `theme`=跟随角色主题（保留 M4-T11 二次元蓝白/橙白观感；旧版导入的 system/light/dark 原样保留）。
+- **样式 `ui/UiTheme`**：`menuStyleSheet(theme, appearance, systemDark)` 重载 + `menuFont(appearance)`——`theme` 档走原二次元样式并把圆角/密度/字号/半透明/不透明接入；light/dark/system 档按旧版 modern 菜单配色生成（半透明 rgba 背景、悬停色、浅/深分隔线与禁用色、字体族/字号、密度 padding、圆角、右箭头/滚动条）。单参 `menuStyleSheet(theme)` 保留并转发默认外观（托盘/旧调用不动）。
+- **右键菜单 `PetWindow::showContextMenu` 重写**：由 `menulayout::resolve` 结果递归建 QMenu（分隔线 / 子菜单 / 动作），全部动作项接回原信号（含动态项：切换角色动态子菜单、免打扰四档+提前结束、天气城市增删）；别名覆盖默认名；外观/字体经 `menuStyleSheet`/`menuFont` 生效；托盘菜单同步外观与字体（`AppController::setupTray`）。
+- **设置「菜单」页**（侧栏第 4 项，插在互动与 DSH 之间，旧版同名页）：菜单外观（颜色主题 4 档/密度/圆角/UI 字体惰性枚举下拉/字号/半透明+不透明度）、浅色主题与深色主题三色行（hex 输入 + 取色对话框）、菜单编排卡片内嵌 `ui/MenuLayoutEditor`。
+- **编辑器 `ui/MenuLayoutEditor.*`**（新控件）：左侧 QTreeWidget（菜单项/状态，拖拽 InternalMove 调序与拖入子菜单；动作/分隔线不可作父，拖后清洗保证单层子菜单与合法层级）+ 右侧实时预览 + 两行网格工具条：上移/下移/显示·隐藏/改名…/加分割线/新建子菜单…/删除(子菜单·分割线，动作只能隐藏)/恢复默认；隐藏项灰显且预览不出现；`layoutOverride()` 与默认布局等价时返回空（不覆写，对齐旧版「等于默认存 None」）。
+- **配置**：`Config` +`menuLayout`（QJsonObject，空=null）+`menuAppearance`（MenuAppearance）；toJson/fromJson 读写 `context_menu_layout` / `context_menu_appearance` 旧版同名顶层键；`LegacyConfigImport` knownKeys 补两键。
+- **测试**（test_core **54 passed / 1 skipped**，+4 用例）：`menuLayoutResolve`（默认解析/可用集过滤/隐藏+别名/未知动作/重复回退/嵌套回退/schema 回退/必需项恢复/新默认动作补回）；`menuLayoutLegacyShapes`（section 物化幂等、mouse_through 丢弃、空/坏形状、editableNodes）；`menuAppearanceCleanAndStyle`（清洗边界、非法色、theme/light/dark/system 四档 QSS、rgba 半透明、字体像素）；`configMenuRoundTrip`（两键往返、null 默认、knownKeys）；`menuLayoutEditorOperations`（默认空覆写、隐藏→覆写→预览同步、恢复默认、上下移、加/删分割线回到默认、动作不可删、子菜单子项移动、载入覆写、设置窗菜单页保存）。
+- **验证**：全量 Release 编译零错；十一套测试 **54/9/12/11/13/16/12/15/14/9/11** 全绿（0.15.16 断言同步）；离屏截图自检四张（菜单页顶部外观/滚动到菜单编排与预览、明/暗两档菜单实拍）；`cpp/build/deploy` 更新 + 自检 **99 PASS**、部署 157.6 MB、安装包 `whale-pet-cpp-0.15.16-setup.exe` 108.1 MB。
+- **版本/文档**：`4.4.115`→`4.4.116`（C++ `0.15.15`→`0.15.16`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.116。**已知限制**：编辑器未做旧版的「移动到指定子菜单」「图标选择/图片图标」「自定义图标显示方式」（拖拽可完成移入/移出）；菜单项默认不显示图标（旧版走 context_menus.icons 矢量图标，C++ 未移植）；托盘菜单仍固定列表（布局编辑器只管右键菜单，旧版同口径）；旧版「菜单」页其余行（网络信息入口、动画菜单常开等）属未移植能力，不摆空壳。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

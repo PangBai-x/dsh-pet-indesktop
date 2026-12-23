@@ -704,7 +704,10 @@ void AppController::setupTray() {
     // 托盘菜单与右键菜单同一套二次元样式（M4-T11）
     menu->setAttribute(Qt::WA_TranslucentBackground, true);
     menu->setWindowFlags(menu->windowFlags() | Qt::NoDropShadowWindowHint);
-    menu->setStyleSheet(uitheme::menuStyleSheet(currentTheme()));
+    menu->setStyleSheet(uitheme::menuStyleSheet(
+        currentTheme(), m_config.config().menuAppearance,
+        QGuiApplication::palette().color(QPalette::Window).lightness() < 128));
+    menu->setFont(uitheme::menuFont(m_config.config().menuAppearance));
     QAction *chatAct = menu->addAction(QStringLiteral("AI 对话"));
     QAction *toggleAct = menu->addAction(QStringLiteral("显示 / 隐藏"));
     menu->addSeparator();

@@ -4,6 +4,7 @@
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
 #include "core/MemoryTrim.h"
+#include "core/MenuLayout.h"
 #include "core/QuietMode.h"
 #include "core/Weather.h"
 
@@ -165,6 +166,10 @@ QJsonObject Config::toJson() const {
         translation.insert(QStringLiteral("providers"), providersArr);
         root.insert(QStringLiteral("translation"), translation);
     }
+    // 右键菜单布局与外观（M4-T21，旧版同名键：layout 空 = 无覆写 → JSON null）。
+    root.insert(QStringLiteral("context_menu_layout"),
+                menuLayout.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(menuLayout));
+    root.insert(QStringLiteral("context_menu_appearance"), menuAppearance.toJson());
     return root;
 }
 
@@ -540,6 +545,10 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.proactiveScreenPreCue = boolOr(QStringLiteral("proactive_screen_pre_cue"), true);
     cfg.translationProviders =
         parseTranslationProviders(obj.value(QStringLiteral("translation")));
+    cfg.menuLayout = menulayout::sanitizeOverride(
+        obj.value(QStringLiteral("context_menu_layout")).toObject());
+    cfg.menuAppearance =
+        MenuAppearance::fromJson(obj.value(QStringLiteral("context_menu_appearance")));
     return cfg;
 }
 

@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T20：截图翻译（4.4.115）——三供应商异步翻译引擎 + 钥匙串 + 结果面板 + 动作条「翻译」+ 设置页供应商管理；M4 余 T9-3 与缺口余项，2026-12-24）
+## 现状（M4-T21：菜单布局编辑器 + 菜单外观（4.4.116）——布局域/外观域 + 右键菜单布局驱动重写 + 设置「菜单」页树编辑器与实时预览；M4 余 T9-3 与缺口余项，2026-12-24）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -456,6 +456,7 @@ cpp/
 | M4-T18 | 手动免打扰：QuietMode（QuietState + QuietService，四档 15/30/60/120、重选重新计时、暂存 20 条/单条 60 字、状态类穿透白名单、交付确认制汇报）+ 配置 `quiet_minutes_default` + 主动播报（报时/节日）与待办/主动识屏答复气泡免打扰门 + 右键「免打扰」子菜单（剩余时间/默认标注/进行中/提前结束）；test_core 43 passed | ✅ 4.4.113 |
 | M4-T19 | 系统工具「回收内存」：MemoryTrim 纯逻辑（阈值归一化/关键进程名单/过滤真值表/编排 + 句柄全路径关闭）+ Windows Win32 API（OpenProcess/EnumProcesses/EmptyWorkingSet/toolhelp32 子进程树）+ 后台服务（QThread + 队列信号气泡 6000ms）+ 右键「回收内存」（仅 Windows）+ 配置 `mem_skip_foreground` / `mem_min_size_mb`；test_core 44 passed | ✅ 4.4.114 |
 | M4-T20 | 截图翻译：`core/TranslateService`（百度通用/百度大模型/阿里云通用三供应商异步链 + 签名/分块/错误码表，旧版协议逐点对齐）+ `platform/SecretStore`（Windows Credential Manager，linux/macOS 内存桩）+ `ui/TranslatePanel`（原文/译文/状态/「译为」语言行重翻）+ `SelectionOverlay`「翻译」按钮与能力闸门 + 设置「功能 → 截图翻译」动态供应商卡片 + Config `translation.providers` 迁移；test_core 49 passed | ✅ 4.4.115 |
+| M4-T21 | 菜单布局编辑器 + 菜单外观：`core/MenuLayout`（版本化节点树/注册表 26 动作/解析与回退契约/旧 section 物化/新默认动作补回/退役动作清洗）+ `core/MenuAppearance`（旧版同名外观 13 字段清洗）+ `UiTheme::menuStyleSheet(theme,appearance)`/`menuFont`（角色主题/浅/深/跟随系统）+ `PetWindow::showContextMenu` 布局驱动重写 + `ui/MenuLayoutEditor`（拖拽树编辑 + 实时预览 + 工具条）+ 设置「菜单」页（外观 + 编排）+ Config 两键；test_core 54 passed | ✅ 4.4.116 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

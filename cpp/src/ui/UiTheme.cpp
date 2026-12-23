@@ -11,6 +11,10 @@
 #include "ui/UiTheme.h"
 
 #include <QColor>
+#include <QFont>
+#include <QGuiApplication>
+
+#include <cmath>
 
 namespace pet::uitheme {
 
@@ -69,17 +73,96 @@ Theme themeForCharacter(const QString &characterId, const QString &manifestTheme
 }
 
 QString menuStyleSheet(const Theme &theme) {
+    return menuStyleSheet(theme, pet::MenuAppearance::defaults(), false);
+}
+
+QString menuStyleSheet(const Theme &theme, const pet::MenuAppearance &appearance,
+                       bool systemDark) {
+    const int radius = qBound(6, appearance.cornerRadius, 18);
+    const int fontSize = qBound(10, appearance.uiFontSize, 18);
+    const int vPad = appearance.density == QLatin1String("compact")
+                         ? 2
+                         : (appearance.density == QLatin1String("spacious") ? 5 : 3);
+    const int sepMargin = appearance.density == QLatin1String("compact")
+                              ? 3
+                              : (appearance.density == QLatin1String("spacious") ? 6 : 4);
+    const double opacity = qBound(0.72, appearance.opacity, 1.0);
+
+    auto rgbaOf = [opacity](const QString &hex) -> QString {
+        const QColor color(hex);
+        if (!color.isValid())
+            return hex;
+        return QStringLiteral("rgba(%1, %2, %3, %4)")
+            .arg(color.red())
+            .arg(color.green())
+            .arg(color.blue())
+            .arg(qRound(opacity * 255.0));
+    };
+
+    if (appearance.theme == QLatin1String("theme")) {
+        // 角色主题二次元菜单：白底大圆角卡片 + 悬停浅主题底 + 主色描边；
+        // 外观里的圆角/密度/字号/透明在这一支上做微调（颜色仍随角色）。
+        const QString background =
+            appearance.translucent ? rgbaOf(QStringLiteral("#ffffff")) : QStringLiteral("#ffffff");
+        return QStringLiteral(
+                   "QMenu { background: %4; border: 1px solid %1; border-radius: %5px;"
+                   "        padding: %6px 4px; }"
+                   "QMenu::item { padding: %7px 26px %7px 18px; border-radius: 8px;"
+                   "              margin: 1px 4px; color: #3d4350; font-size: %8px; }"
+                   "QMenu::item:selected { background: %2; color: %3; }"
+                   "QMenu::item:disabled { color: #b6bcc7; }"
+                   "QMenu::separator { height: 1px; background: #e8ecf3; margin: %9px 10px; }"
+                   "QMenu::icon { padding-left: 6px; }")
+            .arg(theme.accent, theme.accentSoft, theme.accentDark, background)
+            .arg(radius)
+            .arg(vPad + 3)
+            .arg(vPad + 4)
+            .arg(fontSize)
+            .arg(sepMargin + 1);
+    }
+
+    // 旧版 modern 菜单配色（浅色 / 深色 / 跟随系统）
+    const bool dark = appearance.theme == QLatin1String("dark")
+                      || (appearance.theme == QLatin1String("system") && systemDark);
+    const QString backgroundHex = dark ? appearance.darkBackground : appearance.lightBackground;
+    const QString foreground = dark ? appearance.darkForeground : appearance.lightForeground;
+    const QString hover = dark ? appearance.darkHover : appearance.lightHover;
+    const QString selectedText = dark ? QStringLiteral("#ffffff") : QStringLiteral("#111111");
+    const QString separator = dark ? QStringLiteral("#484848") : QStringLiteral("#e5e5e5");
+    const QString disabled = dark ? QStringLiteral("#787878") : QStringLiteral("#9a9a9a");
+    const QString background =
+        appearance.translucent ? rgbaOf(backgroundHex) : backgroundHex;
+    const QString fontStack = appearance.uiFont == QLatin1String("system")
+                                  ? QStringLiteral("\"Microsoft YaHei UI\"")
+                                  : QStringLiteral("\"%1\"").arg(appearance.uiFont);
     return QStringLiteral(
-               // 二次元菜单：白底大圆角卡片 + 悬停浅主题底 + 主色描边
-               "QMenu { background: #ffffff; border: 1px solid %1; border-radius: 12px;"
-               "        padding: 6px 4px; }"
-               "QMenu::item { padding: 7px 26px 7px 18px; border-radius: 8px;"
-               "              margin: 1px 4px; color: #3d4350; font-size: 13px; }"
-               "QMenu::item:selected { background: %2; color: %3; }"
-               "QMenu::item:disabled { color: #b6bcc7; }"
-               "QMenu::separator { height: 1px; background: #e8ecf3; margin: 5px 10px; }"
-               "QMenu::icon { padding-left: 6px; }")
-        .arg(theme.accent, theme.accentSoft, theme.accentDark);
+               "QMenu { background-color: %1; color: %2; border: none;"
+               "        border-radius: %3px; padding: 7px;"
+               "        font-family: %4; font-size: %5px; icon-size: 18px; }"
+               "QMenu::item { min-height: 18px; padding: %6px 29px %6px 13px;"
+               "              margin: 0; border: none; border-radius: 9px; }"
+               "QMenu::item:selected { background-color: %7; color: %8; }"
+               "QMenu::item:disabled { color: %9; }"
+               "QMenu::icon { left: 9px; }"
+               "QMenu::indicator { width: 1px; height: 1px; image: none; }"
+               "QMenu::separator { height: 1px; background: %10; margin: %11px 4px; }"
+               "QMenu::right-arrow { width: 7px; height: 11px; margin-right: 10px; }"
+               "QMenu::scroller { height: 20px; background: %1; }")
+        .arg(background, foreground)
+        .arg(radius)
+        .arg(fontStack)
+        .arg(fontSize)
+        .arg(vPad)
+        .arg(hover, selectedText, disabled, separator)
+        .arg(sepMargin);
+}
+
+QFont menuFont(const pet::MenuAppearance &appearance) {
+    QFont font = QGuiApplication::font();
+    if (appearance.uiFont != QLatin1String("system") && !appearance.uiFont.isEmpty())
+        font.setFamily(appearance.uiFont);
+    font.setPixelSize(qBound(10, appearance.uiFontSize, 18));
+    return font;
 }
 
 QString dialogStyleSheet(const Theme &theme) {

@@ -2,7 +2,10 @@
 
 #include <QString>
 
+#include "core/MenuAppearance.h"
+
 class QColor;
+class QFont;
 
 namespace pet::uitheme {
 
@@ -20,8 +23,17 @@ struct Theme {
 Theme themeForCharacter(const QString &characterId, const QString &manifestThemeColor,
                         const QString &displayName);
 
-/// 右键菜单 / 托盘菜单 QSS（共用一份二次元样式：白底大圆角、悬停浅主题底）。
+/// 右键菜单 / 托盘菜单 QSS（默认外观：白底大圆角、悬停浅主题底）。
 QString menuStyleSheet(const Theme &theme);
+
+/// 右键菜单 / 托盘菜单 QSS（M4-T21 外观可配）：`appearance.theme == "theme"`
+/// 走上面的角色主题二次元样式（圆角/密度/字号/不透明按外观微调）；否则按
+/// 浅色 / 深色 / 跟随系统（`systemDark`）出旧版 modern 菜单配色。
+QString menuStyleSheet(const Theme &theme, const pet::MenuAppearance &appearance,
+                       bool systemDark = false);
+
+/// 菜单字体（M4-T21）：`ui_font == "system"` 用系统 UI 字体，否则指定族；字号按外观。
+QFont menuFont(const pet::MenuAppearance &appearance);
 
 /// 设置页底座 QSS（浅灰白整窗 + 圆角输入控件 + 主题色点缀），与分类导航/白卡片
 /// 样式（settingsStyleSheet）配套使用。

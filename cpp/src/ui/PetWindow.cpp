@@ -19,18 +19,21 @@
 #include <QPainter>
 #include <QRandomGenerator>
 #include <QScreen>
+#include <QSet>
 #include <QShowEvent>
 #include <QStyle>
 #include <QStyleOption>
 #include <QTimer>
 
 #include <cmath>
+#include <functional>
 
 #include "core/ClipPlayer.h"
 #include "core/Feeding.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Physics.h"
+#include "core/MenuLayout.h"
 #include "core/QuietMode.h"
 #include "platform/AutoStart.h"
 #include "platform/SoundPlayer.h"
@@ -1243,197 +1246,282 @@ uitheme::Theme PetWindow::theme() const {
 }
 
 void PetWindow::showContextMenu(const QPoint &globalPos) {
-    // 二次元菜单样式（M4-T11）：白底大圆角 + 悬停浅主题底；圆角需半透明窗体。
-    // 菜单树与文案对齐旧版 modern-default-v1（M4-T11R 用户裁定：名字保持旧版），
-    // 只保留 C++ 已有能力：旧版「播放动画 / 切换角色 / 桌宠控制 / 工具与帮助 /
-    // 报时 / 节日 / 抽签」的开关都接真配置。
+    // 右键菜单（M4-T21）：布局由 core/MenuLayout 解析（默认布局 = 旧版
+    // modern-default-v1 的 C++ 能力交集；用户可在 设置 → 菜单 调整显隐/顺序/
+    // 别名/子菜单/分割线），外观由 core/MenuAppearance 驱动（角色主题 / 浅 /
+    // 深 / 跟随系统 + 圆角/密度/字体/字号/半透明）。
     const uitheme::Theme theme = this->theme();
+    const MenuAppearance appearance = m_cfg.menuAppearance;
+    const bool systemDark =
+        QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+
     QMenu menu(this);
     menu.setAttribute(Qt::WA_TranslucentBackground, true);
     menu.setWindowFlags(menu.windowFlags() | Qt::NoDropShadowWindowHint);
-    menu.setStyleSheet(uitheme::menuStyleSheet(theme));
+    menu.setStyleSheet(uitheme::menuStyleSheet(theme, appearance, systemDark));
+    menu.setFont(uitheme::menuFont(appearance));
 
-    QAction *funAct = nullptr;
-    if (m_cfg.menuEasterEggEnabled)
-        funAct = menu.addAction(QStringLiteral("厉害了我的鲸"));
-    menu.addSeparator();
-    QAction *chatAct = menu.addAction(QStringLiteral("AI 对话"));
-    QAction *lookAct = menu.addAction(QStringLiteral("看看屏幕"));
-    QAction *shotAct = menu.addAction(QStringLiteral("截图提问"));
-    menu.addSeparator();
-    QAction *animAct = menu.addAction(QStringLiteral("播放动画"));
-    // 切换角色（旧版子菜单）：assets 与用户目录下全部角色包。
-    QStringList characterIds;
-    for (const QString &root : {QDir(m_assetsDir).filePath(QStringLiteral("characters")),
-                                QDir(m_userDataDir).filePath(QStringLiteral("characters"))}) {
-        if (root.isEmpty() || !QDir(root).exists())
-            continue;
-        for (const QString &id : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
-            if (!characterIds.contains(id))
-                characterIds.append(id);
-    }
-    QMenu *characterMenu = nullptr;
-    if (characterIds.size() > 1) {
-        characterMenu = menu.addMenu(QStringLiteral("切换角色"));
-        for (const QString &id : characterIds) {
-            QAction *act = characterMenu->addAction(id);
-            act->setData(id);
-        }
-    }
-    menu.addSeparator();
-
-    QMenu *controlsMenu = menu.addMenu(QStringLiteral("桌宠控制"));
-    QAction *dragAct = controlsMenu->addAction(QStringLiteral("拖动物理"));
-    dragAct->setCheckable(true);
-    dragAct->setChecked(m_cfg.dragPhysics);
-    QAction *noMoveAct = controlsMenu->addAction(QStringLiteral("不移动"));
-    noMoveAct->setCheckable(true);
-    noMoveAct->setChecked(m_cfg.noMove);
-    QAction *onTopAct = controlsMenu->addAction(QStringLiteral("窗口置顶"));
-    onTopAct->setCheckable(true);
-    onTopAct->setChecked(m_cfg.onTop);
-    QAction *autostartAct = controlsMenu->addAction(QStringLiteral("开机自启"));
-    autostartAct->setCheckable(true);
-    autostartAct->setChecked(AutoStart::isEnabled());
-    QAction *cornerAct = controlsMenu->addAction(QStringLiteral("回到右下角"));
-    QAction *hideAct = controlsMenu->addAction(QStringLiteral("隐藏桌宠"));
-
-    QMenu *toolsMenu = menu.addMenu(QStringLiteral("工具与帮助"));
-    QAction *updateAct = toolsMenu->addAction(QStringLiteral("检查更新"));
-    QAction *githubAct = toolsMenu->addAction(QStringLiteral("GitHub 项目页"));
-
-    menu.addSeparator();
-    QAction *chimeAct = menu.addAction(QStringLiteral("立即报时"));
-    QAction *chimeToggleAct = menu.addAction(QStringLiteral("语音报时"));
-    chimeToggleAct->setCheckable(true);
-    chimeToggleAct->setChecked(m_cfg.chimeEnabled);
-    QAction *festivalAct = menu.addAction(QStringLiteral("今日节日"));
-    QAction *festivalToggleAct = menu.addAction(QStringLiteral("节日提醒"));
-    festivalToggleAct->setCheckable(true);
-    festivalToggleAct->setChecked(m_cfg.festivalReminderEnabled);
-    QAction *divinationAct = menu.addAction(QStringLiteral("抽支签"));
-    QAction *weatherAct = menu.addAction(QStringLiteral("查看天气"));
-    QAction *todoAct = menu.addAction(QStringLiteral("待办提醒"));
-    // 免打扰（M4-T18，旧版 add_quiet_mode_menu 口径）：四档时长 + 提前结束；
-    // 开启期间标题显示剩余时间、进行中档位标注、提前结束带剩余；未开启时
-    // 「提前结束」置灰而不是整条隐藏（菜单结构不随状态变形）。
-    const bool quietActive = m_quiet != nullptr && m_quiet->manualActive();
-    const int quietStarted = quietActive ? m_quiet->state().startedMinutes() : 0;
-    const QString quietRemaining =
-        quietActive ? m_quiet->state().remainingLabel() : QString();
-    QMenu *quietMenu = menu.addMenu(
-        quietActive ? QStringLiteral("免打扰 · 剩余 %1").arg(quietRemaining)
-                    : QStringLiteral("免打扰"));
-    const int quietDefault = normalizeQuietMinutes(double(m_cfg.quietMinutesDefault));
-    for (int minutes : quietMinuteChoices()) {
-        QString label = quietDurationLabel(minutes);
-        if (minutes == quietDefault)
-            label += QStringLiteral("（默认）");
-        if (quietActive && minutes == quietStarted)
-            label += QStringLiteral(" · 进行中");
-        QAction *act = quietMenu->addAction(label);
-        act->setData(QStringLiteral("quiet:%1").arg(minutes));
-    }
-    quietMenu->addSeparator();
-    QAction *quietEndAct = quietMenu->addAction(
-        quietActive ? QStringLiteral("提前结束（剩余 %1）").arg(quietRemaining)
-                    : QStringLiteral("提前结束"));
-    quietEndAct->setData(QStringLiteral("quiet:end"));
-    quietEndAct->setEnabled(quietActive);
-    // 回收内存（M4-T19，旧版 memory_trim，仅 Windows 显示；其它平台整条不建）。
-#ifdef Q_OS_WIN
-    QAction *memTrimAct = menu.addAction(QStringLiteral("回收内存"));
-#else
-    QAction *memTrimAct = nullptr;
+    QSet<QString> available = menulayout::registeredIds();
+    if (!m_cfg.menuEasterEggEnabled)
+        available.remove(QStringLiteral("ojingjing"));
+#ifndef Q_OS_WIN
+    available.remove(QStringLiteral("memory_trim"));
 #endif
-    QMenu *weatherCityMenu = menu.addMenu(QStringLiteral("天气城市"));
-    for (const QString &city : m_cfg.weatherCityList) {
-        QAction *cityAct = weatherCityMenu->addAction(city);
-        cityAct->setCheckable(true);
-        cityAct->setChecked(city == m_cfg.weatherCity);
-        cityAct->setData(QStringLiteral("select:") + city);
+    const menulayout::Resolved resolved = menulayout::resolve(m_cfg.menuLayout, available);
+    if (!resolved.diagnostics.isEmpty()) {
+        qWarning().noquote() << "右键菜单布局回退："
+                             << resolved.diagnostics.join(QStringLiteral(","));
     }
-    if (!m_cfg.weatherCityList.isEmpty())
-        weatherCityMenu->addSeparator();
-    QAction *weatherAddAct = weatherCityMenu->addAction(QStringLiteral("添加城市…"));
-    weatherAddAct->setData(QStringLiteral("add"));
-    for (const QString &city : m_cfg.weatherCityList) {
-        QAction *removeAct = weatherCityMenu->addAction(QStringLiteral("删除「%1」").arg(city));
-        removeAct->setData(QStringLiteral("remove:") + city);
-    }
-    menu.addSeparator();
-    QAction *settingsAct = menu.addAction(QStringLiteral("桌宠设置"));
-    QAction *quitAct = menu.addAction(QStringLiteral("退出"));
 
-    QAction *picked = menu.exec(globalPos);
-    if (picked == nullptr)
-        return;
-    if (picked == chatAct) {
-        emit chatRequested();
-    } else if (picked == lookAct) {
-        emit lookScreenRequested();
-    } else if (picked == shotAct) {
-        emit screenCaptureRequested();
-    } else if (picked == funAct) {
-        emit funImagesRequested();
-    } else if (picked == animAct) {
-        beginRandomAction();
-    } else if (characterMenu != nullptr && picked->parentWidget() == characterMenu &&
-               !picked->data().toString().isEmpty()) {
-        emit characterSwitchRequested(picked->data().toString());
-    } else if (picked == dragAct) {
-        emit configToggled(QStringLiteral("drag_physics"), dragAct->isChecked());
-    } else if (picked == noMoveAct) {
-        emit configToggled(QStringLiteral("no_move"), noMoveAct->isChecked());
-    } else if (picked == onTopAct) {
-        emit configToggled(QStringLiteral("on_top"), onTopAct->isChecked());
-    } else if (picked == autostartAct) {
-        emit configToggled(QStringLiteral("autostart"), autostartAct->isChecked());
-    } else if (picked == cornerAct) {
-        resetToDefaultCorner();
-        emit positionCommitted(pos());
-    } else if (picked == hideAct) {
-        emit hideRequested();
-    } else if (picked == updateAct) {
-        emit checkUpdateRequested();
-    } else if (picked == githubAct) {
-        emit githubProjectRequested();
-    } else if (picked == chimeAct) {
-        emit chimeNowRequested();
-    } else if (picked == chimeToggleAct) {
-        emit configToggled(QStringLiteral("chime_enabled"), chimeToggleAct->isChecked());
-    } else if (picked == festivalAct) {
-        emit festivalNowRequested();
-    } else if (picked == festivalToggleAct) {
-        emit configToggled(QStringLiteral("festival_reminder_enabled"),
-                           festivalToggleAct->isChecked());
-    } else if (picked == divinationAct) {
-        emit divinationDrawRequested();
-    } else if (picked == todoAct) {
-        emit todoPanelRequested();
-    } else if (picked == weatherAct) {
-        emit weatherNowRequested();
-    } else if (memTrimAct != nullptr && picked == memTrimAct) {
-        emit memoryTrimRequested();
-    } else if (picked->parentWidget() == quietMenu) {
-        const QString data = picked->data().toString();
-        if (data == QLatin1String("quiet:end"))
-            emit quietModeEndRequested();
-        else if (data.startsWith(QLatin1String("quiet:")))
-            emit quietModeStartRequested(data.mid(6).toInt());
-    } else if (picked->parentWidget() == weatherCityMenu) {
-        const QString data = picked->data().toString();
-        if (data == QLatin1String("add"))
-            emit weatherCityRequested(QStringLiteral("add"), QString());
-        else if (data.startsWith(QLatin1String("select:")))
-            emit weatherCityRequested(QStringLiteral("select"), data.mid(7));
-        else if (data.startsWith(QLatin1String("remove:")))
-            emit weatherCityRequested(QStringLiteral("remove"), data.mid(7));
-    } else if (picked == settingsAct) {
-        emit settingsRequested();
-    } else if (picked == quitAct) {
-        emit quitRequested();
-    }
+    auto displayText = [](const menulayout::Node &node, const QString &fallback) {
+        return node.alias.isEmpty() ? fallback : node.alias;
+    };
+
+    auto attachSubmenu = [](QAction *action, QMenu *sub) {
+        sub->setFont(action->font());
+        action->setMenu(sub);
+    };
+
+    auto addToggle = [this, &displayText](QMenu *target, const menulayout::Node &node,
+                                          const QString &fallback, bool checked,
+                                          const QString &key) -> QAction * {
+        QAction *act = target->addAction(displayText(node, fallback));
+        act->setCheckable(true);
+        act->setChecked(checked);
+        connect(act, &QAction::triggered, this, [this, act, key]() {
+            emit configToggled(key, act->isChecked());
+        });
+        return act;
+    };
+
+    std::function<QAction *(QMenu *, const menulayout::Node &)> buildAction =
+        [&](QMenu *target, const menulayout::Node &node) -> QAction * {
+        const QString &id = node.id;
+        if (id == QLatin1String("ojingjing")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("厉害了我的鲸")));
+            connect(act, &QAction::triggered, this, &PetWindow::funImagesRequested);
+            return act;
+        }
+        if (id == QLatin1String("chat")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("AI 对话")));
+            connect(act, &QAction::triggered, this, &PetWindow::chatRequested);
+            return act;
+        }
+        if (id == QLatin1String("look_screen")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("看看屏幕")));
+            connect(act, &QAction::triggered, this, &PetWindow::lookScreenRequested);
+            return act;
+        }
+        if (id == QLatin1String("screen_capture")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("截图提问")));
+            connect(act, &QAction::triggered, this, &PetWindow::screenCaptureRequested);
+            return act;
+        }
+        if (id == QLatin1String("animations_hub")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("播放动画")));
+            connect(act, &QAction::triggered, this, [this]() { beginRandomAction(); });
+            return act;
+        }
+        if (id == QLatin1String("character")) {
+            // 切换角色（动态子菜单）：assets 与用户目录下全部角色包，当前角色打勾。
+            QStringList characterIds;
+            for (const QString &root :
+                 {QDir(m_assetsDir).filePath(QStringLiteral("characters")),
+                  QDir(m_userDataDir).filePath(QStringLiteral("characters"))}) {
+                if (root.isEmpty() || !QDir(root).exists())
+                    continue;
+                for (const QString &cid :
+                     QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+                    if (!characterIds.contains(cid))
+                        characterIds.append(cid);
+            }
+            QAction *act = target->addAction(displayText(node, QStringLiteral("切换角色")));
+            QMenu *sub = new QMenu(target);
+            if (characterIds.isEmpty()) {
+                QAction *empty = sub->addAction(QStringLiteral("（没有可用角色）"));
+                empty->setEnabled(false);
+            }
+            for (const QString &cid : characterIds) {
+                QAction *item = sub->addAction(cid);
+                item->setCheckable(true);
+                item->setChecked(cid == m_cfg.character);
+                connect(item, &QAction::triggered, this, [this, cid]() {
+                    emit characterSwitchRequested(cid);
+                });
+            }
+            attachSubmenu(act, sub);
+            return act;
+        }
+        if (id == QLatin1String("drag_physics"))
+            return addToggle(target, node, QStringLiteral("拖动物理"), m_cfg.dragPhysics,
+                             QStringLiteral("drag_physics"));
+        if (id == QLatin1String("no_move"))
+            return addToggle(target, node, QStringLiteral("不移动"), m_cfg.noMove,
+                             QStringLiteral("no_move"));
+        if (id == QLatin1String("on_top"))
+            return addToggle(target, node, QStringLiteral("窗口置顶"), m_cfg.onTop,
+                             QStringLiteral("on_top"));
+        if (id == QLatin1String("autostart"))
+            return addToggle(target, node, QStringLiteral("开机自启"), AutoStart::isEnabled(),
+                             QStringLiteral("autostart"));
+        if (id == QLatin1String("return_corner")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("回到右下角")));
+            connect(act, &QAction::triggered, this, [this]() {
+                resetToDefaultCorner();
+                emit positionCommitted(pos());
+            });
+            return act;
+        }
+        if (id == QLatin1String("hide_pet")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("隐藏桌宠")));
+            connect(act, &QAction::triggered, this, &PetWindow::hideRequested);
+            return act;
+        }
+        if (id == QLatin1String("check_update")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("检查更新")));
+            connect(act, &QAction::triggered, this, &PetWindow::checkUpdateRequested);
+            return act;
+        }
+        if (id == QLatin1String("github_project")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("GitHub 项目页")));
+            connect(act, &QAction::triggered, this, &PetWindow::githubProjectRequested);
+            return act;
+        }
+        if (id == QLatin1String("voice_chime_now")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("立即报时")));
+            connect(act, &QAction::triggered, this, &PetWindow::chimeNowRequested);
+            return act;
+        }
+        if (id == QLatin1String("voice_chime_toggle"))
+            return addToggle(target, node, QStringLiteral("语音报时"), m_cfg.chimeEnabled,
+                             QStringLiteral("chime_enabled"));
+        if (id == QLatin1String("festival_now")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("今日节日")));
+            connect(act, &QAction::triggered, this, &PetWindow::festivalNowRequested);
+            return act;
+        }
+        if (id == QLatin1String("festival_toggle"))
+            return addToggle(target, node, QStringLiteral("节日提醒"),
+                             m_cfg.festivalReminderEnabled,
+                             QStringLiteral("festival_reminder_enabled"));
+        if (id == QLatin1String("divination_draw")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("抽支签")));
+            connect(act, &QAction::triggered, this, &PetWindow::divinationDrawRequested);
+            return act;
+        }
+        if (id == QLatin1String("weather")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("查看天气")));
+            connect(act, &QAction::triggered, this, &PetWindow::weatherNowRequested);
+            return act;
+        }
+        if (id == QLatin1String("weather_cities")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("天气城市")));
+            QMenu *sub = new QMenu(target);
+            for (const QString &city : m_cfg.weatherCityList) {
+                QAction *item = sub->addAction(city);
+                item->setCheckable(true);
+                item->setChecked(city == m_cfg.weatherCity);
+                connect(item, &QAction::triggered, this, [this, city]() {
+                    emit weatherCityRequested(QStringLiteral("select"), city);
+                });
+            }
+            if (!m_cfg.weatherCityList.isEmpty())
+                sub->addSeparator();
+            QAction *addAct = sub->addAction(QStringLiteral("添加城市…"));
+            connect(addAct, &QAction::triggered, this, [this]() {
+                emit weatherCityRequested(QStringLiteral("add"), QString());
+            });
+            for (const QString &city : m_cfg.weatherCityList) {
+                QAction *removeAct = sub->addAction(QStringLiteral("删除「%1」").arg(city));
+                connect(removeAct, &QAction::triggered, this, [this, city]() {
+                    emit weatherCityRequested(QStringLiteral("remove"), city);
+                });
+            }
+            attachSubmenu(act, sub);
+            return act;
+        }
+        if (id == QLatin1String("todo_panel")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("待办提醒")));
+            connect(act, &QAction::triggered, this, &PetWindow::todoPanelRequested);
+            return act;
+        }
+        if (id == QLatin1String("quiet_mode")) {
+            // 免打扰（M4-T18）：四档时长 + 提前结束；开启期间标题显示剩余时间、
+            // 进行中档位标注；未开启时「提前结束」置灰而不是整条隐藏。
+            const bool quietActive = m_quiet != nullptr && m_quiet->manualActive();
+            const int quietStarted = quietActive ? m_quiet->state().startedMinutes() : 0;
+            const QString quietRemaining =
+                quietActive ? m_quiet->state().remainingLabel() : QString();
+            const QString fallbackLabel =
+                quietActive ? QStringLiteral("免打扰 · 剩余 %1").arg(quietRemaining)
+                            : QStringLiteral("免打扰");
+            QAction *act = target->addAction(displayText(node, fallbackLabel));
+            QMenu *sub = new QMenu(target);
+            const int quietDefault = normalizeQuietMinutes(double(m_cfg.quietMinutesDefault));
+            for (int minutes : quietMinuteChoices()) {
+                QString label = quietDurationLabel(minutes);
+                if (minutes == quietDefault)
+                    label += QStringLiteral("（默认）");
+                if (quietActive && minutes == quietStarted)
+                    label += QStringLiteral(" · 进行中");
+                QAction *item = sub->addAction(label);
+                connect(item, &QAction::triggered, this, [this, minutes]() {
+                    emit quietModeStartRequested(minutes);
+                });
+            }
+            sub->addSeparator();
+            QAction *quietEndAct = sub->addAction(
+                quietActive ? QStringLiteral("提前结束（剩余 %1）").arg(quietRemaining)
+                            : QStringLiteral("提前结束"));
+            quietEndAct->setEnabled(quietActive);
+            connect(quietEndAct, &QAction::triggered, this,
+                    &PetWindow::quietModeEndRequested);
+            attachSubmenu(act, sub);
+            return act;
+        }
+        if (id == QLatin1String("memory_trim")) {
+#ifdef Q_OS_WIN
+            QAction *act = target->addAction(displayText(node, QStringLiteral("回收内存")));
+            connect(act, &QAction::triggered, this, &PetWindow::memoryTrimRequested);
+            return act;
+#else
+            return nullptr;
+#endif
+        }
+        if (id == QLatin1String("modern_settings")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("桌宠设置")));
+            connect(act, &QAction::triggered, this, &PetWindow::settingsRequested);
+            return act;
+        }
+        if (id == QLatin1String("quit")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("退出")));
+            connect(act, &QAction::triggered, this, &PetWindow::quitRequested);
+            return act;
+        }
+        // 注册表里有但本条构建不可用（理论上已被 resolve 过滤）：占位禁用项。
+        QAction *fallbackAct = target->addAction(displayText(node, menulayout::defaultLabel(id)));
+        fallbackAct->setEnabled(false);
+        return fallbackAct;
+    };
+
+    std::function<void(QMenu *, const QList<menulayout::Node> &)> fill;
+    fill = [&](QMenu *target, const QList<menulayout::Node> &nodes) {
+        for (const menulayout::Node &node : nodes) {
+            if (node.type == QLatin1String(menulayout::kTypeSeparator)) {
+                target->addSeparator();
+                continue;
+            }
+            if (node.type == QLatin1String(menulayout::kTypeSubmenu)) {
+                QMenu *sub = target->addMenu(node.alias.isEmpty() ? node.label : node.alias);
+                sub->setFont(target->font());
+                fill(sub, node.children);
+                continue;
+            }
+            buildAction(target, node);
+        }
+    };
+    fill(&menu, resolved.nodes);
+    menu.exec(globalPos);
 }
 
 void PetWindow::showEvent(QShowEvent *event) {
