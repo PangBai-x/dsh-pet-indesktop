@@ -83,6 +83,7 @@ private:
     QPushButton *m_send = nullptr;
     QLineEdit *m_input = nullptr;
     QString m_replyFull;
+    QString m_shownText;  ///< 展示区原文（M4-T31：展示区走 Markdown，displayText 仍返原文）
     bool m_busy = false;
 };
 

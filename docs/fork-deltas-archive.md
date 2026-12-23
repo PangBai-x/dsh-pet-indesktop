@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 290 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 291 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -303,6 +303,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T28——边缘探头（4.4.123） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.123 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T29——彩蛋入口自定义 + 播放动画分类子菜单（4.4.124） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.124 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T30——节日设置补全（节日动画/生日/自定义文案/立即试听）（4.4.125） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.125 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T31——对话窗 Markdown 渲染（4.4.126） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.126 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2233,6 +2234,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（63→64 passed）：`festivalSettingsAndCelebration`（生日清洗 10 例；Config 默认/往返/脏值清洗/knownKeys 与 toJson 数量一致；生日动态节日命中/无生日空/2-29 闰年/同日排最前/文案「今天是你的生日。生日快乐！」/文案池追加；matchFestivalClip 中秋/生日/端午无匹配/腊八节去尾；调度器 previewFestival 气泡+动画信号、动画关不发、remindFestivalNow 发、无节日时无动画；PetWindow 真实素材 中秋赏月吃月饼/吃长寿面 命中进 Action、端午无匹配 false；设置页控件存在/生日规范化/动画勾选/自定义文案/试听信号/节日总开关置灰联动/保存回写）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **64/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.25 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.25-setup.exe` 108.2 MB；部署 157.9 MB。
 - **版本/文档**：`4.4.124`→`4.4.125`（C++ `0.15.24`→`0.15.25`；未发布 Release）；台账 R32 追加、cpp/README 同步（补 T29/T30 表格行）、AGENTS 快照 4.4.125。**已知限制**：Bash 里 heredoc 曾误触字节损坏，已逐处修正；真实节日动画素材依赖随机动作池名字含节日关键词（当前中秋/端午/生日有匹配）；设置页自定义文案不做条数/长度上限（沿用旧版自由文本）；真机观感（试听气泡/动画）未人工验收。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T31——对话窗 Markdown 渲染（4.4.126）**。用户口径：「继续」（差旧版清单第 1 项「对话窗 Markdown 渲染」，旧版 `pet/chat/markdown_view.py` 口径；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **`core/MarkdownView.*`**（新文件）：`preserveLineBreaks`（段落内单换行补两空格硬换行；围栏代码块内原样；表格紧跟文字行时前补空行）+ `markdownToHtml(text, linkColor)`：QTextDocument::setMarkdown（GitHub 方言 + MarkdownNoHTML）；围栏/缩进/行内代码为保护区；裸 URL 显式包 `<...>`（跳过保护区/已有尖括号，尾标点与括号配平裁剪，`www.` 补 `https://`）；动作段（全角（）与半角 () 各一栈，一层嵌套取外层、两层以上取最内层叶子；与 URL/围栏/链接目标相交或与行内代码部分相交则跳过；交叉嵌套按 (start, -end) 先长者胜；token 占位解析后还原为斜体弱色 span，动作段内 `` `x` ``/`**x**` 最小行内解析）；后处理去 body 字体、代码改 Consolas 等宽+浅底、标题缩一档、链接色可配。
+- **ChatWindow**：助手气泡（appendAssistantMessage / appendAssistantDelta/prependHistory 助手行）走 `markdownToHtml`；用户气泡保持转义纯文本；助手气泡 QLabel `openExternalLinks(true)` + `LinksAccessibleByMouse`（旧版 widgets.py 口径）；`transcriptRow` 与朗读/复制用原文不变。
+- **QuickChatBubble**：`renderReply` 输出区按 Markdown 渲染（旧版 `_set_output_markdown`）；`displayText()`/`replyText()` 仍返原文（新增 `m_shownText`）；`showError` 文本转义显示。
+- **Config/设置**：无需新配置键（渲染样式跟随聊天窗 QSS 主题）。
+- **测试**：test_core +1（64→65 passed）：`chatMarkdownRendering`（preserveLineBreaks 单换行/代码块/表格补空行；围栏异字符与更短收尾行；缩进代码块保护区；表格紧跟文字行；加粗/等宽/表格/原始 HTML 转义/链接/无 9pt 字体/标题缩档/链接自定义色；裸 URL 与动作段、行内代码保护、一层嵌套、动作段内 code 与 strong；ChatWindow 助手渲染+链接可点+转写原文、用户不渲染、流式渲染；QuickChatBubble 渲染与 displayText 原文、错误转义）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **65/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.26 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.26-setup.exe` 108.2 MB；部署 158.0 MB。
+- **版本/文档**：`4.4.125`→`4.4.126`（C++ `0.15.25`→`0.15.26`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.126。**已知限制**：流式输出每次 delta 全量重解析 Markdown（旧版按渲染耗时 >8ms 节流合并未移植）；对话窗背景图（chat_background_*）与裁切取景未做（下一轮）；仅助手回复渲染，用户消息保持纯文本（旧版口径）；Qt 6.12 toHtml 把代码块每行输出为独立 `<pre>`（旧版测试合并全部 pre 断言，C++ 测试同口径）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

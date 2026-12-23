@@ -29,6 +29,7 @@
 #include <QVBoxLayout>
 
 #include "core/FileInterpret.h"
+#include "core/MarkdownView.h"
 
 namespace pet {
 
@@ -37,6 +38,12 @@ namespace {
 /// 正文进富文本 QLabel：转义 + 换行。
 QString bubbleBodyHtml(const QString &text) {
     return text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+}
+
+/// 助手气泡正文（M4-T31，旧版 chat/markdown_view.py）：Markdown → 富文本；
+/// 落盘原文与转写行（transcriptRow）仍用原始文本。用户气泡不走这里。
+QString assistantBodyHtml(const QString &text) {
+    return mdview::markdownToHtml(text);
 }
 
 /// 动态属性变了之后让 QSS 立刻生效（状态点等）。
@@ -397,8 +404,15 @@ QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
                                    : QStringLiteral("assistantBubble"));
     bubble->setTextFormat(Qt::RichText);
     bubble->setWordWrap(true);
-    bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
     bubble->setMaximumWidth(460);
+    if (userSide) {
+        bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    } else {
+        // 助手气泡：链接可点（旧版 widgets.py setOpenExternalLinks(True)）。
+        bubble->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                        Qt::LinksAccessibleByMouse);
+        bubble->setOpenExternalLinks(true);
+    }
     bubble->setProperty("transcriptRow", transcriptRow);
     layout->addWidget(bubble);
     auto *row = new QWidget(view.host);
@@ -525,7 +539,7 @@ void ChatWindow::appendAssistantMessage(const QString &text) {
     m_lastAssistantText = text;
     updateReadButtons();
     // 转写行固定「鲸鱼娘：」前缀（测试契约与旧版口径一致）；气泡署名用角色名。
-    addBubble(sessionView(m_activeEntry), m_theme.displayName, bubbleBodyHtml(text),
+    addBubble(sessionView(m_activeEntry), m_theme.displayName, assistantBodyHtml(text),
               QStringLiteral("鲸鱼娘：") + text, false);
 }
 
@@ -599,7 +613,7 @@ void ChatWindow::prependHistory(const QString &entry, const QList<dsh::HistoryRo
         QWidget *rowWidget = row.role == QLatin1String("user")
             ? makeBubbleRow(view, QString(), bubbleBodyHtml(row.text),
                             QStringLiteral("你：") + row.text, true)
-            : makeBubbleRow(view, m_theme.displayName, bubbleBodyHtml(row.text),
+            : makeBubbleRow(view, m_theme.displayName, assistantBodyHtml(row.text),
                             QStringLiteral("鲸鱼娘：") + row.text, false);
         view.layout->insertWidget(insertAt + inserted, rowWidget);
         ++inserted;
@@ -657,7 +671,9 @@ void ChatWindow::beginAssistantReply() {
     m_streamingBubble->setObjectName(QStringLiteral("assistantBubble"));
     m_streamingBubble->setTextFormat(Qt::RichText);
     m_streamingBubble->setWordWrap(true);
-    m_streamingBubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_streamingBubble->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                               Qt::LinksAccessibleByMouse);
+    m_streamingBubble->setOpenExternalLinks(true);
     m_streamingBubble->setMaximumWidth(460);
     m_streamingBubble->setText(QStringLiteral("…"));
     m_streamingBubble->setProperty("transcriptRow", QStringLiteral("鲸鱼娘："));
@@ -676,7 +692,7 @@ void ChatWindow::appendAssistantDelta(const QString &text) {
         beginAssistantReply();
     m_lastAssistantText += text;
     m_streamingText += text;
-    m_streamingBubble->setText(bubbleBodyHtml(m_streamingText));
+    m_streamingBubble->setText(assistantBodyHtml(m_streamingText));
     m_streamingBubble->setProperty("transcriptRow",
                                    QStringLiteral("鲸鱼娘：") + m_streamingText);
     scrollToBottom();

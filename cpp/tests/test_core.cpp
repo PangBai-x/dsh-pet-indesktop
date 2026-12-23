@@ -12,7 +12,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QTextDocument>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -49,6 +52,7 @@
 #include "core/MenuLayout.h"
 #include "core/PersonaPhrases.h"
 #include "core/MenuAppearance.h"
+#include "core/MarkdownView.h"
 #include "core/Physics.h"
 #include "core/ProactiveScheduler.h"
 #include "core/QuietMode.h"
@@ -219,6 +223,8 @@ private slots:
     void easterEggEntryAndAnimationMenu();
     // M4-T30 节日设置补全：生日 / 节日动画 / 自定义文案 / 立即试听
     void festivalSettingsAndCelebration();
+    // M4-T31 chat markdown rendering
+    void chatMarkdownRendering();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1116,7 +1122,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.25"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.26"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -4776,6 +4782,174 @@ void TestCore::festivalSettingsAndCelebration() {
         QVERIFY(!captured.festivalReminderAnimation);
         QCOMPARE(captured.festivalCustomQuotesCn, QStringLiteral("甲\n乙"));
         QCOMPARE(captured.festivalCustomQuotesWest, QStringLiteral("One"));
+    }
+}
+
+void TestCore::chatMarkdownRendering() {
+    using namespace pet;
+    const auto preBlock = [](const QString &html) {
+        QString out;
+        static const QRegularExpression re(QStringLiteral("<pre[^>]*>.*?</pre>"),
+                                           QRegularExpression::DotMatchesEverythingOption);
+        auto it = re.globalMatch(html);
+        while (it.hasNext())
+            out += it.next().captured();
+        return out;
+    };
+
+    // ── 1) 单换行硬换行 / 代码块内原样 / 表格前补空行 ──
+    {
+        const QString src = QStringLiteral("第一行\n第二行\n\n```\ncode a\ncode b\n```\n末行");
+        const QStringList out = mdview::preserveLineBreaks(src).split(QLatin1Char('\n'));
+        QCOMPARE(out.at(0), QStringLiteral("第一行  "));
+        QCOMPARE(out.at(1), QStringLiteral("第二行"));
+        QCOMPARE(out.at(4), QStringLiteral("code a"));
+        QCOMPARE(out.at(5), QStringLiteral("code b"));
+        const QStringList table = mdview::preserveLineBreaks(
+            QStringLiteral("对比如下：\n| 项目 | 数值 |\n|---|---|")).split(QLatin1Char('\n'));
+        QCOMPARE(table.size(), 4);
+        QVERIFY(table.at(1).isEmpty());
+    }
+
+    // ── 2) 围栏：异字符/更短的收尾起始行不能提前关闭代码块 ──
+    {
+        const QString tilde = mdview::markdownToHtml(
+            QStringLiteral("```\n~~~\n（这是代码里的括号）\n```\n后面的（动作）"));
+        const QString pre = preBlock(tilde);
+        QVERIFY(pre.contains(QStringLiteral("~~~")));
+        QVERIFY(pre.contains(QStringLiteral("（这是代码里的括号）")));
+        QVERIFY(!pre.contains(QStringLiteral("font-style:italic")));
+        QVERIFY(tilde.mid(tilde.indexOf(QStringLiteral("</pre>")))
+                    .contains(QStringLiteral("font-style:italic")));
+
+        const QString shorter = mdview::markdownToHtml(
+            QStringLiteral("````\n```\n（代码里的括号）\n````\n后面的（动作）"));
+        const QString pre2 = preBlock(shorter);
+        QVERIFY(pre2.contains(QStringLiteral("```")));
+        QVERIFY(pre2.contains(QStringLiteral("（代码里的括号）")));
+        QVERIFY(!pre2.contains(QStringLiteral("font-style:italic")));
+        QVERIFY(shorter.mid(shorter.indexOf(QStringLiteral("</pre>")))
+                    .contains(QStringLiteral("font-style:italic")));
+    }
+
+    // ── 3) 缩进代码块是保护区：URL 不包 <>、括号不上色 ──
+    {
+        const QString html = mdview::markdownToHtml(QStringLiteral(
+            "照下面改：\n\n    https://example.com/a_(b)\n    www.example.com\n    f(123) 是调用\n"));
+        QTextDocument doc;
+        doc.setHtml(html);
+        const QString plain = doc.toPlainText();
+        QVERIFY(plain.contains(QStringLiteral("https://example.com/a_(b)")));
+        QVERIFY(!plain.contains(QStringLiteral("<https://example.com/a_(b)>")));
+        QVERIFY(plain.contains(QStringLiteral("www.example.com")));
+        QVERIFY(!plain.contains(QStringLiteral("<https://www.example.com>")));
+        QVERIFY(!html.contains(QStringLiteral("href=")));
+        QVERIFY(!html.contains(QStringLiteral("font-style:italic")));
+
+        const QString outside = mdview::markdownToHtml(
+            QStringLiteral("看 https://example.com/x_(y) 然后（挥手）"));
+        QVERIFY(outside.contains(QStringLiteral("href=\"https://example.com/x_(y)\"")));
+        QVERIFY(outside.contains(QStringLiteral("font-style:italic")));
+    }
+
+    // ── 4) 表格紧跟文字行 / 格式与原始 HTML 转义 / 标题缩一档 / 链接色 ──
+    {
+        const QString table = mdview::markdownToHtml(
+            QStringLiteral("对比如下：\n| 项目 | 数值 |\n|---|---|\n| 内存 | 220MB |"));
+        QVERIFY(table.contains(QStringLiteral("<table")));
+        QVERIFY(table.contains(QStringLiteral("对比如下：")));
+
+        const QString html = mdview::markdownToHtml(QStringLiteral(
+            "**加粗** `code`\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<b>raw</b> [链接](https://example.com)"));
+        QVERIFY(html.contains(QStringLiteral("font-weight:700")));
+        QVERIFY(html.contains(QStringLiteral("Consolas")));
+        QVERIFY(html.contains(QStringLiteral("<table")));
+        QVERIFY(html.contains(QStringLiteral("&lt;b&gt;raw&lt;/b&gt;")));
+        QVERIFY(html.contains(QStringLiteral("href=\"https://example.com\"")));
+        QVERIFY(!html.contains(QStringLiteral("font-size:9pt")));
+
+        const QString heading = mdview::markdownToHtml(QStringLiteral("# 大标题\n正文"));
+        QVERIFY(!heading.contains(QStringLiteral("font-size:xx-large")));
+
+        const QString link = mdview::markdownToHtml(QStringLiteral("[链接](https://example.com)"),
+                                                    QStringLiteral("#ff0000"));
+        QVERIFY(link.contains(QStringLiteral("color:#ff0000")));
+    }
+
+    // ── 5) 裸 URL / 动作段 / 行内代码保护 / 嵌套 ──
+    {
+        const QString html = mdview::markdownToHtml(
+            QStringLiteral("访问 www.example.com 或 https://example.org/a_(b)**重点**"));
+        QVERIFY(html.contains(QStringLiteral("href=\"https://www.example.com\"")));
+        QVERIFY(html.contains(QStringLiteral("href=\"https://example.org/a_(b)\"")));
+        QVERIFY(html.contains(QStringLiteral("font-weight:700")));
+
+        const QString action = mdview::markdownToHtml(QStringLiteral("（挥手）你好 (点头)"));
+        QVERIFY(action.contains(QStringLiteral("font-style:italic")));
+        QVERIFY(action.contains(QStringLiteral("rgba(128,128,128,0.88)")));
+
+        // 行内代码里的 f(x) 不算动作段；只有真动作上斜体
+        const QString protectedAction = mdview::markdownToHtml(QStringLiteral("看 `f(x)` 和（真动作）"));
+        QCOMPARE(protectedAction.count(QStringLiteral("font-style:italic")), 1);
+
+        // 一层嵌套取外层整体
+        const QString nested = mdview::markdownToHtml(QStringLiteral("（外层（内层）收尾）"));
+        QCOMPARE(nested.count(QStringLiteral("font-style:italic")), 1);
+
+        // 动作段里的行内代码与加粗保留样式
+        const QString inlineInAction = mdview::markdownToHtml(QStringLiteral("（`code` 与 **粗** 动作）"));
+        QVERIFY(inlineInAction.contains(QStringLiteral("font-style:italic")));
+        QVERIFY(inlineInAction.contains(QStringLiteral("Consolas")));
+        QVERIFY(inlineInAction.contains(QStringLiteral("<strong>")));  // 动作段内 **x** 走最小行内解析
+    }
+
+    // ── 6) ChatWindow：助手气泡 Markdown、用户气泡不渲染、流式同样渲染 ──
+    {
+        ChatWindow chat(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+        chat.appendAssistantMessage(QStringLiteral("**重点**\n- 一\n- 二"));
+        const QList<QLabel *> assistants =
+            chat.findChildren<QLabel *>(QStringLiteral("assistantBubble"));
+        QVERIFY(!assistants.isEmpty());
+        QLabel *bubble = assistants.last();
+        QVERIFY(bubble->text().contains(QStringLiteral("font-weight:700")));
+        QVERIFY(bubble->openExternalLinks());
+        QVERIFY(bubble->textInteractionFlags() & Qt::LinksAccessibleByMouse);
+        QVERIFY(bubble->property("transcriptRow")
+                    .toString()
+                    .startsWith(QStringLiteral("鲸鱼娘：**重点**")));
+
+        chat.appendUserMessage(QStringLiteral("**不渲染**"));
+        const QList<QLabel *> users = chat.findChildren<QLabel *>(QStringLiteral("userBubble"));
+        QVERIFY(!users.isEmpty());
+        QLabel *userBubble = users.last();
+        QVERIFY(!userBubble->text().contains(QStringLiteral("font-weight:700")));
+        QVERIFY(userBubble->text().contains(QStringLiteral("**不渲染**")));
+
+        chat.beginAssistantReply();
+        chat.appendAssistantDelta(QStringLiteral("**流式"));
+        chat.appendAssistantDelta(QStringLiteral("加粗**"));
+        const QList<QLabel *> streaming =
+            chat.findChildren<QLabel *>(QStringLiteral("assistantBubble"));
+        QVERIFY(streaming.last()->text().contains(QStringLiteral("font-weight:700")));
+        chat.finishAssistantReply(QStringLiteral("completed"));
+        QCOMPARE(chat.lastAssistantText(), QStringLiteral("**流式加粗**"));
+    }
+
+    // ── 7) QuickChatBubble：回复区走 Markdown，displayText/replyText 仍是原文 ──
+    {
+        const uitheme::Theme theme =
+            uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+        QuickChatBubble quick(theme);
+        quick.beginReply(QStringLiteral("x"));
+        quick.appendDelta(QStringLiteral("**重点**"));
+        QCOMPARE(quick.replyText(), QStringLiteral("**重点**"));
+        QCOMPARE(quick.displayText(), QStringLiteral("**重点**"));
+        QLabel *output = quick.findChild<QLabel *>(QStringLiteral("quickChatOutput"));
+        QVERIFY(output != nullptr);
+        QVERIFY(output->text().contains(QStringLiteral("font-weight:700")));
+        quick.showError(QStringLiteral("DSH <未启用>"));
+        QCOMPARE(quick.displayText(), QStringLiteral("请求失败：DSH <未启用>"));
+        QVERIFY(output->text().contains(QStringLiteral("&lt;未启用&gt;")));
     }
 }
 

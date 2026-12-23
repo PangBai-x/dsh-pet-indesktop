@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T30：节日设置补全（4.4.125）——节日动画（按节日名/生日关键词匹配随机动作播放）+ 生日（MM-DD 归一、动态节日排最前、2-29 仅闰年、默认祝福）+ 自定义中文/西文文案 + 立即试听（按界面未保存配置演示）；core/Festival 生日与素材匹配 + ProactiveScheduler previewFestival/emitFestivalAnimation；M4 余 T9-3 与缺口余项，2026-12-24）
+## 现状（M4-T31：对话窗 Markdown 渲染（4.4.126）——助手气泡走 core/MarkdownView（旧版 chat/markdown_view.py：GitHub 方言 + NoHTML、单换行硬换行、代码保护区、裸 URL 显式 autolink、括号动作段斜体弱色、代码等宽+浅底、标题缩档、链接色）；用户气泡保持纯文本；快速对话输出同渲染（displayText/转写保留原文）；对话背景/流式节流留待后续，2026-12-24）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -468,6 +468,7 @@ cpp/
 | M4-T28 | 边缘探头：`core/EdgeProbe`（rotatedBounds / edgeSideAtRest / probeTargetX + EdgeProbeState 六态状态机，注入秒时钟，45°/0.55/0.82/5s/0.35s 常量对齐旧版）+ PetWindow 33ms `m_probeTimer`（贴边静止→Entering→Peeking，窗口放大旋转外接正方形并移出屏缘、paintEvent 旋转/alphaHit 反变换/气泡锚点适配）+ 左键被探头消费（松手拉直/重置，越阈拖动取消并重算偏移）+ onThrow arm 5s 重进 + beginMove/random 门禁 + 缩放/隐藏/回角先收探头 + 菜单 `edge_probe`（pet_controls）与设置「边缘探头」卡片 + Config `edge_probe_enabled`；test_core 62 passed | ✅ 4.4.123 |
 | M4-T29 | 彩蛋入口自定义 + 播放动画分类子菜单：`core/FunEntry`（builtinAvatarPath / resolveFunAsset / resolveImageDir）+ `core/AnimationMenu`（groupRandomActions 前缀家族分组，24 条门槛/首字族 ≥3/「更多」余项）+ `ui/OjingjingMenuEntry`（27px 圆头像 + 省略标题 + 指针提示自绘控件）；PetWindow 彩蛋项改 QWidgetAction、播放动画改五类子菜单 + playAnimationByName + AnimMenu 连播；Config +4 键并展平旧嵌套 title/hint/avatar；设置「菜单 · 彩蛋入口」卡片（原趣图目录迁入）；test_core 63 passed | ✅ 4.4.124 |
 | M4-T30 | 节日设置补全：`core/Festival`（cleanFestivalBirthday 宽松→MM-DD、birthdayMatches、festivalsOn 生日动态节日排最前、生日默认祝福 + festivalClipKeywords/matchFestivalClip 按节日名/生日关键词匹配随机动作）+ ProactiveScheduler（previewFestival 立即试听、emitFestivalAnimation → festivalAnimationRequested）+ PetWindow::playFestivalAnimation + 设置「节日提醒」页（节日动画/你的生日/自定义中文与西文文案/立即试听）+ Config +2 键（festival_reminder_animation / festival_birthday）；test_core 64 passed | ✅ 4.4.125 |
+| M4-T31 | 对话窗 Markdown 渲染：`core/MarkdownView`（preserveLineBreaks + markdownToHtml：QTextDocument::setMarkdown GitHub+NoHTML、围栏/缩进/行内代码保护、裸 URL `<>` 包裹、动作段 token→斜体弱色 span、去 body 字体/Consolas+浅底/标题缩档/链接色）+ ChatWindow 助手气泡渲染与链接可点 + QuickChatBubble 输出渲染（m_shownText 保原文）；test_core 65 passed | ✅ 4.4.126 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

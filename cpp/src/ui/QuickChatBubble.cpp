@@ -11,6 +11,8 @@
 #include <QScreen>
 #include <QVBoxLayout>
 
+#include "core/MarkdownView.h"
+
 namespace pet {
 
 QuickChatBubble::QuickChatBubble(const uitheme::Theme &theme, QWidget *parent)
@@ -49,6 +51,7 @@ QuickChatBubble::QuickChatBubble(const uitheme::Theme &theme, QWidget *parent)
     m_output->setWordWrap(true);
     m_output->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_output->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_output->setTextFormat(Qt::RichText);
     m_output->setMinimumHeight(60);
     m_output->setMaximumHeight(220);
     layout->addWidget(m_output);
@@ -87,7 +90,7 @@ void QuickChatBubble::applyTheme(const uitheme::Theme &theme) {
 }
 
 QString QuickChatBubble::displayText() const {
-    return m_output != nullptr ? m_output->text() : QString();
+    return m_shownText;
 }
 
 QString QuickChatBubble::hintText() const {
@@ -116,12 +119,15 @@ void QuickChatBubble::renderReply() {
     QString shown = m_replyFull;
     if (shown.size() > kPreviewLimit)
         shown = shown.left(kPreviewLimit) + QStringLiteral("…（全文见聊天窗）");
-    m_output->setText(shown);
+    m_shownText = shown;
+    // 助手回复按 Markdown 渲染（M4-T31，旧版 quick_chat._set_output_markdown）。
+    m_output->setText(mdview::markdownToHtml(shown));
     adjustSize();
 }
 
 void QuickChatBubble::beginReply(const QString & /*userText*/) {
     m_replyFull.clear();
+    m_shownText.clear();
     m_output->clear();
     m_hint->setText(QStringLiteral("思考中…"));
     m_input->clear();
@@ -153,7 +159,8 @@ void QuickChatBubble::finishReply(const QString &reason) {
 void QuickChatBubble::showError(const QString &message) {
     m_hint->clear();
     setBusy(false);
-    m_output->setText(QStringLiteral("请求失败：%1").arg(message.trimmed().left(300)));
+    m_shownText = QStringLiteral("请求失败：%1").arg(message.trimmed().left(300));
+    m_output->setText(m_shownText.toHtmlEscaped());
     adjustSize();
     m_input->setFocus();
 }
