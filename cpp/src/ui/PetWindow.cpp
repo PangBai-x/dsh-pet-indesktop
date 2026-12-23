@@ -33,6 +33,7 @@
 #include "core/Physics.h"
 #include "platform/SoundPlayer.h"
 #include "ui/SpeechBubble.h"
+#include "ui/UiTheme.h"
 
 namespace pet {
 
@@ -1162,8 +1163,18 @@ void PetWindow::dropEvent(QDropEvent *event) {
     emit filesDropped(paths);
 }
 
+uitheme::Theme PetWindow::theme() const {
+    return uitheme::themeForCharacter(m_library.characterId(), m_library.themeColor(),
+                                      m_library.displayName());
+}
+
 void PetWindow::showContextMenu(const QPoint &globalPos) {
+    // 二次元菜单样式（M4-T11）：白底大圆角 + 悬停浅主题底；圆角需半透明窗体。
+    const uitheme::Theme theme = this->theme();
     QMenu menu(this);
+    menu.setAttribute(Qt::WA_TranslucentBackground, true);
+    menu.setWindowFlags(menu.windowFlags() | Qt::NoDropShadowWindowHint);
+    menu.setStyleSheet(uitheme::menuStyleSheet(theme));
     QAction *chatAct = menu.addAction(QStringLiteral("打开对话…"));
     QAction *lookAct = menu.addAction(QStringLiteral("看看屏幕"));
     QAction *shotAct = menu.addAction(QStringLiteral("截图提问"));

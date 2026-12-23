@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T10：7 项周边功能移植完成——自启/通知/趣图/弹弓/投喂/live/角色包/更新器；M4 余 T9-3，2026-12-23）
+## 现状（M4-T11：三界面二次元样式与角色主题色——大肥鱼蓝白/小克橙白；M4 余 T9-3，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -440,6 +440,7 @@ cpp/
 | M4-T9-1 | Windows 打包链：`cpp/scripts/package_windows.py` 一条龙（windeployqt → 主程序/DLL → 许可随包 → OCR 模型随包 + SHA256SUMS → 内置角色核心素材随包 → 部署自检 99 PASS 门禁 → ISCC 版本注入）、`cpp/packaging/whale-pet-cpp.iss`（按用户安装/lzma2/max/CloseApplications=no），安装包 127.6 MB / 部署 258.2 MB；静默安装→装位自检→卸载生命周期实测通过 | ✅ 4.4.97 |
 | M4-T9-2 | FFmpeg 自编译裁剪（MSYS2 UCRT64 + libvpx，`--disable-everything` 白名单）：五件套 126 → **约 7 MB**、部署 258.2 → **140.9 MB**、安装包 127.6 → **92.1 MB**；三链解码回归全绿（webm alpha + 新 mp3 fixture + wav）；ONNXRuntime 暂不动 | ✅ 4.4.98 |
 | M4-T10 | 7 项周边功能移植：开机自启（HKCU 变体隔离+失效清理）、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达（在线心跳+仲裁+合并窗）、角色包导入、自动更新器（trusted URL+SHA-256）；overlay 拓扑推迟 | ✅ 4.4.99 |
+| M4-T11 | 三界面二次元样式：右键/托盘菜单、AI 对话窗、设置窗；配色自适应角色（manifest theme_color 优先，大肥鱼蓝白/小克橙白）；消息气泡化；新 `ui/UiTheme` | ✅ 4.4.100 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）。

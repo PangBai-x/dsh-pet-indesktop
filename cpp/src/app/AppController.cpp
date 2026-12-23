@@ -132,7 +132,7 @@ bool AppController::start() {
     // DSH 客户端 + 对话窗（M2b）：单一真相在 DSH，本侧只做桥接与展示。
     m_dsh = new DshClient(this);
     m_dsh->setConnection(dshConnection());
-    m_chat = new ChatWindow;
+    m_chat = new ChatWindow(currentTheme());
     refreshChatConnection();
     connect(m_chat, &ChatWindow::sendRequested, this, &AppController::onChatSend);
     connect(m_chat, &ChatWindow::interpretFilesRequested, this, &AppController::onInterpretFiles);
@@ -463,6 +463,10 @@ void AppController::setupTray() {
     tray->setToolTip(QStringLiteral("鲸鱼娘 · C++ 重构版"));
 
     auto *menu = new QMenu;
+    // 托盘菜单与右键菜单同一套二次元样式（M4-T11）
+    menu->setAttribute(Qt::WA_TranslucentBackground, true);
+    menu->setWindowFlags(menu->windowFlags() | Qt::NoDropShadowWindowHint);
+    menu->setStyleSheet(uitheme::menuStyleSheet(currentTheme()));
     QAction *chatAct = menu->addAction(QStringLiteral("打开对话…"));
     QAction *toggleAct = menu->addAction(QStringLiteral("显示 / 隐藏"));
     menu->addSeparator();
@@ -557,8 +561,8 @@ void AppController::openSettings() {
         m_settings->activateWindow();
         return;
     }
-    m_settings =
-        new SettingsDialog(m_paths.assetsDir, m_config.config(), m_paths.dataDir);
+    m_settings = new SettingsDialog(currentTheme(), m_paths.assetsDir,
+                                    m_config.config(), m_paths.dataDir);
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
     connect(m_settings, &SettingsDialog::settingsApplied, this, &AppController::applySettings);
     connect(m_settings, &QObject::destroyed, this, [this]() { m_settings = nullptr; });
@@ -714,6 +718,9 @@ void AppController::applySettings(const Config &cfg) {
                           << "| DSH=" << (next.dshEnabled ? "启用" : "未启用")
                           << next.dshBaseUrl << next.dshEntry;
     }
+    // 角色切换后刷新对话窗主题（M4-T11：大肥鱼蓝白 / 小克橙白 / manifest theme_color）。
+    if (m_chat != nullptr)
+        m_chat->applyTheme(currentTheme());
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
     if (m_dsh != nullptr) {
@@ -760,6 +767,15 @@ void AppController::onProactiveItems(const QList<ProactiveItem> &items) {
 }
 
 // ── 桌面通知（M4-T10-2）─────────────────────────────────────────────────
+
+uitheme::Theme AppController::currentTheme() const {
+    // 主窗素材库已加载 → 用 manifest 主题色与显示名；否则按 config 角色 id 映射
+    //（启动早期 ChatWindow 构造时素材尚未加载，小克也不致错配成蓝）。
+    if (m_window != nullptr && m_window->library().isValid())
+        return m_window->theme();
+    return uitheme::themeForCharacter(m_config.config().character, QString(),
+                                      m_config.config().character);
+}
 
 void AppController::systemNotify(const QString &title, const QString &message,
                                  const std::function<void()> &onClick, int durationMs) {

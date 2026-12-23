@@ -25,6 +25,7 @@
 #include "core/VoiceChannel.h"
 #include "core/VoicePlayer.h"
 #include "ui/SettingsDialog.h"
+#include "ui/UiTheme.h"
 
 namespace {
 
@@ -694,7 +695,7 @@ void TestM3c1::settingsDialogProactiveFields() {
     cfg.divinationState = QJsonObject{{QStringLiteral("date"), QStringLiteral("2026-01-01")},
                                       {QStringLiteral("quote_id"), 37}};
 
-    pet::SettingsDialog dialog(QString(), cfg);
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), QString(), cfg);
     QSignalSpy spy(&dialog, &pet::SettingsDialog::settingsApplied);
     dialog.accept();
     QCOMPARE(spy.count(), 1);

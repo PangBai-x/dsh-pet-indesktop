@@ -19,6 +19,7 @@
 #include "platform/AudioIn.h"
 #include "platform/RawInputHotkeys.h"
 #include "ui/ChatWindow.h"
+#include "ui/UiTheme.h"
 #include "ui/SettingsDialog.h"
 
 namespace {
@@ -172,7 +173,7 @@ void TestM3b::configVoiceVolumeAndHotkeysRoundTrip() {
 }
 
 void TestM3b::chatWindowManualReadButtons() {
-    pet::ChatWindow window;
+    pet::ChatWindow window(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
     QVERIFY(!window.readAloudEnabled());
     QVERIFY(!window.stopReadEnabled());
     window.appendAssistantMessage(QStringLiteral("你好呀。"));
@@ -216,7 +217,7 @@ void TestM3b::settingsDialogVoiceAndHotkeys() {
     cfg.chatReplyVoiceVolume = 42;
     cfg.hotkeyVoiceRecord = QStringLiteral("F9");
     cfg.hotkeyVoiceSend = QStringLiteral("Ctrl+Alt+P");
-    pet::SettingsDialog dialog(QString(), cfg);
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), QString(), cfg);
     QSignalSpy spy(&dialog, &pet::SettingsDialog::settingsApplied);
     dialog.accept();
     QCOMPARE(spy.count(), 1);

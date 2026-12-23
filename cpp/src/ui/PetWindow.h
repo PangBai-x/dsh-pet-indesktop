@@ -13,6 +13,7 @@
 #include "core/CharacterLibrary.h"
 #include "core/Config.h"
 #include "core/Physics.h"
+#include "ui/UiTheme.h"
 
 class QMouseEvent;
 class QPaintEvent;
@@ -76,6 +77,8 @@ public:
     QString assetsDir() const { return m_assetsDir; }
     QString userDataDir() const { return m_userDataDir; }
     const CharacterLibrary &library() const { return m_library; }
+    /// 当前角色主题（M4-T11：右键菜单/对话窗/设置窗配色自适应——大肥鱼蓝白、小克橙白）。
+    uitheme::Theme theme() const;
     bool animationReady() const { return !m_frame.isNull(); }
 
     /// 点击互动门禁是否生效（点击回应动画未播完 或 气泡还在屏上）。

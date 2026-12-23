@@ -123,12 +123,15 @@ private:
 
 }  // namespace
 
-SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
-                               const QString &userDataDir, QWidget *parent)
+SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &assetsDir,
+                               const Config &current, const QString &userDataDir,
+                               QWidget *parent)
     : QDialog(parent), m_base(current), m_assetsDir(assetsDir),
-      m_userDataDir(userDataDir) {
+      m_userDataDir(userDataDir), m_theme(theme) {
     setWindowTitle(QStringLiteral("鲸鱼娘 · 设置"));
     setMinimumWidth(480);
+    // 二次元样式（M4-T11）：浅灰白整窗 + 白卡片分组 + 主题色点缀（大肥鱼蓝白 / 小克橙白）
+    setStyleSheet(uitheme::dialogStyleSheet(theme));
 
     auto *root = new QVBoxLayout(this);
 

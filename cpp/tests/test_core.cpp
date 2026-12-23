@@ -34,6 +34,7 @@
 #include "core/Physics.h"
 #include "core/Updater.h"
 #include "ui/ChatWindow.h"
+#include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
 #include "ui/SpeechBubble.h"
@@ -793,7 +794,7 @@ void TestCore::settingsDialogEmitsAppliedConfig() {
     base.noMove = true;
     base.facing = QStringLiteral("right");
 
-    pet::SettingsDialog dialog(assets, base);
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base);
     pet::Config captured;
     bool called = false;
     QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
@@ -1023,7 +1024,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.14.0"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.0"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1124,7 +1125,7 @@ void TestCore::dshClientErrorPathsAndDuplicate() {
 }
 
 void TestCore::chatWindowStreamsAndDisplays() {
-    pet::ChatWindow window;
+    pet::ChatWindow window(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
     QSignalSpy sendSpy(&window, &pet::ChatWindow::sendRequested);
     QSignalSpy stopSpy(&window, &pet::ChatWindow::stopRequested);
 
@@ -1225,7 +1226,7 @@ void TestCore::settingsDialogDshFields() {
     base.dshToken = QStringLiteral(" tok ");
     base.dshEntry = QStringLiteral(" PET-FILES ");
 
-    pet::SettingsDialog dialog(assets, base);
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base);
     pet::Config captured;
     bool called = false;
     QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,

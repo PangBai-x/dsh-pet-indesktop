@@ -3,6 +3,7 @@
 #include <QDialog>
 
 #include "core/Config.h"
+#include "ui/UiTheme.h"
 
 class QCheckBox;
 class QComboBox;
@@ -23,8 +24,10 @@ class SettingsDialog : public QDialog {
 
 public:
     /// ``userDataDir`` = 用户角色包根（M4-T10-7：「导入角色包…」拷贝目标 + 角色下拉额外来源）。
-    SettingsDialog(const QString &assetsDir, const Config &current,
-                   const QString &userDataDir = QString(), QWidget *parent = nullptr);
+    /// ``theme`` = 当前角色主题（M4-T11：设置窗配色自适应——大肥鱼蓝白 / 小克橙白）。
+    SettingsDialog(const uitheme::Theme &theme, const QString &assetsDir,
+                   const Config &current, const QString &userDataDir = QString(),
+                   QWidget *parent = nullptr);
 
 signals:
     void settingsApplied(const Config &cfg);
@@ -38,6 +41,7 @@ private:
     Config m_base;
     QString m_assetsDir;
     QString m_userDataDir;
+    uitheme::Theme m_theme;
     // 通用（M4-T10-1/T10-8）：开机自启（系统注册表是唯一真相，不走 Config）+ 自动检查更新
     QCheckBox *m_autostart = nullptr;
     QCheckBox *m_autoUpdate = nullptr;

@@ -4,6 +4,7 @@
 #include <QList>
 
 #include "core/DshProtocol.h"
+#include "ui/UiTheme.h"
 
 class QLabel;
 class QLineEdit;
@@ -18,12 +19,16 @@ namespace pet {
 /// M2b-2：拖入图片文件 / 从剪贴板粘贴图片 → 作为待发送附件随下一条消息发出；
 /// 拖入文本文件 → 通过 `interpretFilesRequested` 交给控制器走 pet-files 文件解读。
 ///
+/// M4-T11：二次元样式 + 角色主题色（大肥鱼蓝白 / 小克橙白），气泡化消息；
 /// 本窗只做界面：不联网、不持有配置；连接状态与结果由 AppController 驱动。
 class ChatWindow : public QDialog {
     Q_OBJECT
 
 public:
-    explicit ChatWindow(QWidget *parent = nullptr);
+    explicit ChatWindow(const uitheme::Theme &theme, QWidget *parent = nullptr);
+
+    /// 角色切换后刷新主题（保存设置时由控制器调用）。
+    void applyTheme(const uitheme::Theme &theme);
 
     /// 标题栏连接信息：未启用显示提示；启用显示「入口 @ 地址」。
     void setConnectionState(bool enabled, const QString &baseUrl, const QString &entry);
@@ -109,6 +114,7 @@ private:
 
     QList<dsh::ImageAttachment> m_pendingImages;
     QString m_lastAssistantText;
+    uitheme::Theme m_theme;
     bool m_busy = false;
     bool m_replyOpen = false;
     bool m_hasContent = false;

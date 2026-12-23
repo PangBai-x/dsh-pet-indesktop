@@ -13,6 +13,7 @@
 #include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/VoiceInput.h"
+#include "ui/UiTheme.h"
 
 class QSystemTrayIcon;
 class QTimer;
@@ -108,6 +109,9 @@ private:
     void systemNotify(const QString &title, const QString &message,
                       const std::function<void()> &onClick = {},
                       int durationMs = 5000);
+    /// 当前角色主题（M4-T11）：主窗素材库已加载时用 manifest 主题色，
+    /// 否则按 config 角色 id 映射（大肥鱼蓝白 / 小克橙白）。
+    uitheme::Theme currentTheme() const;
     // 趣图彩蛋（M4-T10-3）：「来点趣图」→ 厉害了我的鲸弹窗（配置目录回退内置池）。
     void openFunImages();
 

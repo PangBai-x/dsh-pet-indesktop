@@ -52,6 +52,8 @@ public:
     QString videosDir() const { return m_videosDir; }
     QString characterId() const { return m_characterId; }
     QString displayName() const { return m_displayName; }
+    /// manifest `theme_color`（M4-T11 角色主题色；缺省空串——UiTheme 按 id 映射）。
+    QString themeColor() const { return m_themeColor; }
     QRect bodyBox() const { return m_bodyBox; }
     QRect headBox() const { return m_headBox; }
 
@@ -73,6 +75,7 @@ private:
     QString m_characterId;
     QString m_videosDir;
     QString m_displayName;
+    QString m_themeColor;
     QRect m_bodyBox;
     QRect m_headBox;
     CharacterClip m_idle;

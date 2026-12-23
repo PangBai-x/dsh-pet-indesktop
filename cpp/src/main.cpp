@@ -42,6 +42,7 @@
 #include "core/VoicePlayer.h"
 #include "platform/AudioOut.h"
 #include "ui/ChatWindow.h"
+#include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
 #include "ui/SpeechBubble.h"
 
@@ -288,7 +289,7 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
     pet::DshClient dshClient;
     check(!dshClient.enabled() && dshClient.cachedSession(QStringLiteral("pet-ai")).isEmpty(),
           QStringLiteral("DshClient 默认未启用且无会话缓存"));
-    pet::ChatWindow chatWindow;
+    pet::ChatWindow chatWindow(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
     chatWindow.setConnectionState(true, QStringLiteral("http://127.0.0.1:3001"), QStringLiteral("pet-ai"));
     chatWindow.setSessionContext(QStringLiteral("主档"), QStringLiteral("大肥鱼"), QStringLiteral("聊天"));
     chatWindow.appendUserMessage(QStringLiteral("你好"));
@@ -317,7 +318,7 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
               sampleBundle.userText.contains(QStringLiteral("hello whale")) &&
               sampleBundle.userText.contains(pet::fileinterpret::interpretInstruction()),
           QStringLiteral("文件解读请求拼装：清单+内容+指令"));
-    pet::ChatWindow dropWindow;
+    pet::ChatWindow dropWindow(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
     QString dropError;
     check(dropWindow.addImageData(QStringLiteral("x.png"), QByteArray("PNG"), &dropError) &&
               dropWindow.pendingImages().size() == 1 && !dropWindow.addImageData(QStringLiteral("e.png"), QByteArray(), &dropError),

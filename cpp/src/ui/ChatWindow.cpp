@@ -29,7 +29,9 @@
 
 namespace pet {
 
-ChatWindow::ChatWindow(QWidget *parent) : QDialog(parent) {
+ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
+    : QDialog(parent), m_theme(theme) {
+    applyTheme(m_theme);
     setWindowTitle(QStringLiteral("鲸鱼娘 · 对话"));
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
     resize(580, 660);
@@ -151,6 +153,15 @@ void ChatWindow::appendBlock(const QString &html) {
     m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());
 }
 
+void ChatWindow::applyTheme(const uitheme::Theme &theme) {
+    m_theme = theme;
+    // 二次元底座（浅灰白整窗 + 白卡片 + 主题色点缀）+ 对话窗专属（消息白卡/输入聚焦描边）
+    setStyleSheet(uitheme::dialogStyleSheet(theme) + uitheme::chatStyleSheet(theme));
+    // 连接状态/会话标签的颜色随主题点缀（保持可读性用 accentDark）
+    if (m_connLabel != nullptr)
+        m_connLabel->setStyleSheet(QStringLiteral("color: #6e7781;"));
+}
+
 void ChatWindow::clearTranscript() {
     m_view->clear();
     m_hasContent = false;
@@ -182,7 +193,7 @@ bool ChatWindow::stopReadEnabled() const {
 void ChatWindow::appendUserMessage(const QString &text) {
     m_replyOpen = false;
     const QString body = text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
-    appendBlock(QStringLiteral("<span style=\"color:#1f6feb;\"><b>你：</b></span>%1").arg(body));
+    appendBlock(uitheme::userBubbleHtml(m_theme, body));
 }
 
 void ChatWindow::appendAssistantMessage(const QString &text) {
@@ -190,7 +201,7 @@ void ChatWindow::appendAssistantMessage(const QString &text) {
     m_lastAssistantText = text;
     updateReadButtons();
     const QString body = text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
-    appendBlock(QStringLiteral("<span style=\"color:#8e44ad;\"><b>鲸鱼娘：</b></span>%1").arg(body));
+    appendBlock(uitheme::assistantBubbleHtml(m_theme, QStringLiteral("鲸鱼娘"), body));
 }
 
 void ChatWindow::appendHistory(const QList<dsh::HistoryRow> &rows) {
@@ -211,7 +222,8 @@ void ChatWindow::beginAssistantReply() {
     cursor.movePosition(QTextCursor::End);
     if (m_hasContent)
         cursor.insertBlock();
-    cursor.insertHtml(QStringLiteral("<span style=\"color:#8e44ad;\"><b>鲸鱼娘：</b></span>"));
+    cursor.insertHtml(QStringLiteral("<span style=\"color:%1;\"><b>鲸鱼娘：</b></span>")
+                          .arg(m_theme.accentDark));
     m_hasContent = true;
     m_replyOpen = true;
     m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());

@@ -122,6 +122,7 @@ bool CharacterLibrary::load(const QString &assetsDir, const QString &characterId
             const QString name = obj.value(QStringLiteral("name")).toString().trimmed();
             if (!name.isEmpty())
                 m_displayName = name;
+            m_themeColor = obj.value(QStringLiteral("theme_color")).toString().trimmed();
             m_bodyBox = boxFromJson(obj, QStringLiteral("body_box"));
             m_headBox = boxFromJson(obj, QStringLiteral("head_box"));
         }

@@ -26,6 +26,7 @@
 #include "core/VoicePlayer.h"
 #include "core/VoiceInput.h"
 #include "ui/SettingsDialog.h"
+#include "ui/UiTheme.h"
 
 namespace {
 
@@ -506,7 +507,7 @@ void TestM3b2::edgeConfigAndSettingsRoundTrip() {
     dialogCfg.edgeTtsVoice = QStringLiteral("zh-CN-YunxiNeural");
     dialogCfg.edgeTtsRate = -10;
     dialogCfg.edgeTtsPitch = 5;
-    pet::SettingsDialog dialog(QString(), dialogCfg);
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), QString(), dialogCfg);
     QSignalSpy spy(&dialog, &pet::SettingsDialog::settingsApplied);
     dialog.accept();
     QCOMPARE(spy.count(), 1);
