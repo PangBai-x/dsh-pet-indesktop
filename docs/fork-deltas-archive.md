@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 275 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 276 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -288,6 +288,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T15——HDR 显示器 DXGI 抓帧（M4-T7 截屏平台层收尾，4.4.110） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.110 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T16——对话窗历史翻页 + DSH 离线兜底（4.4.111） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.111 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T17——截图提问框选 + 动作条（4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
+| R32 / 12-24 · C++ 移植剩余缺口复核（4.4.109–4.4.112 八项清单全部完成后盘点；纯文档登记，不改代码、版本号保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2018,6 +2019,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**（test_core 42 passed，+1 用例 `selectionOverlayUsabilityAndActions`）：初始无选区不出动作条；10×5 拖拽判无效不出动作条且 Enter 不触发；190×140 有效框选出动作条且 Enter 发 `Ocr` 信号（带选区矩形）；`setCapabilities(false,false)` 后提取文字/问问肥鱼置灰带 tooltip、复制图像可用；Esc 发 `cancelled("esc")`。
 - **验证**：全量 Release 编译零警告错误；十一套测试 42/12/9/16/12/11/13/11/15/14/9 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 99 PASS（0.15.12）。
 - **版本/文档**：`4.4.111`→`4.4.112`（C++ `0.15.11`→`0.15.12`；未发布 Release）；台账 R32 追加。**已知限制**：旧版「翻译」动作与结果面板（ScreenResultPanel 的换目标语言重译等）未移植（翻译引擎/密钥配置未随 C++ 落地）；SelectionMemory 跨覆盖层选区记忆与多屏各自选区槽未移植（当前只在主屏覆盖层框选）；动作条未搬图标（C++ 无 vector_widget_icon 对应件）。
+
+**R32 / 2026-12-24 追加：C++ 移植剩余缺口复核（4.4.109–4.4.112 八项清单全部完成后盘点；纯文档登记，不改代码、版本号保持 4.4.112）**。用户口径：「都挨个做吧。昨晚再看还有没有比旧版缺的」。对照旧版 `pet/` 各模块与 C++ `cpp/src` 复核，此前一轮清单 8 项（趣图 image_dir、天气、待办提醒、主动识屏、Agent 联动核心、DXGI/HDR 抓屏、对话窗翻页+离线兜底、截图提问框选+动作条）已全部移植；以下为仍未对齐的缺口（按优先级分组，供用户挑选下一批）：
+
+1. **人设台词预设**：`pet/persona_phrases.py` + `pet/persona_presets/{legacy,whale_maid}.json`——按人设模式切换台词池（女仆/经典预设文案），C++ 目前只有 `selfTalkTexts` 自配台词，无模式预设机制。
+2. **免打扰体系（quiet_mode.py + window_alerts.quiet_blocked）**：手动免打扰开关 + 全屏等效免打扰（与 `auto_hide_fullscreen` 联动）+ 三类穿透口径（审批/提问/错误等状态类穿透；自言自语/点击台词走 bubble_blocked；联动状态气泡直发）+ 主动识屏 `quiet_blocked` 拦截（T12d 已挂起待此）+ 提醒暂存/免打扰时段配置。C++ 目前无统一 `QuietState` 与穿透分类门。
+3. **翻译体系**：`screen_capture/translate.py`、`translate_api.py`、`translation_api.py`、`translation_settings.py`、`translation_secrets.py`——截图框选「翻译」动作（本轮 T17 留空）+ 翻译结果面板（换目标语言重译）+ 翻译服务配置页与密钥存储。C++ 未落地翻译后端与配置。
+4. **Agent 联动剩余层**（T12e 已登记）：JSONL tail 监视器（ByteOffsetTailer/DirGlobTailer）与钩子采集、hooks/CLI/pnpm 安装集成（C++ 单进程下需另行设计落地路径）、呈现面接线（Agent 状态 → 气泡/动作、`busyAgentOwnsProcess` 供主动识屏 G2.5 去重守卫、DSH 桌面端口探测）；`pet/agent_link/` 下除 `dsh_state.py` 外的其余子模块。
+5. **多宠/overlay 壳层**（`overlay_window.py`、`overlay_shell.py`、`sprite_*.py`、`multi_window_shared.py`）：多子宠同屏（各自动画/菜单/物理/碰撞）与 overlay 壳层模式。C++ 当前为单宠 `PetWindow` 模型（无子宠/多窗）。
+6. **角色包扩展与下载**（`character_pack.py`、`pack_download.py`、`character_packs_page.py`）：在线角色包下载/安装/管理页面；C++ 只有本地素材 `CharacterLibrary`（读 `assets/characters`）。
+7. **界面细节小项**：框选选区记忆（SelectionMemory 跨实例、多屏分槽）与动作条图标、主动识屏收件箱回看（`proactive_inbox.py`）、菜单布局自定义编辑器（`settings_menu_layout_editor.py`）与设置搜索（`settings_search.py`）、快捷对话（`quick_chat.py`）、对话窗思考/工具活动面板持久化与会话操作菜单（T11R4 登记项）。
+8. **工程收尾**：M4-T9-3 包体瘦身与三端 CI/正式发布；识屏/朗读/热键在真机的高 DPI 与多屏表现验收；主动识屏暂只在 Windows 可用（linux/macos 为桩，与旧版 `_platform_ok` 口径一致）。
+
+- **验证**：本条为只读代码盘点 + 台账登记；ruff 净；`ledger_index.py` 刷新并 `--check` 通过。
 
 
 ## ▌语音与视觉（桌宠 + 插件）
