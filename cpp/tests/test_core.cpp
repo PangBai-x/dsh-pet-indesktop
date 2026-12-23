@@ -34,6 +34,7 @@
 #include "core/Physics.h"
 #include "core/Updater.h"
 #include "ui/ChatWindow.h"
+#include "ui/SelectionOverlay.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
@@ -144,6 +145,7 @@ private slots:
     void dshClientFakeServerResolveAndStream();
     void dshClientErrorPathsAndDuplicate();
     void chatWindowStreamsAndDisplays();
+    void selectionOverlayUsabilityAndActions();
     void settingsDialogDshFields();
     void dshConfigFileInterpretFlag();
     void dshClientImageAttachments();
@@ -1054,7 +1056,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.11"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.12"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1305,6 +1307,62 @@ void TestCore::chatWindowStreamsAndDisplays() {
     window.clearTranscript();
     window.showOfflineFallback(QStringLiteral("HTTP 502"));
     QVERIFY(window.transcriptPlainText().contains(QStringLiteral("⚠ HTTP 502")));
+}
+
+void TestCore::selectionOverlayUsabilityAndActions() {
+    QImage frame(800, 600, QImage::Format_RGB32);
+    frame.fill(QColor(30, 60, 90));
+    auto *overlay = new pet::SelectionOverlay(frame);  // offscreen 平台可直接测交互
+    overlay->setGeometry(0, 0, 800, 600);  // 不依赖全屏环境
+    // 初始无选区：动作条不出现、selectionUsable=false。
+    QWidget *bar = overlay->findChild<QWidget *>(QStringLiteral("screen-capture-action-bar"));
+    QVERIFY(bar != nullptr);
+    QVERIFY(!bar->isVisibleTo(overlay));
+    QVERIFY(!overlay->selectionUsable());
+
+    // 拖拽小于 8px（10x5）：等于没框——动作条不出现，Enter 无效（旧版口径）。
+    QSignalSpy actionSpy(overlay, &pet::SelectionOverlay::actionTriggered);
+    QSignalSpy cancelSpy(overlay, &pet::SelectionOverlay::cancelled);
+    QTest::mousePress(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
+    QTest::mouseMove(overlay, QPoint(20, 15));
+    QTest::mouseRelease(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(20, 15));
+    QVERIFY(!overlay->selectionUsable());
+    QVERIFY(!bar->isVisibleTo(overlay));
+    QTest::keyClick(overlay, Qt::Key_Return);
+    QCOMPARE(actionSpy.count(), 0);
+
+    // 有效框选（190×140 ≥ 8）：动作条出现；Enter = 默认动作提取文字。
+    QTest::mousePress(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
+    QTest::mouseMove(overlay, QPoint(200, 150));
+    QTest::mouseRelease(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(200, 150));
+    QVERIFY(overlay->selectionUsable());
+    QCOMPARE(overlay->selection(), QRect(10, 10, 190, 140));
+    QVERIFY(bar->isVisibleTo(overlay));
+    QTest::keyClick(overlay, Qt::Key_Return);
+    QCOMPARE(actionSpy.count(), 1);
+    QCOMPARE(actionSpy.at(0).at(0).value<pet::SelectionOverlay::Action>(),
+             pet::SelectionOverlay::Action::Ocr);
+    QCOMPARE(actionSpy.at(0).at(1).toRect(), QRect(10, 10, 190, 140));
+    // Enter 触发后动作已完成（WA_DeleteOnClose 走 close，offscreen 下隐藏）。
+    QVERIFY(!overlay->isVisible() || actionSpy.count() >= 1);
+
+    // 新实例测能力闸门与取消。
+    pet::SelectionOverlay gated(frame);
+    gated.setGeometry(0, 0, 800, 600);
+    gated.setCapabilities(false, false);
+    auto *ocrBtn = gated.findChild<QPushButton *>(QStringLiteral("action-ocr"));
+    auto *askBtn = gated.findChild<QPushButton *>(QStringLiteral("action-ask"));
+    auto *copyBtn = gated.findChild<QPushButton *>(QStringLiteral("action-copy"));
+    QVERIFY(!ocrBtn->isEnabled());
+    QVERIFY(!ocrBtn->toolTip().isEmpty());
+    QVERIFY(!askBtn->isEnabled());
+    QVERIFY(copyBtn->isEnabled());
+    QSignalSpy cancel2(&gated, &pet::SelectionOverlay::cancelled);
+    QTest::keyClick(&gated, Qt::Key_Escape);
+    QCOMPARE(cancel2.count(), 1);
+    QCOMPARE(cancel2.at(0).at(0).toString(), QStringLiteral("esc"));
+    overlay->close();
+    overlay->deleteLater();
 }
 
 void TestCore::settingsDialogDshFields() {

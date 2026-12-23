@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.11
+    VERSION 0.15.12
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -180,6 +180,8 @@ add_library(pet_cpp_core STATIC
     src/ui/NotificationPopup.h
     src/ui/FunImageWindow.cpp
     src/ui/FunImageWindow.h
+    src/ui/SelectionOverlay.cpp
+    src/ui/SelectionOverlay.h
     src/core/Feeding.cpp
     src/core/Feeding.h
     src/core/LiveRelay.cpp

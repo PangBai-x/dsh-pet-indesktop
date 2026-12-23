@@ -19,7 +19,14 @@
 #include <QStyle>
 #include <QStringList>
 #include <QSystemTrayIcon>
+#include <QClipboard>
+#include <QDialog>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QTimer>
+
+#include <cmath>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -1654,6 +1661,12 @@ void AppController::startVisionAsk(const QString &kind) {
         showBubbleFor(QStringLiteral("看不清啊…本地 OCR 服务未初始化"), 5000);
         return;
     }
+    // 截图提问走框选（M4-T17）：冻结帧 → 框选覆盖层 → 动作条；看看屏幕
+    // 保持整屏直抓（旧版口径：look 无框选）。
+    if (kind == QLatin1String("shot")) {
+        startScreenshotSelection();
+        return;
+    }
     QString error;
     const QImage screen = capturePrimaryScreen(&error);
     if (screen.isNull()) {
@@ -1663,6 +1676,102 @@ void AppController::startVisionAsk(const QString &kind) {
         return;
     }
     startVisionPipeline(kind, screen, QString(), QString(), QString());
+}
+
+void AppController::startScreenshotSelection() {
+    QString error;
+    const QImage frame = capturePrimaryScreen(&error);
+    if (frame.isNull()) {
+        showBubbleFor(QStringLiteral("看不清啊…%1")
+                          .arg(pet::ocr::truncateForBubble(error, 60)),
+                      5000);
+        return;
+    }
+    m_overlayFrame = frame;
+    auto *overlay = new SelectionOverlay(frame);
+    m_selectionOverlay = overlay;
+    const Config &cfg = m_config.config();
+    overlay->setCapabilities(
+        m_ocr != nullptr && !m_ocr->isBusy(),
+        cfg.dshEnabled && cfg.chatEnabled && m_dsh != nullptr && !m_dsh->isBusy()
+            && !m_visionBusy);
+    connect(overlay, &SelectionOverlay::actionTriggered, this,
+            &AppController::onSelectionAction);
+    connect(overlay, &SelectionOverlay::cancelled, this, [this](const QString &reason) {
+        qInfo().noquote() << QStringLiteral("截图提问：框选取消（%1）").arg(reason);
+        m_overlayFrame = QImage();
+    });
+    overlay->show();
+    overlay->raise();
+    overlay->activateWindow();
+    overlay->setFocus();
+}
+
+void AppController::onSelectionAction(SelectionOverlay::Action action,
+                                      const QRect &selection) {
+    // 覆盖层 WA_DeleteOnClose：信号已带选区，本地冻结帧完成裁剪后即可清。
+    const qreal dpr =
+        m_overlayFrame.devicePixelRatio() > 0 ? m_overlayFrame.devicePixelRatio() : 1.0;
+    // 旧版 device_rect 口径：左/上取 floor、右/下取 ceil——宁可多覆盖一像素不漏。
+    const int left = int(std::floor(selection.x() * dpr));
+    const int top = int(std::floor(selection.y() * dpr));
+    const int right = int(std::ceil((selection.x() + selection.width()) * dpr));
+    const int bottom = int(std::ceil((selection.y() + selection.height()) * dpr));
+    QRect phys(left, top, right - left, bottom - top);
+    phys = phys.intersected(m_overlayFrame.rect());
+    if (phys.isEmpty()) {
+        showBubbleFor(QStringLiteral("框选区域无效"), 4000);
+        return;
+    }
+    const QImage crop = m_overlayFrame.copy(phys);
+    m_overlayFrame = QImage();
+    switch (action) {
+    case SelectionOverlay::Action::Ask:
+        // 沿用识屏管线（pet-shot 入口）：本地 OCR + 截图发 DSH → 气泡回复。
+        startVisionPipeline(QStringLiteral("shot"), crop, QString(), QString(), QString());
+        break;
+    case SelectionOverlay::Action::Copy:
+        QApplication::clipboard()->setImage(crop);
+        showBubbleFor(QStringLiteral("截图已复制到剪贴板"), 4000);
+        break;
+    case SelectionOverlay::Action::Ocr:
+        if (m_ocr == nullptr || m_ocr->isBusy()) {
+            showBubbleFor(QStringLiteral("本地 OCR 不可用或正忙"), 4000);
+            return;
+        }
+        m_overlayOcrPending = true;
+        if (!m_ocr->recognizeAsync(crop)) {
+            m_overlayOcrPending = false;
+            showBubbleFor(QStringLiteral("本地 OCR 启动失败"), 4000);
+        }
+        break;
+    }
+}
+
+void AppController::showOcrResultDialog(const QString &text) {
+    QDialog dialog;
+    dialog.setWindowTitle(QStringLiteral("提取文字"));
+    dialog.resize(520, 400);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *edit = new QPlainTextEdit(&dialog);
+    edit->setObjectName(QStringLiteral("ocrResultText"));
+    edit->setPlainText(text);
+    edit->setReadOnly(true);
+    layout->addWidget(edit);
+    auto *buttons = new QHBoxLayout();
+    auto *copyButton = new QPushButton(QStringLiteral("复制全文"), &dialog);
+    auto *closeButton = new QPushButton(QStringLiteral("关闭"), &dialog);
+    QObject::connect(copyButton, &QPushButton::clicked, &dialog,
+                     [text, &dialog]() {
+                         QApplication::clipboard()->setText(text);
+                         dialog.accept();
+                     });
+    QObject::connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::reject);
+    buttons->addStretch(1);
+    buttons->addWidget(copyButton);
+    buttons->addWidget(closeButton);
+    layout->addLayout(buttons);
+    dialog.exec();
 }
 
 void AppController::startVisionPipeline(const QString &kind, const QImage &screen,
@@ -1718,6 +1827,19 @@ void AppController::startVisionPipeline(const QString &kind, const QImage &scree
 }
 
 void AppController::onOcrRecognized(const pet::OcrResult &result) {
+    // M4-T17：框选「提取文字」的回传路由（与识屏管线互不占用）。
+    if (m_overlayOcrPending) {
+        m_overlayOcrPending = false;
+        if (!result.ok) {
+            showBubbleFor(QStringLiteral("看不清啊…%1")
+                              .arg(pet::ocr::truncateForBubble(result.error, 60)),
+                          5000);
+            qWarning().noquote() << "框选提取文字：本地 OCR 失败：" << result.error;
+            return;
+        }
+        showOcrResultDialog(result.text);
+        return;
+    }
     if (!m_visionWaitingOcr)
         return;
     m_visionWaitingOcr = false;

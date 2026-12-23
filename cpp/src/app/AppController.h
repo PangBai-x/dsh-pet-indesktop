@@ -17,6 +17,7 @@
 #include "core/VoiceInput.h"
 #include "core/TodoReminder.h"
 #include "core/WeatherService.h"
+#include "ui/SelectionOverlay.h"
 #include "ui/UiTheme.h"
 
 class QSystemTrayIcon;
@@ -33,7 +34,7 @@ class FunImageWindows;
 class LiveRelay;
 class NotificationPopup;
 class PetWindow;
-class ProactiveScheduler;
+class SelectionOverlay;class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
 class SettingsDialog;
@@ -108,6 +109,11 @@ private:
     void lookAtScreen();
     void screenCaptureAsk();
     void startVisionAsk(const QString &kind);
+    // 截图提问框选（M4-T17，对齐旧版 overlay.py + actions.py 的交互层）：
+    // 冻结帧 → 框选覆盖层 → 动作条（提取文字/问问肥鱼/复制图像/取消）。
+    void startScreenshotSelection();
+    void onSelectionAction(SelectionOverlay::Action action, const QRect &selection);
+    void showOcrResultDialog(const QString &text);
     void startVisionPipeline(const QString &kind, const QImage &screen,
                              const QString &memoryContext, const QString &process,
                              const QString &activity);
@@ -193,6 +199,10 @@ private:
     ReleaseInfo *m_pendingRelease = nullptr;
     // 桌面通知（M4-T10-2）：存活通知列表（右下角向上堆叠，随关闭摘除）。
     QList<QPointer<NotificationPopup>> m_toasts;
+    // 截图提问框选（M4-T17）：覆盖层与冻结帧（QPointer 随 WA_DeleteOnClose 失效）。
+    QPointer<SelectionOverlay> m_selectionOverlay;
+    QImage m_overlayFrame;
+    bool m_overlayOcrPending = false;  ///< 框选「提取文字」的本地 OCR 回传路由
 };
 
 }  // namespace pet

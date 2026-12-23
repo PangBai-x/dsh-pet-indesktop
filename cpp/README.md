@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T16：对话窗翻页 + DSH 离线兜底（4.4.111）；M4 余 T9-3 与 T12 余项，2026-12-23）
+## 现状（M4-T17：截图提问框选 + 动作条（4.4.112）；M4 余 T9-3 与 T12 余项，2026-12-24）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -452,6 +452,7 @@ cpp/
 | M4-T12e | Agent 联动核心移植（A 层纯逻辑）：DshState 八态 + 事件映射（双保险锁存/reasonKind 分流）+ 真人白名单 + 候选端口 + 写者折叠 + TurnCompletionTracker（代次/绑定表防镜像）+ DshStateConverger（分片/120s 超时/retire 零 success）；tail 监视器与呈现接线待接线轮 | ✅ 4.4.109 |
 | M4-T15 | HDR 显示器 DXGI 抓帧（M4-T7 收尾）：HdrConvert 纯逻辑（halfToFloat/65536 项 sRGB LUT/rowPitch 切行成图/逃生门/物理矩形候选）+ win HdrCapture（DisplayConfig HDR 判定 + GDI 定位 + DuplicateOutput1 FP16 → 全零重试 + 格式分流退避 60s/900s + 会话缓存/元数据重建/闲置惰性回收）；capturePrimaryScreen HDR 优先 GDI 兜底（rect 抓图保持 GDI，旧版口径）；新 pet_cpp_hdr_tests 9 passed | ✅ 4.4.110 |
 | M4-T16 | 对话窗历史翻页 + DSH 离线兜底：DshProtocol HistoryPage + DshClient fetchOlderHistory（before 游标）+ historyMetaLoaded/olderHistoryLoaded 信号 + ChatWindow「加载更早的消息」行（顶部插入 + 视口锚定 + 防重入）+ showOfflineFallback（保留缓存对话 + 显式提示，设计稿 §6）；test_core 41 passed | ✅ 4.4.111 |
+| M4-T17 | 截图提问框选 + 动作条：SelectionOverlay（冻结帧压暗/虚线框/尺寸标签/8px 最小选区/Enter 默认提取文字/Esc 取消/能力闸门置灰）+ 动作条（提取文字→结果对话框 / 问问肥鱼→识屏管线 / 复制图像→剪贴板 / 取消）；AppController 逻辑坐标按 floor/ceil 换设备像素裁剪；test_core 42 passed（翻译动作与跨屏选区记忆未移植，见台账） | ✅ 4.4.112 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

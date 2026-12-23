@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 274 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 275 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -287,6 +287,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12e——Agent 联动核心移植（4.4.109） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.109 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T15——HDR 显示器 DXGI 抓帧（M4-T7 截屏平台层收尾，4.4.110） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.110 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T16——对话窗历史翻页 + DSH 离线兜底（4.4.111） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.111 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T17——截图提问框选 + 动作条（4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2009,6 +2010,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**（test_core 41 passed，+4 条断言组）：`parseHistoryPage`（hasMore/nextBefore 提取 + 缺省归零）；FakeHttpServer 增加 `?limit=50&before=2` 分支——第一页元数据（hasMore=true/nextBefore=2）、older 请求路径断言 `?limit=50&before=2`、older 行回传；ChatWindow——`setHistoryPage` 后「加载更早」行出现、点击发 `loadEarlierRequested(entry, 1)` 且置禁用、`prependHistory` 后「更早」在旧行之前且 hasMore=false 行隐藏、`showOfflineFallback` 有内容出缓存提示 / 空会话报错。
 - **验证**：全量 Release 编译零警告错误；十一套测试 41/12/9/16/12/11/13/11/15/14/9 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 99 PASS（0.15.11）。
 - **版本/文档**：`4.4.110`→`4.4.111`（C++ `0.15.10`→`0.15.11`；未发布 Release）；台账 R32 追加。**已知限制**：视口锚定为增量补偿近似（旧版用 rangeChanged 反复追平，极端快速滚动下可能差几像素）；「加载更早」行点击防重入依赖按钮禁用 + 控制器 busy 守卫，无独立在飞计数。
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T17——截图提问框选 + 动作条（4.4.112）**。用户口径：「都挨个做吧。昨晚再看还有没有比旧版缺的」（缺失清单第 8 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/screen_capture/overlay.py` 的交互层（SelectionOverlay + `_ActionBar`）：此前 C++ 截图提问热键（pet-shot）直接抓整屏送识屏管线，没有框选与动作条。
+
+- **覆盖层 `cpp/src/ui/SelectionOverlay.*`**：冻结帧全屏铺底 + 非选区压暗（`kDimAlpha=80`）+ 选区回贴未压暗帧 + 白虚线框（深色实线垫底）+ 左上角尺寸标签（深色 pill 白字）；松手浮出动作条（`screen-capture-action-bar` pill 样式），按钮 = **提取文字 / 问问肥鱼 / 复制图像 / 取消**（旧版按钮清单少一个「翻译」——翻译服务引擎未进 C++）。口径逐条对齐旧版：① `MIN_SELECTION_SIDE=8`——两方向都 ≥8px 才算框住东西；小于 8px 的拖拽（含原地点击）松手后**清成空选区**如实显示「还没选」，不留 1px 亮框骗用户，动作条不出现、Enter 无效；② 两点归一化宽 = `|x2−x1|`（非 QRect 闭区间 +1 口径，旧版 `_normalize`）；③ 空白处重新按下 = 丢弃旧选区重框、动作条收起；④ Enter = 默认动作提取文字，Esc = `cancelled("esc")`（动作条取消 = `cancelled("toolbar")`）；⑤ 能力闸门（旧版盲审 m10）：`setCapabilities(ocrAvailable, askAvailable)`——不可用动作留位置、置灰、写原因 tooltip；⑥ 动作/Enter 后触发 `actionTriggered(action, selection)` 并 close（`WA_DeleteOnClose`）。
+- **接线 `cpp/src/app/AppController.*`**：`startVisionAsk("shot")` 改走 `startScreenshotSelection`（先抓主屏冻结帧 → 建覆盖层，OCR 可用性 + DSH/忙状态作能力闸门；「看看屏幕」`look` 保持整屏直抓不变——旧版 look 无框选）；`onSelectionAction` 按 dpr 把逻辑选区换算成设备像素（旧版 `device_rect`：左/上 floor、右/下 ceil，宁可多覆盖一像素不漏）→ 裁剪帧：「问问肥鱼」→ 复用 `startVisionPipeline("shot", crop, …)`（pet-shot 入口本地 OCR+截图发 DSH）；「复制图像」→ 剪贴板 + 气泡提示；「提取文字」→ `m_ocr->recognizeAsync(crop)`，`m_overlayOcrPending` 在 `onOcrRecognized` 置顶路由（与识屏管线互不占用）→ `showOcrResultDialog`（只读 QPlainTextEdit + 复制全文/关闭）。
+- **测试**（test_core 42 passed，+1 用例 `selectionOverlayUsabilityAndActions`）：初始无选区不出动作条；10×5 拖拽判无效不出动作条且 Enter 不触发；190×140 有效框选出动作条且 Enter 发 `Ocr` 信号（带选区矩形）；`setCapabilities(false,false)` 后提取文字/问问肥鱼置灰带 tooltip、复制图像可用；Esc 发 `cancelled("esc")`。
+- **验证**：全量 Release 编译零警告错误；十一套测试 42/12/9/16/12/11/13/11/15/14/9 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 99 PASS（0.15.12）。
+- **版本/文档**：`4.4.111`→`4.4.112`（C++ `0.15.11`→`0.15.12`；未发布 Release）；台账 R32 追加。**已知限制**：旧版「翻译」动作与结果面板（ScreenResultPanel 的换目标语言重译等）未移植（翻译引擎/密钥配置未随 C++ 落地）；SelectionMemory 跨覆盖层选区记忆与多屏各自选区槽未移植（当前只在主屏覆盖层框选）；动作条未搬图标（C++ 无 vector_widget_icon 对应件）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）
