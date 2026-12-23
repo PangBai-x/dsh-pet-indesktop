@@ -914,14 +914,18 @@ void AppController::openFunImages() {
     if (m_funWindows == nullptr)
         m_funWindows = new FunImageWindows(this);
     const Config &cfg = m_config.config();
-    // 先试配置目录（旧版 menu_easter_egg.image_dir 默认为内置池，C++ 版当前固定内置），
-    // 失败回退内置彩蛋池 big_blue_fat_fish（旧版 popup_image_paths 口径）。
+    // 4.4.105：读旧版 menu_easter_egg.image_dir 键（相对写法按内置 assets 根解析，
+    // 失效回退内置彩蛋池 big_blue_fat_fish，对齐 PetWindow 配图目录回退链）。
     const QString assetsRoot = m_paths.assetsDir;
-    const QString configured =
-        QDir(assetsRoot).filePath(QStringLiteral("big_blue_fat_fish"));
-    if (!m_funWindows->open(configured, QStringLiteral("厉害了我的鲸"))) {
+    const QString builtin = QDir(assetsRoot).filePath(QStringLiteral("big_blue_fat_fish"));
+    QString dir = cfg.menuEasterEggImageDir.trimmed();
+    if (dir.isEmpty() || !QFileInfo::exists(dir)) {
+        const QString byBase = QDir(assetsRoot).filePath(QFileInfo(dir).fileName());
+        dir = QFileInfo::exists(byBase) ? byBase : builtin;
+    }
+    if (!m_funWindows->open(dir, QStringLiteral("厉害了我的鲸"))) {
         showBubble(QStringLiteral("没有可读取的彩蛋图片。"));
-        qWarning().noquote() << "趣图彩蛋：没有可读取的图片，目录" << configured;
+        qWarning().noquote() << "趣图彩蛋：没有可读取的图片，目录" << dir;
     }
 }
 

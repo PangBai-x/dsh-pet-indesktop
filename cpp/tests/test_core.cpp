@@ -273,6 +273,7 @@ void TestCore::configSelfTalkFieldsRoundTrip() {
         store.config().selfTalkEnabled = true;
         store.config().selfTalkTexts = {QStringLiteral("第一句"), QStringLiteral("第二句")};
         store.config().selfTalkDurationSeconds = 5.5;
+        store.config().menuEasterEggImageDir = QStringLiteral("assets/my_pool");
         QVERIFY(store.save());
     }
     pet::ConfigStore reloaded(tmp.path());
@@ -281,6 +282,7 @@ void TestCore::configSelfTalkFieldsRoundTrip() {
     QVERIFY(reloaded.config().selfTalkEnabled);
     QCOMPARE(reloaded.config().selfTalkTexts, QStringList({QStringLiteral("第一句"), QStringLiteral("第二句")}));
     QCOMPARE(reloaded.config().selfTalkDurationSeconds, 5.5);
+    QCOMPARE(reloaded.config().menuEasterEggImageDir, QStringLiteral("assets/my_pool"));
 
     // 脏字段容错：类型不对/越界回退默认，不崩。
     const QJsonObject root{{QStringLiteral("click_show_self_talk"), QStringLiteral("yes")},
@@ -290,6 +292,13 @@ void TestCore::configSelfTalkFieldsRoundTrip() {
     QCOMPARE(cfg.clickShowSelfTalk, false);
     QCOMPARE(cfg.selfTalkTexts.size(), 5);
     QCOMPARE(cfg.selfTalkDurationSeconds, 300.0);
+
+    // 4.4.105：趣图目录空值回落默认内置池（旧版 menu_easter_egg.image_dir）。
+    QCOMPARE(pet::Config::fromJson(QJsonObject()).menuEasterEggImageDir,
+             QStringLiteral("assets/big_blue_fat_fish"));
+    QCOMPARE(pet::Config::fromJson(QJsonObject{{QStringLiteral("menu_easter_egg_image_dir"), QStringLiteral("  ")}})
+                 .menuEasterEggImageDir,
+             QStringLiteral("assets/big_blue_fat_fish"));
 }
 
 void TestCore::characterLibraryIndexesClips() {
@@ -1025,7 +1034,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.4"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.5"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。

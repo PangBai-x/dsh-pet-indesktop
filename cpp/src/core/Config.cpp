@@ -37,6 +37,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("click_through"), clickThrough);
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
     root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
+    root.insert(QStringLiteral("menu_easter_egg_image_dir"), menuEasterEggImageDir);
     root.insert(QStringLiteral("auto_update_enabled"), autoUpdateEnabled);
     root.insert(QStringLiteral("on_top"), onTop);
     root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
@@ -137,6 +138,13 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.clickSoundEnabled = obj.value(QStringLiteral("click_sound_enabled")).toBool();
         cfg.menuEasterEggEnabled =
             obj.value(QStringLiteral("menu_easter_egg_enabled")).toBool(true);
+        cfg.menuEasterEggImageDir =
+            obj.value(QStringLiteral("menu_easter_egg_image_dir"))
+                .toString()
+                .trimmed()
+                .left(500);
+        if (cfg.menuEasterEggImageDir.isEmpty())
+            cfg.menuEasterEggImageDir = QStringLiteral("assets/big_blue_fat_fish");
         cfg.autoUpdateEnabled = obj.value(QStringLiteral("auto_update_enabled")).toBool(false);
         cfg.onTop = obj.value(QStringLiteral("on_top")).toBool(true);
         cfg.selfTalkImageDir =

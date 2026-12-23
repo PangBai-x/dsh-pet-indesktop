@@ -71,6 +71,7 @@ private:
     QPlainTextEdit *m_selfTalkTexts = nullptr;
     // 气泡配图（M4-T11R，旧版键 self_talk_image_dir/chance/scale）
     QLineEdit *m_selfTalkImageDir = nullptr;
+    QLineEdit *m_funImageDir = nullptr;
     QSpinBox *m_selfTalkImageChance = nullptr;
     QSpinBox *m_selfTalkImageScale = nullptr;
     QCheckBox *m_selfTalkSpeak = nullptr;

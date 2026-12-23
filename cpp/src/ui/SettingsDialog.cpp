@@ -455,6 +455,14 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         imageParamsLayout->addWidget(m_selfTalkImageScale);
         imageParamsLayout->addStretch(1);
         talkForm->addRow(imageParamsRow);
+
+        // 趣图弹窗目录（4.4.105，旧版 menu_easter_egg.image_dir）
+        m_funImageDir = new QLineEdit(talkHost);
+        m_funImageDir->setPlaceholderText(
+            QStringLiteral("留空或失效 = 内置彩蛋图片池（big_blue_fat_fish）"));
+        m_funImageDir->setText(current.menuEasterEggImageDir);
+        talkForm->addRow(QStringLiteral("趣图弹窗目录"), m_funImageDir);
+
         talkForm->addRow(makeHint(QStringLiteral(
             "配图概率：点击/定时自言自语时显示配图的概率（其余显示文本）；"
             "配图大小 100% 为默认基准宽。")));
@@ -877,6 +885,7 @@ void SettingsDialog::accept() {
     out.selfTalkImageDir = m_selfTalkImageDir->text().trimmed().left(500);
     out.selfTalkImageChance = qBound(0, m_selfTalkImageChance->value(), 100);
     out.selfTalkImageScale = qBound(50, m_selfTalkImageScale->value(), 300);
+    out.menuEasterEggImageDir = m_funImageDir->text().trimmed().left(500);
     out.selfTalkSpeakEnabled = m_selfTalkSpeak->isChecked();
     out.dragPhysics = m_dragPhysics->isChecked();
     out.throwStrength = m_throwStrength->currentData().toString();

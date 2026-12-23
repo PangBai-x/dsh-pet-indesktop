@@ -67,6 +67,7 @@ QStringList knownKeys() {
         QStringLiteral("click_sound_volume"),
         QStringLiteral("click_show_self_talk"),
         QStringLiteral("menu_easter_egg_enabled"),
+        QStringLiteral("menu_easter_egg_image_dir"),
         QStringLiteral("auto_update_enabled"),
         QStringLiteral("on_top"),
         QStringLiteral("self_talk_image_dir"),
@@ -127,12 +128,27 @@ Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignor
         if (legacyRoot.contains(key))
             ++imported;
     }
-    if (importedKeys != nullptr)
-        *importedKeys = imported;
     if (ignoredKeys != nullptr)
         *ignoredKeys = legacyRoot.size() - imported;
+    if (importedKeys != nullptr)
+        *importedKeys = imported;
+    // 旧版 menu_easter_egg 是嵌套 dict（enabled/title/hint/avatar/image_dir）：
+    // 展平成 C++ 平铺键（缺省不覆盖显式值）。
+    QJsonObject root = legacyRoot;
+    const QJsonObject egg =
+        legacyRoot.value(QStringLiteral("menu_easter_egg")).toObject();
+    if (!egg.isEmpty()) {
+        if (!root.contains(QStringLiteral("menu_easter_egg_enabled")))
+            root.insert(QStringLiteral("menu_easter_egg_enabled"),
+                        egg.value(QStringLiteral("enabled")).toBool(true));
+        const QString imageDir =
+            egg.value(QStringLiteral("image_dir")).toString().trimmed();
+        if (!imageDir.isEmpty() &&
+            !root.contains(QStringLiteral("menu_easter_egg_image_dir")))
+            root.insert(QStringLiteral("menu_easter_egg_image_dir"), imageDir);
+    }
     // 同一套容错解析：键名同形（M0 起约定），缺键保默认、脏值夹取、未知键忽略。
-    return Config::fromJson(legacyRoot);
+    return Config::fromJson(root);
 }
 
 }  // namespace legacy

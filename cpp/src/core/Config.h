@@ -25,6 +25,10 @@ struct Config {
     bool clickShowSelfTalk = false;
     /// 右键菜单「来点趣图」彩蛋开关（M4-T10-3，旧版键 menu_easter_egg.enabled，默认开）。
     bool menuEasterEggEnabled = true;
+    /// 趣图弹窗图片目录（4.4.105，旧版键 menu_easter_egg.image_dir，C++ 平铺为
+    /// menu_easter_egg_image_dir，默认 assets/big_blue_fat_fish）：相对路径兼容
+    /// 旧写法（assets/ 前缀按内置 assets 根解析），失效回退内置彩蛋池。
+    QString menuEasterEggImageDir = QStringLiteral("assets/big_blue_fat_fish");
     /// 自动检查更新（M4-T10-8，键 auto_update_enabled；默认关——手动「检查更新」不受它影响）。
     bool autoUpdateEnabled = false;
     /// 窗口置顶（旧版键 on_top，默认开；右键「桌宠控制」子菜单切换）。
