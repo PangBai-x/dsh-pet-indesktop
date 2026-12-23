@@ -2,6 +2,7 @@
 
 #include "core/DshProtocol.h"
 #include "core/ChatBackground.h"
+#include "core/FeatureActivation.h"
 #include "core/ClickTalk.h"
 #include "core/HotkeySpec.h"
 #include "core/Festival.h"
@@ -210,6 +211,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("dialogue_mode"), dialogueMode);
     root.insert(QStringLiteral("dialogue_phrases"), dialoguePhrases);
     root.insert(QStringLiteral("agent_link"), agentLink);
+    root.insert(QStringLiteral("feature_activation"), featureActivation);
+    root.insert(QStringLiteral("network_info_menu_enabled"), networkInfoMenuEnabled);
     return root;
 }
 
@@ -688,6 +691,13 @@ Config Config::fromJson(const QJsonObject &obj) {
         persona::normalizeDialoguePhrases(obj.value(QStringLiteral("dialogue_phrases")));
     persona::migrateDialoguePhrases(cfg.dialoguePhrases);
     cfg.agentLink = agentlink::cleanAgentLink(obj.value(QStringLiteral("agent_link")));
+    cfg.featureActivation = obj.value(QStringLiteral("feature_activation")).isObject()
+                                ? obj.value(QStringLiteral("feature_activation")).toObject()
+                                : QJsonObject();
+    cfg.networkInfoMenuEnabled =
+        obj.value(QStringLiteral("network_info_menu_enabled")).isBool()
+            ? obj.value(QStringLiteral("network_info_menu_enabled")).toBool(true)
+            : true;
     return cfg;
 }
 

@@ -70,6 +70,7 @@
 #include "platform/ScreenCapture.h"
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
+#include "ui/NetworkInfoDialog.h"
 #include "core/ChatBackground.h"
 #include "core/SelfTalkVoice.h"
 #include "ui/FunImageWindow.h"
@@ -151,6 +152,24 @@ bool AppController::start() {
                          .arg(removed));
     }
 
+    // 功能模块激活（M4-T37）：创建任何可选服务之前判定并冻结本次运行快照。
+    // 新装纯核心 / 升级全基线；未判定时把初始集合写回配置随下次启动沿用。
+    {
+        const QJsonValue raw = m_config.config().featureActivation.contains(
+                                   QStringLiteral("enabled"))
+                                   ? QJsonValue(m_config.config().featureActivation)
+                                   : QJsonValue();
+        const QStringList snapshot =
+            featureactivation::decideAndFreeze(m_paths.dataDir, raw);
+        if (raw.isNull() || raw.isUndefined()) {
+            Config next = m_config.config();
+            next.featureActivation = featureactivation::makeActivationBlock(snapshot);
+            m_config.config() = next;
+            if (!m_config.save())
+                qWarning().noquote() << "功能模块激活初始集合落盘失败：" << m_config.lastError();
+        }
+        qInfo().noquote() << "功能模块激活：本次启用" << snapshot.size() << "项";
+    }
     m_window = new PetWindow(m_paths.assetsDir, nullptr, m_paths.dataDir);
     m_window->applyConfig(m_config.config());
     connect(m_window, &PetWindow::positionCommitted, this, &AppController::savePosition);
@@ -158,6 +177,15 @@ bool AppController::start() {
     connect(m_window, &PetWindow::hideRequested, m_window, &QWidget::hide);
     connect(m_window, &PetWindow::quitRequested, qApp, &QCoreApplication::quit);
     connect(m_window, &PetWindow::settingsRequested, this, &AppController::openSettings);
+    connect(m_window, &PetWindow::networkInfoRequested, this, [this]() {
+        if (m_networkInfoDialog.isNull()) {
+            m_networkInfoDialog = new NetworkInfoDialog(m_window);
+            m_networkInfoDialog->setAttribute(Qt::WA_DeleteOnClose);
+        }
+        m_networkInfoDialog->showNormal();
+        m_networkInfoDialog->raise();
+        m_networkInfoDialog->activateWindow();
+    });
     connect(m_window, &PetWindow::chatRequested, this, &AppController::openChat);
     connect(m_window, &PetWindow::quickChatRequested, this, &AppController::openQuickChat);
     connect(m_window, &PetWindow::filesDropped, this, &AppController::onFilesDropped);

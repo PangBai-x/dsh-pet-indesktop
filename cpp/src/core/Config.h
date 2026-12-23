@@ -256,6 +256,12 @@ struct Config {
     /// custom_agents；清洗见 core/AgentLink.h）。
     QJsonObject agentLink;
 
+    /// 功能模块激活块（旧版 `feature_activation`；M4-T37）：version + enabled 列表。
+    QJsonObject featureActivation;
+
+    /// 右键菜单「网络信息」入口显隐（旧版 `network_info_menu_enabled`，默认开）。
+    bool networkInfoMenuEnabled = true;
+
     static QStringList defaultSelfTalkTexts();
     static Config defaults();
     QJsonObject toJson() const;

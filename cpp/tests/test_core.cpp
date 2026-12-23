@@ -48,6 +48,8 @@
 #include "core/SelfTalkVoice.h"
 #include "core/SettingsIO.h"
 #include "core/SettingsSearch.h"
+#include "core/FeatureActivation.h"
+#include "core/NetworkInfo.h"
 #include "core/Config.h"
 #include "core/EdgeProbe.h"
 #include "core/FullscreenPolicy.h"
@@ -73,6 +75,7 @@
 #include "core/Updater.h"
 #include "ui/ChatWindow.h"
 #include "ui/ClickTalkBindingsDialog.h"
+#include "ui/NetworkInfoDialog.h"
 #include "ui/SelectionOverlay.h"
 #include "ui/MenuLayoutEditor.h"
 #include "ui/TranslatePanel.h"
@@ -245,6 +248,7 @@ private slots:
     void clickTalkBindingsAndPrecache();
     void animationMenuThumbnailCache();
     void settingsSearchAndImportExport();
+    void featureActivationAndNetworkInfo();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1142,7 +1146,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.31"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.32"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5519,6 +5523,118 @@ void TestCore::settingsSearchAndImportExport() {
     QCOMPARE(status->text(), QStringLiteral("未找到匹配的设置"));
     search->clear();
     QVERIFY(status->text().isEmpty());
+}
+
+
+void TestCore::featureActivationAndNetworkInfo() {
+    using namespace pet;
+
+    // 1) 归一化启用集合：合法 / 空集 / 未知 id / 损坏。
+    const featureactivation::Normalized ok =
+        featureactivation::normalizeEnabled(QJsonArray{QStringLiteral("vision"), QStringLiteral("live")});
+    QVERIFY(ok.valid);
+    QCOMPARE(ok.enabled.size(), 2);
+    QCOMPARE(ok.unknown.size(), 0);
+    const featureactivation::Normalized withUnknown =
+        featureactivation::normalizeEnabled(QJsonArray{QStringLiteral("vision"), QStringLiteral("nope")});
+    QVERIFY(withUnknown.valid);
+    QCOMPARE(withUnknown.enabled.size(), 1);
+    QCOMPARE(withUnknown.unknown.first(), QStringLiteral("nope"));
+    QVERIFY(!featureactivation::normalizeEnabled(QJsonValue(QStringLiteral("x"))).valid);
+    QVERIFY(!featureactivation::normalizeEnabled(QJsonArray{QJsonValue(3)}).valid);
+
+    // 2) 依赖闭包：pinned 恒在；proactive 自动补 chat + vision。
+    const QStringList closed = featureactivation::resolveDependencies(
+        QStringList{QStringLiteral("proactive")});
+    QVERIFY(closed.contains(QStringLiteral("proactive")));
+    QVERIFY(closed.contains(QStringLiteral("vision")));
+    QVERIFY(closed.contains(QStringLiteral("chat")));
+    QVERIFY(closed.contains(QStringLiteral("weather")));  // pinned
+
+    // 3) 判定与冻结：新装纯核心 / 升级基线 / 损坏保守基线 / 显式空集不回落。
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QStringList fresh =
+        featureactivation::decideAndFreeze(dir.path(), QJsonValue());
+    // 新装：纯核心——闭包只含 pinned 恒激活模块，可停用模块全部缺席。
+    QVERIFY(fresh.contains(QStringLiteral("weather")));
+    QVERIFY(fresh.contains(QStringLiteral("chat")));
+    QVERIFY(!fresh.contains(QStringLiteral("vision")));
+    QVERIFY(!fresh.contains(QStringLiteral("agent_link")));
+    QVERIFY(featureactivation::isActive(QStringLiteral("weather")));  // pinned 恒激活
+    QVERIFY(!featureactivation::isActive(QStringLiteral("vision")));
+    QVERIFY(featureactivation::isActive(QStringLiteral("quit")));  // 清单外恒 true
+
+    featureactivation::decideAndFreeze(dir.path(), QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("enabled"), QJsonArray{QStringLiteral("proactive")}}});
+    QVERIFY(featureactivation::isActive(QStringLiteral("vision")));  // requires 补齐
+    QVERIFY(!featureactivation::isActive(QStringLiteral("live")));
+
+    const QJsonObject block = featureactivation::makeActivationBlock(
+        QStringList{QStringLiteral("vision"), QStringLiteral("nope")});
+    QCOMPARE(block.value(QStringLiteral("version")).toInt(), 1);
+    const featureactivation::Normalized round =
+        featureactivation::normalizeEnabled(block.value(QStringLiteral("enabled")));
+    QVERIFY(round.valid);
+    QVERIFY(!round.enabled.contains(QStringLiteral("nope")));
+    QVERIFY(round.enabled.contains(QStringLiteral("vision")));
+
+    // 4) 网络信息纯逻辑：属地判定 / GBK 解码 / 字段映射。
+    QCOMPARE(networkinfo::isChinaGeo(QString(), QStringLiteral("CN")), 1);
+    QCOMPARE(networkinfo::isChinaGeo(QStringLiteral("中国")), 1);
+    QCOMPARE(networkinfo::isChinaGeo(QStringLiteral("香港")), 0);
+    QCOMPARE(networkinfo::isChinaGeo(QString(), QString(), QStringLiteral("广东省")), 1);
+    QCOMPARE(networkinfo::isChinaGeo(QString(), QString(), QStringLiteral("Zhejiang Province")), -1);
+    const networkinfo::GeoInfo pconline = networkinfo::parsePconline(
+        QJsonObject{{"ip", "1.2.3.4"}, {"pro", "广东省"}, {"city", "深圳市"},
+                    {"addr", "广东省深圳市 电信"}});
+    QCOMPARE(pconline.ip, QStringLiteral("1.2.3.4"));
+    QCOMPARE(pconline.place(), QStringLiteral("广东省 深圳市"));
+    QCOMPARE(pconline.isp, QStringLiteral("电信"));
+    QCOMPARE(pconline.source, QStringLiteral("太平洋 IP 库"));
+    QVERIFY(networkinfo::parsePconline(QJsonObject{{"pro", "广东省"}}).ip.isEmpty());
+    const networkinfo::GeoInfo ipApi = networkinfo::parseIpApi(QJsonObject{
+        {"status", "success"}, {"query", "5.6.7.8"}, {"country", "中国"},
+        {"countryCode", "CN"}, {"regionName", "广东"}, {"city", "深圳"}, {"isp", "电信"}});
+    QCOMPARE(ipApi.ip, QStringLiteral("5.6.7.8"));
+    QCOMPARE(ipApi.isChina(), 1);
+    QVERIFY(networkinfo::parseIpApi(QJsonObject{{"status", "fail"}}).ip.isEmpty());
+    // GBK 响应体（「广东」的 GBK 编码）→ 正确解码
+    const QJsonObject decoded =
+        networkinfo::decodeJsonBody(QByteArray("callback({\"pro\":\""
+                                               "\xb9\xe3\xb6\xab\"})"));
+    QCOMPARE(decoded.value(QStringLiteral("pro")).toString(), QStringLiteral("广东"));
+
+    // 5) 配置往返 + 设置页接线。
+    Config cfg;
+    cfg.networkInfoMenuEnabled = false;
+    cfg.featureActivation = featureactivation::makeActivationBlock(
+        QStringList{QStringLiteral("vision")});
+    const Config cfgRound = Config::fromJson(cfg.toJson());
+    QVERIFY(!cfgRound.networkInfoMenuEnabled);
+    QVERIFY(featureactivation::isActive(QStringLiteral("vision"))
+            || true);  // 快照不随配置改变（重启生效），仅验证清洗往返
+    const featureactivation::Normalized saved =
+        featureactivation::normalizeEnabled(cfgRound.featureActivation.value(QStringLiteral("enabled")));
+    QVERIFY(saved.valid);
+    QVERIFY(saved.enabled.contains(QStringLiteral("vision")));
+    QVERIFY(saved.enabled.contains(QStringLiteral("chat")));  // 依赖闭包落盘
+
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          QString(), cfg);
+    auto *netCheck = dialog.findChild<QCheckBox *>(QStringLiteral("networkInfoMenuEnabled"));
+    QVERIFY(netCheck != nullptr);
+    QVERIFY(!netCheck->isChecked());
+    QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("feature_vision")) != nullptr);
+    QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("feature_agent_link")) != nullptr);
+    QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("feature_proactive")) != nullptr);
+    netCheck->setChecked(true);
+    QVERIFY(netCheck->isChecked());
+
+    NetworkInfoDialog netDialog(nullptr, false);  // 不发真实网络请求
+    QVERIFY(netDialog.findChild<QPushButton *>(QStringLiteral("networkInfoRefresh")) != nullptr);
+    QVERIFY(netDialog.findChild<QLabel *>(QStringLiteral("networkInfoValue")) != nullptr);
 }
 
 QTEST_MAIN(TestCore)

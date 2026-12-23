@@ -141,6 +141,8 @@ signals:
     void hideRequested();
     void quitRequested();
     void settingsRequested();
+    /// 右键菜单「网络信息」入口（M4-T37）。
+    void networkInfoRequested();
     void chatRequested();
     /// 右键菜单「来点趣图」（M4-T10-3，「厉害了我的鲸」彩蛋窗）。
     void funImagesRequested();

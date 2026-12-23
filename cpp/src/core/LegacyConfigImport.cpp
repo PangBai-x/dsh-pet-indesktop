@@ -87,6 +87,8 @@ QStringList knownKeys() {
         QStringLiteral("bubble_text_scale"),
         QStringLiteral("pet_opacity"),
         QStringLiteral("self_talk_speak_enabled"),
+        QStringLiteral("feature_activation"),
+        QStringLiteral("network_info_menu_enabled"),
         QStringLiteral("character_profiles"),
         QStringLiteral("self_talk_voice_precache_enabled"),
         QStringLiteral("self_talk_enabled"),

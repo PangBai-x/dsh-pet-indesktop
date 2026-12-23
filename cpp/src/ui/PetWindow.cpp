@@ -42,6 +42,7 @@
 #include "core/ClickSound.h"
 #include "core/ClickTalk.h"
 #include "core/EdgeProbe.h"
+#include "core/FeatureActivation.h"
 #include "core/Feeding.h"
 #include "core/Festival.h"
 #include "core/FunEntry.h"
@@ -2306,8 +2307,21 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     };
 
     std::function<void(QMenu *, const QList<menulayout::Node> &)> fill;
+    // 功能模块激活门控（M4-T37）：未激活的可停用模块动作直接从菜单剔除。
+    auto featureIdForMenuNode = [](const QString &id) -> QString {
+        if (id == QLatin1String("look_screen") || id == QLatin1String("screen_capture"))
+            return QStringLiteral("vision");
+        if (id == QLatin1String("proactive_screen"))
+            return QStringLiteral("proactive");
+        if (id == QLatin1String("agent_link"))
+            return QStringLiteral("agent_link");
+        return QString();
+    };
     fill = [&](QMenu *target, const QList<menulayout::Node> &nodes) {
         for (const menulayout::Node &node : nodes) {
+            const QString featureId = featureIdForMenuNode(node.id);
+            if (!featureId.isEmpty() && !featureactivation::isActive(featureId))
+                continue;
             if (node.type == QLatin1String(menulayout::kTypeSeparator)) {
                 target->addSeparator();
                 continue;
@@ -2322,6 +2336,11 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         }
     };
     fill(&menu, resolved.nodes);
+    if (m_cfg.networkInfoMenuEnabled) {
+        menu.addSeparator();
+        QAction *netInfoAct = menu.addAction(QStringLiteral("网络信息"));
+        connect(netInfoAct, &QAction::triggered, this, &PetWindow::networkInfoRequested);
+    }
     menu.exec(globalPos);
 }
 

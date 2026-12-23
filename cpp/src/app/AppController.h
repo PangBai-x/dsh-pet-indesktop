@@ -45,6 +45,7 @@ class SelectionOverlay;class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
 class SettingsDialog;
+class NetworkInfoDialog;
 class TranslateService;
 class Updater;
 namespace agentlink {
@@ -190,6 +191,7 @@ private:
     PetWindow *m_window = nullptr;
     QSystemTrayIcon *m_tray = nullptr;
     SettingsDialog *m_settings = nullptr;
+    QPointer<NetworkInfoDialog> m_networkInfoDialog;  ///< 网络信息弹窗（M4-T37，非模态单例）
     DshClient *m_dsh = nullptr;
     ChatWindow *m_chat = nullptr;
     QPointer<QuickChatBubble> m_quickChat;  ///< 快速对话气泡（M4-T25，懒建常驻）

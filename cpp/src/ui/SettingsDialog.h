@@ -5,6 +5,7 @@
 
 #include "core/Config.h"
 #include "core/SettingsSearch.h"
+#include "core/FeatureActivation.h"
 #include "ui/UiTheme.h"
 
 class QCheckBox;
@@ -162,6 +163,8 @@ private:
     QCheckBox *m_hideFromCapture = nullptr;
     QCheckBox *m_allowCrossScreen = nullptr;
     QCheckBox *m_systemNotifications = nullptr;
+    QCheckBox *m_networkInfoMenu = nullptr;
+    QHash<QString, QCheckBox *> m_featureChecks;
     QCheckBox *m_edgeProbe = nullptr;
     // 角色包导入（M4-T10-7）
     QLabel *m_importStatus = nullptr;

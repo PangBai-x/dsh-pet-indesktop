@@ -42,6 +42,7 @@
 #include "core/ChatBackground.h"
 #include "core/ClickTalk.h"
 #include "core/SettingsIO.h"
+#include "core/FeatureActivation.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
 #include "core/AgentLinkMonitors.h"
@@ -356,6 +357,12 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_systemNotifications->setObjectName(QStringLiteral("systemNotificationsEnabled"));
         m_systemNotifications->setChecked(current.systemNotificationsEnabled);
         windowForm->addRow(m_systemNotifications);
+        m_networkInfoMenu = new QCheckBox(
+            QStringLiteral("右键菜单显示「网络信息」入口（公网 IP / 属地 / 外网连通性，打开时取一次）"),
+            windowHost);
+        m_networkInfoMenu->setObjectName(QStringLiteral("networkInfoMenuEnabled"));
+        m_networkInfoMenu->setChecked(current.networkInfoMenuEnabled);
+        windowForm->addRow(m_networkInfoMenu);
 
         m_pages->addWidget(makePage(
             QStringLiteral("常规"),
@@ -1557,6 +1564,33 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
                 [this, syncProEnabled](int) { syncProEnabled(m_proScreenEnabled->isChecked()); });
         syncProEnabled(current.proactiveScreenEnabled);
 
+        // 功能模块激活（M4-T37，对齐旧版 feature_activation）：只列可停用模块，
+        // pinned 模块（天气/抽签/待办/节日/语音/AI 对话/语音输入/系统工具）恒激活，
+        // 开关归各自设置页；改动重启后生效。
+        QWidget *featureHost = formHost(this);
+        auto *featureForm = new QFormLayout(featureHost);
+        const QStringList enabledFeatures =
+            featureactivation::normalizeEnabled(current.featureActivation.value(
+                                                    QStringLiteral("enabled"))).enabled;
+        for (const featureactivation::FeatureSpec &spec : featureactivation::features()) {
+            if (spec.pinned)
+                continue;
+            auto *check = new QCheckBox(
+                QStringLiteral("%1（%2）%3").arg(spec.name, spec.category,
+                    spec.hardRequires.isEmpty() ? QString()
+                                            : QStringLiteral(" · 依赖：%1").arg(spec.hardRequires.join(QStringLiteral("、")))),
+                featureHost);
+            check->setObjectName(QStringLiteral("feature_") + spec.id);
+            check->setChecked(enabledFeatures.contains(spec.id));
+            check->setToolTip(spec.desc);
+            m_featureChecks.insert(spec.id, check);
+            featureForm->addRow(check);
+        }
+        featureForm->addRow(makeHint(QStringLiteral(
+            "模块激活与功能开关是两层语义：关掉某模块后对应入口不再出现，重启后生效；"
+            "硬依赖会自动补齐（如「主动识屏」需要「看看屏幕」与「AI 对话」）。"
+            "天气 / 抽签 / 待办 / 节日 / 语音 / AI 对话 / 语音输入 / 系统工具为常驻核心模块。")));
+
         m_pages->addWidget(makePage(
             QStringLiteral("功能"),
             {makeCard(QStringLiteral("截图翻译"), transHost),
@@ -1564,7 +1598,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
              makeCard(QStringLiteral("语音报时"), chimeHost),
              makeCard(QStringLiteral("节日提醒"), festivalHost),
              makeCard(QStringLiteral("每日一签"), divinationHost),
-             makeCard(QStringLiteral("主动识屏"), proHost)}));
+             makeCard(QStringLiteral("主动识屏"), proHost),
+             makeCard(QStringLiteral("功能模块激活"), featureHost)}));
     }
 
     // ════ Agent 联动：表达风格（台词模式）+ Agent 联动开关与自定义 Agent（M4-T22）════
@@ -2152,6 +2187,13 @@ void SettingsDialog::accept() {
 #endif
     out.allowCrossScreen = m_allowCrossScreen->isChecked();
     out.systemNotificationsEnabled = m_systemNotifications->isChecked();
+    out.networkInfoMenuEnabled = m_networkInfoMenu->isChecked();
+    QStringList enabledFeatures;
+    for (auto it = m_featureChecks.constBegin(); it != m_featureChecks.constEnd(); ++it) {
+        if (it.value()->isChecked())
+            enabledFeatures.append(it.key());
+    }
+    out.featureActivation = featureactivation::makeActivationBlock(enabledFeatures);
     out.edgeProbeEnabled = m_edgeProbe->isChecked();
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
