@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T32：对话窗背景外观（4.4.127）——九套内置主题 + 自定义图片/不透明度/填充/裁切取景 + 消息卡片不透明度，ChatWindow 与 QuickChatBubble 共用并随设置即时生效，随包 assets/chat 壁纸 2.4 MB；Markdown 渲染（core/MarkdownView），2026-12-24）
+## 现状（M4-T33：点击动画台词绑定 + 台词 TTS 预缓存（4.4.128）——character_profiles.click_talk_bindings 按当前点击动画优先选台词、ClickTalkBindingsDialog 编辑、self_talk_voice_precache_enabled 后台合成复用 EdgeTts 本地缓存；对话窗背景外观（core/ChatBackground + ui/CropDialog）、Markdown 渲染（core/MarkdownView），2026-12-24）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -470,6 +470,7 @@ cpp/
 | M4-T30 | 节日设置补全：`core/Festival`（cleanFestivalBirthday 宽松→MM-DD、birthdayMatches、festivalsOn 生日动态节日排最前、生日默认祝福 + festivalClipKeywords/matchFestivalClip 按节日名/生日关键词匹配随机动作）+ ProactiveScheduler（previewFestival 立即试听、emitFestivalAnimation → festivalAnimationRequested）+ PetWindow::playFestivalAnimation + 设置「节日提醒」页（节日动画/你的生日/自定义中文与西文文案/立即试听）+ Config +2 键（festival_reminder_animation / festival_birthday）；test_core 64 passed | ✅ 4.4.125 |
 | M4-T31 | 对话窗 Markdown 渲染：`core/MarkdownView`（preserveLineBreaks + markdownToHtml：QTextDocument::setMarkdown GitHub+NoHTML、围栏/缩进/行内代码保护、裸 URL `<>` 包裹、动作段 token→斜体弱色 span、去 body 字体/Consolas+浅底/标题缩档/链接色）+ ChatWindow 助手气泡渲染与链接可点 + QuickChatBubble 输出渲染（m_shownText 保原文）；test_core 65 passed | ✅ 4.4.126 |
 | M4-T32 | 对话窗背景外观：`core/ChatBackground`（九套内置主题/壁纸解析/取景框/填充缩放与偏移/裁切保比/主题纱罩）+ `ui/CropDialog`（拖拽移动/滚轮缩放/重置），ChatWindow 整窗自绘背景 + 明暗叠加 QSS、QuickChatBubble 圆角卡片背景、设置「DSH 连接 → 对话窗外观」6 项、`modern_chat_background*` 读写与经典键回退、随包 assets/chat；test_core 67 passed | ✅ 4.4.127 |
+| M4-T33 | 点击动画台词绑定 + 台词 TTS 预缓存：`core/ClickTalk`（档案清洗/点击动画名发现/绑定优先选择/台词汇总）+ `core/SelfTalkVoice`（EdgeTts 与经典缓存键/命中/待合成名单）+ `ui/ClickTalkBindingsDialog` + 设置「互动」页编辑按钮与「台词自动预缓存」开关 + PetWindow/AppController 接入；test_core 68 passed | ✅ 4.4.128 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

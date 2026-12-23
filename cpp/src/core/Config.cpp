@@ -2,6 +2,7 @@
 
 #include "core/DshProtocol.h"
 #include "core/ChatBackground.h"
+#include "core/ClickTalk.h"
 #include "core/HotkeySpec.h"
 #include "core/Festival.h"
 #include "core/LegacyConfigImport.h"
@@ -106,6 +107,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("bubble_text_scale"), bubbleTextScale);
     root.insert(QStringLiteral("pet_opacity"), petOpacity);
     root.insert(QStringLiteral("self_talk_speak_enabled"), selfTalkSpeakEnabled);
+    root.insert(QStringLiteral("character_profiles"), characterProfiles);
+    root.insert(QStringLiteral("self_talk_voice_precache_enabled"), selfTalkVoicePrecacheEnabled);
     root.insert(QStringLiteral("click_sound_volume"), clickSoundVolume);
     root.insert(QStringLiteral("click_show_self_talk"), clickShowSelfTalk);
     root.insert(QStringLiteral("self_talk_enabled"), selfTalkEnabled);
@@ -416,6 +419,10 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.petOpacity = qBound(10, obj.value(QStringLiteral("pet_opacity")).toInt(100), 100);
         cfg.selfTalkSpeakEnabled =
             obj.value(QStringLiteral("self_talk_speak_enabled")).toBool(false);
+        cfg.characterProfiles =
+            clicktalk::cleanProfiles(obj.value(QStringLiteral("character_profiles")).toObject());
+        cfg.selfTalkVoicePrecacheEnabled =
+            obj.value(QStringLiteral("self_talk_voice_precache_enabled")).toBool(false);
     cfg.clickSoundVolume = qBound(0, intOr(obj.value(QStringLiteral("click_sound_volume")), 70), 100);
     if (obj.value(QStringLiteral("click_show_self_talk")).isBool())
         cfg.clickShowSelfTalk = obj.value(QStringLiteral("click_show_self_talk")).toBool();

@@ -167,6 +167,9 @@ private:
     QPushButton *m_clickSoundBrowse = nullptr;
     QPushButton *m_clickSoundPreview = nullptr;
     QCheckBox *m_clickShowSelfTalk = nullptr;
+    QPushButton *m_clickTalkBindingsBtn = nullptr;
+    QCheckBox *m_selfTalkPrecache = nullptr;
+    QJsonObject m_clickTalkProfiles;
     QCheckBox *m_selfTalkEnabled = nullptr;
     QDoubleSpinBox *m_selfTalkMin = nullptr;
     QDoubleSpinBox *m_selfTalkMax = nullptr;

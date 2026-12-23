@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 292 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 293 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -305,6 +305,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T30——节日设置补全（节日动画/生日/自定义文案/立即试听）（4.4.125） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.125 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T31——对话窗 Markdown 渲染（4.4.126） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.126 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T32——对话窗背景外观（4.4.127） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.127 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T33——点击动画台词绑定 + 台词 TTS 预缓存（4.4.128） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.128 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2257,6 +2258,18 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +2（65→67 passed）：`chatBackgroundThemesCropsAndPaint`（九套主题、枚举与数值清洗、裁切清洗/序列化/焦点优先级、cover/contain/stretch 缩放与偏移、保比例夹取、资产解析、渲染规格、QImage 实际绘制与缓存复用、ChatWindow/QuickChatBubble 接入）；`chatBackgroundSettingsAndConfig`（Config 往返与脏值夹取、旧经典键回退、设置页控件与保存信号）。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **67/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.27 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.27-setup.exe` 110.6 MB；部署 160.4 MB。
 - **版本/文档**：`4.4.126`→`4.4.127`（C++ `0.15.26`→`0.15.27`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.127。**已知限制**：C++ 只有一种宽屏对话窗，未做旧版 classic/modern 双风格切换与两套背景并存；裁切默认纵横比按 C++ 窗默认 700×700，窗口缩放后由 cover 兜底对齐选区中心；真机观感未人工验收。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T33——点击动画台词绑定 + 台词 TTS 预缓存（4.4.128）**。用户口径：「继续」（差旧版清单「点击台词绑定 / 台词 TTS 预缓存」，移植旧版 `pet/click_talk_dialog.py`、`pet/config.py::_clean_character_profiles`、`pet/voice/self_talk.py`、`pet/app.py::speak_self_talk/precache_self_talk_voice` 口径；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **`core/ClickTalk.{h,cpp}`**（新文件）：角色档案 `character_profiles` 清洗（旧角色 id `shenshen`→`dafeiyu`、台词 trim/去重/≤120 字、每动画 ≤50 条、保留档案未知字段）；`discoverClickNames`（从 `<assetsDir>/characters/<id>/videos/click/*.webm|*.gif` 发现 stem 并排序，目录缺失回退旧版 `catalog.CLICKS` 三项）；`pickText`（点击动画绑定台词优先，未绑定回退全局自言自语）；`collectAllLines`（全局 + 全角色绑定去重）；`setBindings` 写回时保留其它角色与档案字段。
+- **`core/SelfTalkVoice.{h,cpp}`**（新文件）：`edgeCachePath`（与 `EdgeTts::cacheKey` 同源，`<cacheDir>/edge-<key>.mp3`，点击朗读经 VoiceChannel → EdgeTts 回退自动命中本地缓存）、`classicCachePath`（外部产出脚本兼容 `<cacheDir>/self_talk_voice/<md5前16位>.wav|mp3`）、`isCached`、`pendingLines`（按全局台词 + 全部绑定台词过滤已缓存）。
+- **点击链与预缓存**：`PetWindow::triggerClickReaction` 改走 `clicktalk::pickText`（按当前点击动画 `clip.name` 取绑定台词，未绑定回退全局）；`AppController::startSelfTalkPrecache/pumpSelfTalkPrecache`（启动延时 9s、保存设置后触发；开关 `self_talk_voice_precache_enabled` 默认关；连着 DSH 时让路不预生成；逐句复用 `m_edgeTts` 后台合成并逐句检查开关与缓存命中，与用户朗读共用串行通道不并发）。
+- **设置页**：新 `ui/ClickTalkBindingsDialog.{h,cpp}`（左侧点击动画名 + 右侧每行一条台词 + 保存/取消；保存按钮避开 QDialog 默认按钮直 accept 拦截）；设置「互动」页新增「点击动画台词绑定」编辑按钮（按当前角色下拉编辑）与「台词自动预缓存」开关。
+- **Config / 导入**：新增 `characterProfiles`（`character_profiles` 嵌套形态，与旧版一致）与 `selfTalkVoicePrecacheEnabled`（`self_talk_voice_precache_enabled`）；`legacy::knownKeys` 同步两键。
+- **测试**：test_core +1（67→68 passed）：`clickTalkBindingsAndPrecache`（档案清洗/规范 id/120 字与 50 条上限/保留未知字段、点击动画发现与内置回退、绑定优先与全局回退、去重名单、EdgeTts 与经典缓存键/命中/换音色失效、Config 往返与旧版键清单、绑定编辑对话框与设置页保存）。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **68/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.28 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.28-setup.exe` 110.6 MB；部署 160.4 MB。
+- **版本/文档**：`4.4.127`→`4.4.128`（C++ `0.15.27`→`0.15.28`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.128。**已知限制**：预缓存只在 EdgeTts 兜底链路生效（连着 DSH 时由插件 TTS 链现合成，同旧版口径）；无旧版 flavor 注册表音色绑定，经典文本缓存仅作兼容命中；真机音效/零延迟观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

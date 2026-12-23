@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QListWidget>
 #include <QTextDocument>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -37,6 +38,8 @@
 #include "core/CharacterLibrary.h"
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
+#include "core/ClickTalk.h"
+#include "core/SelfTalkVoice.h"
 #include "core/Config.h"
 #include "core/EdgeProbe.h"
 #include "core/FullscreenPolicy.h"
@@ -61,6 +64,7 @@
 #include "core/TranslateService.h"
 #include "core/Updater.h"
 #include "ui/ChatWindow.h"
+#include "ui/ClickTalkBindingsDialog.h"
 #include "ui/SelectionOverlay.h"
 #include "ui/MenuLayoutEditor.h"
 #include "ui/TranslatePanel.h"
@@ -68,6 +72,7 @@
 #include "ui/PetWindow.h"
 #include "ui/OjingjingMenuEntry.h"
 #include "ui/QuickChatBubble.h"
+#include "ui/ClickTalkBindingsDialog.h"
 #include "ui/SettingsDialog.h"
 #include "ui/SpeechBubble.h"
 
@@ -229,6 +234,7 @@ private slots:
     void chatMarkdownRendering();
     void chatBackgroundThemesCropsAndPaint();
     void chatBackgroundSettingsAndConfig();
+    void clickTalkBindingsAndPrecache();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1126,7 +1132,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.27"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.28"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5150,6 +5156,171 @@ void TestCore::chatBackgroundSettingsAndConfig() {
     QCOMPARE(applied.chatCardOpacity, 70);
     QVERIFY(applied.chatBgCrops.contains(QStringLiteral("builtin:whale")));
     QVERIFY(!applied.chatBgCrops.contains(QStringLiteral("bad")));
+}
+
+void TestCore::clickTalkBindingsAndPrecache() {
+    using namespace pet;
+    using pet::clicktalk::Bindings;
+
+    // 1) 角色档案清洗：规范 id、去重、trim、单句 120 字、每动画 50 条、保留未知字段
+    QJsonObject bindings;
+    bindings.insert(QStringLiteral("点击回应 - 开心跃动"),
+                    QJsonArray{QStringLiteral("  绑定一  "), QStringLiteral("绑定一"),
+                               QStringLiteral(""), QString(130, QLatin1Char('x'))});
+    QJsonObject profile;
+    profile.insert(QStringLiteral("click_talk_bindings"), bindings);
+    profile.insert(QStringLiteral("custom_field"), 42);
+    QJsonObject raw;
+    raw.insert(QStringLiteral("shenshen"), profile);
+    const QJsonObject cleaned = clicktalk::cleanProfiles(raw);
+    QVERIFY(cleaned.contains(QStringLiteral("dafeiyu")));
+    QVERIFY(!cleaned.contains(QStringLiteral("shenshen")));
+    QCOMPARE(cleaned.value(QStringLiteral("dafeiyu")).toObject().value(
+                 QStringLiteral("custom_field")).toInt(), 42);
+    const QStringList lines =
+        clicktalk::linesFor(cleaned, QStringLiteral("dafeiyu"),
+                            QStringLiteral("点击回应 - 开心跃动"));
+    QCOMPARE(lines.size(), 2);
+    QCOMPARE(lines.first(), QStringLiteral("绑定一"));
+    QCOMPARE(lines.last().size(), 120);
+    QJsonArray many;
+    for (int i = 0; i < 60; ++i)
+        many.append(QStringLiteral("台词%1").arg(i));
+    QJsonObject over;
+    QJsonObject overProfile;
+    overProfile.insert(QStringLiteral("click_talk_bindings"),
+                       QJsonObject{{QStringLiteral("act"), many}});
+    over.insert(QStringLiteral("dafeiyu"), overProfile);
+    QCOMPARE(clicktalk::linesFor(clicktalk::cleanProfiles(over),
+                                 QStringLiteral("dafeiyu"), QStringLiteral("act")).size(), 50);
+
+    // 2) setBindings 保留其它角色与档案字段
+    const QJsonObject other = clicktalk::setBindings(
+        cleaned, QStringLiteral("xiaoke"),
+        Bindings{{QStringLiteral("act"), (QStringList{QStringLiteral("小克台词")})}});
+    QVERIFY(other.contains(QStringLiteral("dafeiyu")));
+    QVERIFY(other.contains(QStringLiteral("xiaoke")));
+    QCOMPARE(clicktalk::linesFor(other, QStringLiteral("xiaoke"), QStringLiteral("act")),
+             (QStringList{QStringLiteral("小克台词")}));
+
+    // 3) 点击动画名发现（webm/gif stem 排序）+ 内置兜底
+    QTemporaryDir assets;
+    QVERIFY(QDir(assets.path()).mkpath(QStringLiteral("characters/dafeiyu/videos/click")));
+    const QDir clickDir(assets.path() + QStringLiteral("/characters/dafeiyu/videos/click"));
+    for (const QString &name : {QStringLiteral("b.webm"), QStringLiteral("a.gif"),
+                                QStringLiteral("c.txt")}) {
+        QFile f(clickDir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+    }
+    QCOMPARE(clicktalk::discoverClickNames(assets.path(), QStringLiteral("dafeiyu")),
+             (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+    QCOMPARE(clicktalk::discoverClickNames(assets.path(),
+                                           QStringLiteral("no-such-char")).size(), 3);
+
+    // 4) 绑定台词优先，未绑定回退全局随机
+    QRandomGenerator rng(7);
+    for (int i = 0; i < 20; ++i) {
+        const QString picked = clicktalk::pickText(
+            other, QStringLiteral("dafeiyu"),
+            QStringLiteral("点击回应 - 开心跃动"), QStringList{QStringLiteral("全局1")}, &rng);
+        QVERIFY(picked == QStringLiteral("绑定一") || picked.size() == 120);
+        const QString fallback = clicktalk::pickText(
+            other, QStringLiteral("dafeiyu"), QStringLiteral("未绑定动画"),
+            QStringList{QStringLiteral("全局1"), QStringLiteral("全局2")}, &rng);
+        QVERIFY(fallback == QStringLiteral("全局1") || fallback == QStringLiteral("全局2"));
+    }
+    QCOMPARE(clicktalk::pickText(other, QStringLiteral("dafeiyu"),
+                                 QStringLiteral("未绑定动画"), QStringList{}), QString());
+    const QStringList allLines = clicktalk::collectAllLines(
+        QStringList{QStringLiteral("绑定一"), QStringLiteral("全局1")}, other);
+    QCOMPARE(allLines.size(), 4);  // 绑定一 / 120字 / 全局1 / 小克台词
+
+    // 5) 台词语音预缓存键与命中判定
+    QTemporaryDir cache;
+    EdgeTtsOptions options;
+    options.voice = QStringLiteral("zh-CN-XiaoxiaoNeural");
+    const QString edgePath = selftalkvoice::edgeCachePath(cache.path(),
+                                                          QStringLiteral("全局1"), options);
+    QVERIFY(edgePath.endsWith(QStringLiteral(".mp3")));
+    QVERIFY(!selftalkvoice::isCached(cache.path(), QStringLiteral("全局1"), options));
+    QFile edgeFile(edgePath);
+    QVERIFY(edgeFile.open(QIODevice::WriteOnly));
+    edgeFile.write("audio");
+    edgeFile.close();
+    QVERIFY(selftalkvoice::isCached(cache.path(), QStringLiteral("全局1"), options));
+    QVERIFY(QDir(cache.path()).mkpath(QStringLiteral("self_talk_voice")));
+    const QString classic = selftalkvoice::classicCachePath(cache.path(),
+                                                             QStringLiteral("经典台词"),
+                                                             QStringLiteral("wav"));
+    QVERIFY(classic.contains(QStringLiteral("self_talk_voice/")));
+    QFile classicFile(classic);
+    QVERIFY(classicFile.open(QIODevice::WriteOnly));
+    classicFile.write("audio");
+    classicFile.close();
+    QVERIFY(selftalkvoice::isCached(cache.path(), QStringLiteral("经典台词"), options));
+    const QStringList pending = selftalkvoice::pendingLines(
+        cache.path(),
+        QStringList{QStringLiteral("全局1"), QStringLiteral("经典台词"),
+                    QStringLiteral("新台词")},
+        other, options);
+    QVERIFY(!pending.contains(QStringLiteral("全局1")));
+    QVERIFY(!pending.contains(QStringLiteral("经典台词")));
+    QVERIFY(pending.contains(QStringLiteral("新台词")));
+    QVERIFY(pending.contains(QStringLiteral("绑定一")));
+    QVERIFY(pending.contains(QStringLiteral("小克台词")));
+    EdgeTtsOptions otherVoice = options;
+    otherVoice.voice = QStringLiteral("zh-CN-YunxiNeural");
+    QVERIFY(selftalkvoice::pendingLines(cache.path(),
+                                        QStringList{QStringLiteral("全局1")}, {},
+                                        otherVoice).contains(QStringLiteral("全局1")));
+
+    // 6) Config 往返与旧版键清单
+    Config cfg = Config::defaults();
+    cfg.characterProfiles = other;
+    cfg.selfTalkVoicePrecacheEnabled = true;
+    const Config restored = Config::fromJson(cfg.toJson());
+    QCOMPARE(restored.characterProfiles, other);
+    QVERIFY(restored.selfTalkVoicePrecacheEnabled);
+    QVERIFY(legacy::knownKeys().contains(QStringLiteral("character_profiles")));
+    QVERIFY(legacy::knownKeys().contains(QStringLiteral("self_talk_voice_precache_enabled")));
+
+    // 7) 绑定编辑对话框 + 设置页入口与保存
+    ClickTalkBindingsDialog dlg(QStringLiteral("dafeiyu"), cleaned, assets.path());
+    QCOMPARE(dlg.clickNames(), (QStringList{QStringLiteral("a"), QStringLiteral("b")}));
+    QPlainTextEdit *edit = dlg.findChild<QPlainTextEdit *>();
+    QVERIFY(edit != nullptr);
+    edit->setPlainText(QStringLiteral("新绑定台词\n重复\n重复"));
+    bool clickedSave = false;
+    for (QPushButton *button : dlg.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            button->click();
+            clickedSave = true;
+            break;
+        }
+    }
+    QVERIFY(clickedSave);
+    QCOMPARE(clicktalk::linesFor(dlg.updatedProfiles(), QStringLiteral("dafeiyu"),
+                                 QStringLiteral("a")),
+             (QStringList{QStringLiteral("新绑定台词"), QStringLiteral("重复")}));
+    const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+    SettingsDialog settings(theme, assets.path(), cfg);
+    QPushButton *btn = settings.findChild<QPushButton *>(
+        QStringLiteral("clickTalkBindingsButton"));
+    QCheckBox *precache = settings.findChild<QCheckBox *>(
+        QStringLiteral("selfTalkVoicePrecacheEnabled"));
+    QVERIFY(btn != nullptr && precache != nullptr);
+    QVERIFY(precache->isChecked());
+    precache->setChecked(false);
+    Config applied;
+    bool gotApplied = false;
+    connect(&settings, &SettingsDialog::settingsApplied, &settings,
+            [&](const Config &next) { applied = next; gotApplied = true; });
+    settings.accept();
+    QVERIFY(gotApplied);
+    QVERIFY(!applied.selfTalkVoicePrecacheEnabled);
+    QCOMPARE(applied.characterProfiles, other);
 }
 
 QTEST_MAIN(TestCore)

@@ -168,6 +168,10 @@ private:
     void applyFullscreenConfig();
     /// 对话窗 / 快速气泡背景（M4-T32）：按配置解析后统一下发。
     void applyChatAppearance();
+    /// 台词语音预缓存（M4-T33）：启动/保存设置后把全局台词 + 点击绑定台词后台合成到
+    /// EdgeTts 本地缓存；单飞队列，逐句检查开关与缓存命中。
+    void startSelfTalkPrecache(const QString &reason = QString());
+    void pumpSelfTalkPrecache();
     void applyFullscreenBehavior();
     /// 当前角色主题（M4-T11）：主窗素材库已加载时用 manifest 主题色，
     /// 否则按 config 角色 id 映射（大肥鱼蓝白 / 小克橙白）。
@@ -180,6 +184,7 @@ private:
                              const QString &eventName);
     void applyAgentLinkConfig();
 
+    QStringList m_selfTalkPrecacheQueue;
     LaunchPaths m_paths;
     ConfigStore m_config;
     PetWindow *m_window = nullptr;

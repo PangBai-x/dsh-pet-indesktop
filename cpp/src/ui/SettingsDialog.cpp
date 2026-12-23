@@ -37,6 +37,7 @@
 #include <functional>
 
 #include "core/ChatBackground.h"
+#include "core/ClickTalk.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
 #include "core/CharacterLibrary.h"
@@ -51,6 +52,7 @@
 #include "core/TranslateService.h"
 #include "platform/AutoStart.h"
 #include "platform/SecretStore.h"
+#include "ui/ClickTalkBindingsDialog.h"
 #include "ui/CropDialog.h"
 #include "ui/MenuLayoutEditor.h"
 
@@ -668,6 +670,17 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_clickShowSelfTalk = new QCheckBox(QStringLiteral("点击回应时弹一句自言自语"), clickHost);
         m_clickShowSelfTalk->setChecked(current.clickShowSelfTalk);
         clickForm->addRow(m_clickShowSelfTalk);
+        m_clickTalkProfiles = current.characterProfiles;
+        m_clickTalkBindingsBtn =
+            new QPushButton(QStringLiteral("编辑点击动画台词绑定…"), clickHost);
+        m_clickTalkBindingsBtn->setObjectName(QStringLiteral("clickTalkBindingsButton"));
+        connect(m_clickTalkBindingsBtn, &QPushButton::clicked, this, [this]() {
+            const QString cid = m_character->currentData().toString();
+            ClickTalkBindingsDialog dialog(cid, m_clickTalkProfiles, m_assetsDir, this);
+            if (dialog.exec() == QDialog::Accepted)
+                m_clickTalkProfiles = dialog.updatedProfiles();
+        });
+        clickForm->addRow(QStringLiteral("点击动画台词绑定"), m_clickTalkBindingsBtn);
 
         QWidget *talkHost = formHost(this);
         auto *talkForm = new QFormLayout(talkHost);
@@ -677,6 +690,12 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_selfTalkSpeak = new QCheckBox(QStringLiteral("朗读台词（点击/自动自言自语弹台词时同步朗读）"), talkHost);
         m_selfTalkSpeak->setChecked(current.selfTalkSpeakEnabled);
         talkForm->addRow(m_selfTalkSpeak);
+        m_selfTalkPrecache = new QCheckBox(
+            QStringLiteral("台词自动预缓存（后台用报时同款音色提前合成全局台词与点击绑定台词，点击朗读优先命中本地；默认关）"),
+            talkHost);
+        m_selfTalkPrecache->setObjectName(QStringLiteral("selfTalkVoicePrecacheEnabled"));
+        m_selfTalkPrecache->setChecked(current.selfTalkVoicePrecacheEnabled);
+        talkForm->addRow(m_selfTalkPrecache);
 
         auto *intervalRow = new QWidget(talkHost);
         auto *intervalLayout = new QHBoxLayout(intervalRow);
@@ -2102,6 +2121,9 @@ void SettingsDialog::accept() {
         out.menuEasterEggAvatar = QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg");
     out.menuEasterEggImageDir = m_funImageDir->text().trimmed().left(500);
     out.selfTalkSpeakEnabled = m_selfTalkSpeak->isChecked();
+    // 点击动画台词绑定 + 台词自动预缓存（M4-T33）。
+    out.characterProfiles = clicktalk::cleanProfiles(m_clickTalkProfiles);
+    out.selfTalkVoicePrecacheEnabled = m_selfTalkPrecache->isChecked();
     out.dragPhysics = m_dragPhysics->isChecked();
     out.throwStrength = m_throwStrength->currentData().toString();
     out.noMove = m_noMove->isChecked();

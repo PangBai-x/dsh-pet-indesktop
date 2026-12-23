@@ -70,6 +70,7 @@
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
 #include "core/ChatBackground.h"
+#include "core/SelfTalkVoice.h"
 #include "ui/FunImageWindow.h"
 #include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
@@ -397,22 +398,23 @@ bool AppController::start() {
     connect(m_edgeTts, &EdgeTts::finished, this, [this](const EdgeTtsResult &result) {
         auto done = std::move(m_voiceFallbackDone);
         m_voiceFallbackDone = nullptr;
-        if (!done)
-            return;
-        if (result.kind == EdgeTtsResult::Kind::Audio) {
-            qInfo().noquote() << QStringLiteral("语音来源：本地 edge 兜底 · 音色 %1 · %2 · 尝试 %3 次")
-                                     .arg(result.voice,
-                                          result.cached ? QStringLiteral("本地缓存命中")
-                                                        : QStringLiteral("新合成"))
-                                     .arg(result.attempts);
-            if (result.fallbackVoice) {
-                qWarning().noquote()
-                    << QStringLiteral("本地 edge 主音色不可用，已改用默认音色 %1").arg(result.voice);
+        if (done) {
+            if (result.kind == EdgeTtsResult::Kind::Audio) {
+                qInfo().noquote() << QStringLiteral("语音来源：本地 edge 兜底 · 音色 %1 · %2 · 尝试 %3 次")
+                                         .arg(result.voice,
+                                              result.cached ? QStringLiteral("本地缓存命中")
+                                                            : QStringLiteral("新合成"))
+                                         .arg(result.attempts);
+                if (result.fallbackVoice) {
+                    qWarning().noquote()
+                        << QStringLiteral("本地 edge 主音色不可用，已改用默认音色 %1").arg(result.voice);
+                }
+                done(true, result.audioPath, QString());
+            } else {
+                done(false, QString(), result.message);
             }
-            done(true, result.audioPath, QString());
-        } else {
-            done(false, QString(), result.message);
-        }
+            }
+        pumpSelfTalkPrecache();
     });
     m_voice->setFallbackSynth([this](const QString &text,
                                      std::function<void(bool, const QString &, const QString &)> done) {
@@ -609,6 +611,8 @@ bool AppController::start() {
         if (m_updater != nullptr && m_config.config().autoUpdateEnabled)
             m_updater->checkForUpdate();
     });
+    // 台词语音预缓存（M4-T33）：启动后延时补一次，避免与开机动画/网络初始化抢资源。
+    QTimer::singleShot(9000, this, [this]() { startSelfTalkPrecache(QStringLiteral("启动时")); });
     // 识屏（M3c-2）：本地 OCR 服务 + 右键「看看屏幕 / 截图提问」入口。
     m_weather = new WeatherService(weather::HttpGetter(), this);
     connect(m_weather, &WeatherService::weatherReady, this,
@@ -1264,6 +1268,7 @@ void AppController::applySettings(const Config &cfg) {
     if (m_quickChat != nullptr)
         m_quickChat->applyTheme(currentTheme());
     applyChatAppearance();
+    startSelfTalkPrecache(QStringLiteral("设置保存后"));
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
     // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。
@@ -2502,6 +2507,60 @@ void AppController::updateReadingState() {
                       (m_replyReader != nullptr && m_replyReader->pending() > 0);
     if (!busy)
         m_chat->setReadingState(false);
+}
+
+void AppController::startSelfTalkPrecache(const QString &reason) {
+    const Config &cfg = m_config.config();
+    if (!cfg.selfTalkVoicePrecacheEnabled || m_edgeTts == nullptr || m_voice == nullptr)
+        return;
+    if (cfg.dshEnabled && cfg.chatEnabled) {
+        // 同旧版 _plugin_answers：连着 DSH 时点击出声由插件 TTS 链管，不预生成快照。
+        qInfo().noquote() << "台词语音预缓存：已连接 DSH，跳过";
+        return;
+    }
+    EdgeTtsOptions options;
+    options.voice = cfg.edgeTtsVoice;
+    options.rate = cfg.edgeTtsRate;
+    options.pitch = cfg.edgeTtsPitch;
+    const QStringList pending = selftalkvoice::pendingLines(
+        m_voice->cacheDir(), cfg.selfTalkTexts, cfg.characterProfiles, options);
+    if (pending.isEmpty())
+        return;
+    for (const QString &line : pending) {
+        if (!m_selfTalkPrecacheQueue.contains(line))
+            m_selfTalkPrecacheQueue.append(line);
+    }
+    qInfo().noquote() << "台词语音预缓存：待合成" << m_selfTalkPrecacheQueue.size() << "句"
+                      << (reason.isEmpty() ? QString() : QStringLiteral("（%1）").arg(reason));
+    pumpSelfTalkPrecache();
+}
+
+void AppController::pumpSelfTalkPrecache() {
+    if (m_selfTalkPrecacheQueue.isEmpty() || m_edgeTts == nullptr || m_voice == nullptr)
+        return;
+    const Config &cfg = m_config.config();
+    if (!cfg.selfTalkVoicePrecacheEnabled) {
+        m_selfTalkPrecacheQueue.clear();
+        return;
+    }
+    if (m_edgeTts->isBusy() || m_voice->isBusy())
+        return;
+    EdgeTtsOptions options;
+    options.voice = cfg.edgeTtsVoice;
+    options.rate = cfg.edgeTtsRate;
+    options.pitch = cfg.edgeTtsPitch;
+    while (!m_selfTalkPrecacheQueue.isEmpty()) {
+        const QString line = m_selfTalkPrecacheQueue.takeFirst();
+        if (selftalkvoice::isCached(m_voice->cacheDir(), line, options))
+            continue;
+        if (!m_edgeTts->synthesize(line, m_voice->cacheDir())) {
+            qWarning().noquote() << "台词语音预缓存：合成客户端忙，稍后重试：" << line;
+            m_selfTalkPrecacheQueue.prepend(line);
+            return;
+        }
+        qInfo().noquote() << "台词语音预缓存：开始合成" << line;
+        return;
+    }
 }
 
 }  // namespace pet

@@ -100,6 +100,13 @@ struct Config {
     /// 台词朗读（旧版键 self_talk_speak_enabled，默认关）：点击/自动自言自语
     /// 弹台词时同步朗读（旧版「点击台词朗读」，送报时同一音频通道口径）。
     bool selfTalkSpeakEnabled = false;
+    /// 角色档案（M4-T33，旧版键 character_profiles）：
+    /// {角色id: {click_talk_bindings: {动画id: [台词...]}}}，保留其它档案字段；
+    /// 清洗见 clicktalk::cleanProfiles。
+    QJsonObject characterProfiles;
+    /// 台词语音预缓存（旧版键 self_talk_voice_precache_enabled，默认关）：
+    /// 后台用报时同款 TTS 把全局台词 + 点击绑定台词落成缓存，点击朗读优先命中本地。
+    bool selfTalkVoicePrecacheEnabled = false;
     /// 朝向（"left" / "right"，旧版键 facing，默认 "left" 即不镜像；right 水平镜像）。
     QString facing = QStringLiteral("left");
     /// 自动走动禁止（旧版键 no_move，默认 false）。

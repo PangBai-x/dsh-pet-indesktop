@@ -33,6 +33,7 @@
 #include "core/AnimationMenu.h"
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
+#include "core/ClickTalk.h"
 #include "core/EdgeProbe.h"
 #include "core/Feeding.h"
 #include "core/Festival.h"
@@ -1238,14 +1239,18 @@ bool PetWindow::triggerClickReaction() {
         if (maybeShowSelfTalkImage(durationMs)) {
             m_clickBubbleActive = true;
             bubbleShown = true;
-        } else if (!m_cfg.selfTalkTexts.isEmpty()) {
-            const QString text = m_cfg.selfTalkTexts.at(
-                QRandomGenerator::global()->bounded(static_cast<int>(m_cfg.selfTalkTexts.size())));
-            SpeechBubble *speech = ensureBubble();
-            m_clickBubbleActive = true;
-            speech->showText(text, bubbleAnchorGlobal(), durationMs);
-            bubbleShown = true;
-            emit selfTalkShown(text);  // 点击台词朗读（M4-T11R3：与自动链路同信号）
+        } else {
+            // M4-T33：优先当前点击动画绑定的台词，未绑定再回退全局随机自言自语。
+            const QString text = clicktalk::pickText(
+                m_cfg.characterProfiles, m_cfg.character,
+                clipStarted ? clip.name : QString(), m_cfg.selfTalkTexts);
+            if (!text.isEmpty()) {
+                SpeechBubble *speech = ensureBubble();
+                m_clickBubbleActive = true;
+                speech->showText(text, bubbleAnchorGlobal(), durationMs);
+                bubbleShown = true;
+                emit selfTalkShown(text);  // 点击台词朗读（M4-T11R3：与自动链路同信号）
+            }
         }
     }
 
