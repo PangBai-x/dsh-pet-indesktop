@@ -11,8 +11,8 @@ namespace pet {
 /// 截图提问的框选覆盖层（M4-T17，对齐旧版 `pet/screen_capture/overlay.py`）：
 /// 冻结帧全屏铺底 + 非选区压暗（DIM_ALPHA=80，选区内外一眼可分）+ 白色虚线选区
 /// 框 + 左上角尺寸标签；松手且选区可用后选区钉住、下方浮出动作条
-/// （提取文字 / 问问肥鱼 / 复制图像 / 取消——旧版「翻译」不随本轮移植：
-/// 翻译服务引擎未进 C++，留待后续轮）。
+/// （提取文字 / 翻译 / 问问肥鱼 / 复制图像 / 取消；M4-T20 补上「翻译」——
+/// 翻译服务引擎见 core/TranslateService.h）。
 ///
 /// - Enter = 默认动作（提取文字，旧版口径）；Esc 全程取消（cancelled("esc")）；
 /// - **没有框住任何东西时动作条不出现、Enter 无效**：两个方向都小于
@@ -26,13 +26,14 @@ class SelectionOverlay : public QWidget {
     Q_OBJECT
 
 public:
-    enum class Action { Ocr, Ask, Copy };
+    enum class Action { Ocr, Translate, Ask, Copy };
     Q_ENUM(Action)
 
     explicit SelectionOverlay(const QImage &freezeFrame, QWidget *parent = nullptr);
 
     /// 能力闸门：false 的动作置灰并写原因 tooltip（缺省都可用）。
-    void setCapabilities(bool ocrAvailable, bool askAvailable);
+    /// `translateAvailable` = 翻译服务已配齐（至少一家供应商有编号与密钥）。
+    void setCapabilities(bool ocrAvailable, bool askAvailable, bool translateAvailable = true);
 
     /// 当前选区（组件逻辑坐标；未框选时为空矩形）。
     QRect selection() const { return m_selection; }
@@ -66,6 +67,7 @@ private:
     bool m_selecting = false;
     QWidget *m_actionBar = nullptr;
     QPushButton *m_ocrButton = nullptr;
+    QPushButton *m_translateButton = nullptr;
     QPushButton *m_askButton = nullptr;
     QPushButton *m_copyButton = nullptr;
 };

@@ -38,4 +38,10 @@ QString settingsStyleSheet(const Theme &theme);
 /// chatError / chatComposer / chatInput / chatSend / chatToolButton / chatAttachChip。
 QString chatStyleSheet(const Theme &theme);
 
+/// 截图翻译结果面板 QSS（M4-T20）：无边框圆角卡片 + 主题色标题/主按钮。
+/// objectName 约定：translatePanel / translateTitle / translateStatus /
+/// translateSlot / translateView / translateDivider / translateCopy /
+/// translateCopySecondary / translateClose / translateLang。
+QString translatePanelStyleSheet(const Theme &theme);
+
 }  // namespace pet::uitheme

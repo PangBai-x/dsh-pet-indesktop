@@ -1,11 +1,22 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QList>
 #include <QPoint>
 #include <QString>
 #include <QStringList>
 
 namespace pet {
+
+/// 截图翻译供应商条目（M4-T20，移植自旧版 D93 形态）：同一家可以重复添加
+/// 多个账号，`id` 是稳定实例名（`baidu` / `baidu-2` / `aliyun` …，密钥按 id
+/// 存系统钥匙串——见 platform/SecretStore.h）；`cred` = appid（百度系）或
+/// access_key_id（阿里云）。列表顺序即优先级。
+struct TranslationProvider {
+    QString id;
+    QString type;  // baidu / baidu_llm / aliyun
+    QString cred;
+};
 
 /// C++ 版的精简配置（M0 只含主宠窗口能用到的最小字段）。
 ///
@@ -148,6 +159,9 @@ struct Config {
     bool divinationHint = true;
     /// 抽签状态（`divination_state`：date / quote_id / hint_date / drawn）。
     QJsonObject divinationState;
+    /// 截图翻译供应商（M4-T20，旧版 config.json `translation.providers` 嵌套；
+    /// 出厂默认空列表——新装用户自己点「添加」，密钥不入配置只存钥匙串）。
+    QList<TranslationProvider> translationProviders;
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

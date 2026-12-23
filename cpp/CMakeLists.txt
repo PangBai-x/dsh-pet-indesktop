@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.14
+    VERSION 0.15.15
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -67,7 +67,8 @@ if(WIN32)
         src/platform/win/ForegroundWindow.cpp
         src/platform/win/HdrCapture.cpp
         src/platform/win/MemoryTrim.cpp
-        src/platform/win/AutoStart.cpp)
+        src/platform/win/AutoStart.cpp
+        src/platform/win/SecretStore.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
         src/platform/macos/AudioOut.cpp
@@ -78,7 +79,8 @@ elseif(APPLE)
         src/platform/macos/ForegroundWindow.cpp
         src/platform/macos/HdrCapture.cpp
         src/platform/macos/MemoryTrim.cpp
-        src/platform/macos/AutoStart.cpp)
+        src/platform/macos/AutoStart.cpp
+        src/platform/macos/SecretStore.cpp)
 else()
     set(PET_PLATFORM_SOURCES
         src/platform/linux/AudioOut.cpp
@@ -89,7 +91,8 @@ else()
         src/platform/linux/ForegroundWindow.cpp
         src/platform/linux/HdrCapture.cpp
         src/platform/linux/MemoryTrim.cpp
-        src/platform/linux/AutoStart.cpp)
+        src/platform/linux/AutoStart.cpp
+        src/platform/linux/SecretStore.cpp)
 endif()
 
 # 可复用的核心库（窗口/配置/日志/动画/后续的语音、DSH、OCR 等都挂这里，便于单测）
@@ -153,6 +156,8 @@ add_library(pet_cpp_core STATIC
     src/core/MemoryTrim.cpp
     src/core/MemoryTrim.h
     src/core/OcrService.cpp
+    src/core/TranslateService.cpp
+    src/core/TranslateService.h
     src/core/TodoReminder.cpp
     src/core/Weather.cpp
     src/core/WeatherService.cpp
@@ -175,6 +180,7 @@ add_library(pet_cpp_core STATIC
     src/platform/ScreenCapture.h
     src/platform/MemoryTrim.h
     src/platform/AutoStart.h
+    src/platform/SecretStore.h
     ${PET_PLATFORM_SOURCES}
     src/ui/TodoPanelDialog.cpp
     src/ui/SpeechBubble.cpp
@@ -190,6 +196,8 @@ add_library(pet_cpp_core STATIC
     src/ui/FunImageWindow.h
     src/ui/SelectionOverlay.cpp
     src/ui/SelectionOverlay.h
+    src/ui/TranslatePanel.cpp
+    src/ui/TranslatePanel.h
     src/core/Feeding.cpp
     src/core/Feeding.h
     src/core/LiveRelay.cpp
@@ -217,6 +225,7 @@ if(WIN32)
         "${PET_FFMPEG_ROOT}/lib/swresample.lib"
         "${PET_ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
         winmm
+        advapi32
         user32
         psapi
         dwmapi

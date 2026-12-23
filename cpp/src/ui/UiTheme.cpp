@@ -149,7 +149,14 @@ QString settingsStyleSheet(const Theme &theme) {
                "QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget"
                "> QWidget { background: transparent; }"
                "QFrame#cardSeparator { background: #edf0f5; border: none;"
-               "    max-height: 1px; }")
+               "    max-height: 1px; }"
+               // 截图翻译供应商内嵌小卡（M4-T20）
+               "QFrame#translationCard { background: #fbfcfe; border: 1px solid #e7ebf3;"
+               "    border-radius: 10px; }"
+               "QPushButton#translationProviderAdd { background: %1; border: none;"
+               "    border-radius: 8px; color: #ffffff; font-weight: 600;"
+               "    padding: 5px 16px; }"
+               "QPushButton#translationProviderAdd:hover { background: %2; }")
         .arg(theme.accent, theme.accentDark, theme.accentSoft);
 }
 
@@ -226,6 +233,50 @@ QString chatStyleSheet(const Theme &theme) {
                "QPushButton#chatStop:hover { background: %3; }"
                "QPushButton#chatStop:disabled { border-color: #d5dbe6;"
                "    color: #b6bcc7; }")
+        .arg(theme.accent, theme.accentDark, theme.accentSoft);
+}
+
+QString translatePanelStyleSheet(const Theme &theme) {
+    return QStringLiteral(
+               // 无边框圆角卡片（WA_TranslucentBackground 下生效）
+               "QFrame#translatePanel { background: rgba(255, 255, 255, 250);"
+               "    border: 1px solid #dfe4ee; border-radius: 14px; }"
+               "QLabel#translateTitle { color: %2; font-size: 14px; font-weight: 700;"
+               "    background: transparent; }"
+               "QLabel#translateStatus { color: #8a8f99; font-size: 11px;"
+               "    background: transparent; }"
+               "QLabel#translateSlot { color: #8a8f99; font-size: 11px; font-weight: 600;"
+               "    background: transparent; }"
+               "QPlainTextEdit#translateView { background: transparent; border: none;"
+               "    color: #22252b; font-size: 13px;"
+               "    selection-background-color: %3; }"
+               "QPlainTextEdit#translateView QScrollBar:vertical { background: transparent;"
+               "    width: 8px; margin: 2px; }"
+               "QPlainTextEdit#translateView QScrollBar::handle:vertical {"
+               "    background: #d5dbe6; border-radius: 4px; min-height: 24px; }"
+               "QPlainTextEdit#translateView QScrollBar::add-line:vertical,"
+               "QPlainTextEdit#translateView QScrollBar::sub-line:vertical { height: 0; }"
+               "QFrame#translateDivider { background: #edf0f5; border: none;"
+               "    max-height: 1px; }"
+               "QPushButton#translateCopy { background: %1; border: none;"
+               "    border-radius: 8px; color: #ffffff; font-size: 12px;"
+               "    font-weight: 600; padding: 4px 12px; }"
+               "QPushButton#translateCopy:hover { background: %2; }"
+               "QPushButton#translateCopySecondary { background: #ffffff;"
+               "    border: 1px solid #d9dfeb; border-radius: 8px; color: #3d4350;"
+               "    font-size: 12px; padding: 4px 12px; }"
+               "QPushButton#translateCopySecondary:hover { border: 1px solid %1;"
+               "    color: %2; }"
+               "QPushButton#translateClose { background: transparent; border: none;"
+               "    color: #8a8f99; font-size: 15px; font-weight: 600; padding: 0 4px; }"
+               "QPushButton#translateClose:hover { color: #22252b; }"
+               "QComboBox#translateLang { background: #ffffff; border: 1px solid #d9dfeb;"
+               "    border-radius: 7px; padding: 2px 10px; color: #3d4350;"
+               "    font-size: 12px; }"
+               "QComboBox#translateLang:hover { border: 1px solid %1; }"
+               "QComboBox#translateLang QAbstractItemView { background: #ffffff;"
+               "    color: #2c313a; border: 1px solid #d9dfeb; selection-background-color: %3;"
+               "    selection-color: %2; }")
         .arg(theme.accent, theme.accentDark, theme.accentSoft);
 }
 

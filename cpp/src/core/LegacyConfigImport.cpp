@@ -143,6 +143,9 @@ QStringList knownKeys() {
         QStringLiteral("proactive_screen_change_threshold"),
         QStringLiteral("proactive_screen_pre_cue"),
         QStringLiteral("divination_state"),
+        // 截图翻译（M4-T20）：旧 config.json 嵌套 dict `translation.providers`
+        // 由 Config::fromJson 归一（密钥不在配置里，旧钥匙串里的密钥 C++ 可直接读）。
+        QStringLiteral("translation"),
     };
 }
 

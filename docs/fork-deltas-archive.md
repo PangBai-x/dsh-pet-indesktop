@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 279 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 280 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -292,6 +292,7 @@
 | R32 / 12-24 · 更正上一条「剩余缺口复核」——剔除已退役/已删功能，给出有入口与代码引用佐证的现行缺口（纯文档更正，版本保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T18——手动免打扰（4.4.113） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.113 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T19——系统工具「回收内存」（4.4.114） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.114 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T20——截图翻译（4.4.115） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.115 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2083,6 +2084,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**（test_core **44 passed / 1 skipped**，+1 用例 `memoryTrimDecisionsAndService`）：阈值归一化（NaN/Inf/负数/超大）；关键名单（含大小写/.exe/`svchost` 不在名单）；reason 键与三种气泡文案；`decideTarget` 真值表逐条（自己/pid≤4/子进程/前台开与关/关键/空名/过小/NaN 阈值回落 50）；替身 API 全量编排（1 回收 / 7 跳过 / 3 无权限，逐条校验 reason；自己与 pid≤4 不 OpenProcess；open 9 次 = close 8 次与成功打开数一致；skipForeground=false 与不查前台两种；不支持平台文案）；`MemoryTrimService` 后台线程经队列信号回传文案与不支持平台文案。
 - **验证**：全量 Release 编译零错；十一套测试 **44/9/12/11/13/16/12/15/14/9/11** 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 **99 PASS**（0.15.14）。
 - **版本/文档**：`4.4.113`→`4.4.114`（C++ `0.15.13`→`0.15.14`；未发布 Release）；台账 R32 追加。**已知限制**：真机对真实进程执行 `EmptyWorkingSet` 的实际回收量与权限分布未在本机自动化验证（单测只走替身，未真的清其它进程工作集）；设置页无这两项的 UI（旧版亦仅配置键，无独立设置行）；未对自身子进程树做跨会话/受保护进程的额外探测（与旧版同口径，靠 OpenProcess 失败计入无权限）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T20——截图翻译（4.4.115）**。用户口径：「开始逐个做吧」（现行缺口清单第一块整功能：截图翻译；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/screen_capture/translate.py` + `translate_api.py` + `translation_secrets.py` + `translation_settings.py` + `result_panel.py` 翻译展示面 + `overlay.py`「翻译」动作 + `reasons.py` 文案。
+
+- **翻译引擎 `core/TranslateService.*`**（新文件）：纯逻辑 `unavailableReason()`（逐字旧版提示）、`isCjkMajority`、`resolveTargetLabel`（auto → CJK 占多数取 English 否则中文；接受 zh/en/ja 代码与中文别名；非法报「不支持的目标语言」）、`splitText`（按行切块、单行硬切）、`baiduSign`（md5(appid+q+salt+secret)）、`aliyunSignature`（HMAC-SHA1 + RFC3986 规范化查询 → base64）、`targetCode`（中文/English/日本語 → zh/en/jp|ja）。`TranslateService` 异步链：按 `translationProviders` 顺序逐家尝试（一家失败换下一家、全失败显式报错不回退聊天模型——旧版 D15）；三家协议逐点对齐：百度通用（表单 + md5 签名、900 字/块）、百度大模型（JSON body、salt 必须发 JSON 数字、54001 换 Bearer 重试一次、1800 字/块）、阿里云（RPC POST 表单 + HMAC-SHA1 签名、4500 字/块）；分块串行、百度系块间 1.05s；20s 传输超时；错误码表与人话错误消息（不含密钥/URL）；密钥按条目 id 调 `secret::readSecret("translate.<id>.secret")`，缺编号或密钥的条目自动跳过。
+- **钥匙串 `platform/SecretStore.*`**（新平台层）：`win/SecretStore.cpp` 走 Credential Manager（CredWriteW/CredReadW/CredDeleteW，advapi32；条目名 `whale-pet-standalone:<ref>` UTF-16LE blob——与旧 Python keyring 同形，旧版存过的密钥可直接读，读时兜底试裸 ref）；linux/macos 为进程内存兜底桩（`writeSecret` 返回 false = 未持久化，对应旧版「仅本次运行有效」）；CMake 三平台源 + win 链接 advapi32。
+- **配置**：`Config.h/.cpp` 加 `TranslationProvider{id,type,cred}` 与 `translationProviders`；序列化/归一按旧版 `translation.providers`：字典列表、D92 字符串列表 + 顶层 `baidu_appid`/`aliyun_access_key_id`、D15 `provider`+`fallback` 三种历史形状迁移；id 清洗/去重（撞车 `-2` 递增）；旧出厂默认「百度 + 阿里云各空一条」读入即丢；出厂默认空列表；`LegacyConfigImport` knownKeys 加 `translation`（清单 = toJson 键全集）。
+- **动作条与结果面板**：`SelectionOverlay` 动作条补「翻译」按钮（排位对齐旧版：提取文字/翻译/问问肥鱼/复制图像/取消）；`setCapabilities(ocr, ask, translate=true)` 能力闸门——未配服务置灰 + tooltip = 旧版文案。新增 `ui/TranslatePanel.*`：无边框圆角卡片（`paintEvent` 自绘卡片，主题色标题/主按钮），标题「截图翻译」+ 状态行（已翻译 · N 字）+ 复制原文/复制译文/关闭 + 原文槽 + 分隔线 + 译文槽 + 「译为」语言行（自动检测/中文/English/日本語）；`showBelow(anchor)` 摆选区正下方并夹回可用区；头部可拖动；新一轮复位语言行到自动检测；`UiTheme` 加 `translatePanelStyleSheet`。
+- **控制器接线**：`AppController` 框选「翻译」→ 本地 OCR 取原文（原图不出本机）→ 未配服务：面板摆原文 + 旧版「要先添加翻译服务」提示；已配：面板加载态 → `TranslateService` → 成功「已翻译 · N 字」/ 失败「翻译失败：…」（保留语言行可重选重试）；语言行切换用缓存原文重翻不重跑 OCR，新请求覆盖在飞请求。
+- **设置页**：功能页新增「截图翻译」卡片（置顶）：供应商下拉（百度通用/百度大模型/阿里云通用）+「添加」→ 动态供应商小卡（标题「供应商 N · 服务全称」、上移/下移/移除、优先级 hint、编号 appid/access_key_id、key 密码框 + 显示/隐藏、钥匙串不可用提示）；可重复添加同家多账号、id 稳定（baidu/baidu-2…）、保存时对比初始密钥只在改过时写/清钥匙串（移除且未保留的 id 才清）——只存编号进 Config、密钥绝不进配置；`UiTheme` 加内嵌小卡样式。
+- **测试**（test_core **49 passed / 1 skipped**，+5 用例）：`translateServicePrimitives`（百度签名/阿里云签名向量、自动目标判定、别名、分块、目标代码、未配齐显式报错）；`translationConfigRoundTrip`（toJson/fromJson、D92/D15 迁移、空默认丢弃、id 撞车、knownKeys）；`secretStoreRoundTrip`（Windows Credential Manager 真往返 + 清理）；`translatePanelShowsResult`（原文/译文/状态/语言行信号/新一轮复位/加载态/覆盖层翻译按钮闸门）；`settingsDialogTranslationSection`（添加供应商 → 保存写回 Config）。
+- **验证**：全量 Release 编译零错；十一套测试 **49/9/12/11/13/16/12/15/14/9/11** 全绿（0.15.15 断言同步）；离屏截图自检四张（结果面板/未配服务面板/设置功能页/覆盖层动作条）；`cpp/build/deploy` 更新 exe + 自检 **99 PASS**、素材 65.5 MB、部署 157.5 MB、安装包 `whale-pet-cpp-0.15.15-setup.exe` 108.0 MB。
+- **版本/文档**：`4.4.114`→`4.4.115`（C++ `0.15.14`→`0.15.15`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.115。**已知限制**：真实网络翻译（三家 API 在线调用）未在本机自动化端到端（单测只锁签名/分块/配置/面板/设置交互；真机需用户填好编号与密钥验收）；非 Windows 平台钥匙串仅内存桩（T9-3 补）；面板宽度固定 440、无旧版加载小鱼动画与「继续提问」入口；多块总耗时受块间隔与 20s 单块超时叠加影响（与旧版同）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

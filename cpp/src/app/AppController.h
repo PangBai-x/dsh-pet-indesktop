@@ -18,6 +18,7 @@
 #include "core/TodoReminder.h"
 #include "core/WeatherService.h"
 #include "ui/SelectionOverlay.h"
+#include "ui/TranslatePanel.h"
 #include "ui/UiTheme.h"
 
 class QSystemTrayIcon;
@@ -40,6 +41,7 @@ class SelectionOverlay;class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
 class SettingsDialog;
+class TranslateService;
 class Updater;
 class VoiceChannel;
 class VoicePlayer;
@@ -116,6 +118,12 @@ private:
     void startScreenshotSelection();
     void onSelectionAction(SelectionOverlay::Action action, const QRect &selection);
     void showOcrResultDialog(const QString &text);
+    // 截图翻译（M4-T20，旧版「翻译」动作）：框选 → OCR 原文 → 官方翻译 API（按
+    // 供应商顺序降级）→ 结果面板（原文/译文/语言行重翻）；未配服务显式提示。
+    bool translationConfigured() const;
+    void startTranslateFromSource(const QString &source);
+    void onTranslateFinished(bool ok, const QString &translated, const QString &error);
+    void retranslate(const QString &target);
     void startVisionPipeline(const QString &kind, const QImage &screen,
                              const QString &memoryContext, const QString &process,
                              const QString &activity);
@@ -210,6 +218,12 @@ private:
     QPointer<SelectionOverlay> m_selectionOverlay;
     QImage m_overlayFrame;
     bool m_overlayOcrPending = false;  ///< 框选「提取文字」的本地 OCR 回传路由
+    // 截图翻译（M4-T20）：翻译服务 + 结果面板 + OCR 回传路由 + 缓存原文（重翻用）
+    TranslateService *m_translate = nullptr;
+    QPointer<TranslatePanel> m_translatePanel;
+    bool m_translateOcrPending = false;
+    QString m_translateSource;
+    QRect m_translateAnchor;  ///< 选区全局矩形（面板摆在其正下方）
 };
 
 }  // namespace pet

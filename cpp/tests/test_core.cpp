@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QComboBox>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,6 +18,7 @@
 #include <QtMath>
 
 #include "platform/AutoStart.h"
+#include "platform/SecretStore.h"
 
 #include <functional>
 #include <limits>
@@ -35,9 +37,11 @@
 #include "core/Paths.h"
 #include "core/Physics.h"
 #include "core/QuietMode.h"
+#include "core/TranslateService.h"
 #include "core/Updater.h"
 #include "ui/ChatWindow.h"
 #include "ui/SelectionOverlay.h"
+#include "ui/TranslatePanel.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
@@ -166,6 +170,12 @@ private slots:
     // M4-T19 回收内存（真值表 + 编排 + 后台服务）
     void memoryTrimDecisionsAndService();
     void dshRealServerProbe();
+    // M4-T20 截图翻译（翻译引擎纯逻辑 + 配置迁移 + 钥匙串 + 结果面板 + 设置卡片）
+    void translateServicePrimitives();
+    void translationConfigRoundTrip();
+    void secretStoreRoundTrip();
+    void translatePanelShowsResult();
+    void settingsDialogTranslationSection();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1063,7 +1073,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.14"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.15"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -2338,6 +2348,217 @@ void TestCore::memoryTrimDecisionsAndService() {
     QTRY_COMPARE_WITH_TIMEOUT(unsupportedReady.count(), 1, 5000);
     QCOMPARE(unsupportedReady.at(0).at(0).toString(),
              QStringLiteral("回收内存只支持 Windows 系统"));
+}
+
+void TestCore::translateServicePrimitives() {
+    // 百度签名：md5(appid + q + salt + secret)，32 位小写（q 拼签名前不 URL encode）
+    QCOMPARE(pet::translate::baiduSign(QStringLiteral("20240001"), QStringLiteral("你好，世界"),
+                                       QStringLiteral("1700000000"), QStringLiteral("SECRETKEY")),
+             QStringLiteral("218fb13ee730a646e84815857fa89b6a"));
+
+    // 阿里云 RPC 签名：HMAC-SHA1(secret + "&", "POST&%2F&" + 编码后的规范化查询)
+    QMap<QString, QString> params;
+    params.insert(QStringLiteral("Action"), QStringLiteral("TranslateGeneral"));
+    params.insert(QStringLiteral("Version"), QStringLiteral("2018-10-12"));
+    params.insert(QStringLiteral("Format"), QStringLiteral("JSON"));
+    params.insert(QStringLiteral("AccessKeyId"), QStringLiteral("test-access-key"));
+    params.insert(QStringLiteral("SignatureMethod"), QStringLiteral("HMAC-SHA1"));
+    params.insert(QStringLiteral("SignatureVersion"), QStringLiteral("1.0"));
+    params.insert(QStringLiteral("SignatureNonce"), QStringLiteral("abc123"));
+    params.insert(QStringLiteral("Timestamp"), QStringLiteral("2026-01-01T00:00:00Z"));
+    params.insert(QStringLiteral("FormatType"), QStringLiteral("text"));
+    params.insert(QStringLiteral("Scene"), QStringLiteral("general"));
+    params.insert(QStringLiteral("SourceLanguage"), QStringLiteral("auto"));
+    params.insert(QStringLiteral("TargetLanguage"), QStringLiteral("en"));
+    params.insert(QStringLiteral("SourceText"), QStringLiteral("你好 world"));
+    QCOMPARE(pet::translate::aliyunSignature(params, QStringLiteral("test-secret")),
+             QStringLiteral("/b+ldpokJHqNDrkyGRYt3elazKA="));
+
+    // 自动目标语言：中文占多数 → English；英文占多数 → 中文；显式选择与别名
+    QVERIFY(pet::translate::isCjkMajority(QStringLiteral("你好，世界")));
+    QVERIFY(!pet::translate::isCjkMajority(QStringLiteral("hello world")));
+    QCOMPARE(pet::translate::resolveTargetLabel(QStringLiteral("你好，世界"), QStringLiteral("auto")),
+             QStringLiteral("English"));
+    QCOMPARE(pet::translate::resolveTargetLabel(QStringLiteral("hello world"), QString()),
+             QStringLiteral("中文"));
+    QCOMPARE(pet::translate::resolveTargetLabel(QStringLiteral("x"), QStringLiteral("日本語")),
+             QStringLiteral("日本語"));
+    QCOMPARE(pet::translate::resolveTargetLabel(QStringLiteral("x"), QStringLiteral("ja")),
+             QStringLiteral("日本語"));
+    QString error;
+    QVERIFY(pet::translate::resolveTargetLabel(QStringLiteral("x"), QStringLiteral("klingon"), &error)
+                .isEmpty());
+    QVERIFY(error.contains(QStringLiteral("不支持的目标语言")));
+
+    // 分块：保留行边界；超长单行硬切；空文本无块
+    QVERIFY(pet::translate::splitText(QString(), 10).isEmpty());
+    QCOMPARE(pet::translate::splitText(QStringLiteral("短"), 10), QStringList{QStringLiteral("短")});
+    const QStringList chunks = pet::translate::splitText(QStringLiteral("aaaa\nbbbb\ncccc"), 9);
+    QCOMPARE(chunks.size(), 2);
+    QCOMPARE(chunks.at(0), QStringLiteral("aaaa\nbbbb"));
+    QCOMPARE(chunks.at(1), QStringLiteral("cccc"));
+    const QStringList hard = pet::translate::splitText(QStringLiteral("1234567890"), 4);
+    QCOMPARE(hard, (QStringList{QStringLiteral("1234"), QStringLiteral("5678"), QStringLiteral("90")}));
+
+    // 目标语言代码：百度系 日本語 = jp，阿里云 = ja
+    QCOMPARE(pet::translate::targetCode(QStringLiteral("baidu"), QStringLiteral("中文")), QStringLiteral("zh"));
+    QCOMPARE(pet::translate::targetCode(QStringLiteral("baidu_llm"), QStringLiteral("English")), QStringLiteral("en"));
+    QCOMPARE(pet::translate::targetCode(QStringLiteral("baidu"), QStringLiteral("日本語")), QStringLiteral("jp"));
+    QCOMPARE(pet::translate::targetCode(QStringLiteral("aliyun"), QStringLiteral("日本語")), QStringLiteral("ja"));
+    QVERIFY(pet::translate::unavailableReason().contains(QStringLiteral("添加翻译服务")));
+
+    // 引擎未配齐：显式报「要先添加翻译服务」（不回退聊天模型）
+    pet::TranslateService service;
+    QSignalSpy spy(&service, &pet::TranslateService::finished);
+    QVERIFY(service.translate(QStringLiteral("你好"), {}, QStringLiteral("auto")));
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toBool(), false);
+    QCOMPARE(spy.at(0).at(2).toString(), pet::translate::unavailableReason());
+    QVERIFY(!service.isBusy());
+}
+
+void TestCore::translationConfigRoundTrip() {
+    pet::Config cfg = pet::Config::defaults();
+    QVERIFY(cfg.translationProviders.isEmpty());  // 出厂默认空列表
+    cfg.translationProviders = {
+        {QStringLiteral("baidu"), QStringLiteral("baidu"), QStringLiteral("appid-1")},
+        {QStringLiteral("baidu-2"), QStringLiteral("baidu_llm"), QStringLiteral("appid-2")},
+        {QStringLiteral("aliyun"), QStringLiteral("aliyun"), QStringLiteral("ak-1")},
+    };
+    const QJsonObject json = cfg.toJson();
+    const QJsonObject trans = json.value(QStringLiteral("translation")).toObject();
+    const QJsonArray providers = trans.value(QStringLiteral("providers")).toArray();
+    QCOMPARE(providers.size(), 3);
+    QCOMPARE(providers.at(0).toObject().value(QStringLiteral("appid")).toString(),
+             QStringLiteral("appid-1"));
+    QCOMPARE(providers.at(2).toObject().value(QStringLiteral("access_key_id")).toString(),
+             QStringLiteral("ak-1"));
+    const pet::Config round = pet::Config::fromJson(json);
+    QCOMPARE(round.translationProviders.size(), 3);
+    QCOMPARE(round.translationProviders.at(1).id, QStringLiteral("baidu-2"));
+    QCOMPARE(round.translationProviders.at(1).type, QStringLiteral("baidu_llm"));
+    QCOMPARE(round.translationProviders.at(1).cred, QStringLiteral("appid-2"));
+    QCOMPARE(round.translationProviders.at(2).cred, QStringLiteral("ak-1"));
+
+    // 旧形状 D92：字符串列表 + 顶层编号键
+    const QJsonObject legacy92 = QJsonDocument::fromJson(
+        QStringLiteral(R"({"translation":{"providers":["baidu","aliyun"],"baidu_appid":"b-1","aliyun_access_key_id":"a-1"}})").toUtf8()).object();
+    const pet::Config from92 = pet::Config::fromJson(legacy92);
+    QCOMPARE(from92.translationProviders.size(), 2);
+    QCOMPARE(from92.translationProviders.at(0).id, QStringLiteral("baidu"));
+    QCOMPARE(from92.translationProviders.at(0).cred, QStringLiteral("b-1"));
+    QCOMPARE(from92.translationProviders.at(1).id, QStringLiteral("aliyun"));
+    QCOMPARE(from92.translationProviders.at(1).cred, QStringLiteral("a-1"));
+
+    // 旧形状 D15：provider + fallback
+    const QJsonObject legacy15 = QJsonDocument::fromJson(
+        QStringLiteral(R"({"translation":{"provider":"aliyun","fallback":false}})").toUtf8()).object();
+    const pet::Config from15 = pet::Config::fromJson(legacy15);
+    QCOMPARE(from15.translationProviders.size(), 1);
+    QCOMPARE(from15.translationProviders.at(0).type, QStringLiteral("aliyun"));
+
+    // 旧版出厂默认「百度 + 阿里云各一条空账号」读入即丢
+    const QJsonObject emptyDefaults = QJsonDocument::fromJson(
+        QStringLiteral(R"({"translation":{"providers":[{"id":"baidu","type":"baidu","appid":""},{"id":"aliyun","type":"aliyun","access_key_id":""}]}})").toUtf8()).object();
+    QVERIFY(pet::Config::fromJson(emptyDefaults).translationProviders.isEmpty());
+
+    // id 撞车：后到让位重新编号；未知类型丢弃
+    const QJsonObject dup = QJsonDocument::fromJson(
+        QStringLiteral(R"({"translation":{"providers":[{"id":"baidu","type":"baidu","appid":"x"},{"id":"baidu","type":"baidu","appid":"y"},{"id":"z","type":"unknown","appid":"z"}]}})").toUtf8()).object();
+    const pet::Config fromDup = pet::Config::fromJson(dup);
+    QCOMPARE(fromDup.translationProviders.size(), 2);
+    QCOMPARE(fromDup.translationProviders.at(1).id, QStringLiteral("baidu-2"));
+
+    // 旧 config.json 导入键清单包含 translation（旧版嵌套 dict）
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("translation")));
+}
+
+void TestCore::secretStoreRoundTrip() {
+    const QString ref = pet::secret::secretRefFor(QStringLiteral("__cpp_selftest__"));
+    QCOMPARE(ref, QStringLiteral("translate.__cpp_selftest__.secret"));
+    QVERIFY(pet::secret::secretRefFor(QString()).isEmpty());
+    pet::secret::removeSecret(ref);  // 先清干净
+    QCOMPARE(pet::secret::readSecret(ref), QString());
+    const bool persisted = pet::secret::writeSecret(ref, QStringLiteral("s3cret-值"));
+    QCOMPARE(pet::secret::readSecret(ref), QStringLiteral("s3cret-值"));
+#ifdef Q_OS_WIN
+    QVERIFY(persisted);  // Windows：Credential Manager 真持久化
+    QVERIFY(pet::secret::secretPersisted(ref));
+#else
+    QVERIFY(!persisted);  // 非 Windows：进程内存兜底，未持久化
+#endif
+    // 空值写 = 清除
+    QVERIFY(!pet::secret::writeSecret(ref, QString()));
+    QCOMPARE(pet::secret::readSecret(ref), QString());
+    pet::secret::removeSecret(ref);
+}
+
+void TestCore::translatePanelShowsResult() {
+    const pet::uitheme::Theme theme = pet::uitheme::themeForCharacter(
+        QStringLiteral("dafeiyu"), QString(), QStringLiteral("大肥鱼"));
+    pet::TranslatePanel panel(theme);
+    panel.showResult(QStringLiteral("你好，世界"), QStringLiteral("Hello, world"),
+                     QStringLiteral("已翻译 · 12 字"), true);
+    QCOMPARE(panel.primaryText(), QStringLiteral("你好，世界"));
+    QCOMPARE(panel.secondaryText(), QStringLiteral("Hello, world"));
+    QCOMPARE(panel.statusText(), QStringLiteral("已翻译 · 12 字"));
+    QVERIFY(panel.languageRowVisible());
+    QSignalSpy langSpy(&panel, &pet::TranslatePanel::languageChanged);
+    QComboBox *combo = panel.languageCombo();
+    combo->setCurrentIndex(combo->findData(QStringLiteral("English")));
+    QCOMPARE(langSpy.count(), 1);
+    QCOMPARE(langSpy.at(0).at(0).toString(), QStringLiteral("English"));
+    // 新一轮翻译复位到「自动检测」（面板复用，不残留上一轮语言）
+    panel.showLoading(QStringLiteral("你好，世界"));
+    QCOMPARE(combo->currentIndex(), 0);
+    QVERIFY(!panel.languageRowVisible());
+    QCOMPARE(panel.statusText(), QStringLiteral("正在翻译…"));
+    panel.showStatus(QStringLiteral("你好，世界"), pet::translate::unavailableReason());
+    QCOMPARE(panel.statusText(), pet::translate::unavailableReason());
+    QVERIFY(panel.secondaryText().isEmpty());
+
+    // 覆盖层「翻译」按钮能力闸门：未配服务时置灰 + 原因 tooltip
+    QImage frame(200, 200, QImage::Format_ARGB32);
+    frame.fill(Qt::white);
+    pet::SelectionOverlay overlay(frame);
+    auto *translateBtn = overlay.findChild<QPushButton *>(QStringLiteral("action-translate"));
+    QVERIFY(translateBtn != nullptr);
+    QVERIFY(translateBtn->isEnabled());  // 默认可用
+    overlay.setCapabilities(true, true, false);
+    QVERIFY(!translateBtn->isEnabled());
+    QCOMPARE(translateBtn->toolTip(), pet::translate::unavailableReason());
+}
+
+void TestCore::settingsDialogTranslationSection() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::Config base = pet::Config::defaults();
+    base.translationProviders = {
+        {QStringLiteral("baidu"), QStringLiteral("baidu"), QStringLiteral("app-1")},
+    };
+    pet::SettingsDialog dialog(
+        pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base);
+    QComboBox *typeCombo =
+        dialog.findChild<QComboBox *>(QStringLiteral("translationProviderType"));
+    QVERIFY(typeCombo != nullptr);
+    typeCombo->setCurrentIndex(typeCombo->findData(QStringLiteral("aliyun")));
+    QPushButton *addBtn =
+        dialog.findChild<QPushButton *>(QStringLiteral("translationProviderAdd"));
+    QVERIFY(addBtn != nullptr);
+    addBtn->click();  // 添加 → 供应商 2 · 阿里云机器翻译通用版
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &cfg) {
+                         captured = cfg;
+                         called = true;
+                     });
+    dialog.accept();
+    QVERIFY(called);
+    QCOMPARE(captured.translationProviders.size(), 2);
+    QCOMPARE(captured.translationProviders.at(0).id, QStringLiteral("baidu"));
+    QCOMPARE(captured.translationProviders.at(0).cred, QStringLiteral("app-1"));
+    QCOMPARE(captured.translationProviders.at(1).id, QStringLiteral("aliyun"));
+    QCOMPARE(captured.translationProviders.at(1).type, QStringLiteral("aliyun"));
 }
 
 QTEST_MAIN(TestCore)

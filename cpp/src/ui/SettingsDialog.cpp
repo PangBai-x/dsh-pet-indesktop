@@ -38,7 +38,9 @@
 #include "core/Festival.h"
 #include "core/HotkeySpec.h"
 #include "core/Physics.h"
+#include "core/TranslateService.h"
 #include "platform/AutoStart.h"
+#include "platform/SecretStore.h"
 
 #ifndef PET_CPP_VERSION
 #define PET_CPP_VERSION "unknown"
@@ -607,8 +609,60 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
              makeCard(QStringLiteral("回复朗读（TTS）"), readHost)}));
     }
 
-    // ════ 功能：文件识别 + 语音报时 + 节日提醒 + 每日一签（旧版 features 域口径）════
+    // ════ 功能：截图翻译 + 文件识别 + 语音报时 + 节日提醒 + 每日一签（旧版 features 域口径）════
     {
+        // 截图翻译（M4-T20）：供应商可重复添加（旧版 D93 口径），顺序即优先级；
+        // 只存编号进 Config，密钥按条目 id 进系统钥匙串（平台 SecretStore）。
+        QWidget *transHost = formHost(this);
+        auto *transLayout = new QVBoxLayout(transHost);
+        transLayout->setContentsMargins(0, 0, 0, 0);
+        transLayout->setSpacing(10);
+        transLayout->addWidget(makeHint(QStringLiteral(
+            "截图动作条上那个「翻译」按钮按下面的顺序依次尝试；这些服务都只把截图里认出来的"
+            "文字发出去，截图原图始终留在本机。可以重复添加同一家的多个账号（例如两个百度账号）；"
+            "列表顺序就是优先级，排在前面的先尝试。")));
+        auto *transAddRow = new QWidget(transHost);
+        auto *transAddLayout = new QHBoxLayout(transAddRow);
+        transAddLayout->setContentsMargins(0, 0, 0, 0);
+        transAddLayout->setSpacing(8);
+        m_translationAdd = new QComboBox(transAddRow);
+        m_translationAdd->setObjectName(QStringLiteral("translationProviderType"));
+        m_translationAdd->addItem(QStringLiteral("百度通用文本翻译"), QStringLiteral("baidu"));
+        m_translationAdd->addItem(QStringLiteral("百度大模型文本翻译"), QStringLiteral("baidu_llm"));
+        m_translationAdd->addItem(QStringLiteral("阿里云机器翻译通用版"), QStringLiteral("aliyun"));
+        transAddLayout->addWidget(m_translationAdd);
+        auto *transAddBtn = new QPushButton(QStringLiteral("添加"), transAddRow);
+        transAddBtn->setObjectName(QStringLiteral("translationProviderAdd"));
+        connect(transAddBtn, &QPushButton::clicked, this, [this]() {
+            addTranslationProvider(m_translationAdd->currentData().toString());
+        });
+        transAddLayout->addWidget(transAddBtn);
+        transAddLayout->addStretch(1);
+        transLayout->addWidget(transAddRow);
+        m_translationEmptyHint =
+            new QLabel(QStringLiteral("还没有添加翻译服务：此时截图翻译会提示先添加服务。"
+                                      "用上面的「添加」把服务加进来。"),
+                       transHost);
+        m_translationEmptyHint->setObjectName(QStringLiteral("settingHint"));
+        m_translationEmptyHint->setWordWrap(true);
+        transLayout->addWidget(m_translationEmptyHint);
+        m_translationListHost = new QWidget(transHost);
+        m_translationListLayout = new QVBoxLayout(m_translationListHost);
+        m_translationListLayout->setContentsMargins(0, 0, 0, 0);
+        m_translationListLayout->setSpacing(10);
+        transLayout->addWidget(m_translationListHost);
+        // 初始加载：旧 config.json 导入的供应商（含旧形状迁移后的条目）
+        for (const TranslationProvider &provider : current.translationProviders) {
+            TranslationCard card;
+            card.id = provider.id;
+            card.type = provider.type;
+            card.cred = provider.cred;
+            card.secret = secret::readSecret(secret::secretRefFor(provider.id));
+            card.initialSecret = card.secret;
+            m_translationCards.append(card);
+        }
+        rebuildTranslationCards();
+
         QWidget *fileHost = formHost(this);
         auto *fileForm = new QFormLayout(fileHost);
         fileForm->addRow(makeHint(
@@ -834,7 +888,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
 
         m_pages->addWidget(makePage(
             QStringLiteral("功能"),
-            {makeCard(QStringLiteral("文件识别"), fileHost),
+            {makeCard(QStringLiteral("截图翻译"), transHost),
+             makeCard(QStringLiteral("文件识别"), fileHost),
              makeCard(QStringLiteral("语音报时"), chimeHost),
              makeCard(QStringLiteral("节日提醒"), festivalHost),
              makeCard(QStringLiteral("每日一签"), divinationHost),
@@ -874,6 +929,205 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     root->addWidget(buttons);
+}
+
+namespace {
+
+QString translationProviderLabel(const QString &type) {
+    if (type == QLatin1String("baidu"))
+        return QStringLiteral("百度通用文本翻译");
+    if (type == QLatin1String("baidu_llm"))
+        return QStringLiteral("百度大模型文本翻译");
+    return QStringLiteral("阿里云机器翻译通用版");
+}
+
+QString translationCredFieldName(const QString &type) {
+    return type == QLatin1String("aliyun") ? QStringLiteral("access_key_id")
+                                           : QStringLiteral("appid");
+}
+
+}  // namespace
+
+int SettingsDialog::translationCardIndex(const QString &id) const {
+    for (int i = 0; i < m_translationCards.size(); ++i) {
+        if (m_translationCards.at(i).id == id)
+            return i;
+    }
+    return -1;
+}
+
+void SettingsDialog::syncTranslationFromWidgets() {
+    for (TranslationCard &card : m_translationCards) {
+        if (card.credEdit != nullptr)
+            card.cred = card.credEdit->text();
+        if (card.secretEdit != nullptr)
+            card.secret = card.secretEdit->text();
+    }
+}
+
+void SettingsDialog::rebuildTranslationCards() {
+    if (m_translationListHost == nullptr || m_translationListLayout == nullptr)
+        return;
+    // 清掉旧卡片控件（模型数据已在 syncTranslationFromWidgets 里收口）。
+    while (QLayoutItem *item = m_translationListLayout->takeAt(0)) {
+        if (item->widget() != nullptr)
+            item->widget()->deleteLater();
+        delete item;
+    }
+    for (TranslationCard &card : m_translationCards) {
+        card.frame = nullptr;
+        card.credEdit = nullptr;
+        card.secretEdit = nullptr;
+        card.reveal = nullptr;
+        card.up = nullptr;
+        card.down = nullptr;
+        card.remove = nullptr;
+    }
+    for (int i = 0; i < m_translationCards.size(); ++i) {
+        TranslationCard &card = m_translationCards[i];
+        const QString fieldName = translationCredFieldName(card.type);
+        auto *frame = new QFrame(m_translationListHost);
+        frame->setObjectName(QStringLiteral("translationCard"));
+        auto *v = new QVBoxLayout(frame);
+        v->setContentsMargins(12, 10, 12, 10);
+        v->setSpacing(6);
+
+        auto *titleRow = new QHBoxLayout();
+        titleRow->setSpacing(6);
+        auto *title = new QLabel(
+            QStringLiteral("供应商 %1 · %2").arg(i + 1).arg(translationProviderLabel(card.type)),
+            frame);
+        title->setObjectName(QStringLiteral("settingsSectionTitle"));
+        titleRow->addWidget(title);
+        titleRow->addStretch(1);
+        auto *up = new QPushButton(QStringLiteral("上移"), frame);
+        auto *down = new QPushButton(QStringLiteral("下移"), frame);
+        auto *remove = new QPushButton(QStringLiteral("移除"), frame);
+        for (QPushButton *button : {up, down, remove}) {
+            button->setAutoDefault(false);
+            button->setDefault(false);
+            titleRow->addWidget(button);
+        }
+        up->setEnabled(i > 0);
+        down->setEnabled(i < m_translationCards.size() - 1);
+        const QString id = card.id;
+        connect(up, &QPushButton::clicked, this, [this, id]() { moveTranslationProvider(id, -1); });
+        connect(down, &QPushButton::clicked, this, [this, id]() { moveTranslationProvider(id, +1); });
+        connect(remove, &QPushButton::clicked, this, [this, id]() { removeTranslationProvider(id); });
+        v->addLayout(titleRow);
+
+        auto *orderHint = new QLabel(frame);
+        orderHint->setObjectName(QStringLiteral("settingHint"));
+        orderHint->setWordWrap(true);
+        orderHint->setText(i == m_translationCards.size() - 1
+                               ? QStringLiteral("当前第 %1 优先（最后一家）；前面都失败才用它。").arg(i + 1)
+                               : QStringLiteral("当前第 %1 优先；失败才换下一家。").arg(i + 1));
+        v->addWidget(orderHint);
+
+        auto *credRow = new QHBoxLayout();
+        credRow->setSpacing(8);
+        auto *credLabel = new QLabel(fieldName, frame);
+        credLabel->setMinimumWidth(96);
+        auto *credEdit = new QLineEdit(frame);
+        credEdit->setPlaceholderText(fieldName);
+        credEdit->setText(card.cred);
+        credRow->addWidget(credLabel);
+        credRow->addWidget(credEdit, 1);
+        v->addLayout(credRow);
+
+        auto *secretRow = new QHBoxLayout();
+        secretRow->setSpacing(8);
+        auto *secretLabel = new QLabel(QStringLiteral("key"), frame);
+        secretLabel->setMinimumWidth(96);
+        auto *secretEdit = new QLineEdit(frame);
+        secretEdit->setEchoMode(QLineEdit::Password);
+        secretEdit->setPlaceholderText(QStringLiteral("key"));
+        secretEdit->setText(card.secret);
+        auto *reveal = new QPushButton(QStringLiteral("显示"), frame);
+        reveal->setAutoDefault(false);
+        reveal->setDefault(false);
+        reveal->setCheckable(true);
+        connect(reveal, &QPushButton::toggled, this, [secretEdit, reveal](bool shown) {
+            secretEdit->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+            reveal->setText(shown ? QStringLiteral("隐藏") : QStringLiteral("显示"));
+        });
+        secretRow->addWidget(secretLabel);
+        secretRow->addWidget(secretEdit, 1);
+        secretRow->addWidget(reveal);
+        v->addLayout(secretRow);
+
+        auto *secretHint = new QLabel(frame);
+        secretHint->setObjectName(QStringLiteral("settingHint"));
+        secretHint->setWordWrap(true);
+        if (!card.secret.trimmed().isEmpty()
+            && !secret::secretPersisted(secret::secretRefFor(card.id))) {
+            secretHint->setText(QStringLiteral("仅在本次运行有效（系统钥匙串不可用）。"));
+        }
+        secretHint->setVisible(!secretHint->text().isEmpty());
+        v->addWidget(secretHint);
+
+        card.frame = frame;
+        card.title = title;
+        card.orderHint = orderHint;
+        card.secretHint = secretHint;
+        card.credEdit = credEdit;
+        card.secretEdit = secretEdit;
+        card.reveal = reveal;
+        card.up = up;
+        card.down = down;
+        card.remove = remove;
+        m_translationListLayout->addWidget(frame);
+    }
+    if (m_translationEmptyHint != nullptr)
+        m_translationEmptyHint->setVisible(m_translationCards.isEmpty());
+}
+
+void SettingsDialog::addTranslationProvider(const QString &type) {
+    if (type != QLatin1String("baidu") && type != QLatin1String("baidu_llm")
+        && type != QLatin1String("aliyun"))
+        return;
+    syncTranslationFromWidgets();
+    // 新实例稳定 id：baidu → baidu-2 → baidu-3…（已移除但还没保存的 id 也算占用，
+    // 否则「移除再加回同一家」会复用 id、保存时把刚填的密钥清掉——旧版同坑）。
+    QSet<QString> taken;
+    for (const TranslationCard &card : m_translationCards)
+        taken.insert(card.id);
+    for (const QString &removed : m_removedTranslationIds)
+        taken.insert(removed);
+    QString id = type;
+    int index = 2;
+    while (taken.contains(id)) {
+        id = QStringLiteral("%1-%2").arg(type).arg(index);
+        ++index;
+    }
+    TranslationCard card;
+    card.id = id;
+    card.type = type;
+    m_translationCards.append(card);
+    rebuildTranslationCards();
+}
+
+void SettingsDialog::removeTranslationProvider(const QString &id) {
+    const int index = translationCardIndex(id);
+    if (index < 0)
+        return;
+    syncTranslationFromWidgets();
+    m_translationCards.removeAt(index);
+    if (!m_removedTranslationIds.contains(id))
+        m_removedTranslationIds.append(id);
+    rebuildTranslationCards();
+}
+
+void SettingsDialog::moveTranslationProvider(const QString &id, int step) {
+    const int index = translationCardIndex(id);
+    if (index < 0)
+        return;
+    const int target = index + step;
+    if (target < 0 || target >= m_translationCards.size())
+        return;
+    syncTranslationFromWidgets();
+    m_translationCards.swapItemsAt(index, target);
+    rebuildTranslationCards();
 }
 
 void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &currentId) {
@@ -1012,6 +1266,38 @@ void SettingsDialog::accept() {
         out.proactiveScreenDwellSeconds = m_proScreenDwell->value();
         out.proactiveScreenCooldownMinutes = m_proScreenCooldown->value();
         out.proactiveScreenDailyCap = m_proScreenCap->value();
+    }
+
+    // 截图翻译（M4-T20）：供应商条目写回 Config（只存编号）；密钥按条目 id 写系统
+    // 钥匙串——与初始值不同才算改过（改过且非空=替换、清空=删除、没动过=不碰，
+    // 钥匙串读不出来时一次普通保存不会把密钥清掉；旧版同口径）。
+    syncTranslationFromWidgets();
+    out.translationProviders.clear();
+    for (const TranslationCard &card : m_translationCards) {
+        TranslationProvider provider;
+        provider.id = card.id;
+        provider.type = card.type;
+        provider.cred = card.cred.trimmed().left(
+            card.type == QLatin1String("aliyun") ? 128 : 64);
+        out.translationProviders.append(provider);
+        const QString secretText = card.secret.trimmed();
+        if (secretText != card.initialSecret) {
+            const QString ref = secret::secretRefFor(card.id);
+            if (!secretText.isEmpty())
+                secret::writeSecret(ref, secretText);
+            else
+                secret::removeSecret(ref);
+        }
+    }
+    {
+        QSet<QString> kept;
+        for (const TranslationProvider &provider : out.translationProviders)
+            kept.insert(provider.id);
+        for (const QString &removedId : m_removedTranslationIds) {
+            if (!kept.contains(removedId))
+                secret::removeSecret(secret::secretRefFor(removedId));
+        }
+        m_removedTranslationIds.clear();
     }
 
     // 开机自启（M4-T10-1）：即时写系统（注册表），不走 Config。失败显式提示。

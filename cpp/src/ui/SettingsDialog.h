@@ -13,8 +13,10 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
+class QPushButton;
 class QSpinBox;
 class QStackedWidget;
+class QVBoxLayout;
 
 namespace pet {
 
@@ -43,6 +45,38 @@ public slots:
 
 private:
     void collectCharacters(const QString &assetsDir, const QString &currentId);
+
+    // ---- 截图翻译（M4-T20）：供应商动态卡片（旧版 D93 可重复实例列表口径）----
+    struct TranslationCard {
+        QString id;             // 稳定实例 id（baidu / baidu-2 / aliyun …）
+        QString type;           // baidu / baidu_llm / aliyun
+        QString cred;           // appid / access_key_id（动态同步自输入框）
+        QString secret;         // 密钥输入框内容（同步自输入框；绝不落 Config）
+        QString initialSecret;  // 打开设置窗时读到的已存密钥（保存时对比：没动过不碰）
+        // 卡片控件（每次重排重建）
+        QWidget *frame = nullptr;
+        QLabel *title = nullptr;
+        QLabel *orderHint = nullptr;
+        QLabel *secretHint = nullptr;
+        QLineEdit *credEdit = nullptr;
+        QLineEdit *secretEdit = nullptr;
+        QPushButton *reveal = nullptr;
+        QPushButton *up = nullptr;
+        QPushButton *down = nullptr;
+        QPushButton *remove = nullptr;
+    };
+    void syncTranslationFromWidgets();
+    void rebuildTranslationCards();
+    void addTranslationProvider(const QString &type);
+    void removeTranslationProvider(const QString &id);
+    void moveTranslationProvider(const QString &id, int step);
+    int translationCardIndex(const QString &id) const;
+    QList<TranslationCard> m_translationCards;
+    QStringList m_removedTranslationIds;
+    QComboBox *m_translationAdd = nullptr;
+    QWidget *m_translationListHost = nullptr;
+    QVBoxLayout *m_translationListLayout = nullptr;
+    QLabel *m_translationEmptyHint = nullptr;
 
     // ---- M4-T11 修订：分类分页骨架 ----
     QWidget *makePage(const QString &title, const QList<QWidget *> &cards);

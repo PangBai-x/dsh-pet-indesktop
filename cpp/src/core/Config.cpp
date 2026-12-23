@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QSet>
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <QSaveFile>
@@ -146,6 +147,24 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("divination_speak"), divinationSpeak);
     root.insert(QStringLiteral("divination_hint"), divinationHint);
     root.insert(QStringLiteral("divination_state"), divinationState);
+    // 截图翻译（M4-T20）：与旧 Python config.json 的 `translation.providers` 同形
+    // （密钥不进配置，只存系统钥匙串——见 platform/SecretStore.h）。
+    {
+        QJsonArray providersArr;
+        for (const TranslationProvider &provider : translationProviders) {
+            QJsonObject item;
+            item.insert(QStringLiteral("id"), provider.id);
+            item.insert(QStringLiteral("type"), provider.type);
+            item.insert(provider.type == QLatin1String("aliyun")
+                            ? QStringLiteral("access_key_id")
+                            : QStringLiteral("appid"),
+                        provider.cred);
+            providersArr.append(item);
+        }
+        QJsonObject translation;
+        translation.insert(QStringLiteral("providers"), providersArr);
+        root.insert(QStringLiteral("translation"), translation);
+    }
     return root;
 }
 
@@ -161,6 +180,118 @@ static int intOr(const QJsonValue &value, int fallback) {
 static double doubleOr(const QJsonValue &value, double fallback) {
     return value.isDouble() ? value.toDouble() : fallback;
 }
+
+namespace {
+
+bool isTranslationProviderType(const QString &type) {
+    return type == QLatin1String("baidu") || type == QLatin1String("baidu_llm")
+           || type == QLatin1String("aliyun");
+}
+
+QString translationCredField(const QString &type) {
+    return type == QLatin1String("aliyun") ? QStringLiteral("access_key_id")
+                                           : QStringLiteral("appid");
+}
+
+QString cleanTranslationCred(const QString &type, const QString &raw) {
+    const int limit = type == QLatin1String("aliyun") ? 128 : 64;
+    return raw.trimmed().left(limit);
+}
+
+QString freshTranslationId(const QString &kind, const QSet<QString> &taken) {
+    if (!taken.contains(kind))
+        return kind;
+    int index = 2;
+    while (taken.contains(QStringLiteral("%1-%2").arg(kind).arg(index)))
+        ++index;
+    return QStringLiteral("%1-%2").arg(kind).arg(index);
+}
+
+/// 旧版 `translation` 域归一（M4-T20，移植自 `config._translation_providers_from`）：
+/// 三种历史形状就地迁移（D93 字典列表 / D92 字符串列表 + 顶层编号 / D15 provider+fallback），
+/// 顺序原样保留（顺序 = 优先级）；未知类型丢弃、id 撞车重新编号；出厂默认的
+/// 「百度 + 阿里云各一条空账号」旧形状读入即丢。
+QList<TranslationProvider> parseTranslationProviders(const QJsonValue &value) {
+    const QJsonObject data = value.toObject();
+    if (data.isEmpty())
+        return {};
+    QJsonArray rawItems;
+    const QJsonValue providersValue = data.value(QStringLiteral("providers"));
+    if (providersValue.isArray()) {
+        rawItems = providersValue.toArray();
+    } else if (data.contains(QStringLiteral("provider"))
+               || data.contains(QStringLiteral("fallback"))
+               || data.contains(QStringLiteral("baidu_appid"))
+               || data.contains(QStringLiteral("aliyun_access_key_id"))) {
+        const QString primary = data.value(QStringLiteral("provider"))
+                                        .toString()
+                                        .trimmed()
+                                        .toLower()
+                                    == QLatin1String("aliyun")
+                                    ? QStringLiteral("aliyun")
+                                    : QStringLiteral("baidu");
+        const QString other = primary == QLatin1String("aliyun")
+                                  ? QStringLiteral("baidu")
+                                  : QStringLiteral("aliyun");
+        rawItems.append(primary);
+        if (data.value(QStringLiteral("fallback")).toBool(true))
+            rawItems.append(other);
+    } else {
+        return {};
+    }
+
+    QList<TranslationProvider> entries;
+    QSet<QString> taken;
+    for (const QJsonValue &itemValue : rawItems) {
+        TranslationProvider entry;
+        if (itemValue.isObject()) {
+            const QJsonObject item = itemValue.toObject();
+            entry.type = item.value(QStringLiteral("type")).toString().trimmed().toLower();
+            if (!isTranslationProviderType(entry.type))
+                continue;
+            const QString rawId = item.value(QStringLiteral("id")).toString().trimmed().toLower();
+            QString safe;
+            for (const QChar ch : rawId) {
+                if (ch.isLetterOrNumber() || ch == QLatin1Char('-') || ch == QLatin1Char('_'))
+                    safe.append(ch);
+            }
+            entry.id = safe.left(32);
+            if (entry.id.isEmpty() || taken.contains(entry.id))
+                entry.id = freshTranslationId(entry.type, taken);
+            entry.cred = cleanTranslationCred(
+                entry.type, item.value(translationCredField(entry.type)).toString());
+        } else if (itemValue.isString()) {
+            entry.type = itemValue.toString().trimmed().toLower();
+            if (!isTranslationProviderType(entry.type))
+                continue;
+            entry.id = entry.type;
+            const QString legacyKey =
+                entry.type == QLatin1String("baidu")
+                    ? QStringLiteral("baidu_appid")
+                    : (entry.type == QLatin1String("aliyun")
+                           ? QStringLiteral("aliyun_access_key_id")
+                           : QString());
+            entry.cred = legacyKey.isEmpty()
+                             ? QString()
+                             : cleanTranslationCred(
+                                   entry.type, data.value(legacyKey).toString());
+        } else {
+            continue;
+        }
+        taken.insert(entry.id);
+        entries.append(entry);
+    }
+    if (entries.size() == 2
+        && entries.at(0).id == QLatin1String("baidu")
+        && entries.at(0).type == QLatin1String("baidu") && entries.at(0).cred.isEmpty()
+        && entries.at(1).id == QLatin1String("aliyun")
+        && entries.at(1).type == QLatin1String("aliyun") && entries.at(1).cred.isEmpty()) {
+        return {};
+    }
+    return entries;
+}
+
+}  // namespace
 
 Config Config::fromJson(const QJsonObject &obj) {
     Config cfg = Config::defaults();
@@ -407,6 +538,8 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.proactiveScreenChangeThreshold =
         qBound(0, intOr(obj.value(QStringLiteral("proactive_screen_change_threshold")), 8), 32);
     cfg.proactiveScreenPreCue = boolOr(QStringLiteral("proactive_screen_pre_cue"), true);
+    cfg.translationProviders =
+        parseTranslationProviders(obj.value(QStringLiteral("translation")));
     return cfg;
 }
 

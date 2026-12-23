@@ -1,8 +1,9 @@
 // 框选覆盖层（M4-T17，移植自旧 Python pet/screen_capture/overlay.py 的
 // SelectionOverlay + _ActionBar）：冻结帧铺底、非选区压暗、白虚线选区框 +
 // 尺寸标签、松手浮出动作条（提取文字/问问肥鱼/复制图像/取消）。
-// 与旧版的差异：动作条图标不搬（旧版走 context_menus.icons，C++ 无对应模块）；
-// 「翻译」动作不移植（翻译服务引擎未随 C++ 重构落地，台账 R32 T17 登记）。
+// 与旧版的差异：动作条图标不搬（旧版走 context_menus.icons，C++ 无对应模块）。
+// 「翻译」动作（M4-T20 补齐）：引擎在 core/TranslateService.h；没配好翻译服务时
+// 按钮置灰并写原因 tooltip（旧版盲审 m10 口径）。
 // 选区记忆（SelectionMemory 按 screen 尺寸分槽复用上次选区）不移植——旧版
 // 依赖多屏枚举与会话生命周期，C++ 首轮先做单屏最小闭环。
 #include "ui/SelectionOverlay.h"
@@ -16,6 +17,8 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScreen>
+
+#include "core/TranslateService.h"
 
 namespace pet {
 
@@ -60,11 +63,12 @@ void SelectionOverlay::buildActionBar() {
     auto *layout = new QHBoxLayout(m_actionBar);
     layout->setContentsMargins(8, 4, 8, 4);
     layout->setSpacing(2);
-    // 按钮清单对齐旧版 _BUTTONS（少一个翻译：引擎未移植）。
+    // 按钮清单对齐旧版 _BUTTONS：提取文字 / 翻译 / 问问肥鱼 / 复制图像 / 取消。
     const std::initializer_list<
         std::tuple<SelectionOverlay::Action, const char *, const char *, QPushButton **>>
         buttons = {
             {Action::Ocr, "action-ocr", "提取文字", &m_ocrButton},
+            {Action::Translate, "action-translate", "翻译", &m_translateButton},
             {Action::Ask, "action-ask", "问问肥鱼", &m_askButton},
             {Action::Copy, "action-copy", "复制图像", &m_copyButton},
         };
@@ -92,11 +96,17 @@ void SelectionOverlay::buildActionBar() {
     m_actionBar->hide();
 }
 
-void SelectionOverlay::setCapabilities(bool ocrAvailable, bool askAvailable) {
+void SelectionOverlay::setCapabilities(bool ocrAvailable, bool askAvailable,
+                                       bool translateAvailable) {
     if (m_ocrButton != nullptr) {
         m_ocrButton->setEnabled(ocrAvailable);
         if (!ocrAvailable)
             m_ocrButton->setToolTip(QStringLiteral("本地 OCR 服务不可用"));
+    }
+    if (m_translateButton != nullptr) {
+        m_translateButton->setEnabled(translateAvailable);
+        if (!translateAvailable)
+            m_translateButton->setToolTip(translate::unavailableReason());
     }
     if (m_askButton != nullptr) {
         m_askButton->setEnabled(askAvailable);

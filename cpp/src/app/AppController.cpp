@@ -45,6 +45,7 @@
 #include "core/Logging.h"
 #include "core/MemoryTrim.h"
 #include "core/OcrService.h"
+#include "core/TranslateService.h"
 #include "core/ProactiveScheduler.h"
 #include "core/ProactiveScreen.h"
 #include "core/ProactiveWatcher.h"
@@ -59,6 +60,7 @@
 #include "platform/AudioIn.h"
 #include "platform/AudioOut.h"
 #include "platform/AutoStart.h"
+#include "platform/SecretStore.h"
 #include "platform/RawInputHotkeys.h"
 #include "platform/ScreenCapture.h"
 #include "platform/SoundPlayer.h"
@@ -592,6 +594,9 @@ bool AppController::start() {
     onTodoTick();
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
+    // 截图翻译（M4-T20）：官方翻译 API 异步引擎（语言行重翻也走它）。
+    m_translate = new TranslateService(this);
+    connect(m_translate, &TranslateService::finished, this, &AppController::onTranslateFinished);
     // 主动识屏（M4-T12d）：8s 心跳观察器（守卫回调现场查询；core 层不依赖 ui）。
     m_screenWatcher = new ProactiveWatcher(
         ProactiveWatcher::Callbacks{
@@ -1760,7 +1765,8 @@ void AppController::startScreenshotSelection() {
     overlay->setCapabilities(
         m_ocr != nullptr && !m_ocr->isBusy(),
         cfg.dshEnabled && cfg.chatEnabled && m_dsh != nullptr && !m_dsh->isBusy()
-            && !m_visionBusy);
+            && !m_visionBusy,
+        translationConfigured());
     connect(overlay, &SelectionOverlay::actionTriggered, this,
             &AppController::onSelectionAction);
     connect(overlay, &SelectionOverlay::cancelled, this, [this](const QString &reason) {
@@ -1791,6 +1797,11 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
     }
     const QImage crop = m_overlayFrame.copy(phys);
     m_overlayFrame = QImage();
+    // 平移翻译定位：选区逻辑坐标 + 覆盖层窗口原点 = 全局屏幕坐标。
+    QRect globalSelection = selection;
+    if (m_selectionOverlay != nullptr)
+        globalSelection.translate(m_selectionOverlay->pos());
+    m_translateAnchor = globalSelection;
     switch (action) {
     case SelectionOverlay::Action::Ask:
         // 沿用识屏管线（pet-shot 入口）：本地 OCR + 截图发 DSH → 气泡回复。
@@ -1811,7 +1822,99 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
             showBubbleFor(QStringLiteral("本地 OCR 启动失败"), 4000);
         }
         break;
+    case SelectionOverlay::Action::Translate:
+        // 截图翻译（M4-T20）：先本地 OCR 取字（原图不出本机），再走官方翻译 API。
+        if (m_ocr == nullptr || m_ocr->isBusy()) {
+            showBubbleFor(QStringLiteral("本地 OCR 不可用或正忙"), 4000);
+            return;
+        }
+        if (m_translate != nullptr)
+            m_translate->cancel();
+        m_translateOcrPending = true;
+        if (!m_ocr->recognizeAsync(crop)) {
+            m_translateOcrPending = false;
+            showBubbleFor(QStringLiteral("本地 OCR 启动失败"), 4000);
+        }
+        break;
     }
+}
+
+bool AppController::translationConfigured() const {
+    const Config &cfg = m_config.config();
+    for (const TranslationProvider &provider : cfg.translationProviders) {
+        if (provider.type != QLatin1String("baidu")
+            && provider.type != QLatin1String("baidu_llm")
+            && provider.type != QLatin1String("aliyun"))
+            continue;
+        if (provider.cred.trimmed().isEmpty())
+            continue;
+        if (!secret::readSecret(secret::secretRefFor(provider.id)).trimmed().isEmpty())
+            return true;
+    }
+    return false;
+}
+
+void AppController::startTranslateFromSource(const QString &source) {
+    if (m_translatePanel == nullptr) {
+        m_translatePanel = new TranslatePanel(currentTheme());
+        connect(m_translatePanel, &TranslatePanel::languageChanged, this,
+                &AppController::retranslate);
+    }
+    if (m_translate != nullptr)
+        m_translate->cancel();  // 新一次翻译覆盖在飞的那一次
+    m_translateSource = source;
+    if (source.isEmpty()) {
+        m_translatePanel->showStatus(QString(), QStringLiteral("没有识别到文字，无可翻译"));
+        m_translatePanel->showBelow(m_translateAnchor);
+        return;
+    }
+    if (!translationConfigured() || m_translate == nullptr) {
+        // 旧版口径：一家都没配齐 → 显式报「要先添加翻译服务」，原文照摆不白屏。
+        m_translatePanel->showStatus(source, translate::unavailableReason());
+        m_translatePanel->showBelow(m_translateAnchor);
+        return;
+    }
+    m_translatePanel->showLoading(source);
+    m_translatePanel->showBelow(m_translateAnchor);
+    if (!m_translate->translate(source, m_config.config().translationProviders,
+                                QStringLiteral("auto"))) {
+        m_translatePanel->showStatus(source, QStringLiteral("翻译失败：翻译引擎正忙"),
+                                     true);
+        m_translatePanel->showBelow(m_translateAnchor);
+    }
+}
+
+void AppController::onTranslateFinished(bool ok, const QString &translated,
+                                        const QString &error) {
+    if (m_translatePanel == nullptr)
+        return;
+    if (ok) {
+        const QString status = QStringLiteral("已翻译 · %1 字").arg(translated.size());
+        m_translatePanel->showResult(m_translateSource, translated, status, true);
+        qInfo().noquote() << QStringLiteral("截图翻译：完成（%1 字 → %2 字）")
+                                 .arg(m_translateSource.size())
+                                 .arg(translated.size());
+    } else {
+        m_translatePanel->showStatus(m_translateSource,
+                                     QStringLiteral("翻译失败：%1").arg(error), true);
+        qWarning().noquote() << "截图翻译：失败：" << error;
+    }
+    m_translatePanel->showBelow(m_translateAnchor);
+}
+
+void AppController::retranslate(const QString &target) {
+    if (m_translatePanel == nullptr || m_translate == nullptr)
+        return;
+    const QString source = m_translateSource;
+    if (source.trimmed().isEmpty())
+        return;
+    if (!translationConfigured()) {
+        m_translatePanel->showStatus(source, translate::unavailableReason(), true);
+        return;
+    }
+    m_translate->cancel();  // 重翻是一次独立操作：覆盖在飞请求，OCR 不重跑
+    m_translatePanel->showLoading(source);
+    m_translate->translate(source, m_config.config().translationProviders, target);
 }
 
 void AppController::showOcrResultDialog(const QString &text) {
@@ -1893,6 +1996,19 @@ void AppController::startVisionPipeline(const QString &kind, const QImage &scree
 }
 
 void AppController::onOcrRecognized(const pet::OcrResult &result) {
+    // M4-T20：框选「翻译」的回传路由——OCR 原文 → 翻译链（与识屏/提取文字互不占用）。
+    if (m_translateOcrPending) {
+        m_translateOcrPending = false;
+        if (!result.ok) {
+            showBubbleFor(QStringLiteral("看不清啊…%1")
+                              .arg(pet::ocr::truncateForBubble(result.error, 60)),
+                          5000);
+            qWarning().noquote() << "框选翻译：本地 OCR 失败：" << result.error;
+            return;
+        }
+        startTranslateFromSource(result.text.trimmed());
+        return;
+    }
     // M4-T17：框选「提取文字」的回传路由（与识屏管线互不占用）。
     if (m_overlayOcrPending) {
         m_overlayOcrPending = false;
