@@ -42,6 +42,8 @@ struct FestivalConfig {
     QSet<QString> times;
     bool showQuote = true;
     bool speak = false;
+    bool animation = true;   ///< 节日动画（旧键 festival_reminder_animation；有匹配素材才播）
+    QString birthday;        ///< 生日 MM-DD（旧键 festival_birthday；空=不提醒；2-29 仅闰年）
     QStringList customQuotesCn;
     QStringList customQuotesWest;
 };
@@ -52,6 +54,14 @@ constexpr int kFestivalDefaultCount = 2;
 
 /// 手动「今日节日」在当天无任何命中时的提示文案。
 QString noFestivalText();
+/// 生日清洗（M4-T30，旧键 festival_birthday）：宽松接受 10-24 / 10/24 / 10.24 /
+/// 10月24日 / 1024，规范输出 MM-DD；空或不存在日期（如 02-30）返回空串。
+QString cleanFestivalBirthday(const QString &value);
+/// 节日动画素材关键词（M4-T30）：全名 + 去「节」尾；生日另加 生日/蛋糕/长寿面。
+QStringList festivalClipKeywords(const QString &festivalName, bool birthday);
+/// 从角色动画名清单里挑第一条命中关键词的素材（无匹配返回空 → 静默跳过只出气泡）。
+QString matchFestivalClip(const QStringList &clipNames, const QString &festivalName,
+                          bool birthday);
 QString cleanFestivalMode(const QString &value);
 FestivalConfig festivalConfigFrom(const Config &cfg);
 

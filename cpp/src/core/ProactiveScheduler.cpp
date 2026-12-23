@@ -153,6 +153,7 @@ void ProactiveScheduler::tickFestival(const QDateTime &when) {
     if (m_festivalCfg.speak)
         speak(text, QStringLiteral("节日提醒"));
     emit festivalSpoken(text);
+    emitFestivalAnimation(when.date(), m_festivalCfg);
 }
 
 void ProactiveScheduler::catchUpFestival() {
@@ -175,6 +176,7 @@ void ProactiveScheduler::catchUpFestival() {
     if (m_festivalCfg.speak)
         speak(text, QStringLiteral("节日提醒"));
     emit festivalSpoken(text);
+    emitFestivalAnimation(when.date(), m_festivalCfg);
     // 启动时刻恰好落在当天某个提醒分钟内：把本分钟的正式槽位一并盖戳，避免同分钟播两次。
     const QString due = festivalReminderSlot(when, m_festivalCfg);
     if (!due.isEmpty())
@@ -215,6 +217,33 @@ void ProactiveScheduler::remindFestivalNow() {
     if (m_festivalCfg.speak)
         speak(text, QStringLiteral("节日提醒"));
     emit festivalSpoken(text);
+    emitFestivalAnimation(when.date(), m_festivalCfg);
+}
+
+void ProactiveScheduler::previewFestival(const Config &cfg) {
+    const QDateTime when = now();
+    const FestivalConfig festCfg = festivalConfigFrom(cfg);
+    QString text = buildFestivalText(when.date(), festCfg, 0);
+    if (text.isEmpty())
+        text = noFestivalText();
+    ++m_festivalFires;
+    if (m_bubble)
+        m_bubble(text, 12000);
+    if (festCfg.speak)
+        speak(text, QStringLiteral("节日提醒"));
+    emit festivalSpoken(text);
+    emitFestivalAnimation(when.date(), festCfg);
+}
+
+void ProactiveScheduler::emitFestivalAnimation(const QDate &day, const FestivalConfig &cfg) {
+    if (!cfg.animation)
+        return;
+    const QVector<const Festival *> hits = festivalsOn(day, cfg);
+    if (hits.isEmpty())
+        return;
+    const Festival *first = hits.first();
+    emit festivalAnimationRequested(first->name,
+                                    first->id == QLatin1String("birthday"));
 }
 
 void ProactiveScheduler::speak(const QString &text, const QString &logTag) {

@@ -2,6 +2,7 @@
 
 #include "core/DshProtocol.h"
 #include "core/HotkeySpec.h"
+#include "core/Festival.h"
 #include "core/LegacyConfigImport.h"
 #include "core/AgentLink.h"
 #include "core/MemoryTrim.h"
@@ -165,6 +166,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("festival_reminder_times"), festivalReminderTimes);
     root.insert(QStringLiteral("festival_reminder_show_quote"), festivalReminderShowQuote);
     root.insert(QStringLiteral("festival_reminder_speak"), festivalReminderSpeak);
+    root.insert(QStringLiteral("festival_reminder_animation"), festivalReminderAnimation);
+    root.insert(QStringLiteral("festival_birthday"), festivalBirthday);
     root.insert(QStringLiteral("festival_custom_quotes_cn"), festivalCustomQuotesCn);
     root.insert(QStringLiteral("festival_custom_quotes_west"), festivalCustomQuotesWest);
     root.insert(QStringLiteral("divination_enabled"), divinationEnabled);
@@ -592,6 +595,10 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.festivalReminderTimes = stringOr(QStringLiteral("festival_reminder_times"), QStringLiteral("09:00"));
     cfg.festivalReminderShowQuote = boolOr(QStringLiteral("festival_reminder_show_quote"), true);
     cfg.festivalReminderSpeak = boolOr(QStringLiteral("festival_reminder_speak"), false);
+    cfg.festivalReminderAnimation =
+        boolOr(QStringLiteral("festival_reminder_animation"), true);
+    cfg.festivalBirthday =
+        cleanFestivalBirthday(stringOr(QStringLiteral("festival_birthday"), QString()));
     cfg.festivalCustomQuotesCn = stringOr(QStringLiteral("festival_custom_quotes_cn"), QString());
     cfg.festivalCustomQuotesWest = stringOr(QStringLiteral("festival_custom_quotes_west"), QString());
     cfg.divinationEnabled = boolOr(QStringLiteral("divination_enabled"), true);

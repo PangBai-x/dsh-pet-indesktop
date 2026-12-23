@@ -42,6 +42,9 @@ public:
 
 signals:
     void settingsApplied(const Config &cfg);
+    /// 节日设置「立即试听」（M4-T30）：携带界面当前（未保存）节日配置，
+    /// 控制器据此立即演示一次提醒（气泡 + 可选朗读/动画），不写调度状态。
+    void festivalPreviewRequested(const Config &cfg);
 
 public slots:
     void accept() override;
@@ -50,6 +53,8 @@ private:
     void collectCharacters(const QString &assetsDir, const QString &currentId);
     /// 当前界面选中的点击音效音源（M4-T26，试听与保存共用）。
     clicksound::ClickSoundPack clickSoundPackFromUi() const;
+    /// 节日设置「立即试听」用的当前界面配置副本（只覆盖节日相关字段）。
+    Config festivalPreviewConfig() const;
 
     // ---- 截图翻译（M4-T20）：供应商动态卡片（旧版 D93 可重复实例列表口径）----
     struct TranslationCard {
@@ -206,6 +211,11 @@ private:
     QLineEdit *m_festivalTimes = nullptr;
     QCheckBox *m_festivalShowQuote = nullptr;
     QCheckBox *m_festivalSpeak = nullptr;
+    QCheckBox *m_festivalAnimation = nullptr;
+    QLineEdit *m_festivalBirthday = nullptr;
+    QPlainTextEdit *m_festivalCustomCn = nullptr;
+    QPlainTextEdit *m_festivalCustomWest = nullptr;
+    QPushButton *m_festivalPreviewBtn = nullptr;
     QCheckBox *m_divinationEnabled = nullptr;
     QCheckBox *m_divinationSpeak = nullptr;
     QCheckBox *m_divinationHint = nullptr;

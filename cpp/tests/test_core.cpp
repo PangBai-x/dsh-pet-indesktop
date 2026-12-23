@@ -50,6 +50,7 @@
 #include "core/PersonaPhrases.h"
 #include "core/MenuAppearance.h"
 #include "core/Physics.h"
+#include "core/ProactiveScheduler.h"
 #include "core/QuietMode.h"
 #include "core/TranslateService.h"
 #include "core/Updater.h"
@@ -216,6 +217,8 @@ private slots:
     void edgeProbeAndMenuSettings();
     // M4-T29 彩蛋入口自定义 + 播放动画分类子菜单
     void easterEggEntryAndAnimationMenu();
+    // M4-T30 节日设置补全：生日 / 节日动画 / 自定义文案 / 立即试听
+    void festivalSettingsAndCelebration();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1113,7 +1116,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.24"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.25"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -4541,6 +4544,238 @@ void TestCore::easterEggEntryAndAnimationMenu() {
         QCOMPARE(captured.menuEasterEggAvatar,
                  QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg"));
         QCOMPARE(captured.menuEasterEggImageDir, QStringLiteral("assets/my_pool"));
+    }
+}
+
+void TestCore::festivalSettingsAndCelebration() {
+    using namespace pet;
+
+    // ── 1) 生日清洗（宽松格式 → MM-DD；非法/不存在日期清空）──
+    {
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("10-24")), QStringLiteral("10-24"));
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral(" 1/5 ")), QStringLiteral("01-05"));
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("2.29")), QStringLiteral("02-29"));
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("10月24日")), QStringLiteral("10-24"));
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("1月5号")), QStringLiteral("01-05"));
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("1024")), QStringLiteral("10-24"));
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("02-30")), QString());
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("13-01")), QString());
+        QCOMPARE(cleanFestivalBirthday(QString()), QString());
+        QCOMPARE(cleanFestivalBirthday(QStringLiteral("abc")), QString());
+    }
+
+    // ── 2) Config 新键：默认 / 往返 / 清洗 / knownKeys ──
+    {
+        const Config defaults = Config::defaults();
+        QVERIFY(defaults.festivalReminderAnimation);
+        QVERIFY(defaults.festivalBirthday.isEmpty());
+        Config cfg = defaults;
+        cfg.festivalReminderAnimation = false;
+        cfg.festivalBirthday = QStringLiteral("2月29日");
+        const QJsonObject json = cfg.toJson();
+        QVERIFY(json.contains(QStringLiteral("festival_reminder_animation")));
+        QVERIFY(json.contains(QStringLiteral("festival_birthday")));
+        const Config back = Config::fromJson(json);
+        QVERIFY(!back.festivalReminderAnimation);
+        QCOMPARE(back.festivalBirthday, QStringLiteral("02-29"));
+        const Config dirty = Config::fromJson(QJsonObject{
+            {QStringLiteral("festival_reminder_animation"), QStringLiteral("no")},
+            {QStringLiteral("festival_birthday"), QStringLiteral("02-30")}});
+        QVERIFY(dirty.festivalReminderAnimation);
+        QCOMPARE(dirty.festivalBirthday, QString());
+        const QStringList keys = legacy::knownKeys();
+        QVERIFY(keys.contains(QStringLiteral("festival_reminder_animation")));
+        QVERIFY(keys.contains(QStringLiteral("festival_birthday")));
+        QCOMPARE(keys.size(), defaults.toJson().size());
+    }
+
+    // ── 3) 生日动态节日 + 文案 / 节日动画素材匹配 ──
+    {
+        FestivalConfig cfg;
+        cfg.cn = false;
+        cfg.solarTerms = false;
+        cfg.west = false;
+        cfg.birthday = QStringLiteral("05-20");
+        const QVector<const Festival *> hits = festivalsOn(QDate(2027, 5, 20), cfg);
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first()->id, QStringLiteral("birthday"));
+        QCOMPARE(hits.first()->name, QStringLiteral("你的生日"));
+        // 无生日时（三类全关）无命中
+        cfg.birthday.clear();
+        QVERIFY(festivalsOn(QDate(2027, 5, 20), cfg).isEmpty());
+        // 2 月 29 日仅闰年命中
+        cfg.birthday = QStringLiteral("02-29");
+        QVERIFY(festivalsOn(QDate(2027, 2, 28), cfg).isEmpty());
+        QCOMPARE(festivalsOn(QDate(2028, 2, 29), cfg).size(), 1);
+        // 与静态节日同日：生日排最前（国庆 10-01）
+        cfg.cn = true;
+        cfg.birthday = QStringLiteral("10-01");
+        const QVector<const Festival *> both = festivalsOn(QDate(2027, 10, 1), cfg);
+        QVERIFY(both.size() >= 2);
+        QCOMPARE(both.first()->id, QStringLiteral("birthday"));
+
+        FestivalConfig textCfg;
+        textCfg.cn = false;
+        textCfg.solarTerms = false;
+        textCfg.west = false;
+        textCfg.birthday = QStringLiteral("05-20");
+        textCfg.showQuote = true;
+        QCOMPARE(buildFestivalText(QDate(2027, 5, 20), textCfg, 0),
+                 QStringLiteral("今天是你的生日。生日快乐！"));
+        const Festival *bd = festivalsOn(QDate(2027, 5, 20), textCfg).first();
+        textCfg.customQuotesCn = QStringList{QStringLiteral("愿你岁岁平安")};
+        const QStringList pool = festivalQuotePool(*bd, textCfg);
+        QVERIFY(pool.contains(QStringLiteral("生日快乐！")));
+        QVERIFY(pool.contains(QStringLiteral("愿你岁岁平安")));
+
+        const QStringList clips{QStringLiteral("中秋赏月吃月饼"), QStringLiteral("吃粽子"),
+                                QStringLiteral("端蛋糕送礼物")};
+        QCOMPARE(matchFestivalClip(clips, QStringLiteral("中秋节"), false),
+                 QStringLiteral("中秋赏月吃月饼"));
+        QCOMPARE(matchFestivalClip(clips, QStringLiteral("你的生日"), true),
+                 QStringLiteral("端蛋糕送礼物"));
+        QVERIFY(matchFestivalClip(clips, QStringLiteral("端午节"), false).isEmpty());
+        QCOMPARE(matchFestivalClip(QStringList{QStringLiteral("吃腊八粥")},
+                                   QStringLiteral("腊八节"), false),
+                 QStringLiteral("吃腊八粥"));
+        QVERIFY(matchFestivalClip(QStringList{QStringLiteral("吃粽子")},
+                                  QStringLiteral("你的生日"), true).isEmpty());
+    }
+
+    // ── 4) 调度器：立即试听 / 手动提醒 → 气泡 + 节日动画信号 ──
+    {
+        ProactiveScheduler sched;
+        sched.setNowProvider([]() { return QDateTime(QDate(2027, 5, 20), QTime(10, 0)); });
+        QString bubbleText;
+        int bubbleCount = 0;
+        sched.setBubbleHandler([&](const QString &text, int) {
+            bubbleText = text;
+            ++bubbleCount;
+        });
+        QSignalSpy animSpy(&sched, &ProactiveScheduler::festivalAnimationRequested);
+        Config cfg = Config::defaults();
+        cfg.festivalReminderEnabled = true;
+        cfg.festivalReminderAnimation = true;
+        cfg.festivalReminderSpeak = false;
+        cfg.festivalReminderCn = false;
+        cfg.festivalReminderSolarTerms = false;
+        cfg.festivalReminderWest = false;
+        cfg.festivalBirthday = QStringLiteral("5-20");
+        sched.setConfig(cfg);
+        sched.previewFestival(cfg);
+        QCOMPARE(bubbleCount, 1);
+        QVERIFY(bubbleText.contains(QStringLiteral("今天是你的生日")));
+        QCOMPARE(animSpy.count(), 1);
+        QCOMPARE(animSpy.at(0).at(0).toString(), QStringLiteral("你的生日"));
+        QCOMPARE(animSpy.at(0).at(1).toBool(), true);
+
+        animSpy.clear();
+        Config noAnim = cfg;
+        noAnim.festivalReminderAnimation = false;
+        sched.previewFestival(noAnim);
+        QCOMPARE(animSpy.count(), 0);
+
+        sched.remindFestivalNow();
+        QCOMPARE(animSpy.count(), 1);
+        QCOMPARE(animSpy.at(0).at(0).toString(), QStringLiteral("你的生日"));
+
+        ProactiveScheduler other;
+        other.setNowProvider([]() { return QDateTime(QDate(2027, 6, 15), QTime(10, 0)); });
+        QString otherText;
+        other.setBubbleHandler([&](const QString &text, int) { otherText = text; });
+        QSignalSpy otherSpy(&other, &ProactiveScheduler::festivalAnimationRequested);
+        Config plain = Config::defaults();
+        plain.festivalReminderCn = false;
+        plain.festivalReminderSolarTerms = false;
+        plain.festivalReminderWest = false;
+        other.setConfig(plain);
+        other.remindFestivalNow();
+        QCOMPARE(otherText, noFestivalText());
+        QCOMPARE(otherSpy.count(), 0);
+    }
+
+    // ── 5) PetWindow 节日动画匹配真实角色素材 ──
+    {
+        const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        PetWindow window(assets);
+        Config wcfg = Config::defaults();
+        wcfg.clickSoundEnabled = false;
+        wcfg.selfTalkEnabled = false;
+        wcfg.dragPhysics = false;
+        window.applyConfig(wcfg);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QVERIFY(window.playFestivalAnimation(QStringLiteral("中秋节"), false));  // 中秋赏月吃月饼
+        QCOMPARE(window.mode(), PetWindow::Mode::Action);
+        QVERIFY(window.playFestivalAnimation(QStringLiteral("你的生日"), true));  // 吃长寿面
+        QCOMPARE(window.mode(), PetWindow::Mode::Action);
+        QVERIFY(!window.playFestivalAnimation(QStringLiteral("端午节"), false));  // 无匹配素材静默跳过
+        window.close();
+    }
+
+    // ── 6) 设置页：生日 / 节日动画 / 自定义文案 / 立即试听 / 保存 ──
+    {
+        const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        Config initial = Config::defaults();
+        initial.festivalReminderEnabled = true;
+        SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                              assets, initial);
+        auto *anim = dialog.findChild<QCheckBox *>(QStringLiteral("festivalAnimationCheck"));
+        auto *birthday = dialog.findChild<QLineEdit *>(QStringLiteral("festivalBirthdayEdit"));
+        auto *cn = dialog.findChild<QPlainTextEdit *>(QStringLiteral("festivalCustomCnEdit"));
+        auto *west = dialog.findChild<QPlainTextEdit *>(QStringLiteral("festivalCustomWestEdit"));
+        auto *preview = dialog.findChild<QPushButton *>(QStringLiteral("festivalPreviewButton"));
+        QVERIFY(anim != nullptr && birthday != nullptr && cn != nullptr && west != nullptr &&
+                preview != nullptr);
+        QVERIFY(anim->isChecked());
+        QVERIFY(birthday->isEnabled());
+        QVERIFY(cn->isEnabled());
+        birthday->setText(QStringLiteral("10月24日"));
+        anim->setChecked(false);
+        cn->setPlainText(QStringLiteral("甲\n乙"));
+        west->setPlainText(QStringLiteral("One"));
+
+        Config previewCfg;
+        bool previewed = false;
+        QObject::connect(&dialog, &SettingsDialog::festivalPreviewRequested,
+                         [&](const Config &c) {
+                             previewCfg = c;
+                             previewed = true;
+                         });
+        preview->click();
+        QVERIFY(previewed);
+        QCOMPARE(previewCfg.festivalBirthday, QStringLiteral("10-24"));
+        QVERIFY(!previewCfg.festivalReminderAnimation);
+        QCOMPARE(previewCfg.festivalCustomQuotesCn, QStringLiteral("甲\n乙"));
+        QCOMPARE(previewCfg.festivalCustomQuotesWest, QStringLiteral("One"));
+
+        QCheckBox *festEnabled = nullptr;
+        for (QCheckBox *cb : dialog.findChildren<QCheckBox *>()) {
+            if (cb->text() == QStringLiteral("节日提醒"))
+                festEnabled = cb;
+        }
+        QVERIFY(festEnabled != nullptr);
+        festEnabled->setChecked(false);
+        QVERIFY(!birthday->isEnabled());
+        QVERIFY(!cn->isEnabled());
+        QVERIFY(preview->isEnabled());  // 试听始终可点
+        festEnabled->setChecked(true);
+        QVERIFY(birthday->isEnabled());
+        QVERIFY(cn->isEnabled());
+
+        Config captured;
+        bool called = false;
+        QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                         [&](const Config &o) {
+                             captured = o;
+                             called = true;
+                         });
+        dialog.accept();
+        QVERIFY(called);
+        QCOMPARE(captured.festivalBirthday, QStringLiteral("10-24"));
+        QVERIFY(!captured.festivalReminderAnimation);
+        QCOMPARE(captured.festivalCustomQuotesCn, QStringLiteral("甲\n乙"));
+        QCOMPARE(captured.festivalCustomQuotesWest, QStringLiteral("One"));
     }
 }
 

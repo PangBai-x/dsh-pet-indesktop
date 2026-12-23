@@ -1213,9 +1213,15 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_festivalEnabled->setChecked(current.festivalReminderEnabled);
         m_festivalSpeak = new QCheckBox(QStringLiteral("语音播报"), festivalRow);
         m_festivalSpeak->setChecked(current.festivalReminderSpeak);
+        // 节日动画（M4-T30，旧键 festival_reminder_animation）：素材池有匹配动作才播。
+        m_festivalAnimation = new QCheckBox(QStringLiteral("节日动画"), festivalRow);
+        m_festivalAnimation->setObjectName(QStringLiteral("festivalAnimationCheck"));
+        m_festivalAnimation->setChecked(current.festivalReminderAnimation);
         festivalLayout->addWidget(m_festivalEnabled);
         festivalLayout->addSpacing(12);
         festivalLayout->addWidget(m_festivalSpeak);
+        festivalLayout->addSpacing(12);
+        festivalLayout->addWidget(m_festivalAnimation);
         festivalLayout->addStretch(1);
         festivalForm->addRow(festivalRow);
 
@@ -1265,6 +1271,44 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             m_festivalCount->setEnabled(m_festivalEnabled->isChecked() && timesMode);
             m_festivalTimes->setEnabled(m_festivalEnabled->isChecked() && !timesMode);
         });
+        // 你的生日（M4-T30，旧键 festival_birthday）：MM-DD；空 = 不提醒；2-29 仅闰年。
+        m_festivalBirthday = new QLineEdit(festivalHost);
+        m_festivalBirthday->setObjectName(QStringLiteral("festivalBirthdayEdit"));
+        m_festivalBirthday->setPlaceholderText(
+            QStringLiteral("如 10-24；留空 = 不提醒（2 月 29 日仅在闰年提醒）"));
+        m_festivalBirthday->setText(current.festivalBirthday);
+        festivalForm->addRow(QStringLiteral("你的生日"), m_festivalBirthday);
+
+        // 自定义文案（旧版键 festival_custom_quotes_cn / _west：每行一条追加内置库）。
+        m_festivalCustomCn = new QPlainTextEdit(festivalHost);
+        m_festivalCustomCn->setObjectName(QStringLiteral("festivalCustomCnEdit"));
+        m_festivalCustomCn->setMinimumHeight(84);
+        m_festivalCustomCn->setMaximumHeight(180);
+        m_festivalCustomCn->setPlaceholderText(QStringLiteral(
+            "每行一条，追加到内置中文文案库（古诗词/名言），例如：\n"
+            "今夜月明人尽望，不知秋思落谁家。"));
+        m_festivalCustomCn->setPlainText(current.festivalCustomQuotesCn);
+        festivalForm->addRow(QStringLiteral("自定义中文文案"), m_festivalCustomCn);
+
+        m_festivalCustomWest = new QPlainTextEdit(festivalHost);
+        m_festivalCustomWest->setObjectName(QStringLiteral("festivalCustomWestEdit"));
+        m_festivalCustomWest->setMinimumHeight(84);
+        m_festivalCustomWest->setMaximumHeight(180);
+        m_festivalCustomWest->setPlaceholderText(QStringLiteral(
+            "One quote per line, appended to the built-in Western library.\n"
+            "内置库只收录公有领域作品；其余（如影视/游戏台词）请自行在此添加。"));
+        m_festivalCustomWest->setPlainText(current.festivalCustomQuotesWest);
+        festivalForm->addRow(QStringLiteral("自定义西文文案"), m_festivalCustomWest);
+
+        // 立即试听（M4-T30，旧版「立即试听」行）：按界面当前配置演示一次，不保存。
+        m_festivalPreviewBtn = new QPushButton(QStringLiteral("立即试听"), festivalHost);
+        m_festivalPreviewBtn->setObjectName(QStringLiteral("festivalPreviewButton"));
+        m_festivalPreviewBtn->setToolTip(
+            QStringLiteral("按当前配置立即演示一次节日提醒（无需等到节日当天）"));
+        connect(m_festivalPreviewBtn, &QPushButton::clicked, this,
+                [this]() { emit festivalPreviewRequested(festivalPreviewConfig()); });
+        festivalForm->addRow(QStringLiteral("立即试听"), m_festivalPreviewBtn);
+
         auto syncFestivalEnabled = [this](bool enabled) {
             const bool timesMode = m_festivalMode->currentData().toString() == QLatin1String("times");
             m_festivalCount->setEnabled(enabled && timesMode);
@@ -1274,6 +1318,10 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             m_festivalWest->setEnabled(enabled);
             m_festivalShowQuote->setEnabled(enabled);
             m_festivalSpeak->setEnabled(enabled);
+            m_festivalAnimation->setEnabled(enabled);
+            m_festivalBirthday->setEnabled(enabled);
+            m_festivalCustomCn->setEnabled(enabled);
+            m_festivalCustomWest->setEnabled(enabled);
         };
         connect(m_festivalEnabled, &QCheckBox::toggled, this, syncFestivalEnabled);
         syncFestivalEnabled(current.festivalReminderEnabled);
@@ -1813,6 +1861,25 @@ clicksound::ClickSoundPack SettingsDialog::clickSoundPackFromUi() const {
     return clicksound::cleanPack(pack);
 }
 
+Config SettingsDialog::festivalPreviewConfig() const {
+    Config cfg = m_base;
+    cfg.festivalReminderEnabled = m_festivalEnabled->isChecked();
+    cfg.festivalReminderCn = m_festivalCn->isChecked();
+    cfg.festivalReminderSolarTerms = m_festivalSolarTerms->isChecked();
+    cfg.festivalReminderWest = m_festivalWest->isChecked();
+    cfg.festivalReminderMode = cleanFestivalMode(m_festivalMode->currentData().toString());
+    cfg.festivalReminderCount =
+        qBound(kFestivalMinCount, m_festivalCount->value(), kFestivalMaxCount);
+    cfg.festivalReminderTimes = m_festivalTimes->text().trimmed();
+    cfg.festivalReminderShowQuote = m_festivalShowQuote->isChecked();
+    cfg.festivalReminderSpeak = m_festivalSpeak->isChecked();
+    cfg.festivalReminderAnimation = m_festivalAnimation->isChecked();
+    cfg.festivalBirthday = cleanFestivalBirthday(m_festivalBirthday->text());
+    cfg.festivalCustomQuotesCn = m_festivalCustomCn->toPlainText();
+    cfg.festivalCustomQuotesWest = m_festivalCustomWest->toPlainText();
+    return cfg;
+}
+
 void SettingsDialog::accept() {
     const double minInterval = m_selfTalkMin->value();
     const double maxInterval = m_selfTalkMax->value();
@@ -1912,6 +1979,10 @@ void SettingsDialog::accept() {
     out.festivalReminderTimes = m_festivalTimes->text().trimmed();
     out.festivalReminderShowQuote = m_festivalShowQuote->isChecked();
     out.festivalReminderSpeak = m_festivalSpeak->isChecked();
+    out.festivalReminderAnimation = m_festivalAnimation->isChecked();
+    out.festivalBirthday = cleanFestivalBirthday(m_festivalBirthday->text());
+    out.festivalCustomQuotesCn = m_festivalCustomCn->toPlainText();
+    out.festivalCustomQuotesWest = m_festivalCustomWest->toPlainText();
     out.divinationEnabled = m_divinationEnabled->isChecked();
     out.divinationHint = m_divinationHint->isChecked();
     out.divinationSpeak = m_divinationSpeak->isChecked();

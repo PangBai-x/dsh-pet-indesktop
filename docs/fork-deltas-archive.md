@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 289 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 290 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -302,6 +302,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T27——窗口行为（全屏隐藏 / 全屏穿透 / 录屏隐藏 / 跨屏）+ 桌面通知开关（4.4.122） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.122 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T28——边缘探头（4.4.123） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.123 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T29——彩蛋入口自定义 + 播放动画分类子菜单（4.4.124） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.124 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T30——节日设置补全（节日动画/生日/自定义文案/立即试听）（4.4.125） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.125 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2219,6 +2220,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（62→63 passed）：`easterEggEntryAndAnimationMenu`（Config 默认/往返/清洗截断/knownKeys 与 toJson 数量一致/旧嵌套展平与平铺优先；FunEntry 头像与目录解析；分组 25 条 4 族+更多、成员数与顺序、全族不分组；OjingjingMenuEntry 尺寸/默认回落/坏头像/截断/点击信号；PetWindow playAnimationByName 随机动作/转向/点击回应门禁/待机/未知名与门禁清理；设置页蛋卡开关联动与持久化）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **63/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.24 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.24-setup.exe` 108.2 MB；部署 157.9 MB。
 - **版本/文档**：`4.4.123`→`4.4.124`（C++ `0.15.23`→`0.15.24`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.124。**已知限制**：动画子菜单不做缩略图（旧版异步首帧图标未移植，仅名字列表）；`anim_menu_stay_open` 仅鼠标点击连播，键盘触发仍会收起；彩蛋入口自定义 widget 在菜单里的视觉细节（头像圆裁/悬停高亮）未做真机人工验收（离屏测试覆盖控件与路径解析，未覆盖 QMenu 中的实际渲染）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T30——节日设置补全（节日动画/生日/自定义文案/立即试听）（4.4.125）**。用户口径：「继续」（缺口清单「节日自定义文案、节日试听、节日动画、生日」；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **`core/Festival.*`**：`cleanFestivalBirthday`（宽松格式→MM-DD：`10-24`/`1/5`/`2.29`/`10月24日`/`1月5号`/`1024`；月 1–12、日按月份上限校验（2 月 29 天），非法清空）；`birthdayMatches(day, birthday)`；`festivalsOn` 末尾动态追加生日节日（id=birthday、name=你的生日，不受三类开关约束，命中日排最前）；`festivalQuotePool` 生日无内置库时给默认「生日快乐！」再追加自定义文案；`festivalClipKeywords`（节日名 + 去尾「节」词干（>2 字）+ 生日关键词 生日/蛋糕/长寿面）与 `matchFestivalClip`（按素材名子串匹配，按关键词顺序优先）。
+- **`core/ProactiveScheduler`**：新增 `previewFestival(const Config &)`（设置页立即试听：用界面未保存配置、无视总开关、不写调度状态，演示气泡+可选朗读+动画）；`emitFestivalAnimation(day, cfg)`（`festivalReminderAnimation` 开 → 当天命中首个节日 → `festivalAnimationRequested(name, birthday)`）；`tickFestival`/`catchUpFestival`/`remindFestivalNow` 均接上。
+- **`AppController`**：`festivalAnimationRequested` → `PetWindow::playFestivalAnimation`；设置 `festivalPreviewRequested` → `m_proactive->previewFestival(preview)`。
+- **`PetWindow`**：`playFestivalAnimation(name, birthday)`（随机动作池按 `matchFestivalClip` 匹配真实素材名 → `playAnimationByName`；无匹配静默 false）。
+- **设置「节日提醒」页**：新增「节日动画」勾选（`festivalAnimationCheck`）、「你的生日」输入框（`festivalBirthdayEdit`，占位提示 MM-DD/留空不提醒/2-29 仅闰年）、「自定义中文文案」「自定义西文文案」多行输入（`festivalCustomCnEdit`/`festivalCustomWestEdit`）、「立即试听」按钮（`festivalPreviewButton`，始终可点）；`festivalPreviewConfig()` 用界面当前值（含生日清洗）；关闭节日提醒时新控件一并置灰；`accept` 保存四字段。
+- **Config / 导入**：`festivalReminderAnimation`（旧键 `festival_reminder_animation`，默认开）、`festivalBirthday`（旧键 `festival_birthday`，fromJson 经 cleanFestivalBirthday）→ toJson/fromJson/knownKeys +2（custom_quotes_cn/west 原本已在）。
+- **测试**：test_core +1（63→64 passed）：`festivalSettingsAndCelebration`（生日清洗 10 例；Config 默认/往返/脏值清洗/knownKeys 与 toJson 数量一致；生日动态节日命中/无生日空/2-29 闰年/同日排最前/文案「今天是你的生日。生日快乐！」/文案池追加；matchFestivalClip 中秋/生日/端午无匹配/腊八节去尾；调度器 previewFestival 气泡+动画信号、动画关不发、remindFestivalNow 发、无节日时无动画；PetWindow 真实素材 中秋赏月吃月饼/吃长寿面 命中进 Action、端午无匹配 false；设置页控件存在/生日规范化/动画勾选/自定义文案/试听信号/节日总开关置灰联动/保存回写）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **64/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.25 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.25-setup.exe` 108.2 MB；部署 157.9 MB。
+- **版本/文档**：`4.4.124`→`4.4.125`（C++ `0.15.24`→`0.15.25`；未发布 Release）；台账 R32 追加、cpp/README 同步（补 T29/T30 表格行）、AGENTS 快照 4.4.125。**已知限制**：Bash 里 heredoc 曾误触字节损坏，已逐处修正；真实节日动画素材依赖随机动作池名字含节日关键词（当前中秋/端午/生日有匹配）；设置页自定义文案不做条数/长度上限（沿用旧版自由文本）；真机观感（试听气泡/动画）未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

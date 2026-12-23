@@ -131,6 +131,8 @@ QStringList knownKeys() {
         QStringLiteral("festival_reminder_times"),
         QStringLiteral("festival_reminder_show_quote"),
         QStringLiteral("festival_reminder_speak"),
+        QStringLiteral("festival_reminder_animation"),
+        QStringLiteral("festival_birthday"),
         QStringLiteral("festival_custom_quotes_cn"),
         QStringLiteral("festival_custom_quotes_west"),
         QStringLiteral("divination_enabled"),

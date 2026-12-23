@@ -35,6 +35,7 @@
 #include "core/ClickSound.h"
 #include "core/EdgeProbe.h"
 #include "core/Feeding.h"
+#include "core/Festival.h"
 #include "core/FunEntry.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
@@ -812,6 +813,16 @@ bool PetWindow::playAnimationByName(const QString &name) {
             return beginMove(name);
     }
     return false;
+}
+
+bool PetWindow::playFestivalAnimation(const QString &festivalName, bool birthday) {
+    if (festivalName.trimmed().isEmpty() || m_library.randomClips().isEmpty())
+        return false;
+    const QString matched = matchFestivalClip(clipNames(m_library.randomClips()),
+                                             festivalName, birthday);
+    if (matched.isEmpty())
+        return false;
+    return playAnimationByName(matched);
 }
 
 bool PetWindow::playEatingAnimation() {

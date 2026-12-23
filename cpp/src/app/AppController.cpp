@@ -524,6 +524,12 @@ bool AppController::start() {
             &ProactiveScheduler::sayChimeNow);
     connect(m_window, &PetWindow::festivalNowRequested, m_proactive,
             &ProactiveScheduler::remindFestivalNow);
+    // 节日动画（M4-T30，旧键 festival_reminder_animation）：提醒触发时按节日名匹配播放。
+    connect(m_proactive, &ProactiveScheduler::festivalAnimationRequested, this,
+            [this](const QString &festivalName, bool birthday) {
+                if (m_window != nullptr)
+                    m_window->playFestivalAnimation(festivalName, birthday);
+            });
     connect(m_window, &PetWindow::divinationDrawRequested, m_proactive,
             &ProactiveScheduler::drawDivinationNow);
     // 趣图彩蛋（M4-T10-3）：右键「来点趣图」→「厉害了我的鲸」弹窗。
@@ -897,6 +903,12 @@ void AppController::openSettings() {
                                     m_config.config(), m_paths.dataDir);
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
     connect(m_settings, &SettingsDialog::settingsApplied, this, &AppController::applySettings);
+    // 节日设置「立即试听」（M4-T30）：按界面当前（未保存）节日配置演示一次。
+    connect(m_settings, &SettingsDialog::festivalPreviewRequested, this,
+            [this](const Config &preview) {
+                if (m_proactive != nullptr)
+                    m_proactive->previewFestival(preview);
+            });
     connect(m_settings, &QObject::destroyed, this, [this]() { m_settings = nullptr; });
     m_settings->show();
     m_settings->raise();

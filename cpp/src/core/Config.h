@@ -200,6 +200,12 @@ struct Config {
     QString festivalReminderTimes = QStringLiteral("09:00");
     bool festivalReminderShowQuote = true;
     bool festivalReminderSpeak = false;
+    /// 节日提醒是否播匹配动画（M4-T30，旧版键 festival_reminder_animation，默认开；
+    /// 当前角色素材池有名字命中节日关键词的动作才播，没有静默跳过只出气泡）。
+    bool festivalReminderAnimation = true;
+    /// 你的生日（旧版键 festival_birthday；MM-DD，空=不提醒；规范化见
+    /// core/Festival.h cleanFestivalBirthday；2 月 29 日仅闰年命中）。
+    QString festivalBirthday;
     QString festivalCustomQuotesCn;
     QString festivalCustomQuotesWest;
     bool divinationEnabled = true;

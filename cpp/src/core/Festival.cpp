@@ -1,6 +1,7 @@
 #include "core/Festival.h"
 
 #include <QHash>
+#include <QRegularExpression>
 
 #include <algorithm>
 
@@ -152,6 +153,17 @@ bool matches(const Festival &festival, const QDate &day) {
     return false;
 }
 
+bool birthdayMatches(const QDate &day, const QString &birthday) {
+    if (!day.isValid())
+        return false;
+    const QString clean = cleanFestivalBirthday(birthday);
+    if (clean.isEmpty())
+        return false;
+    const QStringList parts = clean.split(QLatin1Char('-'));
+    return parts.size() == 2 && day.month() == parts.at(0).toInt() &&
+           day.day() == parts.at(1).toInt();
+}
+
 int categoryRank(const QString &category) {
     if (category == kCatCn)
         return 0;
@@ -188,6 +200,76 @@ QString noFestivalText() {
     return QStringLiteral("今天没有特别的节日或节气。");
 }
 
+QString cleanFestivalBirthday(const QString &value) {
+    QString text = value.trimmed();
+    if (text.isEmpty())
+        return QString();
+    text.replace(QStringLiteral("月"), QStringLiteral("-"));
+    text.replace(QStringLiteral("日"), QString());
+    text.replace(QStringLiteral("号"), QString());
+    text.replace(QLatin1Char('/'), QLatin1Char('-'));
+    text.replace(QLatin1Char('.'), QLatin1Char('-'));
+    text = text.trimmed();
+    int month = 0;
+    int day = 0;
+    static const QRegularExpression dashed(QStringLiteral("^(\\d{1,2})\\s*-\\s*(\\d{1,2})$"));
+    static const QRegularExpression compact(QStringLiteral("^(\\d{2})(\\d{2})$"));
+    const QRegularExpressionMatch m = dashed.match(text);
+    if (m.hasMatch()) {
+        month = m.captured(1).toInt();
+        day = m.captured(2).toInt();
+    } else {
+        const QRegularExpressionMatch m2 = compact.match(text);
+        if (!m2.hasMatch())
+            return QString();
+        month = m2.captured(1).toInt();
+        day = m2.captured(2).toInt();
+    }
+    if (month < 1 || month > 12)
+        return QString();
+    static const int kDays[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (day < 1 || day > kDays[month - 1])
+        return QString();
+    return QStringLiteral("%1-%2")
+        .arg(month, 2, 10, QLatin1Char('0'))
+        .arg(day, 2, 10, QLatin1Char('0'));
+}
+
+QStringList festivalClipKeywords(const QString &festivalName, bool birthday) {
+    QStringList keywords;
+    const QString name = festivalName.trimmed();
+    if (!name.isEmpty()) {
+        keywords.append(name);
+        if (name.endsWith(QStringLiteral("节")) && name.size() > 2) {
+            const QString stem = name.left(name.size() - 1);
+            if (!keywords.contains(stem))
+                keywords.append(stem);
+        }
+    }
+    if (birthday) {
+        for (const QString &word : {QStringLiteral("生日"), QStringLiteral("蛋糕"),
+                                   QStringLiteral("长寿面")}) {
+            if (!keywords.contains(word))
+                keywords.append(word);
+        }
+    }
+    return keywords;
+}
+
+QString matchFestivalClip(const QStringList &clipNames, const QString &festivalName,
+                          bool birthday) {
+    const QStringList keywords = festivalClipKeywords(festivalName, birthday);
+    if (keywords.isEmpty())
+        return QString();
+    for (const QString &clip : clipNames) {
+        for (const QString &keyword : keywords) {
+            if (clip.contains(keyword))
+                return clip;
+        }
+    }
+    return QString();
+}
+
 QString cleanFestivalMode(const QString &value) {
     const QString text = value.trimmed();
     return text == QLatin1String("custom") ? text : QStringLiteral("times");
@@ -204,6 +286,8 @@ FestivalConfig festivalConfigFrom(const Config &cfg) {
     out.times = cleanCustomTimes(cfg.festivalReminderTimes);
     out.showQuote = cfg.festivalReminderShowQuote;
     out.speak = cfg.festivalReminderSpeak;
+    out.animation = cfg.festivalReminderAnimation;
+    out.birthday = cleanFestivalBirthday(cfg.festivalBirthday);
     out.customQuotesCn = cleanCustomQuotes(cfg.festivalCustomQuotesCn);
     out.customQuotesWest = cleanCustomQuotes(cfg.festivalCustomQuotesWest);
     return out;
@@ -244,6 +328,17 @@ QVector<const Festival *> festivalsOn(const QDate &day, const FestivalConfig &cf
             return ra < rb;
         return a->name < b->name;
     });
+    // 生日（M4-T30，旧键 festival_birthday）：动态节日，不受三类开关约束，命中日排最前。
+    if (birthdayMatches(day, cfg.birthday)) {
+        static const Festival birthdayFestival = []() {
+            Festival f;
+            f.id = QStringLiteral("birthday");
+            f.name = QStringLiteral("你的生日");
+            f.kind = FestivalKind::Solar;
+            return f;
+        }();
+        hits.prepend(&birthdayFestival);
+    }
     return hits;
 }
 
@@ -280,6 +375,9 @@ QStringList festivalQuotePool(const Festival &festival, const FestivalConfig &cf
         pool = data::festivalQuotes(festival.id);
         custom = cfg.customQuotesCn;
     }
+    // 生日的内置祝福（M4-T30）：无专门文案库，给一句默认祝福再追加自定义文案。
+    if (pool.isEmpty() && festival.id == QLatin1String("birthday"))
+        pool << QStringLiteral("生日快乐！");
     pool << custom;
     return pool;
 }

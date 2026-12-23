@@ -53,6 +53,9 @@ public:
     // 手动入口（托盘 / 右键菜单）：报时与节日无视总开关（用户主动发起即执行）。
     void sayChimeNow();
     void remindFestivalNow();
+    /// 设置页「立即试听」（M4-T30）：用界面里当前（未保存）的节日配置演示一次，
+    /// 不写调度状态、无视总开关（旧版 remind_now 口径）。
+    void previewFestival(const Config &cfg);
     void drawDivinationNow();
     /// 点击桌宠：当天没看签时冒一行提示（一天只提示一次）；返回是否真的提示了。
     bool hintOnInteraction();
@@ -83,6 +86,9 @@ signals:
     void speechQueued(const QString &text, const QString &logTag);
     void chimeSpoken(const QString &text);
     void festivalSpoken(const QString &text);
+    /// 节日提醒要播匹配动画（M4-T30，旧键 festival_reminder_animation）：
+    /// 控制器查当前角色素材池并按 festivalName/birthday 匹配播放；素材池没有则跳过。
+    void festivalAnimationRequested(const QString &festivalName, bool birthday);
     void divinationDrawn(int quoteId);
     void proactiveItemsArrived(const QList<pet::ProactiveItem> &items);
     void divinationStateChanged(const QJsonObject &state);
@@ -93,6 +99,7 @@ private:
     void tickFestival(const QDateTime &now);
     void catchUpFestival();
     void rollFestivalDay(const QDate &day);
+    void emitFestivalAnimation(const QDate &day, const FestivalConfig &cfg);
     void speak(const QString &text, const QString &logTag);
     void flushPendingSpeech();
     void scheduleClaim(int delayMs);

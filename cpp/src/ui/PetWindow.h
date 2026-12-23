@@ -104,6 +104,9 @@ public:
     /// 右键「播放动画」分类子菜单（M4-T29，旧版 build_animation_categories）：
     /// 按素材名播放指定动画（待机/转向/移动/点击回应/随机动作全池查找）。
     bool playAnimationByName(const QString &name);
+    /// 节日动画（M4-T30，旧键 festival_reminder_animation）：在当前角色随机动作池里
+    /// 按节日名/生日关键词匹配素材并播放；没有匹配素材返回 false（调用方静默跳过）。
+    bool playFestivalAnimation(const QString &festivalName, bool birthday = false);
     /// 文件投喂吃动画（M4-T10-5）：优先吃相关名（吃Token 等）→ 关键词 → 随机兜底。
     bool playEatingAnimation();
     /// 计划一次走动；`clipName` 空 = 从 move/ 池随机。空间不足/无素材/物理中返回 false。
