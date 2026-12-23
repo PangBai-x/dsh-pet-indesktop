@@ -60,6 +60,19 @@ struct HistoryRow {
 /// 附件行追加 `[图片 name]` 占位）。
 QList<HistoryRow> parseHistoryMessages(const QJsonObject &body);
 
+/// 历史分页元数据（M4-T16，插件 wire.paginateMessages 契约）：`rows` 页内升序；
+/// `hasMore` = 还有更早的页；`nextBefore` = 拉更早一页的 before 游标（页首行
+/// 的 seq，hasMore 才有意义）。
+struct HistoryPage {
+    QList<HistoryRow> rows;
+    bool hasMore = false;
+    qint64 nextBefore = 0;
+};
+
+/// GET /pet/v1/sessions/{id}/messages 响应 → 对话行 + 分页元数据
+/// （响应体：`{messages, nextBefore, hasMore, counts}`）。
+HistoryPage parseHistoryPage(const QJsonObject &body);
+
 /// 连接地址归一化：去空白与末尾 `/`；旧默认 `http://127.0.0.1:3080` 一次性迁移到
 /// `http://127.0.0.1:3001`（D78）；空串回默认。
 QString normalizeBaseUrl(const QString &raw);

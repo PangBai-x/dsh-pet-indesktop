@@ -283,6 +283,26 @@ bool AppController::start() {
                     return;
                 m_chat->appendHistory(rows);
             });
+    // M4-T16 翻页：最新一页的分页元数据（hasMore → 顶部「加载更早」行）。
+    connect(m_dsh, &DshClient::historyMetaLoaded, this,
+            [this](const QString &, bool hasMore, qint64 nextBefore) {
+                if (m_chat->isBusy())
+                    return;
+                if (!m_pendingHistoryEntry.isEmpty() &&
+                    m_pendingHistoryEntry != m_chat->activeSession())
+                    return;
+                m_chat->setHistoryPaging(hasMore, nextBefore);
+            });
+    // M4-T16 翻页：更早一页 → 顶部插入对应会话视图（用户中途切了会话则丢弃）。
+    connect(m_dsh, &DshClient::olderHistoryLoaded, this,
+            [this](const QString &sessionId, const QList<dsh::HistoryRow> &rows,
+                   bool hasMore, qint64 nextBefore) {
+                Q_UNUSED(sessionId);
+                if (!m_pendingHistoryEntry.isEmpty() &&
+                    m_pendingHistoryEntry != m_chat->activeSession())
+                    return;
+                m_chat->prependHistory(m_chat->activeSession(), rows, hasMore, nextBefore);
+            });
     // 4.4.95：侧栏 = DSH 会话投影（D103 口径）——打开窗口拉总览重建；
     // 拉不到（HTTP 失败/非 JSON）显式空态，不静默留旧内容。
     connect(m_dsh, &DshClient::petOverviewLoaded, m_chat,
@@ -305,10 +325,19 @@ bool AppController::start() {
         m_pendingHistoryEntry = entry;
         m_dsh->fetchHistory(entry);
     });
+    // M4-T16 翻页：点击「加载更早的消息」→ 带 before 游标拉上一页。
+    connect(m_chat, &ChatWindow::loadEarlierRequested, this,
+            [this](const QString &entry, qint64 before) {
+                const Config &cfg = m_config.config();
+                if (!cfg.dshEnabled || !cfg.chatEnabled || m_dsh == nullptr || m_dsh->isBusy())
+                    return;
+                m_pendingHistoryEntry = entry;
+                m_dsh->fetchOlderHistory(entry, before);
+            });
     connect(m_dsh, &DshClient::operationFailed, this,
             [this](const QString &operation, const QString &message) {
                 if (operation == QLatin1String("history"))
-                    m_chat->showError(message);
+                    m_chat->showOfflineFallback(message);  // M4-T16：离线兜底（展示上次对话）
                 else if (operation != QLatin1String("resolve"))
                     qWarning().noquote() << "DSH 操作失败：" << operation << message;
             });

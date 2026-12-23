@@ -144,6 +144,16 @@ QList<HistoryRow> parseHistoryMessages(const QJsonObject &body) {
     return rows;
 }
 
+HistoryPage parseHistoryPage(const QJsonObject &body) {
+    HistoryPage page;
+    page.rows = parseHistoryMessages(body);
+    page.hasMore = body.value(QStringLiteral("hasMore")).toBool(false);
+    const QJsonValue nextValue = body.value(QStringLiteral("nextBefore"));
+    if (nextValue.isDouble())
+        page.nextBefore = static_cast<qint64>(nextValue.toDouble());
+    return page;
+}
+
 QString normalizeBaseUrl(const QString &raw) {
     QString url = raw.trimmed();
     while (url.endsWith(QLatin1Char('/')))

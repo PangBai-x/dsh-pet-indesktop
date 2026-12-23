@@ -88,7 +88,12 @@ public:
     /// 停止当前流或上传/解析（进 streamFinished("cancelled")，不算故障）。
     void cancelStream();
     /// 拉取入口会话历史（GET messages；未解析会先解析；会话缺失自愈一次）。
+    /// 结果 = 最新一页（页内升序）+ `historyMetaLoaded` 分页元数据。
     void fetchHistory(const QString &entry = QString(), int limit = 50);
+    /// 拉更早一页历史（M4-T16 翻页，GET messages?before=游标）：`before` 来自
+    /// 上一次 `historyMetaLoaded`/`olderHistoryLoaded` 的 nextBefore。
+    /// 结果经 `olderHistoryLoaded` 回传（视图做顶部插入，不替换）。
+    void fetchOlderHistory(const QString &entry, qint64 before, int limit = 50);
 
     /// 语音转写（M3b）：POST /pet/v1/stt `{audio: base64 WAV, entry, session_id?}`。
     /// 未启用 / 正忙 / 空音频返回 false；结果经 transcribed / transcriptionFailed 回传。
@@ -118,6 +123,11 @@ signals:
     void streamFinished(const QString &reason);
     void streamFailed(const QString &message);
     void historyLoaded(const QString &sessionId, const QList<pet::dsh::HistoryRow> &rows);
+    /// 最新一页的分页元数据（M4-T16，紧随 historyLoaded）：hasMore / nextBefore。
+    void historyMetaLoaded(const QString &sessionId, bool hasMore, qint64 nextBefore);
+    /// 更早一页历史（M4-T16 翻页；页内升序，调用方做顶部插入）。
+    void olderHistoryLoaded(const QString &sessionId, const QList<pet::dsh::HistoryRow> &rows,
+                            bool hasMore, qint64 nextBefore);
     void operationFailed(const QString &operation, const QString &message);
     void transcribed(const QString &text);
     void transcriptionFailed(const QString &message);
@@ -230,6 +240,8 @@ private:
     QString m_historyEntry;
     int m_historyLimit = 50;
     bool m_historyHealAttempted = false;
+    bool m_historyOlder = false;      ///< 本轮是「更早一页」请求（M4-T16 翻页）
+    qint64 m_historyBefore = 0;       ///< 更早一页的 before 游标
 
     QPointer<QNetworkReply> m_healthReply;
 

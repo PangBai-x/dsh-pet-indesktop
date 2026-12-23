@@ -918,6 +918,22 @@ void TestCore::dshProtocolSseAndEvents() {
     QCOMPARE(rows[0].time, qint64(1700));
     QCOMPARE(rows[1].text, QStringLiteral("[图片 a.png]"));
 
+    // M4-T16 翻页：parseHistoryPage 额外提取 hasMore / nextBefore。
+    const pet::dsh::HistoryPage page = pet::dsh::parseHistoryPage(historyBody);
+    QCOMPARE(page.rows.size(), 2);
+    QVERIFY(!page.hasMore);
+    QCOMPARE(page.nextBefore, qint64(0));
+    const QJsonObject pagedBody{
+        {QStringLiteral("messages"),
+         QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                                {QStringLiteral("text"), QStringLiteral("在的")},
+                                {QStringLiteral("seq"), 4}}}},
+        {QStringLiteral("hasMore"), true},
+        {QStringLiteral("nextBefore"), 4}};
+    const pet::dsh::HistoryPage paged = pet::dsh::parseHistoryPage(pagedBody);
+    QVERIFY(paged.hasMore);
+    QCOMPARE(paged.nextBefore, qint64(4));
+
     // HTTP 错误消息：优先插件 JSON error.message，否则回退响应体/原因。
     QCOMPARE(pet::dsh::errorMessageFromHttp(
                  409, QStringLiteral("/pet/v1/sessions"),
@@ -997,7 +1013,11 @@ void TestCore::dshClientFakeServerResolveAndStream() {
             return httpResponse(200, "text/event-stream", sse);
         if (method == QLatin1String("GET") && path == QLatin1String("/pet/v1/sessions/sess-1/messages?limit=50")) {
             return httpResponse(200, "application/json",
-                QByteArray(R"({"ok":true,"messages":[{"role":"assistant","text":"在的","seq":2,"time":1700},{"role":"user","text":"你好","seq":1,"time":1600},{"role":"tool","text":"x","seq":3}]})"));
+                QByteArray(R"({"ok":true,"messages":[{"role":"assistant","text":"在的","seq":2,"time":1700},{"role":"user","text":"你好","seq":1,"time":1600},{"role":"tool","text":"x","seq":3}],"hasMore":true,"nextBefore":2})"));
+        }
+        if (method == QLatin1String("GET") && path == QLatin1String("/pet/v1/sessions/sess-1/messages?limit=50&before=2")) {
+            return httpResponse(200, "application/json",
+                QByteArray(R"({"ok":true,"messages":[{"role":"user","text":"更早","seq":1,"time":1500}],"hasMore":false,"nextBefore":null})"));
         }
         return httpResponse(404, "application/json", QByteArray(R"({"ok":false,"error":{"code":"not-found","message":"没找到"}})"));
     };
@@ -1034,7 +1054,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.10"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.11"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1049,6 +1069,36 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     QCOMPARE(history[0].text, QStringLiteral("在的"));
     QCOMPARE(history[1].text, QStringLiteral("你好"));
     QCOMPARE(srv.requests.size(), 3);
+
+    // M4-T16 翻页：最新一页元数据 + 更早一页（带 before 游标）。
+    bool metaHasMore = false;
+    qint64 metaNextBefore = 0;
+    bool olderArrived = false;
+    QList<pet::dsh::HistoryRow> olderRows;
+    connect(&client, &pet::DshClient::historyMetaLoaded,
+            [&metaHasMore, &metaNextBefore](const QString &, bool hasMore, qint64 nextBefore) {
+                metaHasMore = hasMore;
+                metaNextBefore = nextBefore;
+            });
+    connect(&client, &pet::DshClient::olderHistoryLoaded,
+            [&olderArrived, &olderRows](const QString &,
+                                        const QList<pet::dsh::HistoryRow> &rows,
+                                        bool hasMore, qint64) {
+                olderArrived = true;
+                olderRows = rows;
+                Q_UNUSED(hasMore);
+            });
+    client.fetchHistory(QStringLiteral("pet-ai"), 50);
+    QTRY_COMPARE_WITH_TIMEOUT(srv.requests.size(), 4, 5000);
+    QVERIFY(metaHasMore);
+    QCOMPARE(metaNextBefore, qint64(2));
+    client.fetchOlderHistory(QStringLiteral("pet-ai"), 2);
+    QTRY_VERIFY_WITH_TIMEOUT(olderArrived, 5000);
+    QCOMPARE(olderRows.size(), 1);
+    QCOMPARE(olderRows[0].text, QStringLiteral("更早"));
+    QCOMPARE(srv.requests.size(), 5);
+    QCOMPARE(srv.requests.at(4).second,
+             QStringLiteral("/pet/v1/sessions/sess-1/messages?limit=50&before=2"));
 }
 
 void TestCore::dshClientErrorPathsAndDuplicate() {
@@ -1226,6 +1276,35 @@ void TestCore::chatWindowStreamsAndDisplays() {
                           pet::dsh::HistoryRow{QStringLiteral("assistant"), QStringLiteral("旧答"), 2, 2}});
     QVERIFY(window.transcriptPlainText().contains(QStringLiteral("旧问")));
     QVERIFY(window.transcriptPlainText().contains(QStringLiteral("旧答")));
+
+    // M4-T16 翻页：最新一页带元数据 → 顶部「加载更早」行；点击发游标并防重入。
+    QSignalSpy loadEarlierSpy(&window, &pet::ChatWindow::loadEarlierRequested);
+    window.setHistoryPage(
+        {pet::dsh::HistoryRow{QStringLiteral("user"), QStringLiteral("旧问"), 1, 1},
+         pet::dsh::HistoryRow{QStringLiteral("assistant"), QStringLiteral("旧答"), 2, 2}},
+        true, 1);
+    auto *loadEarlier = window.findChild<QPushButton *>(QStringLiteral("loadEarlierButton"));
+    QVERIFY(loadEarlier != nullptr);
+    QVERIFY(loadEarlier->isVisibleTo(&window));
+    loadEarlier->click();
+    QCOMPARE(loadEarlierSpy.count(), 1);
+    QCOMPARE(loadEarlierSpy.at(0).at(0).toString(), window.activeSession());
+    QCOMPARE(loadEarlierSpy.at(0).at(1).toLongLong(), qint64(1));
+    QVERIFY(!loadEarlier->isEnabled());  // 点击后置「加载中」，防重入
+    // 更早一页顶部插入：顺序在旧行之前；hasMore=false 后行隐藏（游标耗尽）。
+    window.prependHistory(window.activeSession(),
+                          {pet::dsh::HistoryRow{QStringLiteral("user"), QStringLiteral("更早"), 0, 0}},
+                          false, 0);
+    const QString paged = window.transcriptPlainText();
+    QVERIFY(paged.contains(QStringLiteral("更早")));
+    QVERIFY(paged.indexOf(QStringLiteral("更早")) < paged.indexOf(QStringLiteral("旧问")));
+    QVERIFY(loadEarlier != nullptr && !loadEarlier->isVisibleTo(&window));
+    // M4-T16 离线兜底：会话有内容 → 保留缓存 + 显式提示；空会话 → 报错。
+    window.showOfflineFallback(QStringLiteral("HTTP 502"));
+    QVERIFY(window.transcriptPlainText().contains(QStringLiteral("本机缓存的上次对话")));
+    window.clearTranscript();
+    window.showOfflineFallback(QStringLiteral("HTTP 502"));
+    QVERIFY(window.transcriptPlainText().contains(QStringLiteral("⚠ HTTP 502")));
 }
 
 void TestCore::settingsDialogDshFields() {

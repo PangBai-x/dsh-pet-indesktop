@@ -62,6 +62,17 @@ public:
     void appendUserMessage(const QString &text);
     void appendAssistantMessage(const QString &text);
     void appendHistory(const QList<dsh::HistoryRow> &rows);
+    /// M4-T16 翻页：最新一页历史（替换视图）+ 分页元数据——hasMore 时顶部出现
+    /// 「加载更早的消息」行，点击发 `loadEarlierRequested`。
+    void setHistoryPage(const QList<dsh::HistoryRow> &rows, bool hasMore, qint64 nextBefore);
+    /// M4-T16 翻页：只更新当前会话的分页状态（行已由 appendHistory 填充）。
+    void setHistoryPaging(bool hasMore, qint64 nextBefore);
+    /// M4-T16 翻页：更早一页历史插入 `entry` 会话顶部（视口锚定，不跳顶/贴底）。
+    void prependHistory(const QString &entry, const QList<dsh::HistoryRow> &rows,
+                        bool hasMore, qint64 nextBefore);
+    /// M4-T16 离线兜底：历史拉取失败时，当前会话有内容则保留缓存对话 + 显式
+    /// 提示（设计稿 §6「DSH 掉线时展示上次对话」），空会话才报错。
+    void showOfflineFallback(const QString &message);
     void beginAssistantReply();
     void appendAssistantDelta(const QString &text);
     void appendActivity(const QString &label);
@@ -109,6 +120,8 @@ signals:
     void stopReadRequested();
     /// 4.4.95：侧栏选中变化（控制器据此拉该入口的 DSH 历史）。
     void sessionSelected(const QString &entry);
+    /// M4-T16 翻页：点击「加载更早的消息」（控制器据此带 before 游标拉上一页）。
+    void loadEarlierRequested(const QString &entry, qint64 before);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -123,13 +136,23 @@ private:
         QVBoxLayout *layout = nullptr;
         QLabel *empty = nullptr;
         QWidget *scrollHost = nullptr;
+        // M4-T16 翻页状态：顶部「加载更早」行与游标（clearTranscript 随行清理）。
+        QPushButton *loadEarlier = nullptr;
+        bool hasMore = false;
+        qint64 nextBefore = 0;
     };
     SessionView &sessionView(const QString &entry);
     /// 消息区加一行 widget（空态提示随之隐藏，并滚到底部）。
     void addRow(SessionView &view, QWidget *row);
+    /// 组一个气泡行 widget（不加进布局、不滚动；prepend 与 addRow 共用）。
+    QWidget *makeBubbleRow(SessionView &view, const QString &metaText,
+                           const QString &escapedBody, const QString &transcriptRow,
+                           bool userSide);
     /// 气泡行：署名（可空）+ 圆角气泡文本；transcriptRow 存「署名：正文」行。
     void addBubble(SessionView &view, const QString &metaText, const QString &escapedBody,
                    const QString &transcriptRow, bool userSide);
+    /// M4-T16：维护「加载更早的消息」行（hasMore 时插在行区顶部）。
+    void applyPaging(SessionView &view, const QString &entry);
     void appendNoticeWithColor(const QString &text, const QString &color);
     void updateAttachLabel();
     void updateReadButtons();

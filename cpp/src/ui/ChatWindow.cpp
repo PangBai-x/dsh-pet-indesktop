@@ -380,9 +380,9 @@ void ChatWindow::addRow(SessionView &view, QWidget *row) {
     QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
 }
 
-void ChatWindow::addBubble(SessionView &view, const QString &metaText,
-                           const QString &escapedBody, const QString &transcriptRow,
-                           bool userSide) {
+QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
+                                   const QString &escapedBody, const QString &transcriptRow,
+                                   bool userSide) {
     auto *column = new QWidget(view.host);
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -408,7 +408,13 @@ void ChatWindow::addBubble(SessionView &view, const QString &metaText,
     if (userSide)
         rowLayout->addStretch(1);  // 用户消息右对齐：空白吃掉左侧余量
     rowLayout->addWidget(column);
-    addRow(view, row);
+    return row;
+}
+
+void ChatWindow::addBubble(SessionView &view, const QString &metaText,
+                           const QString &escapedBody, const QString &transcriptRow,
+                           bool userSide) {
+    addRow(view, makeBubbleRow(view, metaText, escapedBody, transcriptRow, userSide));
 }
 
 void ChatWindow::showEvent(QShowEvent *event) {
@@ -477,6 +483,10 @@ void ChatWindow::clearTranscript() {
             item->widget()->deleteLater();
         delete item;
     }
+    // M4-T16：「加载更早」行也在行区里，随清空一起销毁；分页状态归零。
+    view.loadEarlier = nullptr;
+    view.hasMore = false;
+    view.nextBefore = 0;
     view.empty->setVisible(true);
 }
 
@@ -526,6 +536,108 @@ void ChatWindow::appendHistory(const QList<dsh::HistoryRow> &rows) {
             appendUserMessage(row.text);
         else
             appendAssistantMessage(row.text);
+    }
+}
+
+void ChatWindow::setHistoryPage(const QList<dsh::HistoryRow> &rows, bool hasMore,
+                                qint64 nextBefore) {
+    appendHistory(rows);
+    SessionView &view = sessionView(m_activeEntry);
+    view.hasMore = hasMore;
+    view.nextBefore = nextBefore;
+    applyPaging(view, m_activeEntry);
+}
+
+void ChatWindow::applyPaging(SessionView &view, const QString &entry) {
+    if (view.hasMore && view.nextBefore > 0) {
+        if (view.loadEarlier == nullptr) {
+            auto *button = new QPushButton(QStringLiteral("加载更早的消息"), view.host);
+            button->setObjectName(QStringLiteral("loadEarlierButton"));
+            button->setFlat(true);
+            connect(button, &QPushButton::clicked, this, [this, entry]() {
+                const auto it = m_views.constFind(entry);
+                if (it == m_views.constEnd() || !it->hasMore || it->nextBefore <= 0 || m_busy)
+                    return;
+                emit loadEarlierRequested(entry, it->nextBefore);
+                it->loadEarlier->setEnabled(false);
+                it->loadEarlier->setText(QStringLiteral("正在加载更早的消息…"));
+            });
+            view.layout->insertWidget(1, button);  // emptyLabel 之后、行区最前
+            view.loadEarlier = button;
+        } else if (view.layout->indexOf(view.loadEarlier) < 0) {
+            view.layout->insertWidget(1, view.loadEarlier);
+        }
+        view.loadEarlier->setVisible(true);
+        view.loadEarlier->setEnabled(true);
+        view.loadEarlier->setText(QStringLiteral("加载更早的消息"));
+    } else if (view.loadEarlier != nullptr) {
+        view.loadEarlier->setVisible(false);
+        view.loadEarlier->setEnabled(false);
+    }
+}
+
+void ChatWindow::setHistoryPaging(bool hasMore, qint64 nextBefore) {
+    SessionView &view = sessionView(m_activeEntry);
+    view.hasMore = hasMore;
+    view.nextBefore = nextBefore;
+    applyPaging(view, m_activeEntry);
+}
+
+void ChatWindow::prependHistory(const QString &entry, const QList<dsh::HistoryRow> &rows,
+                                bool hasMore, qint64 nextBefore) {
+    SessionView &view = sessionView(entry);
+    QScrollArea *scroll = qobject_cast<QScrollArea *>(view.scrollHost);
+    QScrollBar *bar = scroll != nullptr ? scroll->verticalScrollBar() : nullptr;
+    const int oldValue = bar != nullptr ? bar->value() : 0;
+    const int oldMax = bar != nullptr ? bar->maximum() : 0;
+    // 插入点：emptyLabel（和已存在的 loadEarlier 行）之后，逐行追加。
+    int insertAt = 1;
+    if (view.loadEarlier != nullptr && view.layout->indexOf(view.loadEarlier) >= 0)
+        insertAt = view.layout->indexOf(view.loadEarlier) + 1;
+    int inserted = 0;
+    for (const dsh::HistoryRow &row : rows) {
+        QWidget *rowWidget = row.role == QLatin1String("user")
+            ? makeBubbleRow(view, QString(), bubbleBodyHtml(row.text),
+                            QStringLiteral("你：") + row.text, true)
+            : makeBubbleRow(view, m_theme.displayName, bubbleBodyHtml(row.text),
+                            QStringLiteral("鲸鱼娘：") + row.text, false);
+        view.layout->insertWidget(insertAt + inserted, rowWidget);
+        ++inserted;
+    }
+    view.empty->setVisible(false);
+    view.hasMore = hasMore;
+    view.nextBefore = nextBefore;
+    applyPaging(view, entry);
+    if (bar == nullptr)
+        return;
+    // 视口锚定：内容从上方长出来，把滚动值补上同样的增量，停在原顶部消息上
+    //（立即 + 布局落定后各一次；富文本行高延迟计算由第二次追平）。
+    bar->setValue(oldValue + (bar->maximum() - oldMax));
+    QTimer::singleShot(0, this, [this, entry, oldValue, oldMax]() {
+        const auto it = m_views.constFind(entry);
+        if (it == m_views.constEnd())
+            return;
+        auto *later = qobject_cast<QScrollArea *>(it->scrollHost);
+        if (later == nullptr)
+            return;
+        QScrollBar *scrollBar = later->verticalScrollBar();
+        scrollBar->setValue(oldValue + (scrollBar->maximum() - oldMax));
+    });
+}
+
+void ChatWindow::showOfflineFallback(const QString &message) {
+    SessionView &view = sessionView(m_activeEntry);
+    // 行区计数：[emptyLabel, 行…, stretch] —— >2 说明至少有一行内容（缓存对话）。
+    const bool hasContent = view.layout->count() > 2;
+    if (hasContent) {
+        // 设计稿 §6「DSH 掉线时展示上次对话」：缓存对话保留，显式说明来源。
+        appendNoticeWithColor(
+            QStringLiteral("⚠ DSH 拉不到历史（%1）——当前显示的是本机缓存的上次对话")
+                .arg(message),
+            QStringLiteral("#cf222e"));
+        m_status->setText(QStringLiteral("离线缓存"));
+    } else {
+        showError(message);
     }
 }
 

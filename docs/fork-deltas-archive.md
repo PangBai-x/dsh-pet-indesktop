@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 273 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 274 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -286,6 +286,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12d——主动识屏移植（4.4.108） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.108 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12e——Agent 联动核心移植（4.4.109） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.109 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T15——HDR 显示器 DXGI 抓帧（M4-T7 截屏平台层收尾，4.4.110） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.110 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T16——对话窗历史翻页 + DSH 离线兜底（4.4.111） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.111 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1998,6 +1999,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：新 `pet_cpp_hdr_tests` **9 passed**（halfToFloat 位模式含 subnormal/NaN/Inf、LUT 与逐像素参考算法全部 65536 位模式逐位等价——旧版同款守门断言、已知亮度值（线性 0.5→188 等）、2x2 像素 + 行距填充成图断言、非法参数显式报错、逃生门环境变量逐值、物理矩形候选两条约定）。DXGI 会话与 DisplayConfig 判定为平台侧不进单测（真机验收走部署自检 + HDR 实机观感确认）。
 - **验证**：全量 Release 编译零警告错误；十一套测试 41/12/9/16/12/11/13/11/15/14/9 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 99 PASS（0.15.10）。
 - **版本/文档**：`4.4.109`→`4.4.110`（C++ `0.15.9`→`0.15.10`；未发布 Release）；台账 R32 追加。**已知限制**：HDR 通道真机观感（HDR 屏截图不发白雾）待实机验收；`grabScreenSdr` 惰性 GC 与旧版 Timer 武装的差异已在本段说明（语义近似：30s 无活动后下次抓帧先回收重建）。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T16——对话窗历史翻页 + DSH 离线兜底（4.4.111）**。用户口径：「都挨个做吧。昨晚再看还有没有比旧版缺的」（缺失清单第 7 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。对齐旧版 `pet/chat/widgets.py` 的历史分页（`_PAGE_SIZE=50` + `_load_earlier_row` + `_hidden_count` + prepend 视口锚点）与设计稿 §6「DSH 掉线时展示上次对话」（旧版 `_dsh_offline_hint` 口径）。插件侧 `GET /pet/v1/sessions/{id}/messages` 本就支持 `?before=<seq>&limit=N` 倒序游标分页（wire.paginateMessages：页内升序 + `hasMore` + `nextBefore`=页首行 seq），C++ 侧此前只取了第一页。
+
+- **协议层 `cpp/src/core/DshProtocol.*`**：新 `HistoryPage{rows, hasMore, nextBefore}` + `parseHistoryPage`（在既有 parseHistoryMessages 之上提取响应体 `hasMore`/`nextBefore`；rows 页内升序不变）。
+- **客户端 `cpp/src/core/DshClient.*`**：`fetchOlderHistory(entry, before, limit=50)`（带 `&before=%1` 游标；会话映射缺失时照旧走 resolve 续拉）；本轮请求类型记 `m_historyOlder`/`m_historyBefore`（fetchHistory 归零）；新信号 `historyMetaLoaded(sessionId, hasMore, nextBefore)`（紧随既有 `historyLoaded`，第一页元数据）与 `olderHistoryLoaded(sessionId, rows, hasMore, nextBefore)`（更早一页，视图做顶部插入不替换）。
+- **对话窗 `cpp/src/ui/ChatWindow.*`**：`setHistoryPage(rows, hasMore, nextBefore)`（替换视图 + 分页状态）；`setHistoryPaging(hasMore, nextBefore)`（只更新元数据，行已由 appendHistory 填充）；`prependHistory(entry, rows, hasMore, nextBefore)`（更早一页插到行区顶部——emptyLabel/loadEarlier 行之后逐行插入，视口锚定：立即 + 布局落定后各把滚动值补上 (newMax−oldMax) 增量，停在原顶部消息上，旧版 rangeChanged 追平口径的轻量近似）；顶部「加载更早的消息」行（`applyPaging` 维护：hasMore 且 nextBefore>0 才有；点击发 `loadEarlierRequested(entry, before)` 并置「正在加载…」防重入，busy 时忽略；clearTranscript 随行清理并归零游标）；`showOfflineFallback(message)`——会话有内容（行区计数 >2）保留缓存对话 + 显式「⚠ DSH 拉不到历史（…）——当前显示的是本机缓存的上次对话」+ 状态栏「离线缓存」，空会话才报错（红线 7 不静默）。addBubble 拆出 `makeBubbleRow`（prepend 与 addRow 共用）。
+- **接线 `cpp/src/app/AppController.cpp`**：`historyMetaLoaded`→`setHistoryPaging`（沿用 busy/切会话丢弃守卫）；`olderHistoryLoaded`→`prependHistory(activeSession, …)`（切会话丢弃守卫）；`loadEarlierRequested`→`fetchOlderHistory`（记 `m_pendingHistoryEntry`）；历史拉取失败 `operationFailed("history")` 由 `showError` 改 `showOfflineFallback`。
+- **测试**（test_core 41 passed，+4 条断言组）：`parseHistoryPage`（hasMore/nextBefore 提取 + 缺省归零）；FakeHttpServer 增加 `?limit=50&before=2` 分支——第一页元数据（hasMore=true/nextBefore=2）、older 请求路径断言 `?limit=50&before=2`、older 行回传；ChatWindow——`setHistoryPage` 后「加载更早」行出现、点击发 `loadEarlierRequested(entry, 1)` 且置禁用、`prependHistory` 后「更早」在旧行之前且 hasMore=false 行隐藏、`showOfflineFallback` 有内容出缓存提示 / 空会话报错。
+- **验证**：全量 Release 编译零警告错误；十一套测试 41/12/9/16/12/11/13/11/15/14/9 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 99 PASS（0.15.11）。
+- **版本/文档**：`4.4.110`→`4.4.111`（C++ `0.15.10`→`0.15.11`；未发布 Release）；台账 R32 追加。**已知限制**：视口锚定为增量补偿近似（旧版用 rangeChanged 反复追平，极端快速滚动下可能差几像素）；「加载更早」行点击防重入依赖按钮禁用 + 控制器 busy 守卫，无独立在飞计数。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

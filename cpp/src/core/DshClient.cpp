@@ -762,6 +762,8 @@ void DshClient::fetchHistory(const QString &entryRaw, int limit) {
     m_historyEntry = entry;
     m_historyLimit = clamped;
     m_historyHealAttempted = false;
+    m_historyOlder = false;
+    m_historyBefore = 0;
     const QString sessionId = m_sessions.value(entry);
     if (!sessionId.isEmpty()) {
         m_sessionTitle = m_titles.value(entry);
@@ -775,9 +777,37 @@ void DshClient::fetchHistory(const QString &entryRaw, int limit) {
     startResolve(entry, ResolvePurpose::History);
 }
 
+void DshClient::fetchOlderHistory(const QString &entryRaw, qint64 before, int limit) {
+    if (!m_conn.enabled) {
+        emit operationFailed(QStringLiteral("history"), dshNotEnabledMessage());
+        return;
+    }
+    if (!m_historyReply.isNull() || isBusy())
+        return;
+    const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
+    const int clamped = qBound(1, limit, 200);
+    m_historyEntry = entry;
+    m_historyLimit = clamped;
+    m_historyHealAttempted = false;
+    m_historyOlder = true;
+    m_historyBefore = before;
+    const QString sessionId = m_sessions.value(entry);
+    if (!sessionId.isEmpty()) {
+        startHistory(entry, sessionId, clamped);
+        return;
+    }
+    // 会话映射还没建（窗口直开翻页的边缘场景）：走 resolve，回来后按 older 续拉。
+    m_resolveEntry = entry;
+    startResolve(entry, ResolvePurpose::History);
+}
+
 void DshClient::startHistory(const QString &entry, const QString &sessionId, int limit) {
     Q_UNUSED(entry);
-    const QString path = QStringLiteral("/pet/v1/sessions/%1/messages?limit=%2").arg(sessionId).arg(limit);
+    QString path = QStringLiteral("/pet/v1/sessions/%1/messages?limit=%2")
+                       .arg(sessionId)
+                       .arg(limit);
+    if (m_historyOlder)
+        path += QStringLiteral("&before=%1").arg(m_historyBefore);
     QNetworkReply *reply = m_nam.get(makeRequest(path, "application/json", false, QByteArray(),
                                                  kDefaultTimeoutMs));
     m_historyReply = reply;
@@ -818,9 +848,17 @@ void DshClient::onHistoryFinished() {
         return;
     }
     const QString sessionId = path.section(QLatin1Char('/'), 4, 4);
-    const QList<dsh::HistoryRow> rows = dsh::parseHistoryMessages(doc.object());
-    qInfo().noquote() << QStringLiteral("DSH 历史已加载：session=%1 行=%2").arg(sessionId).arg(rows.size());
-    emit historyLoaded(sessionId, rows);
+    const dsh::HistoryPage page = dsh::parseHistoryPage(doc.object());
+    qInfo().noquote() << QStringLiteral("DSH 历史已加载：session=%1 行=%2 hasMore=%3")
+                             .arg(sessionId)
+                             .arg(page.rows.size())
+                             .arg(page.hasMore ? QStringLiteral("true") : QStringLiteral("false"));
+    if (m_historyOlder) {
+        emit olderHistoryLoaded(sessionId, page.rows, page.hasMore, page.nextBefore);
+    } else {
+        emit historyLoaded(sessionId, page.rows);
+        emit historyMetaLoaded(sessionId, page.hasMore, page.nextBefore);
+    }
 }
 
 // ── 语音转写（M3b）：POST /pet/v1/stt ────────────────────────────────────
