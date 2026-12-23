@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 287 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 288 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -300,6 +300,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T25——点击气泡「快速对话」（4.4.120） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.120 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T26——点击音效包 + 试听（4.4.121） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.121 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T27——窗口行为（全屏隐藏 / 全屏穿透 / 录屏隐藏 / 跨屏）+ 桌面通知开关（4.4.122） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.122 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T28——边缘探头（4.4.123） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.123 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2195,6 +2196,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（60→61 passed）：`windowBehaviorAndNotifications`（五键默认/往返/knownKeys/旧配置导入；FullscreenPolicy 全状态机——默认隐藏、隐藏优先、不可见不记藏、仅穿透、全屏中 configure 隐藏↔穿透↔清空与同态不触发；ForegroundWindow::foregroundFullscreen 可调用；PetWindow 穿透旗标置/清并保持可见+跨屏/捕获排除配置应用不崩；设置页五勾选初值、修改后 accept 回写）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **61/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.22 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.22-setup.exe` 108.1 MB；部署 157.8 MB。
 - **版本/文档**：`4.4.121`→`4.4.122`（C++ `0.15.21`→`0.15.22`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.122。**已知限制**：全屏探测仅 Windows（linux/macos 桩恒 false）；全屏穿透用 `Qt::WindowTransparentForInput`（非 Win32 自写 WS_EX_TRANSPARENT），进入/退出会隐窗再显示一次；跨屏开时活动边界取所有屏并集（纵向错落的多屏布局含无效间隙；"贴地"按并集底边判），关闭时只按当前屏可用区钳制——旧版"只留启动那块屏"的多屏归属记忆未移植；录屏隐藏仅 Windows（WDA_EXCLUDEFROMCAPTURE，老系统退 WDA_MONITOR 截黑）；系统通知开关只门控右下角自绘通知（更新检查/运行提示/自启清理），未新增对话完成桌面通知；全屏隐藏/穿透/录屏隐藏真机行为未自动化（离屏只验策略/旗标/设置/配置）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T28——边缘探头（4.4.123）**。用户口径：「继续」（缺口清单「边缘探头 edge_probe」；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/sprite_edge_probe.py` 的状态机与几何 + `pet/window_effects.py` 的旋转投影/缓动口径。
+
+- **`core/EdgeProbe.*`**（新文件，加入 `pet_cpp_core`）：常量对齐旧版（45° / 露出 0.55 / 拉直 0.82 / 进入 300ms / 拉直 250ms / 退回 300ms / 拉直停留 5s / 重进倒计时 5s / 静止 0.35s / 贴边容差 1px）；`rotatedBounds`（四角像素外缘坐标绕 pivot 中心旋转的轴对齐 bbox）、`edgeSideAtRest`（"left"/"right"/空）、`probeTargetX`（left/right 贴缘露出 exposure 比例）；`EdgeProbeState` 状态机（OFF/Entering/Peeking/Straightening/Straightened/Returning；时间基为注入秒数）：预进入贴边静止累计、进入/拉直/退回 OutCubic tween、Straightened 5s 自动退回、`onClicked`（PEEKING/RETURNING→拉直，STRAIGHTENED→重置 5s，会话中点击恒返回 true=被消费）、`onDragStarted`（清会话/累计/倒计时）、`onThrow`（清姿态 + arm 5s 重进）、`tick(..., thrown)` 兜底抛掷打断、关闭即复位。
+- **`PetWindow`**：`m_edgeProbe` + 33ms `m_probeTimer`（开配置且显示时跑；隐藏/收口停表并退出探头）；`onEdgeProbeTick` 以 `bodyRectOnScreen`（帧局部身体框 + 帧原点，适配放大窗口）贴边判定、`atRest = Idle && !dragging && !slingAiming && !throwEgg`；进入探头时窗口放大为旋转外接正方形 `ceil((w+h)/√2)+2`（保持帧中心不动、记 `m_probeCenterY/m_probeBounds/m_probeExitSide`，停随机行为），每 tick 按 `rotatedBounds(bodyWin, 窗口, angle)` + `probeTargetX(angle, exposure)` 定位窗口（部分藏出屏缘）；`paintEvent` 探头态绕窗口中心 `rotate(angle)` + 朝向镜像先于旋转；`alphaHit` 反变换（绕中心反转角度→镜像→取帧 alpha）；`bubbleAnchorGlobal` 按帧中心换算（非探头与旧式等价）；退出恢复基础尺寸并把身体贴回屏内缘（左/右）+ 落盘位置。交互：探头会话中左键按下记 `m_probeClickPending`（原地松手 → `onClicked` 拉直/重置，抑制点击回应与音效；越过拖动阈值 → `onDragStarted` 恢复窗口并按恢复后位置重算拖拽偏移/弹簧）；`startThrow` 调 `onThrow`；`beginMove`/`onIdleRollTimeout` 会话期间不位移不掷骰；`setPetScale`/`resetToDefaultCorner`/`hideEvent` 先收探头；`showEvent` 启动探测表。
+- **Config / 菜单 / 设置**：`edgeProbeEnabled`（旧键 `edge_probe_enabled`，默认关）→ toJson/fromJson/knownKeys +1；`MenuLayout` 注册 `edge_probe`（「边缘探头」，可勾选）并在默认模板 `pet_controls` 的 `hide_pet` 后插入；`PetWindow::showContextMenu` 接 `addToggle(→ edge_probe_enabled)`；`AppController::onConfigToggled` 加键；设置「桌宠行为」页新增「边缘探头」卡片（`edgeProbeEnabled`）。
+- **测试**：test_core +1（61→62 passed）：`edgeProbeAndMenuSettings`（几何——rotatedBounds 0°/90°/45° 宽高、edgeSideAtRest 左右缘与 1px 容差/中部、probeTargetX 左右 × 1.0/0.55；状态机——关闭不动、0.35s 静止进入、150ms 过渡角 39.375°、Peeking 45°/0.55、点击→Straightening→Straightened 0°/0.82、5s 倒计时与再点重置、8.6s 退回→Peeking、RETURNING 可拉直；拖拽取消需重新累计、抛掷 arm 5s 到点重进、thrown 兜底打断、关闭复位；Config 往返/knownKeys、菜单注册与模板位置、设置页勾选回写；PetWindow 真窗集成——贴左缘进入 Peeking、窗口放大且 x<屏左缘、按旋转后身体中心点击 → Straightened、关闭开关恢复基础尺寸与贴左缘位置）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **62/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.23 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.23-setup.exe` 108.1 MB；部署 157.8 MB。
+- **版本/文档**：`4.4.122`→`4.4.123`（C++ `0.15.22`→`0.15.23`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.123。**已知限制**：单窗架构下进入探头时窗口会临时放大到旋转外接正方形（透明区域扩大，部分藏出屏缘）；隐藏/缩放/换角直接退出探头而非旧版 pause 冻结；探头期间不发截屏/拖拽相关动画；跨屏开启时贴边按所有屏并集边界、关闭时按当前屏；真机手感（45° 观感/露出比例/点击拉直）未做人工验收（离屏 QTest 已覆盖状态机/姿态/窗口几何/点击拉直/恢复）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

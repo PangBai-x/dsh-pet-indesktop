@@ -62,6 +62,8 @@ struct Config {
     bool allowCrossScreen = false;
     /// 桌面右下角通知开关（旧版键 system_notifications_enabled，默认开）。
     bool systemNotificationsEnabled = true;
+    /// 边缘探头（旧版键 edge_probe_enabled，默认关）。
+    bool edgeProbeEnabled = false;
     /// 闲置自动自言自语开关（M1 只持久化，自动节奏在后续接入）。
     bool selfTalkEnabled = false;
     /// 自言自语候选台词（旧版键 self_talk_texts，默认五句）。

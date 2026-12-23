@@ -538,11 +538,22 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_shiftDrag->setChecked(current.shiftDrag);
         dragForm->addRow(m_shiftDrag);
 
+        // 边缘探头（M4-T28，旧键 edge_probe_enabled，默认关）。
+        QWidget *probeHost = formHost(this);
+        auto *probeForm = new QFormLayout(probeHost);
+        m_edgeProbe = new QCheckBox(
+            QStringLiteral("边缘探头（拖到屏幕左右边缘后自动以 45° 探头姿态窥视；点击真实角色拉直约 5 秒后自动退回）"),
+            probeHost);
+        m_edgeProbe->setObjectName(QStringLiteral("edgeProbeEnabled"));
+        m_edgeProbe->setChecked(current.edgeProbeEnabled);
+        probeForm->addRow(m_edgeProbe);
+
         m_pages->addWidget(makePage(
             QStringLiteral("桌宠行为"),
             {makeCard(QStringLiteral("显示"), displayHost),
              makeCard(QStringLiteral("动画与移动"), animHost),
-             makeCard(QStringLiteral("拖拽与弹射"), dragHost)}));
+             makeCard(QStringLiteral("拖拽与弹射"), dragHost),
+             makeCard(QStringLiteral("边缘探头"), probeHost)}));
     }
 
     // ════ 互动：点击与音效 + 自言自语（含配图）+ 全局快捷键 ════
@@ -1750,6 +1761,7 @@ void SettingsDialog::accept() {
 #endif
     out.allowCrossScreen = m_allowCrossScreen->isChecked();
     out.systemNotificationsEnabled = m_systemNotifications->isChecked();
+    out.edgeProbeEnabled = m_edgeProbe->isChecked();
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
     out.clickSoundVolume = m_clickSoundVolume->value();

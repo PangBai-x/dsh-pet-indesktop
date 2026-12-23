@@ -76,6 +76,7 @@ QStringList knownKeys() {
         QStringLiteral("hide_from_capture"),
         QStringLiteral("allow_cross_screen"),
         QStringLiteral("system_notifications_enabled"),
+        QStringLiteral("edge_probe_enabled"),
         QStringLiteral("self_talk_image_dir"),
         QStringLiteral("self_talk_image_chance"),
         QStringLiteral("self_talk_image_scale"),

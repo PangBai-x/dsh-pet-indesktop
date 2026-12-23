@@ -31,6 +31,7 @@
 #include "core/AgentLink.h"
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
+#include "core/EdgeProbe.h"
 #include "core/Feeding.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
@@ -67,6 +68,11 @@ void PetWindow::setPetScale(double scale) {
     scale = qBound(0.1, scale, 4.0);
     if (std::abs(scale - m_scale) < 1e-6)
         return;
+    if (m_edgeProbe.active() || m_probeWindowActive) {
+        // 缩放改窗尺寸前先退出探头姿态（M4-T28）
+        m_edgeProbe.reset();
+        applyProbePose();
+    }
     // 旧版 change_scale 口径：保持角色脚底不动（这里取窗口底边中心，角色居中绘制）。
     const int oldCenterX = x() + width() / 2;
     const int oldBottom = y() + height();
@@ -137,6 +143,114 @@ void PetWindow::setFullscreenPassthrough(bool on) {
     qInfo().noquote() << "全屏鼠标穿透：" << (on ? QStringLiteral("开") : QStringLiteral("关"));
 }
 
+// ── 边缘探头（M4-T28，移植旧版 pet/sprite_edge_probe.py）──────────────────
+
+QRectF PetWindow::bodyLocalRectF() const {
+    const QRect box = m_library.bodyBox();
+    if (box.isValid()) {
+        return QRectF(box.x() * m_scale, box.y() * m_scale, box.width() * m_scale,
+                      box.height() * m_scale);
+    }
+    const double w = displayWidth();
+    const double h = displayHeight();
+    return QRectF(w / 4.0, h / 4.0, w / 2.0, h / 2.0);
+}
+
+QPointF PetWindow::frameOriginOnScreen() const {
+    const double bw = displayWidth();
+    const double bh = displayHeight();
+    return QPointF(x() + (width() - bw) / 2.0, y() + (height() - bh) / 2.0);
+}
+
+QRect PetWindow::bodyRectOnScreen() const {
+    const QPointF origin = frameOriginOnScreen();
+    const QRectF body = bodyLocalRectF();
+    return QRect(qRound(origin.x() + body.x()), qRound(origin.y() + body.y()),
+                 qRound(body.width()), qRound(body.height()));
+}
+
+int PetWindow::probeWindowSide() const {
+    // 旋转最大 45° 时投影 bbox 边长为 (w+h)/√2；放 2px 余量避免抗锯齿裁边。
+    const double bw = displayWidth();
+    const double bh = displayHeight();
+    const int side = static_cast<int>(std::ceil((bw + bh) / std::sqrt(2.0))) + 2;
+    return qMax(side, static_cast<int>(qMax(bw, bh)) + 2);
+}
+
+void PetWindow::onEdgeProbeTick() {
+    if (!m_cfg.edgeProbeEnabled || !isVisible())
+        return;
+    const QRect bounds = playBounds();
+    if (bounds.isEmpty())
+        return;
+    const QString side = edgeprobe::edgeSideAtRest(bodyRectOnScreen(), bounds);
+    const bool thrown = m_mode == Mode::Thrown;
+    const bool atRest =
+        m_mode == Mode::Idle && !m_dragging && !m_slingAiming && !m_throwEggActive;
+    if (m_edgeProbe.tick(nowSeconds(), side, atRest, thrown))
+        applyProbePose();
+}
+
+void PetWindow::applyProbePose() {
+    const bool active = m_edgeProbe.active();
+    const double angle = m_edgeProbe.angle();
+    const double exposure = m_edgeProbe.exposure();
+    const QString side = m_edgeProbe.side();
+    const int bw = displayWidth();
+    const int bh = displayHeight();
+
+    if (active) {
+        if (side == QLatin1String("left") || side == QLatin1String("right"))
+            m_probeExitSide = side;
+        if (!m_probeWindowActive) {
+            // 进入：放大窗口为旋转外接正方形（保持帧中心不动），停掉随机行为。
+            m_probeBounds = playBounds();
+            if (m_probeBounds.isEmpty())
+                m_probeBounds = QRect(x(), y(), bw, bh);
+            m_probeCenterY = y() + bh / 2.0;
+            m_probeWindowActive = true;
+            m_movePlan.active = false;
+            m_idleTimer->stop();
+            if (m_mode == Mode::Move || m_mode == Mode::Turn || m_mode == Mode::Action) {
+                m_mode = Mode::Idle;
+                playIdle();
+                m_idleTimer->stop();
+            }
+            setFixedSize(probeWindowSide(), probeWindowSide());
+            qInfo().noquote() << QStringLiteral("边缘探头：进入侧=%1").arg(m_probeExitSide);
+        }
+        const QRect bounds = m_probeBounds;
+        const QPointF origin((width() - bw) / 2.0, (height() - bh) / 2.0);
+        const QRectF bodyWin = bodyLocalRectF().translated(origin.x(), origin.y());
+        const QRectF projected =
+            edgeprobe::rotatedBounds(bodyWin, QRectF(0, 0, width(), height()), angle);
+        const double targetX = edgeprobe::probeTargetX(side, exposure, projected, bounds);
+        const int nx = qRound(targetX);
+        const int ny = qRound(m_probeCenterY - height() / 2.0);
+        if (pos() != QPoint(nx, ny))
+            move(nx, ny);
+    } else if (m_probeWindowActive) {
+        // 退出：恢复基础尺寸并把身体摆回贴边（屏内）位置（旧 cancel → 常规钳制）。
+        m_probeWindowActive = false;
+        setFixedSize(bw, bh);
+        const QRect bounds = m_probeBounds.isNull() ? playBounds() : m_probeBounds;
+        const QRectF body = bodyLocalRectF();
+        double nx = x();
+        if (!bounds.isNull()) {
+            if (m_probeExitSide == QLatin1String("right"))
+                nx = (bounds.x() + bounds.width()) - (body.x() + body.width());
+            else
+                nx = bounds.x() - body.x();
+        }
+        const int ny = qRound(m_probeCenterY - bh / 2.0);
+        move(qRound(nx), ny);
+        m_suggestedPos = pos();
+        qInfo().noquote() << QStringLiteral("边缘探头：退出侧=%1").arg(m_probeExitSide);
+        emit positionCommitted(pos());
+    }
+    update();
+}
+
 PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userDataDir)
     : QWidget(parent),
       m_assetsDir(std::move(assetsDir)),
@@ -144,7 +258,8 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
       m_player(new ClipPlayer(this)),
       m_idleTimer(new QTimer(this)),
       m_selfTalkTimer(new QTimer(this)),
-      m_physicsTimer(new QTimer(this)) {
+      m_physicsTimer(new QTimer(this)),
+      m_probeTimer(new QTimer(this)) {
     // 无边框 + 置顶 + 工具窗（Windows 上是 WS_EX_TOOLWINDOW，不进任务栏/Alt-Tab）
     // + 不抢焦点（点击桌宠不应把用户正在用的窗口顶掉前台）。
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool |
@@ -164,6 +279,8 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     connect(m_idleTimer, &QTimer::timeout, this, &PetWindow::onIdleRollTimeout);
     connect(m_selfTalkTimer, &QTimer::timeout, this, &PetWindow::onSelfTalkTimeout);
     connect(m_physicsTimer, &QTimer::timeout, this, &PetWindow::onPhysicsTick);
+    m_probeTimer->setInterval(33);  // 边缘探头 ~30Hz 驱动（M4-T28）
+    connect(m_probeTimer, &QTimer::timeout, this, &PetWindow::onEdgeProbeTick);
 
     const QString iconPath = QDir(m_assetsDir).filePath(QStringLiteral("icon.ico"));
     if (!m_assetsDir.isEmpty() && QFileInfo::exists(iconPath))
@@ -191,6 +308,8 @@ void PetWindow::shutdown() {
     m_idleTimer->stop();
     m_selfTalkTimer->stop();
     m_physicsTimer->stop();
+    if (m_probeTimer != nullptr)
+        m_probeTimer->stop();
     m_movePlan.active = false;
     if (m_bubble != nullptr)
         m_bubble->dismiss();
@@ -258,6 +377,18 @@ void PetWindow::applyConfig(const Config &cfg) {
         }
         update();
     }
+    // 边缘探头（M4-T28，旧键 edge_probe_enabled）：开关即时生效/收起。
+    m_edgeProbe.setEnabled(cfg.edgeProbeEnabled);
+    if (m_probeTimer != nullptr) {
+        if (cfg.edgeProbeEnabled && isVisible()) {
+            if (!m_probeTimer->isActive())
+                m_probeTimer->start();
+        } else {
+            m_probeTimer->stop();
+        }
+    }
+    if (m_probeWindowActive)
+        applyProbePose();
     scheduleSelfTalk(false);
 }
 
@@ -290,6 +421,10 @@ void PetWindow::restorePosition(const QPoint &saved) {
 }
 
 void PetWindow::resetToDefaultCorner() {
+    if (m_edgeProbe.active() || m_probeWindowActive) {
+        m_edgeProbe.reset();
+        applyProbePose();
+    }
     move(defaultCornerPos());
     m_suggestedPos = pos();
 }
@@ -300,6 +435,17 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
 
     if (!m_frame.isNull()) {
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        if (m_probeWindowActive) {
+            // 边缘探头（M4-T28）：窗口放大为旋转外接正方形，帧绕窗口中心旋转 ±45°；
+            // 朝向镜像先于旋转（在帧局部坐标里绕中心镜像）。
+            const double bw = displayWidth();
+            const double bh = displayHeight();
+            painter.translate(width() / 2.0, height() / 2.0);
+            painter.rotate(m_edgeProbe.angle());
+            if (m_facing == QLatin1String("right"))
+                painter.scale(-1.0, 1.0);
+            painter.drawImage(QRectF(-bw / 2.0, -bh / 2.0, bw, bh), m_frame);
+        } else {
         if (m_facing == QLatin1String("right")) {
             painter.translate(width(), 0);
             painter.scale(-1.0, 1.0);
@@ -324,6 +470,7 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
             painter.translate(-width() / 2.0, -height() / 2.0);
         }
         painter.drawImage(rect(), m_frame);
+        }
     } else if (!m_icon.isNull()) {
         const int size = qMin(width(), height()) - 40;
         const QPixmap scaled =
@@ -412,6 +559,25 @@ bool PetWindow::alphaHit(const QPoint &widgetPos) const {
     if (widgetPos.x() < 0 || widgetPos.y() < 0 || widgetPos.x() >= width() ||
         widgetPos.y() >= height())
         return false;
+    if (m_probeWindowActive) {
+        // 边缘探头旋转/放大后的反变换：绕窗口中心反转 ±angle → 镜像回原帧 → 取 alpha。
+        const double bw = displayWidth();
+        const double bh = displayHeight();
+        const double rad = -m_edgeProbe.angle() * M_PI / 180.0;
+        const double dx = widgetPos.x() + 0.5 - width() / 2.0;
+        const double dy = widgetPos.y() + 0.5 - height() / 2.0;
+        double fx = dx * std::cos(rad) - dy * std::sin(rad) + bw / 2.0;
+        double fy = dx * std::sin(rad) + dy * std::cos(rad) + bh / 2.0;
+        if (fx < 0.0 || fy < 0.0 || fx >= bw || fy >= bh)
+            return false;
+        if (m_facing == QLatin1String("right"))
+            fx = bw - fx;
+        const int px =
+            qBound(0, static_cast<int>(fx * m_frame.width() / bw), m_frame.width() - 1);
+        const int py =
+            qBound(0, static_cast<int>(fy * m_frame.height() / bh), m_frame.height() - 1);
+        return qAlpha(m_frame.pixel(px, py)) >= 16;
+    }
     const int hitX = m_facing == QLatin1String("right") ? width() - 1 - widgetPos.x()
                                                        : widgetPos.x();
     const int fx = qBound(0, hitX * m_frame.width() / width(), m_frame.width() - 1);
@@ -467,6 +633,11 @@ void PetWindow::playIdle() {
 void PetWindow::onIdleRollTimeout() {
     if (m_mode != Mode::Idle || !isVisible() || m_dragging)
         return;
+    if (m_edgeProbe.active()) {
+        // 边缘探头会话期间不掷骰（旧版行为门禁：等点击拉直或拖走）。
+        scheduleIdleRoll(1000);
+        return;
+    }
     rollNextAction();
 }
 
@@ -600,6 +771,8 @@ void PetWindow::cancelMovePlan() {
 bool PetWindow::beginMove(const QString &clipName) {
     if (m_mode == Mode::Drag || m_mode == Mode::Thrown || m_dragging)
         return false;
+    if (m_edgeProbe.active())
+        return false;  // 探头会话期间不允许位移（旧 cancel_move 口径）
     if (m_library.moveClips().isEmpty())
         return false;
 
@@ -821,7 +994,11 @@ void PetWindow::dismissBubble() {
 QPoint PetWindow::bubbleAnchorGlobal() const {
     const int headTop = m_library.headBox().isValid() ? m_library.headBox().top() : kHeadTopY;
     const int localY = qRound(headTop * m_scale);
-    return mapToGlobal(QPoint(width() / 2, qBound(0, localY, height() - 1)));
+    const double bh = displayHeight();
+    // 探头放大窗口时帧中心 = 窗口中心：锚点按帧坐标换算（非探头时与旧式等价）。
+    const double fx = width() / 2.0;
+    const double fy = height() / 2.0 - bh / 2.0 + qBound(0, localY, qMax(0, displayHeight() - 1));
+    return mapToGlobal(QPoint(qRound(fx), qRound(qBound(0.0, fy, double(height() - 1)))));
 }
 
 void PetWindow::onBubbleHidden() {
@@ -1001,6 +1178,8 @@ double PetWindow::nowSeconds() const {
 }
 
 void PetWindow::startThrow(double vx, double vy) {
+    if (m_edgeProbe.onThrow(nowSeconds()))
+        applyProbePose();  // 抛掷取消探头并 arm 5s 重进倒计时（M4-T28）
     QRect avail = playBounds();
     if (avail.isNull())
         avail = QRect(pos().x() - 2000, pos().y() - 2000, width() + 4000, height() + 4000);
@@ -1213,6 +1392,9 @@ void PetWindow::mousePressEvent(QMouseEvent *event) {
             return;
         }
         interruptAutoBehavior();
+        // 边缘探头（M4-T28）：会话中的左键被探头消费——原地松手拉直（不是点击
+        // 回应），越过拖动阈值则取消探头进入拖拽（见 mouseMove/ReleaseEvent）。
+        m_probeClickPending = m_edgeProbe.active();
         if (m_cfg.lockPosition) {
             // 锁定位置（M4-T23，旧版 lock_position）：不进入拖动，按住/松手仍按点击处理。
             m_clickOnlyPress = true;
@@ -1271,6 +1453,23 @@ void PetWindow::mouseMoveEvent(QMouseEvent *event) {
                 return;
             }
             m_dragMoved = true;
+            if (m_probeClickPending || m_edgeProbe.active()) {
+                // 拖动取消探头并恢复基础窗口；按恢复后的位置重算拖拽偏移，
+                // 避免沿用放大窗口时的偏移让桌宠瞬间跳位。
+                m_probeClickPending = false;
+                m_edgeProbe.onDragStarted();
+                applyProbePose();
+                m_dragOffset = global - pos();
+                if (m_cfg.dragPhysics) {
+                    m_dragTarget = pos();
+                    m_springX = static_cast<double>(x());
+                    m_springY = static_cast<double>(y());
+                    m_springVx = 0.0;
+                    m_springVy = 0.0;
+                    m_dragTrail.clear();
+                    m_lastPhysicsNs = m_clock.nsecsElapsed();
+                }
+            }
             updateModeForDrag();
         }
         if (m_cfg.dragPhysics) {
@@ -1291,6 +1490,20 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton && m_slingAiming) {
         // 瞄准中松左键=发射（拉拽不足最小距离时 fireSlingshot 内部按取消处理）。
         fireSlingshot();
+        event->accept();
+        return;
+    }
+    if (event->button() == Qt::LeftButton && m_probeClickPending) {
+        // 边缘探头：原地松手 = 点击真实角色 → 拉直 / 重置倒计时（不触发点击回应）。
+        m_probeClickPending = false;
+        m_clickOnlyPress = false;
+        m_dragging = false;
+        if (m_physicsTimer->isActive()) {
+            m_physicsTimer->stop();
+            m_dragTrail.clear();
+        }
+        if (m_edgeProbe.onClicked(nowSeconds()))
+            applyProbePose();
         event->accept();
         return;
     }
@@ -1560,6 +1773,9 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             connect(act, &QAction::triggered, this, &PetWindow::hideRequested);
             return act;
         }
+        if (id == QLatin1String("edge_probe"))
+            return addToggle(target, node, QStringLiteral("边缘探头"), m_cfg.edgeProbeEnabled,
+                             QStringLiteral("edge_probe_enabled"));
         if (id == QLatin1String("deepseek_web")) {
             QAction *act = target->addAction(
                 displayText(node, QStringLiteral("打开网页版 DeepSeek")));
@@ -1812,12 +2028,21 @@ void PetWindow::showEvent(QShowEvent *event) {
         m_bubble->moveAnchor(bubbleAnchorGlobal());
     if (m_cfg.hideFromCapture)
         applyCaptureExclusion();  // 原生句柄重建后重放（M4-T27）
+    if (m_cfg.edgeProbeEnabled && m_probeTimer != nullptr && !m_probeTimer->isActive())
+        m_probeTimer->start();  // 边缘探头（M4-T28）
     scheduleSelfTalk(false);
 }
 
 void PetWindow::hideEvent(QHideEvent *event) {
     m_idleTimer->stop();
     m_selfTalkTimer->stop();
+    if (m_probeTimer != nullptr)
+        m_probeTimer->stop();
+    if (m_edgeProbe.active() || m_probeWindowActive) {
+        // 隐藏即退出探头（旧版 pause 语义的简化：不冻结在探头姿态）。
+        m_edgeProbe.reset();
+        applyProbePose();
+    }
     if (m_physicsTimer->isActive()) {
         m_physicsTimer->stop();
         if (m_mode == Mode::Thrown)

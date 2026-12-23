@@ -53,6 +53,7 @@ const QList<ActionInfo> &registryStorage()
         {QStringLiteral("autostart"), QStringLiteral("开机自启"), true},
         {QStringLiteral("return_corner"), QStringLiteral("回到右下角"), false},
         {QStringLiteral("hide_pet"), QStringLiteral("隐藏桌宠"), false},
+        {QStringLiteral("edge_probe"), QStringLiteral("边缘探头"), true},
         {QStringLiteral("deepseek_web"), QStringLiteral("打开网页版 DeepSeek"), false},
         {QStringLiteral("check_update"), QStringLiteral("检查更新"), false},
         {QStringLiteral("github_project"), QStringLiteral("GitHub 项目页"), false},
@@ -283,7 +284,8 @@ QList<Node> defaultNodes()
         QStringLiteral("pet_controls"), QStringLiteral("桌宠控制"),
         {makeAction(QStringLiteral("drag_physics")), makeAction(QStringLiteral("no_move")),
          makeAction(QStringLiteral("on_top")), makeAction(QStringLiteral("autostart")),
-         makeAction(QStringLiteral("return_corner")), makeAction(QStringLiteral("hide_pet"))}));
+         makeAction(QStringLiteral("return_corner")), makeAction(QStringLiteral("hide_pet")),
+         makeAction(QStringLiteral("edge_probe"))}));
     nodes.append(makeSeparator(QStringLiteral("default.separator-pet")));
     nodes.append(makeSubmenu(
         QStringLiteral("tools_help"), QStringLiteral("工具与帮助"),

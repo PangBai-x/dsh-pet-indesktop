@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.22
+    VERSION 0.15.23
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -106,6 +106,8 @@ add_library(pet_cpp_core STATIC
     src/core/Config.h
     src/core/FullscreenPolicy.cpp
     src/core/FullscreenPolicy.h
+    src/core/EdgeProbe.cpp
+    src/core/EdgeProbe.h
     src/core/ClickSound.cpp
     src/core/ClickSound.h
     src/core/LegacyConfigImport.cpp

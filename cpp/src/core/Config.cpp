@@ -93,6 +93,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("allow_cross_screen"), allowCrossScreen);
     root.insert(QStringLiteral("system_notifications_enabled"),
                 systemNotificationsEnabled);
+    root.insert(QStringLiteral("edge_probe_enabled"), edgeProbeEnabled);
     root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
     root.insert(QStringLiteral("self_talk_image_chance"), selfTalkImageChance);
     root.insert(QStringLiteral("self_talk_image_scale"), selfTalkImageScale);
@@ -372,6 +373,7 @@ Config Config::fromJson(const QJsonObject &obj) {
             obj.value(QStringLiteral("allow_cross_screen")).toBool(false);
         cfg.systemNotificationsEnabled =
             obj.value(QStringLiteral("system_notifications_enabled")).toBool(true);
+        cfg.edgeProbeEnabled = obj.value(QStringLiteral("edge_probe_enabled")).toBool(false);
         cfg.selfTalkImageDir =
             obj.value(QStringLiteral("self_talk_image_dir")).toString().trimmed().left(500);
         cfg.selfTalkImageChance =

@@ -1174,6 +1174,8 @@ void AppController::onConfigToggled(const QString &key, bool value) {
         next.noMove = value;
     else if (key == QLatin1String("on_top"))
         next.onTop = value;
+    else if (key == QLatin1String("edge_probe_enabled"))
+        next.edgeProbeEnabled = value;
     else if (key == QLatin1String("chime_enabled"))
         next.chimeEnabled = value;
     else if (key == QLatin1String("festival_reminder_enabled"))

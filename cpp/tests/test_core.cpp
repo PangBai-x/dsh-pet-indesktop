@@ -32,6 +32,7 @@
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
 #include "core/Config.h"
+#include "core/EdgeProbe.h"
 #include "core/FullscreenPolicy.h"
 #include "platform/ForegroundWindow.h"
 #include "core/DshClient.h"
@@ -208,6 +209,8 @@ private slots:
     void clickSoundPackAndPreview();
     // M4-T27 窗口行为（全屏隐藏/全屏穿透/录屏隐藏/跨屏）+ 桌面通知开关
     void windowBehaviorAndNotifications();
+    // M4-T28 边缘探头（状态机 / 姿态几何 / 菜单与设置）
+    void edgeProbeAndMenuSettings();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1105,7 +1108,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.22"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.23"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -4066,6 +4069,209 @@ void TestCore::windowBehaviorAndNotifications() {
 #endif
         QVERIFY(captured.allowCrossScreen);
         QVERIFY(!captured.systemNotificationsEnabled);
+    }
+}
+
+void TestCore::edgeProbeAndMenuSettings() {
+    using namespace pet::edgeprobe;
+
+    // ── 1) 几何：旋转投影 / 贴边判定 / 目标 x ──
+    {
+        const QRectF region(10, 20, 100, 50);
+        const QRectF pivot(0, 0, 200, 200);
+        const QRectF same = rotatedBounds(region, pivot, 0.0);
+        QCOMPARE(same, region);
+        const QRectF r90 = rotatedBounds(region, pivot, 90.0);
+        QVERIFY(std::abs(r90.width() - 50.0) < 0.01);
+        QVERIFY(std::abs(r90.height() - 100.0) < 0.01);
+        const QRectF r45 = rotatedBounds(region, pivot, 45.0);
+        QVERIFY(std::abs(r45.width() - 150.0 / std::sqrt(2.0)) < 0.05);
+        QVERIFY(std::abs(r45.height() - 150.0 / std::sqrt(2.0)) < 0.05);
+
+        const QRect bounds(0, 0, 800, 600);
+        QCOMPARE(edgeSideAtRest(QRect(0, 100, 100, 100), bounds), QStringLiteral("left"));
+        QCOMPARE(edgeSideAtRest(QRect(1, 100, 100, 100), bounds), QStringLiteral("left"));
+        QVERIFY(edgeSideAtRest(QRect(2, 100, 100, 100), bounds).isEmpty());
+        QCOMPARE(edgeSideAtRest(QRect(700, 100, 100, 100), bounds), QStringLiteral("right"));
+        QCOMPARE(edgeSideAtRest(QRect(699, 100, 100, 100), bounds), QStringLiteral("right"));
+        QVERIFY(edgeSideAtRest(QRect(698, 100, 100, 100), bounds).isEmpty());
+        QVERIFY(edgeSideAtRest(QRect(300, 100, 100, 100), bounds).isEmpty());
+
+        const QRectF projected(10, 20, 120, 40);
+        QVERIFY(std::abs(probeTargetX(QStringLiteral("left"), 1.0, projected, bounds) - (-10.0)) < 0.01);
+        QVERIFY(std::abs(probeTargetX(QStringLiteral("left"), 0.55, projected, bounds) - (-64.0)) < 0.01);
+        QVERIFY(std::abs(probeTargetX(QStringLiteral("right"), 1.0, projected, bounds) - 670.0) < 0.01);
+        QVERIFY(std::abs(probeTargetX(QStringLiteral("right"), 0.55, projected, bounds) - 724.0) < 0.01);
+    }
+
+    // ── 2) 状态机：进入 → 探头 → 点击拉直 → 5s 退回 ──
+    {
+        EdgeProbeState st(false);
+        QVERIFY(!st.tick(0.0, QStringLiteral("left"), true, false));
+        QVERIFY(!st.active());
+        st.setEnabled(true);
+        QVERIFY(!st.tick(0.0, QStringLiteral("left"), true, false));   // 开始累计静止
+        QVERIFY(!st.tick(0.2, QStringLiteral("left"), true, false));
+        QVERIFY(st.tick(0.36, QStringLiteral("left"), true, false));   // 0.35s 到点进入
+        QCOMPARE(st.mode(), Mode::Entering);
+        QCOMPARE(st.side(), QStringLiteral("left"));
+        QVERIFY(st.tick(0.51, QStringLiteral("left"), true, false));   // 过渡中 150/300ms
+        QVERIFY(std::abs(st.angle() - 39.375) < 0.05);                 // eased 0.875 * 45
+        QVERIFY(st.tick(0.66, QStringLiteral("left"), true, false));   // 过渡完成
+        QCOMPARE(st.mode(), Mode::Peeking);
+        QVERIFY(std::abs(st.angle() - 45.0) < 0.01);
+        QVERIFY(std::abs(st.exposure() - 0.55) < 0.01);
+        QVERIFY(!st.tick(1.5, QStringLiteral("left"), true, false));   // 稳态不推进
+
+        QVERIFY(st.onClicked(2.0));                                    // 点击拉直
+        QVERIFY(st.tick(2.125, QStringLiteral("left"), true, false));  // 125/250ms
+        QVERIFY(st.angle() > 0.0 && st.angle() < 45.0);
+        QVERIFY(st.tick(2.25, QStringLiteral("left"), true, false));
+        QCOMPARE(st.mode(), Mode::Straightened);
+        QVERIFY(std::abs(st.angle()) < 0.01);
+        QVERIFY(std::abs(st.exposure() - 0.82) < 0.01);
+        QVERIFY(!st.tick(3.0, QStringLiteral("left"), true, false));   // 倒计时中
+        QVERIFY(st.onClicked(3.5));                                    // 再点：重置 5s
+        QVERIFY(!st.tick(8.4, QStringLiteral("left"), true, false));
+        QCOMPARE(st.mode(), Mode::Straightened);
+        QVERIFY(st.tick(8.6, QStringLiteral("left"), true, false));    // 倒计时到点 → 退回
+        QCOMPARE(st.mode(), Mode::Returning);
+        QVERIFY(st.tick(8.91, QStringLiteral("left"), true, false));
+        QCOMPARE(st.mode(), Mode::Peeking);
+        QVERIFY(std::abs(st.angle() - 45.0) < 0.01);
+        QVERIFY(std::abs(st.exposure() - 0.55) < 0.01);
+        QVERIFY(st.onClicked(9.0));                                    // RETURNING 也可拉直
+        QCOMPARE(st.mode(), Mode::Straightening);
+        QVERIFY(st.tick(9.26, QStringLiteral("left"), true, false));
+        QCOMPARE(st.mode(), Mode::Straightened);
+        QVERIFY(st.onClicked(9.3));
+        QVERIFY(st.reentryRemaining() == 0.0);
+    }
+
+    // ── 3) 拖拽取消 / 抛掷取消并 arm 重进倒计时 / 关闭复位 ──
+    {
+        EdgeProbeState st(true);
+        QVERIFY(!st.tick(0.0, QStringLiteral("right"), true, false));  // 开始累计静止
+        QVERIFY(st.tick(0.36, QStringLiteral("right"), true, false));
+        QCOMPARE(st.mode(), Mode::Entering);
+        QVERIFY(st.onDragStarted());                                   // 拖拽取消
+        QVERIFY(!st.active());
+        QVERIFY(std::abs(st.angle()) < 0.01);
+        QVERIFY(std::abs(st.exposure() - 1.0) < 0.01);
+        QVERIFY(!st.tick(1.0, QStringLiteral("right"), true, false));  // 需重新累计 0.35s
+        QVERIFY(!st.tick(1.3, QStringLiteral("right"), true, false));
+        QVERIFY(st.tick(1.36, QStringLiteral("right"), true, false));
+        QCOMPARE(st.mode(), Mode::Entering);
+        QVERIFY(st.onThrow(2.0));                                      // 抛掷取消 + 5s 重进倒计时
+        QVERIFY(!st.active());
+        QVERIFY(std::abs(st.reentryRemaining() - 5.0) < 0.01);
+        QVERIFY(!st.tick(3.0, QStringLiteral("right"), true, false));
+        QVERIFY(!st.tick(6.5, QStringLiteral("right"), true, false));  // 4.5s 未到
+        QVERIFY(st.tick(7.01, QStringLiteral("right"), true, false));  // 到点且仍静止贴边 → 重进
+        QCOMPARE(st.mode(), Mode::Entering);
+        // 兜底：thrown=true 打断会话并 arm 重进
+        QVERIFY(st.tick(7.1, QStringLiteral("right"), true, true));
+        QVERIFY(!st.active());
+        QVERIFY(std::abs(st.reentryRemaining() - 5.0) < 0.01);
+        // 关闭功能立即复位
+        st.setEnabled(false);
+        QVERIFY(!st.active());
+        QVERIFY(!st.onClicked(8.0));
+    }
+
+    // ── 4) Config / 菜单 / 设置页 ──
+    {
+        pet::Config cfg = pet::Config::defaults();
+        QVERIFY(!cfg.edgeProbeEnabled);
+        cfg.edgeProbeEnabled = true;
+        QVERIFY(pet::Config::fromJson(cfg.toJson()).edgeProbeEnabled);
+        QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("edge_probe_enabled")));
+        QVERIFY(pet::menulayout::registeredIds().contains(QStringLiteral("edge_probe")));
+        QCOMPARE(pet::menulayout::defaultLabel(QStringLiteral("edge_probe")),
+                 QStringLiteral("边缘探头"));
+        bool found = false;
+        for (const pet::menulayout::Node &node : pet::menulayout::defaultNodes()) {
+            if (node.id != QLatin1String("pet_controls"))
+                continue;
+            QStringList ids;
+            for (const pet::menulayout::Node &child : node.children)
+                ids.append(child.id);
+            found = ids.indexOf(QStringLiteral("hide_pet")) >= 0 &&
+                    ids.indexOf(QStringLiteral("edge_probe")) ==
+                        ids.indexOf(QStringLiteral("hide_pet")) + 1;
+        }
+        QVERIFY(found);
+
+        const QString assets =
+            QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        pet::Config initial = pet::Config::defaults();
+        pet::SettingsDialog dialog(
+            pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, initial);
+        auto *check = dialog.findChild<QCheckBox *>(QStringLiteral("edgeProbeEnabled"));
+        QVERIFY(check != nullptr);
+        QVERIFY(!check->isChecked());
+        check->setChecked(true);
+        pet::Config captured;
+        bool called = false;
+        QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                         [&](const pet::Config &out) { captured = out; called = true; });
+        dialog.accept();
+        QVERIFY(called);
+        QVERIFY(captured.edgeProbeEnabled);
+    }
+
+    // ── 5) PetWindow：贴左缘静止 → 进入探头（窗口放大 + 移出屏缘）→ 点击拉直 → 关闭恢复 ──
+    {
+        const QString assets =
+            QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        pet::PetWindow window(assets);
+        pet::Config wcfg = pet::Config::defaults();
+        wcfg.clickSoundEnabled = false;
+        wcfg.selfTalkEnabled = false;
+        wcfg.dragPhysics = false;
+        wcfg.edgeProbeEnabled = true;
+        window.applyConfig(wcfg);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        const QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen != nullptr);
+        const QRect avail = screen->availableGeometry();
+        const QRect box = window.library().bodyBox();
+        QVERIFY(box.isValid());
+        const int bx = qRound(box.x() * window.petScale());
+        const int by = qRound(box.y() * window.petScale());
+        window.move(avail.left() - bx, avail.top() + 80);
+        QTest::qWait(30);
+
+        QTRY_VERIFY_WITH_TIMEOUT(window.edgeProbeActive(), 4000);
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(window.edgeProbeMode()),
+                                  static_cast<int>(Mode::Peeking), 4000);
+        QVERIFY(window.width() > window.displayWidth());   // 窗口放大为旋转外接正方形
+        QVERIFY(window.x() < avail.left());                // 部分藏出屏幕左缘
+
+        // 点击身体中心 → 拉直（Straightened），窗口保持放大、不再移出更多
+        const double bw = window.displayWidth();
+        const double bh = window.displayHeight();
+        const QPointF bodyCenter(bx + box.width() * window.petScale() / 2.0,
+                                 by + box.height() * window.petScale() / 2.0);
+        const QPointF rel(bodyCenter.x() - bw / 2.0, bodyCenter.y() - bh / 2.0);
+        const double rad = 45.0 * M_PI / 180.0;
+        const QPointF hit(window.width() / 2.0 + rel.x() * std::cos(rad) - rel.y() * std::sin(rad),
+                          window.height() / 2.0 + rel.x() * std::sin(rad) + rel.y() * std::cos(rad));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, hit.toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(window.edgeProbeMode()),
+                                  static_cast<int>(Mode::Straightened), 3000);
+
+        // 关闭开关 → 立即退出并恢复基础窗口尺寸与屏内贴边位置
+        pet::Config off = wcfg;
+        off.edgeProbeEnabled = false;
+        window.applyConfig(off);
+        QVERIFY(!window.edgeProbeActive());
+        QCOMPARE(window.width(), window.displayWidth());
+        QCOMPARE(window.height(), window.displayHeight());
+        QCOMPARE(window.x(), avail.left() - bx);  // 身体贴回左缘（帧画布留有透明边）
+        window.close();
     }
 }
 
