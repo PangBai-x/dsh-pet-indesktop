@@ -3,6 +3,7 @@
 #include "core/DshProtocol.h"
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
+#include "core/Weather.h"
 
 #include <QDir>
 #include <QtGlobal>
@@ -38,6 +39,16 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
     root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
     root.insert(QStringLiteral("menu_easter_egg_image_dir"), menuEasterEggImageDir);
+    root.insert(QStringLiteral("weather_enabled"), weatherEnabled);
+    root.insert(QStringLiteral("weather_city"), weatherCity);
+    QJsonArray weatherCityArr;
+    for (const QString &city : weatherCityList)
+        weatherCityArr.append(city);
+    root.insert(QStringLiteral("weather_city_list"), weatherCityArr);
+    QJsonObject weatherCodes;
+    for (auto it = weatherCityCodes.constBegin(); it != weatherCityCodes.constEnd(); ++it)
+        weatherCodes.insert(it.key(), it.value());
+    root.insert(QStringLiteral("weather_city_codes"), weatherCodes);
     root.insert(QStringLiteral("auto_update_enabled"), autoUpdateEnabled);
     root.insert(QStringLiteral("on_top"), onTop);
     root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
@@ -274,6 +285,25 @@ Config Config::fromJson(const QJsonObject &obj) {
         const QJsonValue v = obj.value(key);
         return v.isString() ? v.toString() : fallback;
     };
+    cfg.weatherEnabled = boolOr(QStringLiteral("weather_enabled"), true);
+    cfg.weatherCity = stringOr(QStringLiteral("weather_city"), QString()).trimmed().left(weather::kMaxCityName);
+    {
+        const QJsonArray cityArr =
+            obj.value(QStringLiteral("weather_city_list")).toArray();
+        QStringList cities;
+        for (const QJsonValue &city : cityArr)
+            cities.append(city.toString());
+        cfg.weatherCityList = weather::normalizeCityList(cities);
+        QMap<QString, QString> codes;
+        const QJsonObject codesObj =
+            obj.value(QStringLiteral("weather_city_codes")).toObject();
+        for (auto it = codesObj.constBegin(); it != codesObj.constEnd(); ++it)
+            codes.insert(it.key(), it.value().toString());
+        cfg.weatherCityCodes = weather::normalizeCityCodes(codes);
+        // 当前城市为空退回列表首项（旧版 current_city 口径）。
+        if (cfg.weatherCity.isEmpty() && !cfg.weatherCityList.isEmpty())
+            cfg.weatherCity = cfg.weatherCityList.first();
+    }
     cfg.chimeEnabled = boolOr(QStringLiteral("voice_chime_enabled"), false);
     cfg.chimeSchedule = stringOr(QStringLiteral("voice_chime_schedule"), QStringLiteral("hourly")).trimmed();
     cfg.chimeCustomTimes = stringOr(QStringLiteral("voice_chime_custom_times"), QString());

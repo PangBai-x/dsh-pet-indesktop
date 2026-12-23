@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QMenu>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QPixmap>
 #include <QScreen>
@@ -38,6 +39,8 @@
 #include "core/ProactiveScheduler.h"
 #include "core/ReplySpeechReader.h"
 #include "core/Updater.h"
+#include "core/Weather.h"
+#include "core/WeatherService.h"
 #include "core/VoiceChannel.h"
 #include "core/VoicePlayer.h"
 #include "platform/AudioIn.h"
@@ -389,6 +392,9 @@ bool AppController::start() {
             &ProactiveScheduler::drawDivinationNow);
     // 趣图彩蛋（M4-T10-3）：右键「来点趣图」→「厉害了我的鲸」弹窗。
     connect(m_window, &PetWindow::funImagesRequested, this, &AppController::openFunImages);
+    connect(m_window, &PetWindow::weatherNowRequested, this, &AppController::showWeatherNow);
+    connect(m_window, &PetWindow::weatherCityRequested, this,
+            &AppController::onWeatherCityCommand);
 
     // live 桌宠半表达侧（M4-T10-6）：三窗轮询 + 仲裁 + 呈现。呈现 = 头顶气泡
     // （来源徽标前缀，分源配色 SpeechBubble 暂不支持，记已知限制）+ 朗读投喂
@@ -439,6 +445,19 @@ bool AppController::start() {
             m_updater->checkForUpdate();
     });
     // 识屏（M3c-2）：本地 OCR 服务 + 右键「看看屏幕 / 截图提问」入口。
+    m_weather = new WeatherService(weather::HttpGetter(), this);
+    connect(m_weather, &WeatherService::weatherReady, this,
+            [this](bool ok, const QString &text) {
+                if (text.isEmpty())
+                    return;
+                showBubbleFor(text, ok ? 8000 : 12000);
+                if (ok)
+                    qInfo().noquote() << "天气气泡：" << text;
+                else
+                    qWarning().noquote() << "天气气泡（失败）：" << text;
+            });
+    connect(m_weather, &WeatherService::citySearchReady, this,
+            &AppController::onWeatherCitySearchReady);
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
     // 右键菜单直连开关/入口（M4-T11R：菜单树对齐旧版 modern-default-v1）。
@@ -532,6 +551,7 @@ void AppController::setupTray() {
     QAction *chimeAct = menu->addAction(QStringLiteral("立即报时"));
     QAction *festivalAct = menu->addAction(QStringLiteral("今日节日"));
     QAction *divinationAct = menu->addAction(QStringLiteral("抽支签"));
+    QAction *weatherAct = menu->addAction(QStringLiteral("查看天气"));
     menu->addSeparator();
     QAction *settingsAct = menu->addAction(QStringLiteral("桌宠设置"));
     QAction *updateAct = menu->addAction(QStringLiteral("检查更新"));
@@ -555,6 +575,7 @@ void AppController::setupTray() {
         if (m_proactive != nullptr)
             m_proactive->drawDivinationNow();
     });
+    connect(weatherAct, &QAction::triggered, this, &AppController::showWeatherNow);
     connect(settingsAct, &QAction::triggered, this, &AppController::openSettings);
     connect(updateAct, &QAction::triggered, this, [this]() {
         if (m_updater != nullptr)
@@ -775,6 +796,8 @@ void AppController::onConfigToggled(const QString &key, bool value) {
         next.chimeEnabled = value;
     else if (key == QLatin1String("festival_reminder_enabled"))
         next.festivalReminderEnabled = value;
+    else if (key == QLatin1String("weather_enabled"))
+        next.weatherEnabled = value;
     else
         return;
     m_config.config() = next;
@@ -927,6 +950,140 @@ void AppController::openFunImages() {
         showBubble(QStringLiteral("没有可读取的彩蛋图片。"));
         qWarning().noquote() << "趣图彩蛋：没有可读取的图片，目录" << dir;
     }
+}
+
+// ── 天气（M4-T12b）───────────────────────────────────────────────────────
+
+void AppController::showWeatherNow() {
+    if (m_weather == nullptr)
+        return;
+    const Config &cfg = m_config.config();
+    // 当前城市：weather_city 优先，空退回列表首项（已在 Config::fromJson 落实）。
+    QString code = weather::cityCodeFor(cfg.weatherCityCodes, cfg.weatherCity);
+    if (code.isEmpty()) {
+        // 基础名再查一遍（「朝阳 · 辽宁」存码时可能只挂基础名）。
+        code = weather::cityCodeFor(cfg.weatherCityCodes,
+                                    weather::baseCityName(cfg.weatherCity));
+    }
+    m_weather->showWeather(cfg.weatherEnabled, cfg.weatherCity, code);
+}
+
+void AppController::onWeatherCityCommand(const QString &command, const QString &name) {
+    if (m_weather == nullptr)
+        return;
+    Config cfg = m_config.config();
+    if (command == QLatin1String("select")) {
+        if (!weather::sameCity(name, cfg.weatherCity)) {
+            cfg.weatherCity = weather::normalizeCityName(name);
+            m_config.config() = cfg;
+            if (!m_config.save())
+                qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+            applySettings(cfg);
+            showBubbleFor(QStringLiteral("天气城市已切换到「%1」").arg(cfg.weatherCity), 3200);
+        }
+        return;
+    }
+    if (command == QLatin1String("remove")) {
+        auto [remaining, newCurrent] =
+            weather::removeCity(cfg.weatherCityList, name, cfg.weatherCity);
+        bool changed = remaining.size() != cfg.weatherCityList.size() ||
+                       newCurrent != cfg.weatherCity;
+        if (!changed) {
+            showBubbleFor(QStringLiteral("列表里没有「%1」").arg(name), 3200);
+            return;
+        }
+        cfg.weatherCityList = remaining;
+        cfg.weatherCity = newCurrent;
+        m_config.config() = cfg;
+        if (!m_config.save())
+            qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+        applySettings(cfg);
+        showBubbleFor(newCurrent.isEmpty()
+                          ? QStringLiteral("已删除「%1」，城市清单已清空")
+                                .arg(weather::normalizeCityName(name))
+                          : QStringLiteral("已删除「%1」，当前城市切到「%2」")
+                                .arg(weather::normalizeCityName(name), newCurrent),
+                      4000);
+        return;
+    }
+    if (command == QLatin1String("add")) {
+        bool ok = false;
+        const QString query = QInputDialog::getText(
+            m_window, QStringLiteral("添加天气城市"),
+            QStringLiteral("输入城市名（如：杭州 / 朝阳 · 辽宁）："),
+            QLineEdit::Normal, QString(), &ok);
+        if (!ok)
+            return;
+        const QString cleaned = weather::normalizeCityName(query);
+        if (cleaned.isEmpty()) {
+            showBubbleFor(weather::kCityEmptyText, 4000);
+            return;
+        }
+        if (m_weather->isBusy()) {
+            showBubbleFor(QStringLiteral("上一次城市检索还没结束，稍后再试"), 3200);
+            return;
+        }
+        m_pendingCityAdd = cleaned;
+        m_weather->searchCity(cleaned);
+        return;
+    }
+}
+
+void AppController::onWeatherCitySearchReady(bool ok,
+                                             const QList<weather::CityCandidate> &candidates,
+                                             const QString &error) {
+    const QString query = m_pendingCityAdd;
+    m_pendingCityAdd.clear();
+    if (!ok || !error.isEmpty()) {
+        showBubbleFor(QStringLiteral("城市检索失败：%1")
+                          .arg(error.isEmpty() ? QStringLiteral("网络不可用") : error),
+                      8000);
+        return;
+    }
+    if (candidates.isEmpty()) {
+        showBubbleFor(QStringLiteral("没有找到这个城市：%1").arg(query), 8000);
+        return;
+    }
+    // 默认候选已排在首位（searchCities 把 picked 放最前）；多候选时让用户挑。
+    const weather::CityCandidate *picked = &candidates.first();
+    if (candidates.size() > 1) {
+        QStringList labels;
+        QList<weather::CityCandidate> pool;
+        for (const weather::CityCandidate &candidate : candidates) {
+            labels.append(weather::cityLabel(candidate.name, candidate.region,
+                                             candidates.size() > 1));
+            pool.append(candidate);
+        }
+        bool chosen = false;
+        const QString label = QInputDialog::getItem(
+            m_window, QStringLiteral("选择城市"),
+            QStringLiteral("找到 %1 条结果，选一个：").arg(candidates.size()), labels,
+            0, false, &chosen);
+        if (!chosen)
+            return;
+        const int index = labels.indexOf(label);
+        if (index < 0)
+            return;
+        picked = &pool[index];
+    }
+    Config cfg = m_config.config();
+    const QString label = weather::cityLabel(picked->name, picked->region,
+                                             candidates.size() > 1);
+    auto [newList, err] = weather::addCity(cfg.weatherCityList, label);
+    if (!err.isEmpty()) {
+        showBubbleFor(err, 6000);
+        return;
+    }
+    cfg.weatherCityList = newList;
+    if (cfg.weatherCity.isEmpty())
+        cfg.weatherCity = label;
+    cfg.weatherCityCodes.insert(label, picked->code);
+    cfg.weatherCityCodes.insert(weather::baseCityName(label), picked->code);
+    m_config.config() = cfg;
+    if (!m_config.save())
+        qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+    applySettings(cfg);
+    showBubbleFor(QStringLiteral("已添加天气城市「%1」，点「查看天气」试试").arg(label), 5000);
 }
 
 // ── 全局热键（M3b）───────────────────────────────────────────────────────

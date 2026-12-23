@@ -60,6 +60,12 @@ struct Config {
     bool dragPhysics = false;
     /// 甩出力度档位（旧版键 throw_strength：gentle / standard / strong / crazy）。
     QString throwStrength = QStringLiteral("standard");
+    /// 天气（M4-T12b，键名沿用旧 Python 平铺键）：总开关 / 当前城市 /
+    /// 城市清单（上限 12）/ 城市 → 地区码（同名城市靠它区分，机器维护）。
+    bool weatherEnabled = true;
+    QString weatherCity;
+    QStringList weatherCityList;
+    QMap<QString, QString> weatherCityCodes;
     /// 聊天总开关（旧版 config.json `chat.enabled`，默认 true）。
     bool chatEnabled = true;
     /// DSH 原生后端连接面（旧版 config.json `chat.dsh`）：未启用时所有 AI 入口显式报错，

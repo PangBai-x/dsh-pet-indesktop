@@ -117,6 +117,10 @@ QStringList knownKeys() {
         QStringLiteral("divination_enabled"),
         QStringLiteral("divination_speak"),
         QStringLiteral("divination_hint"),
+        QStringLiteral("weather_enabled"),
+        QStringLiteral("weather_city"),
+        QStringLiteral("weather_city_list"),
+        QStringLiteral("weather_city_codes"),
         QStringLiteral("divination_state"),
     };
 }

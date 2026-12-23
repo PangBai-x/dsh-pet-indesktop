@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.5
+    VERSION 0.15.6
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -132,7 +132,11 @@ add_library(pet_cpp_core STATIC
     src/core/ProactiveScheduler.cpp
     src/core/ProactiveScheduler.h
     src/core/OcrService.cpp
+    src/core/Weather.cpp
+    src/core/WeatherService.cpp
     src/core/OcrService.h
+    src/core/Weather.h
+    src/core/WeatherService.h
     src/core/Logging.cpp
     src/core/Logging.h
     src/core/WebmClip.cpp
@@ -312,6 +316,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_m3c1_tests COMMAND pet_cpp_m3c1_tests)
     set_tests_properties(pet_cpp_m3c1_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 天气单测（M4-T12b：城市名/列表/码表、WMO 文案、双源解析、假 HTTP 双源取数、
+    # 配置往返、服务忙门与显式失败文案）。
+    qt_add_executable(pet_cpp_weather_tests tests/test_weather.cpp)
+    set_target_properties(pet_cpp_weather_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_weather_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_weather_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_weather_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_weather_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_weather_tests COMMAND pet_cpp_weather_tests)
+    set_tests_properties(pet_cpp_weather_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # M3c-2 单测（本地 OCR：阅读顺序 / 模型目录 / 真实模型识别 / 识屏提示词与 DSH 附件链路）。
     qt_add_executable(pet_cpp_m3c2_tests tests/test_m3c2.cpp)

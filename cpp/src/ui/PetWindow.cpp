@@ -1311,6 +1311,22 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     festivalToggleAct->setCheckable(true);
     festivalToggleAct->setChecked(m_cfg.festivalReminderEnabled);
     QAction *divinationAct = menu.addAction(QStringLiteral("抽支签"));
+    QAction *weatherAct = menu.addAction(QStringLiteral("查看天气"));
+    QMenu *weatherCityMenu = menu.addMenu(QStringLiteral("天气城市"));
+    for (const QString &city : m_cfg.weatherCityList) {
+        QAction *cityAct = weatherCityMenu->addAction(city);
+        cityAct->setCheckable(true);
+        cityAct->setChecked(city == m_cfg.weatherCity);
+        cityAct->setData(QStringLiteral("select:") + city);
+    }
+    if (!m_cfg.weatherCityList.isEmpty())
+        weatherCityMenu->addSeparator();
+    QAction *weatherAddAct = weatherCityMenu->addAction(QStringLiteral("添加城市…"));
+    weatherAddAct->setData(QStringLiteral("add"));
+    for (const QString &city : m_cfg.weatherCityList) {
+        QAction *removeAct = weatherCityMenu->addAction(QStringLiteral("删除「%1」").arg(city));
+        removeAct->setData(QStringLiteral("remove:") + city);
+    }
     menu.addSeparator();
     QAction *settingsAct = menu.addAction(QStringLiteral("桌宠设置"));
     QAction *quitAct = menu.addAction(QStringLiteral("退出"));
@@ -1359,6 +1375,16 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                            festivalToggleAct->isChecked());
     } else if (picked == divinationAct) {
         emit divinationDrawRequested();
+    } else if (picked == weatherAct) {
+        emit weatherNowRequested();
+    } else if (picked->parentWidget() == weatherCityMenu) {
+        const QString data = picked->data().toString();
+        if (data == QLatin1String("add"))
+            emit weatherCityRequested(QStringLiteral("add"), QString());
+        else if (data.startsWith(QLatin1String("select:")))
+            emit weatherCityRequested(QStringLiteral("select"), data.mid(7));
+        else if (data.startsWith(QLatin1String("remove:")))
+            emit weatherCityRequested(QStringLiteral("remove"), data.mid(7));
     } else if (picked == settingsAct) {
         emit settingsRequested();
     } else if (picked == quitAct) {

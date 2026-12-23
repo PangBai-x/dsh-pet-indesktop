@@ -13,6 +13,7 @@
 #include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/VoiceInput.h"
+#include "core/WeatherService.h"
 #include "ui/UiTheme.h"
 
 class QSystemTrayIcon;
@@ -106,6 +107,11 @@ private:
     void onOcrRecognized(const pet::OcrResult &result);
     QString foregroundAppInfo() const;
     QString characterDisplayName() const;
+    // 天气（M4-T12b）：查看天气 / 天气城市管理（添加城市走源 A 检索 + 选择）。
+    void showWeatherNow();
+    void onWeatherCityCommand(const QString &command, const QString &name);
+    void onWeatherCitySearchReady(bool ok, const QList<weather::CityCandidate> &candidates,
+                                  const QString &error);
     // 主动播报与唤醒（M3c-1）：主动唤醒取件呈现（气泡 + 按「念出回复」投喂朗读）。
     void onProactiveItems(const QList<pet::ProactiveItem> &items);
     // 桌面通知（M4-T10-2）：右下角自绘气泡（自启失效清理 / 更新提示等）。
@@ -149,6 +155,8 @@ private:
     /// 4.4.95：进行中的历史拉取目标入口（返回时与会话比对，用户切走了就丢弃）。
     QString m_pendingHistoryEntry;
     OcrService *m_ocr = nullptr;
+    WeatherService *m_weather = nullptr;
+    QString m_pendingCityAdd;  ///< 添加城市：检索中的名字（回调对账用）
     bool m_visionBusy = false;
     bool m_visionWaitingOcr = false;
     QString m_visionKind;   ///< "look"（看看屏幕）/ "shot"（截图提问）
