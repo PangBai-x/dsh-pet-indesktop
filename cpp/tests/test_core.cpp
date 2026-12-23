@@ -196,6 +196,8 @@ private slots:
     void settingsDialogAgentPage();
     // M4-T23 动画速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口
     void animationSpeedScaleAndDragSwitches();
+    // M4-T24 主动识屏 / Agent 联动子菜单 + 气泡文字缩放 / 不透明度
+    void proactiveAgentMenusAndDisplayTweaks();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1093,7 +1095,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.18"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.19"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3408,6 +3410,157 @@ void TestCore::animationSpeedScaleAndDragSwitches() {
     QVERIFY(captured.shiftDrag);
     QVERIFY(captured.dropGravity);
     QVERIFY(!captured.slingshotEnabled);
+}
+
+
+void TestCore::proactiveAgentMenusAndDisplayTweaks() {
+    // ── 1) 配置往返 + 脏值（M4-T24，旧版键 bubble_text_scale / pet_opacity）──
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QCOMPARE(store.config().bubbleTextScale, 100);
+        QCOMPARE(store.config().petOpacity, 100);
+        store.config().bubbleTextScale = 150;
+        store.config().petOpacity = 75;
+        QVERIFY(store.save());
+    }
+    {
+        pet::ConfigStore reloaded(tmp.path());
+        QVERIFY(reloaded.load());
+        QCOMPARE(reloaded.config().bubbleTextScale, 150);
+        QCOMPARE(reloaded.config().petOpacity, 75);
+    }
+    {
+        const QJsonObject dirty{{QStringLiteral("bubble_text_scale"), 999},
+                                {QStringLiteral("pet_opacity"), 0}};
+        const pet::Config cfg = pet::Config::fromJson(dirty);
+        QCOMPARE(cfg.bubbleTextScale, 300);
+        QCOMPARE(cfg.petOpacity, 10);
+        const QJsonObject dirty2{{QStringLiteral("bubble_text_scale"), 20},
+                                 {QStringLiteral("pet_opacity"), QStringLiteral("half")}};
+        const pet::Config cfg2 = pet::Config::fromJson(dirty2);
+        QCOMPARE(cfg2.bubbleTextScale, 50);
+        QCOMPARE(cfg2.petOpacity, 100);  // 类型不对回默认
+    }
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("bubble_text_scale")));
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("pet_opacity")));
+
+    // ── 2) 菜单动作注册 / 默认模板位置（M4-T24）──
+    {
+        using namespace pet::menulayout;
+        QVERIFY(registeredIds().contains(QStringLiteral("proactive_screen")));
+        QVERIFY(registeredIds().contains(QStringLiteral("agent_link")));
+        QCOMPARE(defaultLabel(QStringLiteral("proactive_screen")), QStringLiteral("主动识屏"));
+        QCOMPARE(defaultLabel(QStringLiteral("agent_link")), QStringLiteral("Agent 联动"));
+        const QList<Node> defs = defaultNodes();
+        int idxTools = -1, idxAgent = -1, idxPro = -1;
+        for (int i = 0; i < defs.size(); ++i) {
+            if (defs.at(i).id == QLatin1String("tools_help"))
+                idxTools = i;
+            if (defs.at(i).id == QLatin1String("agent_link"))
+                idxAgent = i;
+            if (defs.at(i).id == QLatin1String("proactive_screen"))
+                idxPro = i;
+        }
+        QVERIFY(idxTools >= 0);
+        QCOMPARE(idxAgent, idxTools + 2);  // tools_help 后隔一条 default.separator-tools
+        QCOMPARE(idxPro, idxTools + 3);
+    }
+
+    // ── 3) 气泡文字缩放（SpeechBubble）──
+    {
+        pet::SpeechBubble bubble;
+        QCOMPARE(bubble.textScalePercent(), 100);
+        bubble.setTextScalePercent(10);
+        QCOMPARE(bubble.textScalePercent(), 50);
+        bubble.setTextScalePercent(1000);
+        QCOMPARE(bubble.textScalePercent(), 300);
+        bubble.setTextScalePercent(100);
+        const QPoint anchor(400, 500);
+        bubble.showText(QStringLiteral("鲸鱼娘的气泡文字缩放测试一条"), anchor, 10000);
+        QVERIFY(bubble.isVisible());
+        const QSize normalSize = bubble.size();
+        const int normalBottom = bubble.geometry().bottom();
+        QVERIFY(qAbs(bubble.geometry().center().x() - anchor.x()) <= 1);
+
+        // 200%：字号 32px、尺寸变大，尾巴尖锚点（底边中心）不动。
+        bubble.setTextScalePercent(200);
+        QCOMPARE(bubble.textScalePercent(), 200);
+        QCOMPARE(bubble.font().pixelSize(), 32);
+        QVERIFY2(bubble.width() > normalSize.width() || bubble.height() > normalSize.height(),
+                 "200% 气泡应比 100% 更大");
+        QCOMPARE(bubble.geometry().bottom(), normalBottom);
+        QVERIFY(qAbs(bubble.geometry().center().x() - anchor.x()) <= 1);
+
+        // 缩回 100%：相同文案尺寸回到基准。
+        bubble.setTextScalePercent(100);
+        QCOMPARE(bubble.size(), normalSize);
+        bubble.dismiss();
+        QVERIFY(!bubble.isVisible());
+    }
+
+    // ── 4) PetWindow：不透明度 / 气泡文字缩放生效 ──
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    {
+        pet::PetWindow window(assets);
+        pet::Config cfg = pet::Config::defaults();
+        cfg.clickSoundEnabled = false;
+        cfg.selfTalkEnabled = false;
+        cfg.petOpacity = 60;
+        cfg.bubbleTextScale = 200;
+        window.applyConfig(cfg);
+        QVERIFY(qAbs(window.windowOpacity() - 0.6) < 0.01);
+        QCOMPARE(window.bubble()->textScalePercent(), 200);
+        cfg.bubbleTextScale = 150;
+        window.applyConfig(cfg);
+        QCOMPARE(window.bubble()->textScalePercent(), 150);
+        cfg.petOpacity = 100;
+        window.applyConfig(cfg);
+        QVERIFY(qAbs(window.windowOpacity() - 1.0) < 0.01);
+    }
+
+    // ── 5) Agent 联动菜单切换的配置写路径（自定义 key 经 cleanAgentLink 保留）──
+    {
+        QJsonObject link;
+        link.insert(QStringLiteral("dsh"), true);
+        link.insert(QStringLiteral("gemini"), true);
+        link.insert(QStringLiteral("custom_agents"), QJsonArray{QJsonObject{
+            {QStringLiteral("key"), QStringLiteral("gemini")},
+            {QStringLiteral("name"), QStringLiteral("Gemini CLI")},
+            {QStringLiteral("path"), QStringLiteral("~/.gemini/ev.jsonl")}}});
+        const QJsonObject cleaned = pet::agentlink::cleanAgentLink(link);
+        QVERIFY(pet::agentlink::agentLinkFlag(cleaned, QStringLiteral("dsh")));
+        QVERIFY(pet::agentlink::agentLinkFlag(cleaned, QStringLiteral("gemini")));
+        QCOMPARE(pet::agentlink::customAgents(cleaned).size(), 1);
+        // 关掉自定义 key：cleanAgentLink 保留 false 值且列表仍在
+        link.insert(QStringLiteral("gemini"), false);
+        const QJsonObject cleaned2 = pet::agentlink::cleanAgentLink(link);
+        QVERIFY(!pet::agentlink::agentLinkFlag(cleaned2, QStringLiteral("gemini")));
+        QCOMPARE(pet::agentlink::customAgents(cleaned2).size(), 1);
+    }
+
+    // ── 6) 设置页：显示区两行随保存带出 ──
+    {
+        pet::Config base = pet::Config::defaults();
+        base.bubbleTextScale = 150;
+        base.petOpacity = 75;
+        pet::SettingsDialog dialog(
+            pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base);
+        pet::Config captured;
+        bool called = false;
+        QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                         [&](const pet::Config &out) {
+                             captured = out;
+                             called = true;
+                         });
+        dialog.accept();
+        QVERIFY(called);
+        QCOMPARE(captured.bubbleTextScale, 150);
+        QCOMPARE(captured.petOpacity, 75);
+    }
 }
 
 QTEST_MAIN(TestCore)

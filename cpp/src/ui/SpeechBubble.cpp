@@ -37,9 +37,10 @@ SpeechBubble::SpeechBubble(QWidget *parent) : QWidget(parent) {
 
 void SpeechBubble::layoutForText() {
     const QFontMetrics fm(font());
-    const QRect bounds = fm.boundingRect(QRect(0, 0, kMaxTextWidth, 10000),
+    const int maxTextWidth = qMax(1, qRound(kMaxTextWidth * m_textScalePercent / 100.0));
+    const QRect bounds = fm.boundingRect(QRect(0, 0, maxTextWidth, 10000),
                                          Qt::TextWordWrap | Qt::AlignLeft, m_text);
-    const int textW = qBound(kMinBubbleWidth - 2 * kPadX, bounds.width(), kMaxTextWidth);
+    const int textW = qBound(kMinBubbleWidth - 2 * kPadX, bounds.width(), maxTextWidth);
     const int textH = qMax(fm.height(), bounds.height());
     m_textRect = QRect(kPadX, kPadY, textW, textH);
     setFixedSize(textW + 2 * kPadX, textH + 2 * kPadY + kTailHeight);
@@ -54,7 +55,25 @@ void SpeechBubble::layoutForImage() {
     setFixedSize(targetW + 2 * kPadX, imgH + 2 * kPadY + kTailHeight);
 }
 
+void SpeechBubble::setTextScalePercent(int percent) {
+    // 旧版 clamp_bubble_text_scale：系数钳 0.5–3.0（50–300%），非法值回落 100。
+    percent = qBound(50, percent, 300);
+    if (percent == m_textScalePercent)
+        return;
+    m_textScalePercent = percent;
+    QFont f = font();
+    f.setPixelSize(qMax(1, qRound(16.0 * m_textScalePercent / 100.0)));
+    setFont(f);
+    if (!m_text.isEmpty()) {
+        layoutForText();
+        if (isVisible() && !m_anchor.isNull())
+            moveAnchor(m_anchor);
+        update();
+    }
+}
+
 void SpeechBubble::moveAnchor(const QPoint &anchorBottomCenter) {
+    m_anchor = anchorBottomCenter;
     QPoint topLeft(anchorBottomCenter.x() - width() / 2, anchorBottomCenter.y() - height());
     if (const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter)) {
         const QRect avail = screen->availableGeometry();
@@ -81,6 +100,7 @@ void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCente
     moveAnchor(anchorBottomCenter);
     show();
     raise();
+    m_anchor = anchorBottomCenter;
     m_elapsed.restart();
     m_hideTimer.start(m_totalMs);
 }
@@ -94,6 +114,7 @@ void SpeechBubble::showImage(const QPixmap &image, const QPoint &anchorBottomCen
     m_text.clear();
     m_image = image;
     m_imageScale = scalePercent;
+    m_anchor = anchorBottomCenter;
     m_totalMs = qMax(200, durationMs);
     m_remainingMs = m_totalMs;
     m_held = false;

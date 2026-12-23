@@ -63,6 +63,8 @@ const QList<ActionInfo> &registryStorage()
         {QStringLiteral("divination_draw"), QStringLiteral("抽支签"), false},
         {QStringLiteral("weather"), QStringLiteral("查看天气"), false},
         {QStringLiteral("weather_cities"), QStringLiteral("天气城市"), false},
+        {QStringLiteral("agent_link"), QStringLiteral("Agent 联动"), false},
+        {QStringLiteral("proactive_screen"), QStringLiteral("主动识屏"), false},
         {QStringLiteral("todo_panel"), QStringLiteral("待办提醒"), false},
         {QStringLiteral("quiet_mode"), QStringLiteral("免打扰"), false},
         {QStringLiteral("memory_trim"), QStringLiteral("回收内存"), false},
@@ -289,6 +291,8 @@ QList<Node> defaultNodes()
          makeAction(QStringLiteral("check_update")),
          makeAction(QStringLiteral("github_project"))}));
     nodes.append(makeSeparator(QStringLiteral("default.separator-tools")));
+    nodes.append(makeAction(QStringLiteral("agent_link")));
+    nodes.append(makeAction(QStringLiteral("proactive_screen")));
     nodes.append(makeAction(QStringLiteral("voice_chime_now")));
     nodes.append(makeAction(QStringLiteral("voice_chime_toggle")));
     nodes.append(makeAction(QStringLiteral("festival_now")));

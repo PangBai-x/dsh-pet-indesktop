@@ -61,6 +61,11 @@ struct Config {
     QString selfTalkImageDir;
     int selfTalkImageChance = 30;   ///< 配图概率 0-100（旧版默认 30）
     int selfTalkImageScale = 100;   ///< 配图显示尺寸 50-300（100 = 默认基准宽）
+    /// 气泡文字缩放（M4-T24，旧版键 bubble_text_scale，50–300 百分比，默认 100）：
+    /// 字号与列宽同一系数等比放大（只作用于文字气泡，配图气泡走 selfTalkImageScale）。
+    int bubbleTextScale = 100;
+    /// 桌宠窗口整体不透明度（M4-T24，旧版键 pet_opacity，10–100 百分比，默认 100 = 不透明）。
+    int petOpacity = 100;
     /// 台词朗读（旧版键 self_talk_speak_enabled，默认关）：点击/自动自言自语
     /// 弹台词时同步朗读（旧版「点击台词朗读」，送报时同一音频通道口径）。
     bool selfTalkSpeakEnabled = false;

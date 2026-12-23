@@ -36,6 +36,11 @@ public:
     void moveAnchor(const QPoint &anchorBottomCenter);
     void dismiss();
 
+    /// 气泡文字缩放（M4-T24，旧版键 bubble_text_scale）：百分比 50–300，100 = 默认。
+    /// 字号与换行宽度同一系数等比放大；对正在显示的文字气泡立即重排并保持锚点。
+    void setTextScalePercent(int percent);
+    int textScalePercent() const { return m_textScalePercent; }
+
     QString text() const { return m_text; }
     bool isHoldingAutoHide() const { return m_held; }
     /// 不暂停时返回当前剩余倒计时（ms），暂停时返回被记住的剩余值。
@@ -60,6 +65,8 @@ private:
 
     QString m_text;
     QRect m_textRect;
+    QPoint m_anchor;           ///< 最近一次的尾巴尖全局坐标（缩放重排后复位用）
+    int m_textScalePercent = 100;
     QPixmap m_image;      ///< 非空 = 配图气泡
     QRect m_imageRect;
     int m_imageScale = 100;

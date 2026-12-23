@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T23：播放速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口（4.4.118）——ClipPlayer 变速 + PetWindow 动态尺寸（底边中心锚定）+ lock_position/shift_drag/drop_gravity/slingshot_enabled + 播放速率/大小/网页版 DeepSeek 菜单 + 设置页新行；M4 余 T9-3 与缺口余项，2026-12-24）
+## 现状（M4-T24：右键「主动识屏」「Agent 联动」子菜单 + 气泡文字缩放 / 桌宠不透明度（4.4.119）——proactive_screen 5 开关 + Agent 联动四内置开关与自定义三级子菜单 + bubble_text_scale / pet_opacity 两键与设置页两行；M4 余 T9-3 与缺口余项，2026-12-24）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -461,6 +461,7 @@ cpp/
 | M4-T21 | 菜单布局编辑器 + 菜单外观：`core/MenuLayout`（版本化节点树/注册表 26 动作/解析与回退契约/旧 section 物化/新默认动作补回/退役动作清洗）+ `core/MenuAppearance`（旧版同名外观 13 字段清洗）+ `UiTheme::menuStyleSheet(theme,appearance)`/`menuFont`（角色主题/浅/深/跟随系统）+ `PetWindow::showContextMenu` 布局驱动重写 + `ui/MenuLayoutEditor`（拖拽树编辑 + 实时预览 + 工具条）+ 设置「菜单」页（外观 + 编排）+ Config 两键；test_core 54 passed | ✅ 4.4.116 |
 | M4-T22 | 台词模式 + Agent 联动本地闭环：`core/PersonaPhrases`（legacy/whale_maid 预设 28 事件嵌入、renderTemplate、PhrasePicker、custom 双层/扁平路由、清洗与迁移）+ `core/AgentLink`（agent_link 清洗、事件归一、AgentEventMonitor：DSH 桥 dsh*.jsonl + 自定义 Agent JSONL 增量 tail + DshStateConverger 边沿）+ AppController 状态→气泡（台词模式）+ 设置「Agent 联动」页（表达风格/自定义台词 JSON/DSH 开关/自定义 Agent 列表）+ Config 三键 | ✅ 4.4.117 |
 | M4-T23 | 显示与拖拽输入小项：`ClipPlayer::setSpeed`（帧间隔实时变速）+ `PetWindow` 动态大小（`displayWidth/Height` 按 `m_scale`、`setPetScale` 底边中心锚定、moveSpace/走动 stride/气泡锚点随尺寸）+ 六配置键 `playback_speed` / `scale` / `lock_position` / `shift_drag` / `drop_gravity` / `slingshot_enabled`（Config + knownKeys +6）+ 右键「播放速率」（1.0x–2.0x 每 0.1）/「大小」（320/461/544/640px）/「打开网页版 DeepSeek」（tools_help 首项）+ 默认模板 character 后插 playback_speed/size + 设置「桌宠大小」/「播放速率」/拖拽四勾选；test_core 57 passed | ✅ 4.4.118 |
+| M4-T24 | 菜单快捷开关与显示小项：右键「主动识屏」子菜单（5 开关 + 打开设置…，仅 Windows；走 `configToggled` → Config 字段 → watcher 热生效）+ 右键「Agent 联动」子菜单（DSH/Claude/Cursor/OpenCode + 自定义联动 Agent 三级子菜单；`agentLinkToggleRequested` → cleanAgentLink → applyAgentLinkConfig + 开启冒泡）+ `MenuLayout` 注册两动作与默认模板 tools 区位置 + `SpeechBubble::setTextScalePercent`（`bubble_text_scale` 50–300%，字号/列宽等比 + 显示中重排保锚点）+ `pet_opacity`（`setWindowOpacity` 10–100%）+ 设置页两行；test_core 58 passed | ✅ 4.4.119 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

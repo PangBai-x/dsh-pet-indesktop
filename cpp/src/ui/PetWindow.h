@@ -158,6 +158,9 @@ signals:
     /// 右键「播放速率 / 大小」子菜单（M4-T23，旧版 build_speed_menu / build_size_menu）。
     void playbackSpeedChangeRequested(double speed);
     void scaleChangeRequested(double scale);
+    /// 右键「Agent 联动」子菜单切换（M4-T24，旧版 add_agent_link_menu / toggle_agent_link）：
+    /// key ∈ dsh/claude/cursor/opencode 或 custom_agents 的 key。
+    void agentLinkToggleRequested(const QString &key, bool on);
     /// 文件拖到桌宠窗口上（M2b-2）：由控制器打开对话窗并按文本/图片分流。
     void filesDropped(const QStringList &paths);
     void clickReactionStarted(const QString &clipName);

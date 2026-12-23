@@ -28,6 +28,7 @@
 #include <cmath>
 #include <functional>
 
+#include "core/AgentLink.h"
 #include "core/ClipPlayer.h"
 #include "core/Feeding.h"
 #include "core/Logging.h"
@@ -152,6 +153,11 @@ void PetWindow::setAudioDuck(bool duck) {
 
 void PetWindow::applyConfig(const Config &cfg) {
     m_cfg = cfg;
+    // 桌宠窗口整体不透明度（M4-T24，旧版 pet_opacity 10–100，100 = 不透明）。
+    setWindowOpacity(qBound(10, cfg.petOpacity, 100) / 100.0);
+    // 气泡文字缩放（M4-T24，旧版 bubble_text_scale 50–300%）。
+    if (m_bubble != nullptr)
+        m_bubble->setTextScalePercent(cfg.bubbleTextScale);
     // 动画播放速率（M4-T23，旧版 playback_speed）：实时作用于解码帧间隔。
     m_player->setSpeed(cfg.playbackSpeed);
     // 显示大小（M4-T23，旧版 scale）：脚底锚定重排窗口尺寸。
@@ -723,6 +729,7 @@ void PetWindow::onClipFailed(const QString &error) {
 SpeechBubble *PetWindow::ensureBubble() {
     if (m_bubble == nullptr) {
         m_bubble = new SpeechBubble(nullptr);
+        m_bubble->setTextScalePercent(m_cfg.bubbleTextScale);
         connect(m_bubble, &SpeechBubble::hidden, this, &PetWindow::onBubbleHidden);
     }
     return m_bubble;
@@ -1353,6 +1360,9 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         available.remove(QStringLiteral("ojingjing"));
 #ifndef Q_OS_WIN
     available.remove(QStringLiteral("memory_trim"));
+    // 主动识屏（M4-T24）：旧版 add_proactive_menu 仅 win32 显示；非 Windows 无
+    // 前景窗口查询，菜单整条不出现。
+    available.remove(QStringLiteral("proactive_screen"));
 #endif
     const menulayout::Resolved resolved = menulayout::resolve(m_cfg.menuLayout, available);
     if (!resolved.diagnostics.isEmpty()) {
@@ -1564,6 +1574,85 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                 connect(removeAct, &QAction::triggered, this, [this, city]() {
                     emit weatherCityRequested(QStringLiteral("remove"), city);
                 });
+            }
+            attachSubmenu(act, sub);
+            return act;
+        }
+        if (id == QLatin1String("proactive_screen")) {
+            // 主动识屏（M4-T24，旧版 add_proactive_menu）：5 个开关 + 打开设置…
+            QAction *act = target->addAction(displayText(node, QStringLiteral("主动识屏")));
+            QMenu *sub = new QMenu(target);
+            auto addSubToggle = [this, sub](const QString &text, bool checked,
+                                            const QString &key) {
+                QAction *item = sub->addAction(text);
+                item->setCheckable(true);
+                item->setChecked(checked);
+                connect(item, &QAction::triggered, this, [this, item, key]() {
+                    emit configToggled(key, item->isChecked());
+                });
+                return item;
+            };
+            addSubToggle(QStringLiteral("开启主动识屏"), m_cfg.proactiveScreenEnabled,
+                         QStringLiteral("proactive_screen_enabled"));
+            addSubToggle(QStringLiteral("鼠标穿透时仍允许主动识屏"),
+                         m_cfg.proactiveScreenAllowMouseThrough,
+                         QStringLiteral("proactive_screen_allow_when_mouse_through"));
+            addSubToggle(QStringLiteral("触发前先兆提示"), m_cfg.proactiveScreenPreCue,
+                         QStringLiteral("proactive_screen_pre_cue"));
+            addSubToggle(QStringLiteral("仅当我闲置时触发"), m_cfg.proactiveScreenRequireIdle,
+                         QStringLiteral("proactive_screen_require_idle"));
+            addSubToggle(QStringLiteral("dry-run 验证模式"), m_cfg.proactiveScreenDryRun,
+                         QStringLiteral("proactive_screen_dry_run"));
+            sub->addSeparator();
+            QAction *openSettingsAct = sub->addAction(QStringLiteral("打开设置…"));
+            connect(openSettingsAct, &QAction::triggered, this,
+                    &PetWindow::settingsRequested);
+            attachSubmenu(act, sub);
+            return act;
+        }
+        if (id == QLatin1String("agent_link")) {
+            // Agent 联动（M4-T24，旧版 add_agent_link_menu）：四内置开关 + 自定义联动
+            // Agent 三级子菜单（name 或 key 显示，当前配置打勾）。
+            QAction *act = target->addAction(displayText(node, QStringLiteral("Agent 联动")));
+            QMenu *sub = new QMenu(target);
+            auto addAgentToggle = [this, sub](const QString &text, bool checked,
+                                              const QString &key) {
+                QAction *item = sub->addAction(text);
+                item->setCheckable(true);
+                item->setChecked(checked);
+                connect(item, &QAction::triggered, this, [this, item, key]() {
+                    emit agentLinkToggleRequested(key, item->isChecked());
+                });
+                return item;
+            };
+            addAgentToggle(QStringLiteral("DeepSeek Harness (DSH)"),
+                           agentlink::agentLinkFlag(m_cfg.agentLink, QStringLiteral("dsh")),
+                           QStringLiteral("dsh"));
+            addAgentToggle(QStringLiteral("Claude Code"),
+                           agentlink::agentLinkFlag(m_cfg.agentLink, QStringLiteral("claude")),
+                           QStringLiteral("claude"));
+            addAgentToggle(QStringLiteral("Cursor"),
+                           agentlink::agentLinkFlag(m_cfg.agentLink, QStringLiteral("cursor")),
+                           QStringLiteral("cursor"));
+            addAgentToggle(QStringLiteral("OpenCode"),
+                           agentlink::agentLinkFlag(m_cfg.agentLink, QStringLiteral("opencode")),
+                           QStringLiteral("opencode"));
+            const QList<agentlink::CustomAgent> custom =
+                agentlink::customAgents(m_cfg.agentLink);
+            if (!custom.isEmpty()) {
+                QMenu *customSub = new QMenu(sub);
+                for (const agentlink::CustomAgent &agent : custom) {
+                    QAction *item = customSub->addAction(
+                        agent.name.isEmpty() ? agent.key : agent.name);
+                    item->setCheckable(true);
+                    item->setChecked(agentlink::agentLinkFlag(m_cfg.agentLink, agent.key));
+                    const QString key = agent.key;
+                    connect(item, &QAction::triggered, this, [this, item, key]() {
+                        emit agentLinkToggleRequested(key, item->isChecked());
+                    });
+                }
+                QAction *customAct = sub->addMenu(customSub);
+                customAct->setText(QStringLiteral("自定义联动 Agent"));
             }
             attachSubmenu(act, sub);
             return act;

@@ -89,6 +89,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
     root.insert(QStringLiteral("self_talk_image_chance"), selfTalkImageChance);
     root.insert(QStringLiteral("self_talk_image_scale"), selfTalkImageScale);
+    root.insert(QStringLiteral("bubble_text_scale"), bubbleTextScale);
+    root.insert(QStringLiteral("pet_opacity"), petOpacity);
     root.insert(QStringLiteral("self_talk_speak_enabled"), selfTalkSpeakEnabled);
     root.insert(QStringLiteral("click_sound_volume"), clickSoundVolume);
     root.insert(QStringLiteral("click_show_self_talk"), clickShowSelfTalk);
@@ -347,6 +349,9 @@ Config Config::fromJson(const QJsonObject &obj) {
             qBound(0, obj.value(QStringLiteral("self_talk_image_chance")).toInt(30), 100);
         cfg.selfTalkImageScale =
             qBound(50, obj.value(QStringLiteral("self_talk_image_scale")).toInt(100), 300);
+        cfg.bubbleTextScale =
+            qBound(50, obj.value(QStringLiteral("bubble_text_scale")).toInt(100), 300);
+        cfg.petOpacity = qBound(10, obj.value(QStringLiteral("pet_opacity")).toInt(100), 100);
         cfg.selfTalkSpeakEnabled =
             obj.value(QStringLiteral("self_talk_speak_enabled")).toBool(false);
     cfg.clickSoundVolume = qBound(0, intOr(obj.value(QStringLiteral("click_sound_volume")), 70), 100);

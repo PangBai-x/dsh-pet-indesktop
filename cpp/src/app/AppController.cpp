@@ -672,6 +672,41 @@ bool AppController::start() {
             qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
         applySettings(next);
     });
+    // 右键「Agent 联动」子菜单（M4-T24，旧版 toggle_agent_link）：写 agent_link 配置 →
+    // 落盘 → 全链回放（applyAgentLinkConfig 重装监视器）；开启时冒泡提示。
+    connect(m_window, &PetWindow::agentLinkToggleRequested, this,
+            [this](const QString &key, bool on) {
+                if (key.trimmed().isEmpty())
+                    return;
+                QJsonObject link = m_config.config().agentLink;
+                link.insert(key, on);
+                Config next = m_config.config();
+                next.agentLink = agentlink::cleanAgentLink(link);
+                m_config.config() = next;
+                if (!m_config.save())
+                    qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+                applySettings(next);
+                if (!on)
+                    return;
+                bool wired = key == QLatin1String("dsh");
+                if (!wired) {
+                    for (const agentlink::CustomAgent &agent :
+                         agentlink::customAgents(next.agentLink)) {
+                        if (agent.key == key) {
+                            wired = true;
+                            break;
+                        }
+                    }
+                }
+                const QString upper = key.toUpper();
+                if (wired)
+                    showBubbleFor(QStringLiteral("已开启 %1 状态联动监听～").arg(upper), 4000);
+                else
+                    showBubbleFor(
+                        QStringLiteral("已开启 %1 状态联动（C++ 版暂只接 DSH 与自定义通道）")
+                            .arg(upper),
+                        4000);
+            });
     connect(m_window, &PetWindow::lookScreenRequested, this, &AppController::lookAtScreen);
     connect(m_window, &PetWindow::screenCaptureRequested, this,
             &AppController::screenCaptureAsk);
@@ -1074,6 +1109,16 @@ void AppController::onConfigToggled(const QString &key, bool value) {
         next.festivalReminderEnabled = value;
     else if (key == QLatin1String("weather_enabled"))
         next.weatherEnabled = value;
+    else if (key == QLatin1String("proactive_screen_enabled"))
+        next.proactiveScreenEnabled = value;
+    else if (key == QLatin1String("proactive_screen_allow_when_mouse_through"))
+        next.proactiveScreenAllowMouseThrough = value;
+    else if (key == QLatin1String("proactive_screen_pre_cue"))
+        next.proactiveScreenPreCue = value;
+    else if (key == QLatin1String("proactive_screen_require_idle"))
+        next.proactiveScreenRequireIdle = value;
+    else if (key == QLatin1String("proactive_screen_dry_run"))
+        next.proactiveScreenDryRun = value;
     else
         return;
     m_config.config() = next;

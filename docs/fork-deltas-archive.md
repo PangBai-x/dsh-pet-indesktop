@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 283 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 284 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -296,6 +296,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T21——菜单布局编辑器 + 菜单外观（4.4.116） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.116 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T22——台词模式（表达风格）+ Agent 联动本地事件闭环（4.4.117） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.117 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T23——播放速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口（4.4.118） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.118 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T24——右键「主动识屏」「Agent 联动」子菜单 + 气泡文字缩放 / 桌宠不透明度（4.4.119） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.119 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2141,6 +2142,20 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（56→57 passed）：`animationSpeedScaleAndDragSwitches`（配置往返 + 脏值夹取/类型不对取默认；菜单注册、默认模板 character→playback_speed→size 顺序、tools_help 首项 deepseek_web；`ClipPlayer` 速率归一/上限/NaN；PetWindow 尺寸与底边中心锚定、applyConfig scale、锁定位置拖不动且松手点击、SHIFT 未按取消拖动与按住可拖、弹弓开关右键瞄准进不去、静止下落 Thrown→Idle 且贴地；设置页新字段保存带出）。
 - **验证**：全量 Release 编译零错；十一套测试 **57/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.18 断言同步）；`cpp/build/deploy` 直接换新 exe（运行中旧实例的 exe 先改名为 `whale-pet-cpp.exe.running`，新 exe 从 deploy-next 拷入；deploy 自检 **99 PASS**、日志版本 `0.15.18`）；安装包 `whale-pet-cpp-0.15.18-setup.exe` 108.1 MB（由 deploy-next 组装：安装包源目录用临时 iss 指向 deploy-next；deploy 与 deploy-next 内容一致，仅 exe 差异）；部署 157.7 MB。
 - **版本/文档**：`4.4.117`→`4.4.118`（C++ `0.15.17`→`0.15.18`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.118。**已知限制**：菜单/设置改播放速率与大小无实时预览；缩放时正在显示的气泡不重排（旧版 `bubble.reflow` 有，C++ 下次冒泡按新锚点）；`edge_probe`「边缘探头」仍未移植（菜单/设置暂无该项）；`drop_gravity` 未做悬空 clip 绑定（与 C++ 单窗口径一致，保持当前动画落地）；`playback_speed` 只改帧间隔，走动位移按帧数不走时间（旧版同口径）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T24——右键「主动识屏」「Agent 联动」子菜单 + 气泡文字缩放 / 桌宠不透明度（4.4.119）**。用户口径：「继续」（缺口清单第 9 项「三个菜单快捷开关」余下的两个 + 零散显示设置；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `add_proactive_menu` / `add_agent_link_menu` / `toggle_agent_link` / `toggle_proactive_enabled` / `set_proactive_option` 与 `bubble_text_scale` / `pet_opacity` 两个现行配置键。
+
+- **右键「主动识屏」子菜单**（动作 `proactive_screen`，旧版 `add_proactive_menu`；仅 Windows 注册到可用集——非 Windows 移出 available，与旧版 `sys.platform == 'win32'` 门一致）：标题「主动识屏」（支持菜单布局别名），子项 5 个可勾开关逐字旧版——开启主动识屏 / 鼠标穿透时仍允许主动识屏 / 触发前先兆提示 / 仅当我闲置时触发 / dry-run 验证模式（当前配置打勾），分隔线后「打开设置…」（发 `settingsRequested`）；点击走 `configToggled` 发 `proactive_screen_enabled` / `proactive_screen_allow_when_mouse_through` / `proactive_screen_pre_cue` / `proactive_screen_require_idle` / `proactive_screen_dry_run` 五个键 → AppController `onConfigToggled` 写对应 `Config` 字段 → 落盘 → `applySettings`（`m_screenWatcher->applyConfig(effectiveProactiveConfig(...))` 热启停；5 个开关不被 preset 覆盖，与旧版同义）。
+- **右键「Agent 联动」子菜单**（动作 `agent_link`，旧版 `add_agent_link_menu`）：标题「Agent 联动」；四个内置可勾项逐字旧版——DeepSeek Harness (DSH) / Claude Code / Cursor / OpenCode（读 `m_cfg.agentLink` 清洗后配置打勾）；`custom_agents` 非空时追加三级子菜单「自定义联动 Agent」（每项 name 缺省用 key，按 `agentLinkFlag` 打勾）。点击发新信号 `agentLinkToggleRequested(key, on)` → AppController 将 `on` 写入 `agentLink[key]` 再经 `cleanAgentLink` 清洗（保留自定义 key、退役键仍丢）→ 落盘 → `applySettings`（`applyAgentLinkConfig` 重装监视器：dsh 开或有自定义列表才启动）；开启时冒泡：dsh / 自定义通道按旧版文案「已开启 <KEY> 状态联动监听～」（4000ms）；claude / cursor / opencode 因监视尚未移植，文案「已开启 <KEY> 状态联动（C++ 版暂只接 DSH 与自定义通道）」（配置照常保存）。
+- **菜单模板/注册表**：`MenuLayout` 注册 `agent_link`「Agent 联动」、`proactive_screen`「主动识屏」；默认模板在 `tools_help` 子菜单后的 `default.separator-tools` 之后依次插入两项（对齐旧版 modern-default-v1 的 tools 区顺序：tools_help → agent_link → proactive_screen → 后续工具项）；旧用户覆写按「后来新增默认动作补回」自动补入。
+- **气泡文字缩放（`bubble_text_scale`，50–300%，默认 100）**：`Config` 新字段 `bubbleTextScale`（读入 `qBound(50, …, 300)`，非数字回 100）；`SpeechBubble::setTextScalePercent`（clamp 50–300；字号 = round(16×percent/100)，换行最大宽 = round(240×percent/100)，同一系数等比放大；记录最近锚点 `m_anchor`，文字气泡正在显示时立即重排并按原尾巴尖锚点复位位置；对配图气泡不生效——配图尺寸仍走 `selfTalkImageScale`）；`PetWindow::applyConfig` 对已有气泡调用、`ensureBubble` 创建时按 `m_cfg.bubbleTextScale` 初始化。
+- **桌宠不透明度（`pet_opacity`，10–100%，默认 100）**：`Config` 新字段 `petOpacity`（读入 `qBound(10, …, 100)`）；`PetWindow::applyConfig` 调 `setWindowOpacity(qBound(10, cfg.petOpacity, 100)/100.0)`（仅主窗，不影响气泡窗）。
+- **配置/导入**：`Config.h/.cpp` + 两键读写与归一；`LegacyConfigImport` knownKeys +2（`bubble_text_scale` / `pet_opacity`）。
+- **设置页**：桌宠行为 → 显示卡在「桌宠大小」后新增「气泡文字缩放」（QSpinBox 50–300%，步进 5）与「不透明度」（QSpinBox 10–100%，步进 5）；保存写回。
+- **测试**：test_core +1（57→58 passed）：`proactiveAgentMenusAndDisplayTweaks`（两键默认/往返/脏值归一 + knownKeys；菜单注册与标签、默认模板 tools_help 后隔一条 default.separator-tools 紧接 agent_link→proactive_screen；SpeechBubble 缩放 clamp、200% 字号 32px/尺寸变大/底边与中心锚点不动、缩回 100% 尺寸复原、dismiss 后隐藏；PetWindow `windowOpacity` 0.6→1.0、bubble scale 200→150 实时生效；自定义 agent key 经 `cleanAgentLink` 开关两面保留；设置页两行保存带出）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **58/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.19 断言同步）；`cpp/build/deploy` 直接更新（旧运行实例已退出，无需隔离目录；自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.19-setup.exe` 108.1 MB；部署 157.8 MB；`ruff` 净。
+- **版本/文档**：`4.4.118`→`4.4.119`（C++ `0.15.18`→`0.15.19`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.119。**已知限制**：主动识屏子菜单非 Windows 不出现（平台观察器本身也只 Win 有前景窗口）；Agent 联动子菜单里 Claude/Cursor/OpenCode 开关只保存配置（对应监视器未移植，开启时气泡已明示）；「打开设置…」打开设置窗默认页（无直达功能页定位）；`bubble_text_scale` 只作用于文字气泡且对隐藏中的气泡留待下次显示；`pet_opacity` 依赖窗口级透明度（多显示器混合 DPI 未真机验）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

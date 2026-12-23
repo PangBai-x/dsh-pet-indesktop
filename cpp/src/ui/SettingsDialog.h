@@ -138,6 +138,9 @@ private:
     QLineEdit *m_funImageDir = nullptr;
     QSpinBox *m_selfTalkImageChance = nullptr;
     QSpinBox *m_selfTalkImageScale = nullptr;
+    // 气泡文字缩放 / 桌宠不透明度（M4-T24，旧版键 bubble_text_scale / pet_opacity）
+    QSpinBox *m_bubbleTextScale = nullptr;
+    QSpinBox *m_petOpacity = nullptr;
     QCheckBox *m_selfTalkSpeak = nullptr;
     QCheckBox *m_dragPhysics = nullptr;
     QComboBox *m_throwStrength = nullptr;

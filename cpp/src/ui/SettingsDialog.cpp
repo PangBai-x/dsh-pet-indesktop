@@ -331,6 +331,22 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             m_petScale->setCurrentIndex(idx >= 0 ? idx : 1);
         }
         displayForm->addRow(QStringLiteral("桌宠大小"), m_petScale);
+
+        // 气泡文字缩放（M4-T24，旧版 bubble_text_scale 50–300%）：字号与换行宽度等比。
+        m_bubbleTextScale = new QSpinBox(displayHost);
+        m_bubbleTextScale->setRange(50, 300);
+        m_bubbleTextScale->setSingleStep(5);
+        m_bubbleTextScale->setSuffix(QStringLiteral(" %"));
+        m_bubbleTextScale->setValue(qBound(50, current.bubbleTextScale, 300));
+        displayForm->addRow(QStringLiteral("气泡文字缩放"), m_bubbleTextScale);
+
+        // 桌宠不透明度（M4-T24，旧版 pet_opacity 10–100%）。
+        m_petOpacity = new QSpinBox(displayHost);
+        m_petOpacity->setRange(10, 100);
+        m_petOpacity->setSingleStep(5);
+        m_petOpacity->setSuffix(QStringLiteral(" %"));
+        m_petOpacity->setValue(qBound(10, current.petOpacity, 100));
+        displayForm->addRow(QStringLiteral("不透明度"), m_petOpacity);
         // 导入角色包（M4-T10-7）：选目录 → 校验 videos/manifest.json → 拷到
         // <userDataDir>/characters/<id> → 重载下拉；角色素材重启加载，保存后提示。
         if (!userDataDir.isEmpty()) {
@@ -1615,6 +1631,8 @@ void SettingsDialog::accept() {
     out.noMove = m_noMove->isChecked();
     out.playbackSpeed = m_playbackSpeed->currentData().toDouble();
     out.scale = m_petScale->currentData().toDouble();
+    out.bubbleTextScale = qBound(50, m_bubbleTextScale->value(), 300);
+    out.petOpacity = qBound(10, m_petOpacity->value(), 100);
     out.lockPosition = m_lockPosition->isChecked();
     out.shiftDrag = m_shiftDrag->isChecked();
     out.dropGravity = m_dropGravity->isChecked();
