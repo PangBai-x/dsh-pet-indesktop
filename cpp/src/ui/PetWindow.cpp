@@ -731,6 +731,8 @@ SpeechBubble *PetWindow::ensureBubble() {
         m_bubble = new SpeechBubble(nullptr);
         m_bubble->setTextScalePercent(m_cfg.bubbleTextScale);
         connect(m_bubble, &SpeechBubble::hidden, this, &PetWindow::onBubbleHidden);
+        // 点普通气泡 → 快捷对话（M4-T25，旧版 _on_speech_bubble_clicked）。
+        connect(m_bubble, &SpeechBubble::clicked, this, &PetWindow::quickChatRequested);
     }
     return m_bubble;
 }

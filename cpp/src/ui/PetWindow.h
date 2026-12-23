@@ -161,6 +161,9 @@ signals:
     /// 右键「Agent 联动」子菜单切换（M4-T24，旧版 add_agent_link_menu / toggle_agent_link）：
     /// key ∈ dsh/claude/cursor/opencode 或 custom_agents 的 key。
     void agentLinkToggleRequested(const QString &key, bool on);
+    /// 点击头顶普通气泡（M4-T25，旧版 _on_speech_bubble_clicked → open_quick_chat）：
+    /// 控制器打开「快速对话」气泡。
+    void quickChatRequested();
     /// 文件拖到桌宠窗口上（M2b-2）：由控制器打开对话窗并按文本/图片分流。
     void filesDropped(const QStringList &paths);
     void clickReactionStarted(const QString &clipName);

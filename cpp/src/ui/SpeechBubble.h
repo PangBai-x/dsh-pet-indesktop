@@ -8,6 +8,8 @@
 #include <QTimer>
 #include <QWidget>
 
+class QMouseEvent;
+
 namespace pet {
 
 /// 头顶气泡（M1：点击自说自话；M3 语音朗读期间暂停自动隐藏沿同一套接口）。
@@ -54,9 +56,13 @@ public:
 signals:
     /// 气泡因超时 / dismiss / 父窗口隐藏而隐藏（上层据此解除点击门禁）。
     void hidden();
+    /// 普通气泡左键点击（M4-T25，旧版 _on_speech_bubble_clicked 口径）：常驻
+    /// （holdAutoHide 暂停中）的交互/告警气泡不发——只有普通气泡可点开快捷对话。
+    void clicked();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void hideEvent(QHideEvent *event) override;
 
 private:

@@ -363,4 +363,30 @@ QString translatePanelStyleSheet(const Theme &theme) {
         .arg(theme.accent, theme.accentDark, theme.accentSoft);
 }
 
+QString quickChatStyleSheet(const Theme &theme) {
+    return QStringLiteral(
+               "QFrame#quickChat { background: transparent; border: none; }"
+               "QLabel#quickChatTitle { color: %2; font-size: 13px; font-weight: 700;"
+               "    background: transparent; }"
+               "QLabel#quickChatHint { color: #8a8f99; font-size: 11px;"
+               "    background: transparent; }"
+               "QLabel#quickChatOutput { color: #22252b; font-size: 13px;"
+               "    background: transparent; }"
+               "QPushButton#quickChatClose { background: transparent; border: none;"
+               "    color: #8a8f99; font-size: 15px; font-weight: 600; padding: 0 4px; }"
+               "QPushButton#quickChatClose:hover { color: #22252b; }"
+               "QPushButton#quickChatOpen { background: #ffffff; border: 1px solid #d9dfeb;"
+               "    border-radius: 8px; color: #3d4350; font-size: 12px; padding: 4px 12px; }"
+               "QPushButton#quickChatOpen:hover { border: 1px solid %1; color: %2; }"
+               "QPushButton#quickChatSend { background: %1; border: none; border-radius: 8px;"
+               "    color: #ffffff; font-size: 12px; font-weight: 600; padding: 6px 14px; }"
+               "QPushButton#quickChatSend:hover { background: %2; }"
+               "QPushButton#quickChatSend:disabled { background: #c9d3e2; }"
+               "QLineEdit#quickChatInput { background: #ffffff; border: 1px solid #d9dfeb;"
+               "    border-radius: 8px; padding: 5px 8px; color: #22252b; font-size: 13px; }"
+               "QLineEdit#quickChatInput:focus { border: 1px solid %1; }"
+               "QLineEdit#quickChatInput:disabled { background: #f4f6fa; color: #9aa1ad; }")
+        .arg(theme.accent, theme.accentDark);
+}
+
 }  // namespace pet::uitheme

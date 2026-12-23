@@ -56,4 +56,16 @@ QString chatStyleSheet(const Theme &theme);
 /// translateCopySecondary / translateClose / translateLang。
 QString translatePanelStyleSheet(const Theme &theme);
 
+/// 快速对话气泡 QSS（M4-T25，旧版 QuickChatBubble 主题化）：卡片自绘，子控件
+/// 走主题色——标题/提示/回复文字、关闭、去聊天窗、发送（主色）、输入框聚焦边。
+/// objectName 约定：quickChat / quickChatTitle / quickChatHint / quickChatOutput /
+/// quickChatClose / quickChatOpen / quickChatSend / quickChatInput。
+QString quickChatStyleSheet(const Theme &theme);
+
+/// 快速对话气泡 QSS（M4-T25，旧版 QuickChatBubble 主题化）：卡片自绘，子控件
+/// 走主题色——标题/提示/回复文字、关闭、去聊天窗、发送（主色）、输入框聚焦边。
+/// objectName 约定：quickChat / quickChatTitle / quickChatHint / quickChatOutput /
+/// quickChatClose / quickChatOpen / quickChatSend / quickChatInput。
+QString quickChatStyleSheet(const Theme &theme);
+
 }  // namespace pet::uitheme

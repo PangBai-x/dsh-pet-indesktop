@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 284 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 285 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -297,6 +297,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T22——台词模式（表达风格）+ Agent 联动本地事件闭环（4.4.117） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.117 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T23——播放速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口（4.4.118） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.118 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T24——右键「主动识屏」「Agent 联动」子菜单 + 气泡文字缩放 / 桌宠不透明度（4.4.119） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.119 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T25——点击气泡「快速对话」（4.4.120） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.120 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2156,6 +2157,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（57→58 passed）：`proactiveAgentMenusAndDisplayTweaks`（两键默认/往返/脏值归一 + knownKeys；菜单注册与标签、默认模板 tools_help 后隔一条 default.separator-tools 紧接 agent_link→proactive_screen；SpeechBubble 缩放 clamp、200% 字号 32px/尺寸变大/底边与中心锚点不动、缩回 100% 尺寸复原、dismiss 后隐藏；PetWindow `windowOpacity` 0.6→1.0、bubble scale 200→150 实时生效；自定义 agent key 经 `cleanAgentLink` 开关两面保留；设置页两行保存带出）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **58/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.19 断言同步）；`cpp/build/deploy` 直接更新（旧运行实例已退出，无需隔离目录；自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.19-setup.exe` 108.1 MB；部署 157.8 MB；`ruff` 净。
 - **版本/文档**：`4.4.118`→`4.4.119`（C++ `0.15.18`→`0.15.19`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.119。**已知限制**：主动识屏子菜单非 Windows 不出现（平台观察器本身也只 Win 有前景窗口）；Agent 联动子菜单里 Claude/Cursor/OpenCode 开关只保存配置（对应监视器未移植，开启时气泡已明示）；「打开设置…」打开设置窗默认页（无直达功能页定位）；`bubble_text_scale` 只作用于文字气泡且对隐藏中的气泡留待下次显示；`pet_opacity` 依赖窗口级透明度（多显示器混合 DPI 未真机验）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T25——点击气泡「快速对话」（4.4.120）**。用户口径：「继续」（缺口清单第 8 项「点击普通气泡弹快捷对话」；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/quick_chat.py` 的 QuickChatBubble + `window._on_speech_bubble_clicked` → `app.open_quick_chat` 口径。
+
+- **`ui/QuickChatBubble.*`**（新文件，加入 `pet_cpp_core`）：无边框圆角卡片浮窗（Tool/Frameless/StaysOnTop/Tool + WA_TranslucentBackground；360px 宽；`paintEvent` 自绘白卡片圆角，旧版 QuickChatBubble 结构）——头部「快速对话」标题 + 状态提示（「思考中…」/「已停止」等）+ 关闭 ×；回复区 QLabel（wordWrap、可选中文本、min60/max220，流式更新）；「去聊天窗」按钮；底部输入框（占位「输入消息，回车发送…」）+ 发送按钮（回车/点击发送；生成中按钮变「停止」发 `stopRequested`）。`showNear(petGlobalRect)` 摆桌宠窗口正上方水平居中、上方空间不足落下方（旧版 `_tail_up` 口径）、夹回屏幕可用区并聚焦输入；`beginReply`（清空回复 + 「思考中…」+ 清空/禁用输入）/ `appendDelta`（累计全文，展示截断 150 字 + 「…（全文见聊天窗）」，对齐旧版 `_REPLY_PREVIEW_LIMIT`/`_REPLY_PREVIEW_SUFFIX`）/ `finishReply(reason)`（completed 清提示；cancelled/空 → 「已停止」；其它 → 「已停止（…）」）/ `showError(message)`（输出区「请求失败：…」+ 恢复输入）；Esc 隐藏；`applyTheme(theme)` 换肤；测试访问器 `busy/replyText/displayText/hintText/input/sendButton/openChatButton/closeButton`。
+- **气泡点击**：`SpeechBubble` 新增信号 `clicked()` + `mouseReleaseEvent`（左键、`!m_held` 且在气泡矩形内 → emit；常驻/交互气泡=holdAutoHide 暂停态点击 no-op，对齐旧版 sticky/interactive 气泡不响应；光标改手型）；`PetWindow::ensureBubble` 连 `clicked` → 新信号 `quickChatRequested()`。
+- **控制器接线**（`AppController`）：`openQuickChat()`（`chat.enabled` 门；懒建单例 `QPointer<QuickChatBubble>`，析构 delete；每次打开 `applyTheme(currentTheme())`；发送前收起头顶气泡 `m_window->bubble()->dismiss()`；`showNear(m_window->frameGeometry())`）；`onQuickChatSend(text)`（空文本忽略；`!chatEnabled` / `!dshEnabled`（`dshNotEnabledMessage()`）/ `m_dsh->isBusy()` 三种失败走 `showError` 且不清输入；否则 `beginReply` + 复用既有 `onChatSend(text, {})`——消息/回合与完整对话窗共用「AI 对话」会话）；`tokenReceived` 非识屏分支追加 `m_quickChat->appendDelta`；`streamFinished` 非识屏分支 `finishReply(reason)`；`streamFailed` 非识屏分支 `showError(message)`；`stopRequested` → `m_dsh->cancelStream()`；`openFullChatRequested` → 隐藏气泡 + `openChat()`；`applySettings` 切角色后同步 `m_quickChat->applyTheme`。
+- **样式**：`UiTheme::quickChatStyleSheet(theme)`（标题/提示/回复文字、关闭、去聊天窗、主题色发送按钮（禁用态灰）、输入框聚焦主题色边与禁用态；objectName：quickChat / quickChatTitle / quickChatHint / quickChatOutput / quickChatClose / quickChatOpen / quickChatSend / quickChatInput）。
+- **测试**：test_core +1（58→59 passed）：`quickChatBubbleAndBubbleClick`（普通气泡鼠标点击发 clicked、hold 常驻气泡点击不发；QuickChatBubble 宽 360、showNear 位于桌宠上方居中且在屏内、发送按钮 trim 信号且自身不清输入、空文本不发、回车发送、beginReply 状态/清输入/禁用、appendDelta 累计且出字清提示、生成中按钮变「停止」发 stopRequested、finishReply completed/cancelled、长文本全文保留展示截断 150 字 + 全文后缀、showError 前缀与恢复输入、去聊天窗信号、Esc 隐藏；PetWindow 点普通气泡 → quickChatRequested、常驻气泡点击不发）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **59/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.20 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.20-setup.exe` 108.1 MB；部署 157.8 MB；`ruff` 净。
+- **版本/文档**：`4.4.119`→`4.4.120`（C++ `0.15.19`→`0.15.20`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.120。**已知限制**：快捷气泡回复为纯文本预览（不渲染 Markdown、无旧版 500 字分页翻页；超 150 字截断并引导去聊天窗）；无旧版「刷新会话/切换角色/捕获子模式」等未在需求内的接口；气泡仅在桌宠窗口上方/下方定位（旧版按可见内容矩形，同义）；发送复用完整对话窗管线，ChatWindow 隐藏时消息仍会记入其「AI 对话」会话（与旧版共用会话历史一致）；气泡打开时原头顶气泡被收起（旧版点后自然超时，差异为立即收起）；未做 obs 真机点击验证（离屏 QTest 已覆盖点击/发送/流式/停止/错误/关闭）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

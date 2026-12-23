@@ -37,6 +37,7 @@ class FunImageWindows;
 class LiveRelay;
 class NotificationPopup;
 class PetWindow;
+class QuickChatBubble;
 class QuietService;
 class MemoryTrimService;
 class SelectionOverlay;class ProactiveScheduler;
@@ -79,6 +80,9 @@ private:
     void saveFacing(const QString &facing);
     void openSettings();
     void openChat();
+    // 快速对话气泡（M4-T25，旧版 quick_chat.py）：点普通气泡弹出，发送走 DSH 管线。
+    void openQuickChat();
+    void onQuickChatSend(const QString &text);
     void showChatWindow(bool syncHistory);
     void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images);
     void onChatReadAloud();
@@ -175,6 +179,7 @@ private:
     SettingsDialog *m_settings = nullptr;
     DshClient *m_dsh = nullptr;
     ChatWindow *m_chat = nullptr;
+    QPointer<QuickChatBubble> m_quickChat;  ///< 快速对话气泡（M4-T25，懒建常驻）
     VoicePlayer *m_player = nullptr;
     VoiceChannel *m_voice = nullptr;
     EdgeTts *m_edgeTts = nullptr;

@@ -1,8 +1,10 @@
 #include "ui/SpeechBubble.h"
 
+#include <QCursor>
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHideEvent>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
@@ -27,6 +29,8 @@ SpeechBubble::SpeechBubble(QWidget *parent) : QWidget(parent) {
     QFont f = font();
     f.setPixelSize(16);
     setFont(f);
+    // 普通气泡可点开快捷对话（M4-T25）：手型光标提示可点。
+    setCursor(Qt::PointingHandCursor);
 
     m_hideTimer.setSingleShot(true);
     connect(&m_hideTimer, &QTimer::timeout, this, [this]() {
@@ -203,6 +207,18 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
     painter.setPen(QColor(42, 54, 70));
     painter.setFont(font());
     painter.drawText(m_textRect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignVCenter, m_text);
+}
+
+void SpeechBubble::mouseReleaseEvent(QMouseEvent *event) {
+    // M4-T25：普通气泡左键点击发 clicked（旧版窗口 _on_speech_bubble_clicked 口径：
+    // 常驻交互/告警气泡——这里以 holdAutoHide 暂停态等价——点击必须 no-op）。
+    if (event->button() == Qt::LeftButton && !m_held &&
+        rect().contains(event->position().toPoint())) {
+        emit clicked();
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
 }
 
 void SpeechBubble::hideEvent(QHideEvent *event) {

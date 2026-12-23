@@ -70,6 +70,8 @@
 #include "ui/FunImageWindow.h"
 #include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
+#include "ui/QuickChatBubble.h"
+#include "ui/SpeechBubble.h"
 #include "ui/SettingsDialog.h"
 #include "ui/TodoPanelDialog.h"
 
@@ -81,6 +83,8 @@ AppController::AppController(LaunchPaths paths, QObject *parent)
 AppController::~AppController() {
     if (m_screenWatcher != nullptr)
         m_screenWatcher->pause();  // 停表 + 作废在飞任务
+    delete m_quickChat;
+    m_quickChat = nullptr;
     delete m_window;  // 析构里先停解码线程、收气泡（shutdown）
     m_window = nullptr;
     if (m_liveRelay != nullptr)
@@ -150,6 +154,7 @@ bool AppController::start() {
     connect(m_window, &PetWindow::quitRequested, qApp, &QCoreApplication::quit);
     connect(m_window, &PetWindow::settingsRequested, this, &AppController::openSettings);
     connect(m_window, &PetWindow::chatRequested, this, &AppController::openChat);
+    connect(m_window, &PetWindow::quickChatRequested, this, &AppController::openQuickChat);
     connect(m_window, &PetWindow::filesDropped, this, &AppController::onFilesDropped);
     connect(qApp, &QCoreApplication::aboutToQuit, m_window, &PetWindow::shutdown);
     m_window->restorePosition(m_config.config().windowPos);
@@ -173,6 +178,8 @@ bool AppController::start() {
             return;
         m_chat->switchSession(m_replyEntry);  // 回复写进回合所属会话（AI/文件识别等）
         m_chat->appendAssistantDelta(text);
+        if (m_quickChat != nullptr && m_quickChat->isVisible())
+            m_quickChat->appendDelta(text);
     });
     connect(m_dsh, &DshClient::tokenReceived, this,
             [this](const QString &text) { m_replyText += text; });
@@ -257,6 +264,8 @@ bool AppController::start() {
         }
         m_chat->finishAssistantReply(reason);
         m_chat->setBusy(false);
+        if (m_quickChat != nullptr && m_quickChat->isVisible())
+            m_quickChat->finishReply(reason);
         qInfo().noquote() << "DSH 回合结束：reason=" << reason;
         if (reason == QLatin1String("completed") && m_replyReader != nullptr &&
             !m_replyText.trimmed().isEmpty()) {
@@ -290,6 +299,8 @@ bool AppController::start() {
         m_replyFromVoice = false;
         m_chat->showError(message);
         m_chat->setBusy(false);
+        if (m_quickChat != nullptr && m_quickChat->isVisible())
+            m_quickChat->showError(message);
         qWarning().noquote() << "DSH 失败：" << message;
     });
     connect(m_dsh, &DshClient::transcribed, this, &AppController::onTranscribed);
@@ -894,6 +905,58 @@ void AppController::openChat() {
     showChatWindow(true);
 }
 
+void AppController::openQuickChat() {
+    // 快速对话气泡（M4-T25，旧版 app.open_quick_chat / _show_quick_chat 口径）：
+    // chat.enabled 门；懒建单例常驻（关闭只 hide）；发送与流式回复复用 DSH 管线。
+    if (m_window == nullptr || m_chat == nullptr || m_dsh == nullptr)
+        return;
+    if (!m_config.config().chatEnabled)
+        return;
+    if (m_quickChat == nullptr) {
+        m_quickChat = new QuickChatBubble(currentTheme());
+        connect(m_quickChat, &QuickChatBubble::sendRequested, this,
+                [this](const QString &text) { onQuickChatSend(text); });
+        connect(m_quickChat, &QuickChatBubble::stopRequested, this, [this]() {
+            if (m_dsh != nullptr)
+                m_dsh->cancelStream();
+        });
+        connect(m_quickChat, &QuickChatBubble::openFullChatRequested, this, [this]() {
+            if (m_quickChat != nullptr)
+                m_quickChat->hide();
+            openChat();
+        });
+    } else {
+        m_quickChat->applyTheme(currentTheme());
+    }
+    // 快捷气泡占据桌宠头顶上方位置：点掉原气泡（旧版点气泡后不再压着输入框）。
+    if (m_window->bubble() != nullptr)
+        m_window->bubble()->dismiss();
+    m_quickChat->showNear(m_window->frameGeometry());
+}
+
+void AppController::onQuickChatSend(const QString &text) {
+    if (m_quickChat == nullptr || m_dsh == nullptr)
+        return;
+    const QString content = text.trimmed();
+    if (content.isEmpty())
+        return;
+    const Config &cfg = m_config.config();
+    if (!cfg.chatEnabled) {
+        m_quickChat->showError(QStringLiteral("AI 对话已关闭（设置 → 功能）"));
+        return;
+    }
+    if (!cfg.dshEnabled) {
+        m_quickChat->showError(dshNotEnabledMessage());
+        return;
+    }
+    if (m_dsh->isBusy()) {
+        m_quickChat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
+        return;
+    }
+    m_quickChat->beginReply(content);
+    onChatSend(content, {});
+}
+
 void AppController::showChatWindow(bool syncHistory) {
     if (m_chat == nullptr)
         return;
@@ -1172,6 +1235,8 @@ void AppController::applySettings(const Config &cfg) {
     // 角色切换后刷新对话窗主题（M4-T11：大肥鱼蓝白 / 小克橙白 / manifest theme_color）。
     if (m_chat != nullptr)
         m_chat->applyTheme(currentTheme());
+    if (m_quickChat != nullptr)
+        m_quickChat->applyTheme(currentTheme());
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
     // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。

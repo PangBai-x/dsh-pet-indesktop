@@ -53,6 +53,7 @@
 #include "ui/TranslatePanel.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
+#include "ui/QuickChatBubble.h"
 #include "ui/SettingsDialog.h"
 #include "ui/SpeechBubble.h"
 
@@ -198,6 +199,8 @@ private slots:
     void animationSpeedScaleAndDragSwitches();
     // M4-T24 主动识屏 / Agent 联动子菜单 + 气泡文字缩放 / 不透明度
     void proactiveAgentMenusAndDisplayTweaks();
+    // M4-T25 点击气泡 → 快速对话气泡
+    void quickChatBubbleAndBubbleClick();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1095,7 +1098,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.19"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.20"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3560,6 +3563,135 @@ void TestCore::proactiveAgentMenusAndDisplayTweaks() {
         QVERIFY(called);
         QCOMPARE(captured.bubbleTextScale, 150);
         QCOMPARE(captured.petOpacity, 75);
+    }
+}
+
+
+void TestCore::quickChatBubbleAndBubbleClick() {
+    // ── 1) SpeechBubble 点击信号：普通气泡发 clicked；常驻（hold）气泡不发 ──
+    {
+        pet::SpeechBubble bubble;
+        QSignalSpy clicked(&bubble, &pet::SpeechBubble::clicked);
+        bubble.showText(QStringLiteral("点我开快捷对话"), QPoint(400, 500), 10000);
+        QVERIFY(bubble.isVisible());
+        const QPoint center(bubble.width() / 2, bubble.height() / 2);
+        QTest::mouseClick(&bubble, Qt::LeftButton, Qt::NoModifier, center);
+        QCOMPARE(clicked.count(), 1);
+        QVERIFY(bubble.holdAutoHide());
+        QTest::mouseClick(&bubble, Qt::LeftButton, Qt::NoModifier, center);
+        QCOMPARE(clicked.count(), 1);  // 常驻/交互气泡点击 no-op
+        bubble.dismiss();
+    }
+
+    // ── 2) QuickChatBubble：定位 / 发送 / 流式预览 / 停止 / 错误 / 去聊天窗 / Esc ──
+    {
+        const pet::uitheme::Theme theme =
+            pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+        pet::QuickChatBubble quick(theme);
+        QCOMPARE(quick.width(), pet::QuickChatBubble::kCardWidth);
+
+        const QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen != nullptr);
+        const QRect avail = screen->availableGeometry();
+        const QRect petRect(avail.center().x() - 230, avail.center().y() - 130, 461, 259);
+        quick.showNear(petRect);
+        QVERIFY(quick.isVisible());
+        QVERIFY2(quick.geometry().bottom() < petRect.top(), "快捷气泡应位于桌宠上方");
+        QVERIFY(qAbs(quick.geometry().center().x() - petRect.center().x()) <= 1);
+        QVERIFY(avail.contains(quick.geometry()));
+
+        // 发送（按钮）：trim 后发信号，气泡自身不清空输入（控制器成功才清）
+        QSignalSpy sendSpy(&quick, &pet::QuickChatBubble::sendRequested);
+        quick.input()->setText(QStringLiteral("  你好  "));
+        QTest::mouseClick(quick.sendButton(), Qt::LeftButton);
+        QCOMPARE(sendSpy.count(), 1);
+        QCOMPARE(sendSpy.at(0).at(0).toString(), QStringLiteral("你好"));
+        QCOMPARE(quick.input()->text(), QStringLiteral("  你好  "));
+        // 空文本不发
+        quick.input()->clear();
+        QTest::mouseClick(quick.sendButton(), Qt::LeftButton);
+        QCOMPARE(sendSpy.count(), 1);
+        // 回车发送
+        quick.input()->setText(QStringLiteral("回车发送"));
+        QTest::keyClick(quick.input(), Qt::Key_Return);
+        QCOMPARE(sendSpy.count(), 2);
+        QCOMPARE(sendSpy.at(1).at(0).toString(), QStringLiteral("回车发送"));
+
+        // 生成流程：beginReply → appendDelta → finishReply
+        quick.beginReply(QStringLiteral("你好"));
+        QVERIFY(quick.busy());
+        QVERIFY(!quick.input()->isEnabled());
+        QVERIFY(quick.input()->text().isEmpty());
+        QCOMPARE(quick.hintText(), QStringLiteral("思考中…"));
+        quick.appendDelta(QStringLiteral("鲸鱼"));
+        quick.appendDelta(QStringLiteral("娘你好"));
+        QCOMPARE(quick.replyText(), QStringLiteral("鲸鱼娘你好"));
+        QCOMPARE(quick.displayText(), QStringLiteral("鲸鱼娘你好"));
+        QVERIFY(quick.hintText().isEmpty());  // 出字后清提示
+        QCOMPARE(quick.sendButton()->text(), QStringLiteral("停止"));
+        // 生成中再点按钮 = 停止（不发 sendRequested）
+        QSignalSpy stopSpy(&quick, &pet::QuickChatBubble::stopRequested);
+        QTest::mouseClick(quick.sendButton(), Qt::LeftButton);
+        QCOMPARE(stopSpy.count(), 1);
+        QCOMPARE(sendSpy.count(), 2);
+        quick.finishReply(QStringLiteral("completed"));
+        QVERIFY(!quick.busy());
+        QVERIFY(quick.input()->isEnabled());
+        QVERIFY(quick.hintText().isEmpty());
+        QCOMPARE(quick.sendButton()->text(), QStringLiteral("发送"));
+
+        // 长回复：全文保留，展示截断 150 字 + 「…（全文见聊天窗）」
+        const QString longText(200, QChar(0x554A));  // 「啊」×200
+        quick.beginReply(QStringLiteral("长"));
+        quick.appendDelta(longText);
+        QCOMPARE(quick.replyText().size(), 200);
+        QVERIFY(quick.displayText().endsWith(QStringLiteral("…（全文见聊天窗）")));
+        QVERIFY(quick.displayText().size() > 150);
+        quick.finishReply(QStringLiteral("cancelled"));
+        QCOMPARE(quick.hintText(), QStringLiteral("已停止"));
+        QVERIFY(!quick.busy());
+
+        // 错误：输出区显「请求失败：…」，输入恢复
+        quick.beginReply(QStringLiteral("再试"));
+        quick.showError(QStringLiteral("DSH 未启用"));
+        QVERIFY(quick.displayText().contains(QStringLiteral("DSH 未启用")));
+        QVERIFY(quick.displayText().startsWith(QStringLiteral("请求失败：")));
+        QVERIFY(!quick.busy());
+        QVERIFY(quick.input()->isEnabled());
+        QVERIFY(quick.hintText().isEmpty());
+
+        // 「去聊天窗」信号
+        QSignalSpy openSpy(&quick, &pet::QuickChatBubble::openFullChatRequested);
+        QTest::mouseClick(quick.openChatButton(), Qt::LeftButton);
+        QCOMPARE(openSpy.count(), 1);
+
+        // Esc 关闭
+        QTest::keyClick(&quick, Qt::Key_Escape);
+        QVERIFY(!quick.isVisible());
+    }
+
+    // ── 3) PetWindow：点普通气泡 → quickChatRequested；常驻气泡不发 ──
+    {
+        const QString assets =
+            QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        pet::PetWindow window(assets);
+        pet::Config cfg = pet::Config::defaults();
+        cfg.clickSoundEnabled = false;
+        cfg.selfTalkEnabled = false;
+        window.applyConfig(cfg);
+        QSignalSpy quickSpy(&window, &pet::PetWindow::quickChatRequested);
+        window.showBubbleNotice(QStringLiteral("点气泡试试"), false, 10000);
+        QVERIFY(window.bubble()->isVisible());
+        const QPoint bubbleCenter(window.bubble()->width() / 2,
+                                  window.bubble()->height() / 2);
+        QTest::mouseClick(window.bubble(), Qt::LeftButton, Qt::NoModifier, bubbleCenter);
+        QCOMPARE(quickSpy.count(), 1);
+
+        window.showBubbleNotice(QStringLiteral("录音中…"), true, 10000);
+        QVERIFY(window.bubble()->isHoldingAutoHide());
+        QTest::mouseClick(window.bubble(), Qt::LeftButton, Qt::NoModifier, bubbleCenter);
+        QCOMPARE(quickSpy.count(), 1);  // 常驻气泡点击 no-op
+        window.bubble()->dismiss();
     }
 }
 
