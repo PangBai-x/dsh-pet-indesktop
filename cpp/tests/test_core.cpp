@@ -19,6 +19,7 @@
 #include "platform/AutoStart.h"
 
 #include <functional>
+#include <limits>
 #include <memory>
 
 #include "core/CharacterLibrary.h"
@@ -32,6 +33,7 @@
 #include "core/Movement.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
+#include "core/QuietMode.h"
 #include "core/Updater.h"
 #include "ui/ChatWindow.h"
 #include "ui/SelectionOverlay.h"
@@ -158,6 +160,8 @@ private slots:
     void physicsSlingshotMath();
     void updaterVersionAndTrust();
     void autoStartRoundTrip();
+    // M4-T18 手动免打扰（QuietMode 纯逻辑 + QuietService 交付确认制）
+    void quietModePureLogicAndService();
     void dshRealServerProbe();
 };
 
@@ -1056,7 +1060,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.12"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.13"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1899,6 +1903,154 @@ void TestCore::dshRealServerProbe() {
     QCOMPARE(finishReason, QStringLiteral("completed"));
     QVERIFY(!tokens.isEmpty());
     qInfo().noquote() << QStringLiteral("真实 DSH 回复：%1").arg(tokens.join(QString()));
+}
+
+void TestCore::quietModePureLogicAndService() {
+    // 常量与档位（旧版 QUIET_MINUTE_CHOICES / DEFAULT_QUIET_MINUTES）
+    QCOMPARE(pet::kQuietDefaultMinutes, 30);
+    QCOMPARE(pet::kQuietQueueLimit, 20);
+    QCOMPARE(pet::kQuietTextLimit, 60);
+    QCOMPARE(pet::kQuietSummaryMs, 9000);
+    QCOMPARE(pet::quietMinuteChoices(), QVector<int>({15, 30, 60, 120}));
+    // normalize：非法/非正/NaN 回落 30；合法取最近档，平局取小
+    QCOMPARE(pet::normalizeQuietMinutes(0.0), 30);
+    QCOMPARE(pet::normalizeQuietMinutes(-5.0), 30);
+    QCOMPARE(pet::normalizeQuietMinutes(std::numeric_limits<double>::quiet_NaN()), 30);
+    QCOMPARE(pet::normalizeQuietMinutes(1.0), 15);
+    QCOMPARE(pet::normalizeQuietMinutes(45.0), 30);
+    QCOMPARE(pet::normalizeQuietMinutes(46.0), 60);
+    QCOMPARE(pet::normalizeQuietMinutes(200.0), 120);
+    // 剩余时间与档位文案
+    QCOMPARE(pet::formatRemaining(0.0), QStringLiteral("00:00"));
+    QCOMPARE(pet::formatRemaining(-3.0), QStringLiteral("00:00"));
+    QCOMPARE(pet::formatRemaining(754.0), QStringLiteral("12:34"));
+    QCOMPARE(pet::formatRemaining(3723.0), QStringLiteral("1:02:03"));
+    QCOMPARE(pet::quietDurationLabel(15), QStringLiteral("15 分钟"));
+    QCOMPARE(pet::quietDurationLabel(60), QStringLiteral("1 小时"));
+    QCOMPARE(pet::quietDurationLabel(120), QStringLiteral("2 小时"));
+    // 汇报文案：1 条 / N 条 + 最近一条（超 60 字截断加省略号）
+    QCOMPARE(pet::quietSummaryText({}), QString());
+    QCOMPARE(pet::quietSummaryText({QStringLiteral("   ")}), QString());
+    QCOMPARE(pet::quietSummaryText({QStringLiteral("报时")}),
+             QStringLiteral("免打扰期间有 1 条提醒：报时"));
+    QCOMPARE(pet::quietSummaryText({QStringLiteral("报时"), QStringLiteral("待办")}),
+             QStringLiteral("免打扰期间有 2 条提醒，最近一条：待办"));
+    const QString longText(80, QChar(0x5B57));
+    const QString longSummary = pet::quietSummaryText({longText});
+    QVERIFY(longSummary.contains(QString(60, QChar(0x5B57)) + QStringLiteral("…")));
+    // 状态类穿透白名单（旧版 alert_survives_suppression 原样口径）
+    QVERIFY(pet::alertSurvivesSuppression(QStringLiteral("approval"), false, false, 3));
+    QVERIFY(pet::alertSurvivesSuppression(QStringLiteral(" AGENT/REQUEST-ERROR "), false, false, 3));
+    QVERIFY(pet::alertSurvivesSuppression(QStringLiteral("lifecycle"), false, false, 3));
+    QVERIFY(!pet::alertSurvivesSuppression(QStringLiteral("watchdog"), false, false, 1));
+    QVERIFY(pet::alertSurvivesSuppression(QStringLiteral("watchdog"), true, false, 1));
+    QVERIFY(pet::alertSurvivesSuppression(QStringLiteral("watchdog"), false, true, 0));
+    QVERIFY(!pet::alertSurvivesSuppression(QStringLiteral("watchdog"), true, true, 2));
+
+    // QuietState（可注入时钟）：开始/重选重新计时/到期/边沿锁存/交付确认
+    double now = 1000.0;
+    pet::QuietState state([&now]() { return now; });
+    QVERIFY(!state.manualActive());
+    QVERIFY(!state.takeReport().has_value());  // 未进过免打扰：无报告
+    QCOMPARE(state.start(15), 900.0);
+    QVERIFY(state.manualActive());
+    QCOMPARE(state.startedMinutes(), 15);
+    QCOMPARE(state.remainingSeconds(), 900.0);
+    QCOMPARE(state.remainingLabel(), QStringLiteral("15:00"));
+    now += 100.0;
+    QCOMPARE(state.remainingLabel(), QStringLiteral("13:20"));
+    state.start(60);  // 重选 = 重新计时
+    QCOMPARE(state.startedMinutes(), 60);
+    QCOMPARE(state.remainingSeconds(), 3600.0);
+    QVERIFY(!state.takeReport().has_value());  // 免打扰中不结算
+    // 暂存队列：单条截 60 字、上限 20 丢最旧
+    state.remember(QString(80, QLatin1Char('a')));
+    QCOMPARE(state.pendingCount(), 1);
+    for (int i = 0; i < 25; ++i)
+        state.remember(QStringLiteral("item-%1").arg(i));
+    QCOMPARE(state.pendingCount(), pet::kQuietQueueLimit);
+    // 提前结束：只停计时不动队列
+    QVERIFY(state.endNow());
+    QVERIFY(!state.manualActive());
+    QCOMPARE(state.pendingCount(), 20);
+    QVERIFY(!state.endNow());  // 已不在免打扰：幂等
+    // 取快照不排空（幂等重试）；确认后才排空
+    const auto snapshot = state.takeReport();
+    QVERIFY(snapshot.has_value());
+    QCOMPARE(snapshot->size(), 20);
+    QCOMPARE(snapshot->first(), QStringLiteral("item-5"));
+    QCOMPARE(snapshot->last(), QStringLiteral("item-24"));
+    QVERIFY(state.reportPending());
+    const auto retry = state.takeReport();
+    QVERIFY(retry.has_value());
+    QCOMPARE(retry->size(), 20);
+    state.ackReport();
+    QCOMPARE(state.pendingCount(), 0);
+    QVERIFY(!state.reportPending());
+    QVERIFY(!state.takeReport().has_value());  // 已确认：这一轮收口
+    // 到期自我结束：边沿已锁存，即使空暂存也出空快照等确认
+    state.start(15);
+    now += 900.0;
+    QVERIFY(!state.manualActive());
+    const auto expired = state.takeReport();
+    QVERIFY(expired.has_value());
+    QVERIFY(expired->isEmpty());
+    state.ackReport();
+    // 全屏等效免打扰：alsoOnFullscreen 判据 + 退出后结算
+    state.reset();
+    state.setFullscreen(true);
+    QVERIFY(state.suppressionActive(true));
+    QVERIFY(!state.suppressionActive(false));
+    QVERIFY(!state.manualActive());
+    QVERIFY(!state.takeReport().has_value());
+    state.setFullscreen(false);
+    const auto fsReport = state.takeReport();
+    QVERIFY(fsReport.has_value());
+    QVERIFY(fsReport->isEmpty());
+    state.ackReport();
+
+    // QuietService：结束立即结算；交付失败保持暂存并在下一拍重试
+    double clock = 0.0;
+    pet::QuietService service({}, [&clock]() { return clock; });
+    QStringList delivered;
+    bool accept = true;
+    service.setDeliverer([&](const QString &text) {
+        delivered.append(text);
+        return accept;
+    });
+    service.startMinutes(15);
+    QVERIFY(service.blocked());
+    QVERIFY(service.manualActive());
+    service.remember(QStringLiteral("第一条"));
+    service.poll();  // 仍在免打扰：不结算
+    QVERIFY(delivered.isEmpty());
+    QCOMPARE(service.state().pendingCount(), 1);
+    QVERIFY(service.endNow());
+    QVERIFY(!service.blocked());
+    QCOMPARE(delivered.size(), 1);
+    QVERIFY(delivered.first().contains(QStringLiteral("第一条")));
+    QCOMPARE(service.state().pendingCount(), 0);
+    QVERIFY(!service.state().reportPending());
+    // 交付失败：暂存原样保留（reportPending），下次 poll 重试成功才排空
+    clock = 10.0;
+    service.startMinutes(30);
+    service.remember(QStringLiteral("第二条"));
+    accept = false;
+    service.endNow();
+    QCOMPARE(delivered.size(), 2);
+    QCOMPARE(service.state().pendingCount(), 1);
+    QVERIFY(service.state().reportPending());
+    accept = true;
+    service.poll();
+    QCOMPARE(delivered.size(), 3);
+    QVERIFY(delivered.last().contains(QStringLiteral("第二条")));
+    QCOMPARE(service.state().pendingCount(), 0);
+    QVERIFY(!service.state().reportPending());
+    // 空队列结束：不打扰用户（不调交付器）
+    service.startMinutes(15);
+    service.endNow();
+    QCOMPARE(delivered.size(), 3);
+    QVERIFY(!service.blocked());
 }
 
 QTEST_MAIN(TestCore)

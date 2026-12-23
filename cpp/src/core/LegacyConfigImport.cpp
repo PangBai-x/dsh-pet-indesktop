@@ -118,6 +118,7 @@ QStringList knownKeys() {
         QStringLiteral("divination_speak"),
         QStringLiteral("divination_hint"),
         QStringLiteral("todo_reminder_enabled"),
+        QStringLiteral("quiet_minutes_default"),
         QStringLiteral("todo_reminder_lead_minutes"),
         QStringLiteral("todo_reminder_speak"),
         QStringLiteral("weather_enabled"),

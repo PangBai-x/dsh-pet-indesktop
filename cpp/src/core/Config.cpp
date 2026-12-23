@@ -3,6 +3,7 @@
 #include "core/DshProtocol.h"
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
+#include "core/QuietMode.h"
 #include "core/Weather.h"
 
 #include <QDir>
@@ -42,6 +43,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("todo_reminder_enabled"), todoReminderEnabled);
     root.insert(QStringLiteral("todo_reminder_lead_minutes"), todoReminderLeadMinutes);
     root.insert(QStringLiteral("todo_reminder_speak"), todoReminderSpeak);
+    root.insert(QStringLiteral("quiet_minutes_default"), quietMinutesDefault);
     root.insert(QStringLiteral("weather_enabled"), weatherEnabled);
     root.insert(QStringLiteral("weather_city"), weatherCity);
     QJsonArray weatherCityArr;
@@ -318,6 +320,8 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.todoReminderLeadMinutes =
         qBound(0, intOr(obj.value(QStringLiteral("todo_reminder_lead_minutes")), 5), 60);
     cfg.todoReminderSpeak = boolOr(QStringLiteral("todo_reminder_speak"), false);
+    cfg.quietMinutesDefault = normalizeQuietMinutes(
+        double(intOr(obj.value(QStringLiteral("quiet_minutes_default")), 30)));
     cfg.weatherEnabled = boolOr(QStringLiteral("weather_enabled"), true);
     cfg.weatherCity = stringOr(QStringLiteral("weather_city"), QString()).trimmed().left(weather::kMaxCityName);
     {

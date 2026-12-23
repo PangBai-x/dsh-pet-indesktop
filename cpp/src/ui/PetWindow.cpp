@@ -31,6 +31,7 @@
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Physics.h"
+#include "core/QuietMode.h"
 #include "platform/AutoStart.h"
 #include "platform/SoundPlayer.h"
 #include "ui/SpeechBubble.h"
@@ -1313,6 +1314,32 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     QAction *divinationAct = menu.addAction(QStringLiteral("抽支签"));
     QAction *weatherAct = menu.addAction(QStringLiteral("查看天气"));
     QAction *todoAct = menu.addAction(QStringLiteral("待办提醒"));
+    // 免打扰（M4-T18，旧版 add_quiet_mode_menu 口径）：四档时长 + 提前结束；
+    // 开启期间标题显示剩余时间、进行中档位标注、提前结束带剩余；未开启时
+    // 「提前结束」置灰而不是整条隐藏（菜单结构不随状态变形）。
+    const bool quietActive = m_quiet != nullptr && m_quiet->manualActive();
+    const int quietStarted = quietActive ? m_quiet->state().startedMinutes() : 0;
+    const QString quietRemaining =
+        quietActive ? m_quiet->state().remainingLabel() : QString();
+    QMenu *quietMenu = menu.addMenu(
+        quietActive ? QStringLiteral("免打扰 · 剩余 %1").arg(quietRemaining)
+                    : QStringLiteral("免打扰"));
+    const int quietDefault = normalizeQuietMinutes(double(m_cfg.quietMinutesDefault));
+    for (int minutes : quietMinuteChoices()) {
+        QString label = quietDurationLabel(minutes);
+        if (minutes == quietDefault)
+            label += QStringLiteral("（默认）");
+        if (quietActive && minutes == quietStarted)
+            label += QStringLiteral(" · 进行中");
+        QAction *act = quietMenu->addAction(label);
+        act->setData(QStringLiteral("quiet:%1").arg(minutes));
+    }
+    quietMenu->addSeparator();
+    QAction *quietEndAct = quietMenu->addAction(
+        quietActive ? QStringLiteral("提前结束（剩余 %1）").arg(quietRemaining)
+                    : QStringLiteral("提前结束"));
+    quietEndAct->setData(QStringLiteral("quiet:end"));
+    quietEndAct->setEnabled(quietActive);
     QMenu *weatherCityMenu = menu.addMenu(QStringLiteral("天气城市"));
     for (const QString &city : m_cfg.weatherCityList) {
         QAction *cityAct = weatherCityMenu->addAction(city);
@@ -1380,6 +1407,12 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         emit todoPanelRequested();
     } else if (picked == weatherAct) {
         emit weatherNowRequested();
+    } else if (picked->parentWidget() == quietMenu) {
+        const QString data = picked->data().toString();
+        if (data == QLatin1String("quiet:end"))
+            emit quietModeEndRequested();
+        else if (data.startsWith(QLatin1String("quiet:")))
+            emit quietModeStartRequested(data.mid(6).toInt());
     } else if (picked->parentWidget() == weatherCityMenu) {
         const QString data = picked->data().toString();
         if (data == QLatin1String("add"))

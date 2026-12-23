@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 277 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 278 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -290,6 +290,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T17——截图提问框选 + 动作条（4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 | R32 / 12-24 · C++ 移植剩余缺口复核（4.4.109–4.4.112 八项清单全部完成后盘点；纯文档登记，不改代码、版本号保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 | R32 / 12-24 · 更正上一条「剩余缺口复核」——剔除已退役/已删功能，给出有入口与代码引用佐证的现行缺口（纯文档更正，版本保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T18——手动免打扰（4.4.113） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.113 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2052,6 +2053,21 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
   7. **角色包清单与分件下载**（设置「角色与素材」页现行挂载 `character_packs_page.build_content`，`library.py`/`pack_download.py` 运行时被引用）：C++ 只有本地 `CharacterLibrary`，无在线包清单/分件下载。
   8. **点击普通气泡弹「快捷对话」**（现行 `window.py` `_on_speech_bubble_clicked` → `open_quick_chat` → `quick_chat.py`）：C++ 点击气泡不弹快捷输入。与完整 AI 对话窗不是一回事，未被删（已删的是 4.4.64 的「AI 对话」全局热键）。
   9. **菜单项里既有的其余小差距与工程收尾**：主动识屏 / Agent 联动 / 免打扰 三个菜单快捷开关项（现行菜单 `proactive_screen`、`agent_link`、`quiet_mode`——C++ 右键菜单还没有这三项快捷开关）；菜单/外观设置细项（菜单字体/密度/透明度、窗口锁定位置/体重倍率等 C++ 设置未列的现行键，逐键对 `modern_settings_dialog.py` 再核后补）；M4-T9-3 工程收尾（包体瘦身后续与三端 CI）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T18——手动免打扰（4.4.113）**。用户口径：「逐个做吧」「请继续完成未完成的任务」（更正后现行缺口清单第 1 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/quiet_mode.py` + `pet/window_alerts.py` 的免打扰门禁与交付确认制汇报。
+
+- **核心 `cpp/src/core/QuietMode.*`**（新文件，已加入 `pet_cpp_core`）：
+  - 纯逻辑：常量 `kQuietDefaultMinutes=30` / `kQuietQueueLimit=20` / `kQuietTextLimit=60` / `kQuietSummaryMs=9000`；`quietMinuteChoices()`（15/30/60/120）；`normalizeQuietMinutes`（非法/非正/NaN 回落 30，合法取最近档、平局取小）；`formatRemaining`（`12:34`/`1:02:03`）；`quietDurationLabel`（`15 分钟`/`1 小时`）；`quietSummaryText`（1 条 / N 条 + 最近一条，超 60 字截断加省略号）；`alertSurvivesSuppression`（旧版白名单 12 类原样：approval/question/interaction 及 resolved、lifecycle、turn/end、task_complete、execution/failed、agent/request-error、session/end；或 sticky/buttons 且 priority≤1）。
+  - `QuietState`（时钟可注入秒数）：手动档开始/重选重新计时、到期自我结束、入场即锁 `_entered` 边沿（首拍前结束也汇报得出去）；`setFullscreen` 全屏等效（接口留，C++ 尚无全屏自动隐藏调用方）；`suppressionActive(alsoOnFullscreen)` 唯一判据；`remember` 截 60 字、上限 20 丢最旧；`takeReport` 取快照不排空（幂等重试）、`ackReport` 确认才排空；`endNow` 只停计时不动队列。
+  - `QuietService`（QObject）：`alsoOnFullscreen` 判据回调、`setDeliverer` 交付器（返回是否真交付）、1Hz QTimer 仅活动/待确认/有待汇报时运行（空闲零常驻）、`poll()` 交付确认制（deliverer 返回 true 才 `ackReport`，失败保持暂存重试）、`stateChanged` 信号；`endNow`/`setFullscreen` 走 `onStateEdge` 立即结算一次。
+- **配置**：`Config.h/.cpp` 加 `quietMinutesDefault`（旧平铺键 `quiet_minutes_default`，读入经 `normalizeQuietMinutes` 归一）；`LegacyConfigImport.cpp` knownKeys 加入该键；`Config.cpp` 补 `#include "core/QuietMode.h"`。运行态不落盘（旧版 issue #208：免打扰是进程级意图）。
+- **主动播报门**：`ProactiveScheduler` 新增 `setQuietDeferHandler`，在 `tickChime` / `tickFestival` / `catchUpFestival` / `sayChimeNow` / `remindFestivalNow` 五处入口接门——被拦则返回 true 吞掉本次气泡与语音（槽位已盖，退出不补播），文本交 AppController 进暂存队列；手动抽签（交互应答）不拦。
+- **右键菜单 `PetWindow`**：在「待办提醒」后新增「免打扰」子菜单（对齐旧版 `add_quiet_mode_menu`）——标题进行中显示 `免打扰 · 剩余 <remaining>`；四档文案 `15 分钟` / `30 分钟（默认）` / `1 小时` / `2 小时`，默认档由 `quietMinutesDefault` 归一标注、进行中档追加 ` · 进行中`；分隔线后「提前结束（剩余 <remaining>）」/「提前结束」，未开启时置灰不隐藏（菜单结构不随状态变形）；`setQuietService` 注入运行态现场读剩余时间；新增信号 `quietModeStartRequested(int)` / `quietModeEndRequested()`，用 data 键路由（`quiet:<minutes>` / `quiet:end`）。
+- **AppController 接线**：建 `QuietService` 并注入 PetWindow；`setDeliverer` = `showBubbleNotice(summary, false, kQuietSummaryMs)` 返回 true（窗口存在即视为交付）；`m_proactive->setQuietDeferHandler`（blocked → remember → true）；菜单信号接 `onQuietStart`（startMinutes + 日志）/`onQuietEnd`（endNow + 日志）；**待办提醒** `onTodoTick` 被拦时 remember 并 `continue`（气泡与朗读一并压住）；**主动识屏答复** `streamFinished` 的 `proactive` 分支被拦时 remember、不冒泡、不投喂朗读，但会话同步与 `finishRequest(true)` 照常；先兆提示（「让我看看……」）与用户手动触发的看看屏幕/截图提问气泡刻意不拦（旧版口径）。
+- **测试**（test_core **43 passed / 1 skipped**，+1 用例 `quietModePureLogicAndService`）：常量/档位/归一化（含平局与 NaN）/剩余时间与档位文案/汇报文案截断/穿透白名单；`QuietState` 注入时钟验证重选重新计时、暂存截断与上限丢最旧（保留 item-5..24）、`endNow` 不动队列、取快照幂等重试与确认排空、到期空快照、全屏等效与退出结算；`QuietService` 结束立即结算、交付失败保持暂存待重试、空队列结束不调交付器。
+- **验证**：全量 Release 编译零错（仅既有 `QAction::parentWidget` 弃用警告）；十一套测试 **43/9/12/11/13/16/12/15/14/9/11** 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 **99 PASS**（0.15.13）。
+- **版本/文档**：`4.4.112`→`4.4.113`（C++ `0.15.12`→`0.15.13`；未发布 Release）；台账 R32 追加。**已知限制**：C++ 尚无「全屏时自动隐藏」（`auto_hide_fullscreen`）功能，故全屏等效免打扰目前只有接口/状态机与测试，无真实全屏触发源；免打扰期间已入队但未播放的语音（`ProactiveScheduler` 待播槽）未在免打扰生效瞬间掐断（下一拍前已播则照旧，旧版 chime_service 会静音当前播报）；设置页暂无「默认免打扰时长」行（旧版设置页同样已无免打扰行，只在菜单标注「（默认）」）；主动识屏答复被拦时同时跳过朗读（旧版只拦 bubble，朗读侧另有 respect_quiet 语义，C++ 统一按普通提醒压住）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

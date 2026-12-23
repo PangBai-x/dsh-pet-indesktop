@@ -22,6 +22,7 @@ class QTimer;
 namespace pet {
 
 class ClipPlayer;
+class QuietService;
 class SpeechBubble;
 
 /// 桌宠主窗（M2a）：
@@ -103,6 +104,10 @@ public:
     /// 当前头顶气泡控件（首次访问时创建）。
     SpeechBubble *bubble();
 
+    /// 免打扰运行态来源（M4-T18，进程级，不随窗口拥有）：右键「免打扰」子菜单
+    /// 现场读取进行中档位/剩余时间；空 = 未接（菜单仍显示四档，提前结束置灰）。
+    void setQuietService(QuietService *service) { m_quiet = service; }
+
 signals:
     /// 拖动结束 / 移动到位 / 抛掷落地 /「回到右下角」后位置有变，由控制器落盘。
     void positionCommitted(QPoint pos);
@@ -126,6 +131,9 @@ signals:
     void weatherCityRequested(const QString &command, const QString &name);
     /// 右键菜单「待办提醒」（M4-T12c）。
     void todoPanelRequested();
+    /// 右键「免打扰」子菜单（M4-T18）：选档开始（分钟，15/30/60/120）/ 提前结束。
+    void quietModeStartRequested(int minutes);
+    void quietModeEndRequested();
     /// 右键「桌宠控制/功能」里的开关切换（M4-T11R 对齐旧版菜单：键名沿用
     /// 旧 config 平铺键，控制器改配置落盘并回放）。
     void configToggled(const QString &key, bool value);
@@ -223,6 +231,7 @@ private:
     QString m_userDataDir;  ///< 用户角色包根（M4-T10-7；CharacterLibrary 搜索顺序第一位）
     QPixmap m_icon;
     Config m_cfg;
+    QuietService *m_quiet = nullptr;  ///< 免打扰运行态（M4-T18，控制器注入，不拥有）
     CharacterLibrary m_library;
     ClipPlayer *m_player = nullptr;
     SpeechBubble *m_bubble = nullptr;

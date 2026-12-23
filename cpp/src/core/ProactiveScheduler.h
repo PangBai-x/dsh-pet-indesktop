@@ -42,6 +42,9 @@ public:
     const Config &config() const { return m_cfg; }
     void setVoiceChannel(VoiceChannel *voice);
     void setBubbleHandler(BubbleFn fn);
+    /// 免打扰门（M4-T18）：参数为本次普通提醒文案；返回 true 表示正处于免打扰
+    /// （回调里已把文案转存暂存队列），调度器跳过冒泡与语音播报。未设置则不拦。
+    void setQuietDeferHandler(std::function<bool(const QString &text)> fn);
 
     void start();
     void stop();
@@ -105,6 +108,7 @@ private:
     DivinationConfig m_divinationCfg;
     VoiceChannel *m_voice = nullptr;
     BubbleFn m_bubble;
+    std::function<bool(const QString &)> m_quietDefer;
     std::function<QDateTime()> m_now;
 
     QTimer m_tickTimer;

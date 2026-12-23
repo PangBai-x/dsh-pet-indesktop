@@ -47,6 +47,7 @@
 #include "core/ProactiveScheduler.h"
 #include "core/ProactiveScreen.h"
 #include "core/ProactiveWatcher.h"
+#include "core/QuietMode.h"
 #include "core/TodoReminder.h"
 #include "core/ReplySpeechReader.h"
 #include "core/Updater.h"
@@ -199,12 +200,19 @@ bool AppController::start() {
                     releaseBubbleHold();
                     const int duration =
                         std::max(6000, std::min(20000, 4000 + int(text.size()) * 150));
-                    showBubbleFor(text, duration);
+                    // 免打扰（M4-T18）：主动识屏答复属普通气泡——被拦则不冒也不
+                    // 念（不投喂朗读），回复全文进暂存队列，结束后统一汇报；会话
+                    // 记录与陪伴记忆照常落（旧版 proactive 只拦 bubble 口径）。
+                    const bool quietBlocked = m_quiet != nullptr && m_quiet->blocked();
+                    if (quietBlocked)
+                        m_quiet->remember(text);
+                    else
+                        showBubbleFor(text, duration);
                     m_chat->switchSession(entry);
                     m_chat->appendUserMessage(proactive::buildSyncMarker(
                         m_visionProcess, m_visionActivity));
                     m_chat->appendAssistantMessage(text);
-                    if (m_replyReader != nullptr) {
+                    if (m_replyReader != nullptr && !quietBlocked) {
                         const QString sessionId =
                             m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
                         m_replyReader->feed(text, sessionId, entry);
@@ -436,12 +444,34 @@ bool AppController::start() {
     connect(m_chat, &ChatWindow::readAloudRequested, this, &AppController::onChatReadAloud);
     connect(m_chat, &ChatWindow::stopReadRequested, this, &AppController::onChatStopRead);
 
+    // 手动免打扰（M4-T18，旧版 quiet_mode.py）：进程级运行态、不落盘；唯一持久
+    // 配置是默认档位 quiet_minutes_default（右键菜单只读标注「（默认）」）。
+    // 普通提醒在免打扰期间进暂存队列（上限 20、单条截 60 字），结束（到期/提前）
+    // 后由 1Hz 轮询表汇报；交付确认制：气泡真的交付出去了才排空，失败保持重试。
+    m_quiet = new QuietService({}, {}, this);
+    m_quiet->setDeliverer([this](const QString &text) {
+        if (m_window == nullptr)
+            return false;
+        m_window->showBubbleNotice(text, false, kQuietSummaryMs);
+        return true;
+    });
+    if (m_window != nullptr)
+        m_window->setQuietService(m_quiet);
+
     // 主动播报与唤醒（M3c-1）：报时 / 节日提醒 / 每日一签 / 主动唤醒取件。
     m_proactive = new ProactiveScheduler(this);
     m_proactive->setVoiceChannel(m_voice);
     m_proactive->setBubbleHandler([this](const QString &text, int durationMs) {
         if (m_window != nullptr)
             m_window->showBubbleNotice(text, false, durationMs);
+    });
+    // 免打扰门（M4-T18）：报时/节日提醒属普通提醒——被拦则进暂存并吞掉本次呈现。
+    m_proactive->setQuietDeferHandler([this](const QString &text) {
+        if (m_quiet != nullptr && m_quiet->blocked()) {
+            m_quiet->remember(text);
+            return true;
+        }
+        return false;
     });
     m_proactive->setConfig(m_config.config());
     connect(m_proactive, &ProactiveScheduler::divinationStateChanged, this,
@@ -475,6 +505,8 @@ bool AppController::start() {
     connect(m_window, &PetWindow::weatherCityRequested, this,
             &AppController::onWeatherCityCommand);
     connect(m_window, &PetWindow::todoPanelRequested, this, &AppController::openTodoPanel);
+    connect(m_window, &PetWindow::quietModeStartRequested, this, &AppController::onQuietStart);
+    connect(m_window, &PetWindow::quietModeEndRequested, this, &AppController::onQuietEnd);
 
     // live 桌宠半表达侧（M4-T10-6）：三窗轮询 + 仲裁 + 呈现。呈现 = 头顶气泡
     // （来源徽标前缀，分源配色 SpeechBubble 暂不支持，记已知限制）+ 朗读投喂
@@ -1237,12 +1269,34 @@ void AppController::onTodoTick() {
     }
     for (const todo::TodoFire &fire : fires) {
         const QString text = todo::fireText(fire);
+        if (m_quiet != nullptr && m_quiet->blocked()) {
+            // 免打扰（M4-T18）：待办提醒属普通提醒——气泡与朗读一并压住，提醒
+            // 文本进暂存队列，结束（到期/提前）后统一汇报（旧版 todo/reminder.py）。
+            m_quiet->remember(text);
+            qInfo().noquote() << "待办提醒：免打扰暂存" << fire.title << fire.phase;
+            continue;
+        }
         showBubbleFor(text, 8000);
         qInfo().noquote() << "待办提醒：" << fire.title << fire.phase;
         if (cfg.todoReminderSpeak && m_voice != nullptr)
             m_voice->speak(text, QString(), QStringLiteral("pet-ai"),
                            QStringLiteral("待办提醒"));
     }
+}
+
+void AppController::onQuietStart(int minutes) {
+    if (m_quiet == nullptr)
+        return;
+    m_quiet->startMinutes(minutes);  // 重选重新计时（旧版 QuietState.start 同口径）
+    qInfo().noquote() << "免打扰：开始" << quietDurationLabel(minutes);
+}
+
+void AppController::onQuietEnd() {
+    if (m_quiet == nullptr)
+        return;
+    // 只停计时；QuietService 立即结算一次（有暂存则汇报，空暂存则确认排空）。
+    m_quiet->endNow();
+    qInfo().noquote() << "免打扰：提前结束";
 }
 
 void AppController::openTodoPanel() {

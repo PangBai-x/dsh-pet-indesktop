@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.12
+    VERSION 0.15.13
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -145,6 +145,8 @@ add_library(pet_cpp_core STATIC
     src/core/Divination.h
     src/core/ProactiveScheduler.cpp
     src/core/ProactiveScheduler.h
+    src/core/QuietMode.cpp
+    src/core/QuietMode.h
     src/core/OcrService.cpp
     src/core/TodoReminder.cpp
     src/core/Weather.cpp

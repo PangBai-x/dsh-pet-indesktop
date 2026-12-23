@@ -49,6 +49,10 @@ void ProactiveScheduler::setBubbleHandler(BubbleFn fn) {
     m_bubble = std::move(fn);
 }
 
+void ProactiveScheduler::setQuietDeferHandler(std::function<bool(const QString &text)> fn) {
+    m_quietDefer = std::move(fn);
+}
+
 void ProactiveScheduler::start() {
     if (m_running)
         return;
@@ -119,8 +123,12 @@ void ProactiveScheduler::tickChime(const QDateTime &when) {
     m_chimeFiredSlot = slot;
     ++m_chimeFires;
     const QString sentence = buildChimeSentence(when, m_chimeCfg);
+    const QString bubbleText = buildChimeBubbleSentence(when, m_chimeCfg);
+    // 免打扰（M4-T18）：普通提醒压下并转存暂存，结束后统一汇报（槽位已盖，退出不补播）。
+    if (m_quietDefer && m_quietDefer(bubbleText.isEmpty() ? sentence : bubbleText))
+        return;
     if (m_chimeCfg.showBubble && m_bubble)
-        m_bubble(buildChimeBubbleSentence(when, m_chimeCfg), 8000);
+        m_bubble(bubbleText, 8000);
     speak(sentence, QStringLiteral("报时"));
     emit chimeSpoken(sentence);
 }
@@ -138,6 +146,8 @@ void ProactiveScheduler::tickFestival(const QDateTime &when) {
     if (text.isEmpty())
         return;
     ++m_festivalFires;
+    if (m_quietDefer && m_quietDefer(text))
+        return;
     if (m_bubble)
         m_bubble(text, 12000);
     if (m_festivalCfg.speak)
@@ -158,6 +168,8 @@ void ProactiveScheduler::catchUpFestival() {
     if (text.isEmpty())
         return;
     ++m_festivalFires;
+    if (m_quietDefer && m_quietDefer(text))
+        return;
     if (m_bubble)
         m_bubble(text, 12000);
     if (m_festivalCfg.speak)
@@ -181,8 +193,11 @@ void ProactiveScheduler::sayChimeNow() {
     const QDateTime when = now();
     const QString sentence = buildChimeSentence(when, m_chimeCfg);
     ++m_chimeFires;
+    const QString bubbleText = buildChimeBubbleSentence(when, m_chimeCfg);
+    if (m_quietDefer && m_quietDefer(bubbleText.isEmpty() ? sentence : bubbleText))
+        return;
     if (m_chimeCfg.showBubble && m_bubble)
-        m_bubble(buildChimeBubbleSentence(when, m_chimeCfg), 8000);
+        m_bubble(bubbleText, 8000);
     speak(sentence, QStringLiteral("报时"));
     emit chimeSpoken(sentence);
 }
@@ -193,6 +208,8 @@ void ProactiveScheduler::remindFestivalNow() {
     if (text.isEmpty())
         text = noFestivalText();
     ++m_festivalFires;
+    if (m_quietDefer && m_quietDefer(text))
+        return;
     if (m_bubble)
         m_bubble(text, 12000);
     if (m_festivalCfg.speak)

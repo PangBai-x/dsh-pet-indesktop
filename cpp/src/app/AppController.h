@@ -34,6 +34,7 @@ class FunImageWindows;
 class LiveRelay;
 class NotificationPopup;
 class PetWindow;
+class QuietService;
 class SelectionOverlay;class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
@@ -133,6 +134,9 @@ private:
     // 待办提醒（M4-T12c）：30s tick 推进触发 + 面板保存入口。
     void onTodoTick();
     void openTodoPanel();
+    // 手动免打扰（M4-T18）：右键子菜单选档开始 / 提前结束（进程级运行态，不落盘）。
+    void onQuietStart(int minutes);
+    void onQuietEnd();
     // 主动播报与唤醒（M3c-1）：主动唤醒取件呈现（气泡 + 按「念出回复」投喂朗读）。
     void onProactiveItems(const QList<pet::ProactiveItem> &items);
     // 桌面通知（M4-T10-2）：右下角自绘气泡（自启失效清理 / 更新提示等）。
@@ -156,6 +160,7 @@ private:
     VoiceChannel *m_voice = nullptr;
     EdgeTts *m_edgeTts = nullptr;
     ProactiveScheduler *m_proactive = nullptr;
+    QuietService *m_quiet = nullptr;  ///< 手动免打扰（M4-T18，进程级运行态）
     std::function<void(bool, const QString &, const QString &)> m_voiceFallbackDone;
     ReplySpeechReader *m_replyReader = nullptr;
     RawInputHotkeys *m_hotkeys = nullptr;
