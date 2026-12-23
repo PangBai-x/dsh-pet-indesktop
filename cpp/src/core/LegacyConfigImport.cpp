@@ -65,6 +65,7 @@ QStringList knownKeys() {
         QStringLiteral("click_through"),
         QStringLiteral("click_sound_enabled"),
         QStringLiteral("click_sound_volume"),
+        QStringLiteral("click_sound_pack"),
         QStringLiteral("click_show_self_talk"),
         QStringLiteral("menu_easter_egg_enabled"),
         QStringLiteral("menu_easter_egg_image_dir"),

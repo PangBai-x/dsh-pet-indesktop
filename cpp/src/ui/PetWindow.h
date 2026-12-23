@@ -279,7 +279,6 @@ private:
     bool m_clickReactionActive = false;
     bool m_clickBubbleActive = false;
     int m_lastClickIndex = -1;
-    QString m_clickSoundPath;
 
     // 动作池与朝向 / 计划
     QString m_lastAnim;

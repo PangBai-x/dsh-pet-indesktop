@@ -102,6 +102,8 @@ bool parseWav(const QByteArray &raw, WavData *out, QString *error) {
 /// 按音量缩放 16-bit 样本（0 = 静音，100 = 原声）。
 QByteArray scalePcm16(const QByteArray &pcm, int volumePercent) {
     const int volume = qBound(0, volumePercent, 100);
+    if (volume == 100)
+        return pcm;
     QByteArray out = pcm;
     const int samples = pcm.size() / 2;
     auto *dst = reinterpret_cast<uchar *>(out.data());
@@ -119,6 +121,8 @@ struct WaveOutState {
     WAVEHDR header{};
     char *buffer = nullptr;
     bool prepared = false;
+    int sampleRate = 0;  // 当前设备输出格式（变化时关闭重开）
+    int channels = 0;
 
     void close() {
         if (device != nullptr) {
@@ -133,6 +137,8 @@ struct WaveOutState {
         delete[] buffer;
         buffer = nullptr;
         header = WAVEHDR{};
+        sampleRate = 0;
+        channels = 0;
     }
 };
 
@@ -145,38 +151,28 @@ struct WaveOutCleanup {
     ~WaveOutCleanup() { waveState().close(); }
 };
 
-#endif  // Q_OS_WIN
-
-}  // namespace
-
-bool SoundPlayer::playWav(const QString &absolutePath, int volumePercent) {
-    if (absolutePath.isEmpty() || !QFileInfo::exists(absolutePath))
+/// 播放一段 16-bit 小端交错 PCM（采样率/声道与设备当前格式不同会重开设备）。
+bool playPcm16Win(const QByteArray &pcm, int sampleRate, int channels, int volumePercent) {
+    if (pcm.isEmpty() || sampleRate <= 0 || channels < 1 || channels > 2 ||
+        (pcm.size() % 2) != 0)
         return false;
-#ifdef Q_OS_WIN
+
     static WaveOutCleanup cleanup;  // 进程退出时释放设备
     Q_UNUSED(cleanup);
 
-    QFile file(absolutePath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        qWarning().noquote() << "音效文件无法打开：" << absolutePath << file.errorString();
-        return false;
-    }
-    const QByteArray raw = file.readAll();
-    WavData wav;
-    QString error;
-    if (!parseWav(raw, &wav, &error)) {
-        qWarning().noquote() << "音效格式无法播放：" << absolutePath << error;
-        return false;
-    }
-
     WaveOutState &state = waveState();
+    if (state.device != nullptr &&
+        (state.sampleRate != sampleRate || state.channels != channels)) {
+        // 切换音源（如 内置默认包 ↔ 小黄鸭包）采样格式不同：关掉旧设备重开。
+        state.close();
+    }
     if (state.device == nullptr) {
         WAVEFORMATEX format{};
         format.wFormatTag = WAVE_FORMAT_PCM;
-        format.nChannels = static_cast<WORD>(wav.channels);
-        format.nSamplesPerSec = static_cast<DWORD>(wav.sampleRate);
+        format.nChannels = static_cast<WORD>(channels);
+        format.nSamplesPerSec = static_cast<DWORD>(sampleRate);
         format.wBitsPerSample = 16;
-        format.nBlockAlign = static_cast<WORD>(wav.channels * 2);
+        format.nBlockAlign = static_cast<WORD>(channels * 2);
         format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
         format.cbSize = 0;
         const MMRESULT openResult =
@@ -186,6 +182,8 @@ bool SoundPlayer::playWav(const QString &absolutePath, int volumePercent) {
             qWarning() << "音效设备打开失败（waveOutOpen=" << openResult << "）";
             return false;
         }
+        state.sampleRate = sampleRate;
+        state.channels = channels;
     }
 
     // 顶掉上一声：reset 后再 unprepare/释放旧缓冲，避免驱动仍引用已释放内存。
@@ -198,7 +196,7 @@ bool SoundPlayer::playWav(const QString &absolutePath, int volumePercent) {
     state.buffer = nullptr;
     state.header = WAVEHDR{};
 
-    const QByteArray scaled = scalePcm16(wav.pcm, volumePercent);
+    const QByteArray scaled = scalePcm16(pcm, volumePercent);
     state.buffer = new char[static_cast<size_t>(scaled.size())];
     memcpy(state.buffer, scaled.constData(), static_cast<size_t>(scaled.size()));
     state.header.lpData = state.buffer;
@@ -219,7 +217,43 @@ bool SoundPlayer::playWav(const QString &absolutePath, int volumePercent) {
         return false;
     }
     return true;
+}
+
+#endif  // Q_OS_WIN
+
+}  // namespace
+
+bool SoundPlayer::playWav(const QString &absolutePath, int volumePercent) {
+    if (absolutePath.isEmpty() || !QFileInfo::exists(absolutePath))
+        return false;
+#ifdef Q_OS_WIN
+    QFile file(absolutePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qWarning().noquote() << "音效文件无法打开：" << absolutePath << file.errorString();
+        return false;
+    }
+    const QByteArray raw = file.readAll();
+    WavData wav;
+    QString error;
+    if (!parseWav(raw, &wav, &error)) {
+        qWarning().noquote() << "音效格式无法播放：" << absolutePath << error;
+        return false;
+    }
+    return playPcm16Win(wav.pcm, wav.sampleRate, wav.channels, volumePercent);
 #else
+    Q_UNUSED(volumePercent);
+    return false;
+#endif
+}
+
+bool SoundPlayer::playPcm(const QByteArray &pcm16, int sampleRate, int channels,
+                          int volumePercent) {
+#ifdef Q_OS_WIN
+    return playPcm16Win(pcm16, sampleRate, channels, volumePercent);
+#else
+    Q_UNUSED(pcm16);
+    Q_UNUSED(sampleRate);
+    Q_UNUSED(channels);
     Q_UNUSED(volumePercent);
     return false;
 #endif

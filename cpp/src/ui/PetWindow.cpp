@@ -30,6 +30,7 @@
 
 #include "core/AgentLink.h"
 #include "core/ClipPlayer.h"
+#include "core/ClickSound.h"
 #include "core/Feeding.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
@@ -116,7 +117,6 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     const QString iconPath = QDir(m_assetsDir).filePath(QStringLiteral("icon.ico"));
     if (!m_assetsDir.isEmpty() && QFileInfo::exists(iconPath))
         m_icon = QPixmap(iconPath);
-    m_clickSoundPath = QDir(m_assetsDir).filePath(QStringLiteral("sounds/click.wav"));
 
     connect(m_player, &ClipPlayer::frameReady, this, &PetWindow::onClipFrame);
     connect(m_player, &ClipPlayer::clipFinished, this, &PetWindow::onClipFinished);
@@ -887,8 +887,10 @@ bool PetWindow::triggerClickReaction() {
 
     if (m_cfg.clickSoundEnabled) {
         const int volume = m_audioDuck ? m_cfg.clickSoundVolume * 30 / 100 : m_cfg.clickSoundVolume;
-        if (!SoundPlayer::playWav(m_clickSoundPath, volume))
-            qWarning().noquote() << "点击音效播放失败：" << m_clickSoundPath;
+        QString usedSoundPath;
+        if (!clicksound::play(m_cfg.clickSoundPack, m_assetsDir, m_userDataDir, volume,
+                              &usedSoundPath))
+            qWarning().noquote() << "点击音效播放失败：" << usedSoundPath;
     }
 
     bool bubbleShown = false;

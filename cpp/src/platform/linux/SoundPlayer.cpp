@@ -11,6 +11,15 @@ bool SoundPlayer::playWav(const QString &absolutePath, int volumePercent) {
     return false;
 }
 
+bool SoundPlayer::playPcm(const QByteArray &pcm16, int sampleRate, int channels,
+                          int volumePercent) {
+    Q_UNUSED(pcm16);
+    Q_UNUSED(sampleRate);
+    Q_UNUSED(channels);
+    Q_UNUSED(volumePercent);
+    return false;
+}
+
 void SoundPlayer::shutdown() {}
 
 }  // namespace pet

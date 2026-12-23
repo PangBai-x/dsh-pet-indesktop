@@ -39,6 +39,7 @@
 #include "core/Chime.h"
 #include "core/AgentLink.h"
 #include "core/CharacterLibrary.h"
+#include "core/ClickSound.h"
 #include "core/DshProtocol.h"
 #include "core/EdgeTts.h"
 #include "core/Festival.h"
@@ -522,6 +523,89 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
                 &QSpinBox::setEnabled);
         m_clickSoundVolume->setEnabled(current.clickSoundEnabled);
         clickForm->addRow(soundRow);
+
+        // 音效音源（M4-T26，旧版 click_sound_pack）：内置默认/小黄鸭包、自定义单文件/文件夹。
+        auto *packRow = new QWidget(clickHost);
+        auto *packLayout = new QVBoxLayout(packRow);
+        packLayout->setContentsMargins(0, 0, 0, 0);
+        packLayout->setSpacing(6);
+        auto *packTop = new QWidget(packRow);
+        auto *packTopLayout = new QHBoxLayout(packTop);
+        packTopLayout->setContentsMargins(0, 0, 0, 0);
+        m_clickSoundPackMode = new QComboBox(packTop);
+        m_clickSoundPackMode->setObjectName(QStringLiteral("clickSoundPackMode"));
+        m_clickSoundPackMode->addItem(QStringLiteral("默认包"), QStringLiteral("builtin:default"));
+        m_clickSoundPackMode->addItem(QStringLiteral("小黄鸭包"), QStringLiteral("builtin:duck"));
+        m_clickSoundPackMode->addItem(QStringLiteral("自定义单文件"), QStringLiteral("file"));
+        m_clickSoundPackMode->addItem(QStringLiteral("自定义文件夹（随机）"), QStringLiteral("folder"));
+        m_clickSoundPreview = new QPushButton(QStringLiteral("试听"), packTop);
+        m_clickSoundPreview->setObjectName(QStringLiteral("clickSoundPreview"));
+        packTopLayout->addWidget(m_clickSoundPackMode);
+        packTopLayout->addWidget(m_clickSoundPreview);
+        packTopLayout->addStretch(1);
+        packLayout->addWidget(packTop);
+
+        m_clickSoundPathRow = new QWidget(packRow);
+        auto *packPathLayout = new QHBoxLayout(m_clickSoundPathRow);
+        packPathLayout->setContentsMargins(0, 0, 0, 0);
+        m_clickSoundPackPath = new QLineEdit(m_clickSoundPathRow);
+        m_clickSoundPackPath->setObjectName(QStringLiteral("clickSoundPackPath"));
+        m_clickSoundPackPath->setPlaceholderText(QStringLiteral("音频文件或文件夹路径"));
+        m_clickSoundBrowse = new QPushButton(QStringLiteral("选择文件…"), m_clickSoundPathRow);
+        m_clickSoundBrowse->setObjectName(QStringLiteral("clickSoundBrowse"));
+        packPathLayout->addWidget(m_clickSoundPackPath, 1);
+        packPathLayout->addWidget(m_clickSoundBrowse);
+        packLayout->addWidget(m_clickSoundPathRow);
+        clickForm->addRow(QStringLiteral("音效音源"), packRow);
+
+        {
+            const clicksound::ClickSoundPack pack = clicksound::cleanPack(current.clickSoundPack);
+            int modeIndex = 0;
+            if (pack.kind == QStringLiteral("builtin")) {
+                modeIndex = pack.id == QStringLiteral("duck") ? 1 : 0;
+            } else if (pack.kind == QStringLiteral("file")) {
+                modeIndex = 2;
+                m_clickSoundPackPath->setText(pack.path);
+            } else if (pack.kind == QStringLiteral("folder")) {
+                modeIndex = 3;
+                m_clickSoundPackPath->setText(pack.path);
+            }
+            m_clickSoundPackMode->setCurrentIndex(modeIndex);
+            m_clickSoundPathRow->setVisible(modeIndex >= 2);
+            m_clickSoundBrowse->setText(modeIndex == 3 ? QStringLiteral("选择文件夹…")
+                                                       : QStringLiteral("选择文件…"));
+        }
+
+        connect(m_clickSoundPackMode, &QComboBox::currentIndexChanged, this, [this](int) {
+            const QString mode = m_clickSoundPackMode->currentData().toString();
+            const bool custom =
+                (mode == QStringLiteral("file") || mode == QStringLiteral("folder"));
+            m_clickSoundPathRow->setVisible(custom);
+            m_clickSoundBrowse->setText(mode == QStringLiteral("folder")
+                                            ? QStringLiteral("选择文件夹…")
+                                            : QStringLiteral("选择文件…"));
+        });
+        connect(m_clickSoundBrowse, &QPushButton::clicked, this, [this]() {
+            const bool folder =
+                m_clickSoundPackMode->currentData().toString() == QStringLiteral("folder");
+            const QString start = m_clickSoundPackPath->text().trimmed();
+            if (folder) {
+                const QString picked = QFileDialog::getExistingDirectory(
+                    this, QStringLiteral("选择音效文件夹"), start);
+                if (!picked.isEmpty())
+                    m_clickSoundPackPath->setText(QDir::toNativeSeparators(picked));
+            } else {
+                const QString picked = QFileDialog::getOpenFileName(
+                    this, QStringLiteral("选择音效文件"), start,
+                    QStringLiteral("音频文件 (*.wav *.mp3 *.ogg *.flac *.m4a);;所有文件 (*)"));
+                if (!picked.isEmpty())
+                    m_clickSoundPackPath->setText(QDir::toNativeSeparators(picked));
+            }
+        });
+        connect(m_clickSoundPreview, &QPushButton::clicked, this, [this]() {
+            clicksound::play(clickSoundPackFromUi(), m_assetsDir, m_userDataDir,
+                             m_clickSoundVolume->value());
+        });
 
         m_clickShowSelfTalk = new QCheckBox(QStringLiteral("点击回应时弹一句自言自语"), clickHost);
         m_clickShowSelfTalk->setChecked(current.clickShowSelfTalk);
@@ -1586,6 +1670,22 @@ void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &
     m_character->setCurrentIndex(index);
 }
 
+clicksound::ClickSoundPack SettingsDialog::clickSoundPackFromUi() const {
+    clicksound::ClickSoundPack pack;
+    const QString mode = m_clickSoundPackMode != nullptr
+                             ? m_clickSoundPackMode->currentData().toString()
+                             : QStringLiteral("builtin:default");
+    if (mode.startsWith(QStringLiteral("builtin:"))) {
+        pack.kind = QStringLiteral("builtin");
+        pack.id = mode.mid(8);
+    } else {
+        pack.kind = mode;
+        pack.id = QStringLiteral("custom");
+        pack.path = m_clickSoundPackPath != nullptr ? m_clickSoundPackPath->text() : QString();
+    }
+    return clicksound::cleanPack(pack);
+}
+
 void SettingsDialog::accept() {
     const double minInterval = m_selfTalkMin->value();
     const double maxInterval = m_selfTalkMax->value();
@@ -1601,6 +1701,7 @@ void SettingsDialog::accept() {
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
     out.clickSoundVolume = m_clickSoundVolume->value();
+    out.clickSoundPack = clickSoundPackFromUi();
     out.clickShowSelfTalk = m_clickShowSelfTalk->isChecked();
     out.selfTalkEnabled = m_selfTalkEnabled->isChecked();
     out.selfTalkMinInterval = minInterval;

@@ -48,6 +48,8 @@ public slots:
 
 private:
     void collectCharacters(const QString &assetsDir, const QString &currentId);
+    /// 当前界面选中的点击音效音源（M4-T26，试听与保存共用）。
+    clicksound::ClickSoundPack clickSoundPackFromUi() const;
 
     // ---- 截图翻译（M4-T20）：供应商动态卡片（旧版 D93 可重复实例列表口径）----
     struct TranslationCard {
@@ -127,6 +129,12 @@ private:
     QComboBox *m_character = nullptr;
     QCheckBox *m_clickSoundEnabled = nullptr;
     QSpinBox *m_clickSoundVolume = nullptr;
+    // 点击音效音源（M4-T26，旧版键 click_sound_pack）
+    QComboBox *m_clickSoundPackMode = nullptr;
+    QWidget *m_clickSoundPathRow = nullptr;
+    QLineEdit *m_clickSoundPackPath = nullptr;
+    QPushButton *m_clickSoundBrowse = nullptr;
+    QPushButton *m_clickSoundPreview = nullptr;
     QCheckBox *m_clickShowSelfTalk = nullptr;
     QCheckBox *m_selfTalkEnabled = nullptr;
     QDoubleSpinBox *m_selfTalkMin = nullptr;

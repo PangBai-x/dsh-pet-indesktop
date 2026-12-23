@@ -44,6 +44,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("window"), window);
     root.insert(QStringLiteral("click_through"), clickThrough);
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
+    root.insert(QStringLiteral("click_sound_pack"), clicksound::packToJson(clickSoundPack));
     root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
     root.insert(QStringLiteral("menu_easter_egg_image_dir"), menuEasterEggImageDir);
     root.insert(QStringLiteral("todo_reminder_enabled"), todoReminderEnabled);
@@ -332,6 +333,18 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.clickThrough = obj.value(QStringLiteral("click_through")).toBool();
     if (obj.value(QStringLiteral("click_sound_enabled")).isBool())
         cfg.clickSoundEnabled = obj.value(QStringLiteral("click_sound_enabled")).toBool();
+    if (obj.value(QStringLiteral("click_sound_pack")).isObject()) {
+        cfg.clickSoundPack =
+            clicksound::packFromJson(obj.value(QStringLiteral("click_sound_pack")).toObject());
+    } else if (obj.value(QStringLiteral("click_sound_path")).isString() &&
+               !obj.value(QStringLiteral("click_sound_path")).toString().trimmed().isEmpty()) {
+        // 旧版音效包之前的 click_sound_path：迁移为自定义单文件音源。
+        clicksound::ClickSoundPack legacy;
+        legacy.kind = QStringLiteral("file");
+        legacy.id = QStringLiteral("custom");
+        legacy.path = obj.value(QStringLiteral("click_sound_path")).toString().trimmed();
+        cfg.clickSoundPack = clicksound::cleanPack(legacy);
+    }
         cfg.menuEasterEggEnabled =
             obj.value(QStringLiteral("menu_easter_egg_enabled")).toBool(true);
         cfg.menuEasterEggImageDir =

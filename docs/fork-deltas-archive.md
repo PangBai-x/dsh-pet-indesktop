@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 285 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 286 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -298,6 +298,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T23——播放速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口（4.4.118） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.118 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T24——右键「主动识屏」「Agent 联动」子菜单 + 气泡文字缩放 / 桌宠不透明度（4.4.119） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.119 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T25——点击气泡「快速对话」（4.4.120） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.120 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T26——点击音效包 + 试听（4.4.121） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.121 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2168,6 +2169,18 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（58→59 passed）：`quickChatBubbleAndBubbleClick`（普通气泡鼠标点击发 clicked、hold 常驻气泡点击不发；QuickChatBubble 宽 360、showNear 位于桌宠上方居中且在屏内、发送按钮 trim 信号且自身不清输入、空文本不发、回车发送、beginReply 状态/清输入/禁用、appendDelta 累计且出字清提示、生成中按钮变「停止」发 stopRequested、finishReply completed/cancelled、长文本全文保留展示截断 150 字 + 全文后缀、showError 前缀与恢复输入、去聊天窗信号、Esc 隐藏；PetWindow 点普通气泡 → quickChatRequested、常驻气泡点击不发）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **59/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.20 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.20-setup.exe` 108.1 MB；部署 157.8 MB；`ruff` 净。
 - **版本/文档**：`4.4.119`→`4.4.120`（C++ `0.15.19`→`0.15.20`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.120。**已知限制**：快捷气泡回复为纯文本预览（不渲染 Markdown、无旧版 500 字分页翻页；超 150 字截断并引导去聊天窗）；无旧版「刷新会话/切换角色/捕获子模式」等未在需求内的接口；气泡仅在桌宠窗口上方/下方定位（旧版按可见内容矩形，同义）；发送复用完整对话窗管线，ChatWindow 隐藏时消息仍会记入其「AI 对话」会话（与旧版共用会话历史一致）；气泡打开时原头顶气泡被收起（旧版点后自然超时，差异为立即收起）；未做 obs 真机点击验证（离屏 QTest 已覆盖点击/发送/流式/停止/错误/关闭）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T26——点击音效包 + 试听（4.4.121）**。用户口径：「继续」（缺口清单零散设置第 1 项「点击音效包 + 试听」；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/click_sound.py` 的 `resolve_click_sound_candidates` / `choose_sound` 与 `pet/settings_widgets.py` 的 `ClickSoundPackPicker` 口径。
+
+- **`core/ClickSound.*`**（新文件，加入 `pet_cpp_core`）：`ClickSoundPack{kind,id,path}`（旧版键 `click_sound_pack`：builtin/file/folder；builtin 认 default/duck，自定义源 id=custom、path 截 500）；`cleanPack/packFromJson/packToJson`；`supportedAudioExtensions`（.wav/.mp3/.ogg/.flac/.m4a，同旧版）；`resolveCandidates(pack, assetsDir, dataDir)`（默认包：`dataDir/sounds/click.wav` 优先再 `assetsDir/sounds/click.wav`；小黄鸭包：`assetsDir/sounds/duck/` 受支持音频按名排序；单文件：存在且扩展名受支持；文件夹：按名排序最多 128 条）；`pickCandidate(candidates, randomIndex)`（空→空串、单条→自身、负索引走全局随机、否则取模，测试可注入）；`play(pack, assetsDir, dataDir, volumePercent, usedPath)`（候选随机一条；WAV 直放；mp3/ogg/m4a 用 `decodeAudioFile` 整段解码 → 进程内缓存（≤32 条）→ `SoundPlayer::playPcm`；无候选返回 false 不崩）。
+- **`platform/SoundPlayer`**：新增 `playPcm(pcm16, sampleRate, channels, volumePercent)`（Windows：`playPcm16Win` 公共路径，`playWav` 解析后复用；采样率/声道与当前 `waveOut` 设备不同时关设备重开——默认包 ↔ 小黄鸭包切换；音量 100 直传免拷贝；linux/macos 桩显式返回 false）。`waveOut` 状态记 `sampleRate/channels`，`close()` 一并清零。
+- **`PetWindow`**：删 `m_clickSoundPath` 固定路径成员，点击音效改走 `clicksound::play(m_cfg.clickSoundPack, m_assetsDir, m_userDataDir, volume, &usedPath)`（保留静音 ducking：`m_audioDuck` 时音量×30%）。
+- **Config**：`Config::clickSoundPack`（默认 builtin/default）→ `toJson` 写 `click_sound_pack` 对象；`fromJson` 读对象并 clean；无对象但有旧平铺键 `click_sound_path` → 迁移为 `{kind:file, id:custom, path}`；未知 kind 归默认；`knownKeys` +1（保持 清单=写出键全集 断言）。
+- **设置页「互动」→ 点击与音效**：音效行下方新增「音效音源」行——模式下拉（`clickSoundPackMode`：默认包/小黄鸭包/自定义单文件/自定义文件夹（随机））+「试听」按钮（`clickSoundPreview`，按当前界面选择与音量试播、不保存配置）；自定义模式下显示路径行（`clickSoundPackPath` 输入框 +「选择文件…/选择文件夹…」浏览按钮 `clickSoundBrowse`，文件对话框过滤音频扩展名）；`clickSoundPackFromUi()` 供试听与 `accept()` 共用，保存写回 `out.clickSoundPack`。
+- **测试**：test_core +1（59→60 passed）：`clickSoundPackAndPreview`（清洗规则/非法 kind/未知 builtin id/超长 path 截 500；候选解析——默认包用户覆盖优先、内置 click.wav、小黄鸭按名排序排除 txt、单文件存在/缺失/非音频、文件夹按名排序与目录不存在、真实仓库素材默认 1 条与鸭包 2 条；pickCandidate 空/单条/固定索引/取模/随机；无候选 play false；Config 往返、`click_sound_path` 旧键迁移、脏 pack 归默认、knownKeys 含键；设置页下拉初值 builtin:duck 隐藏路径行、切 folder 显示路径行且浏览按钮文案变「文件夹」、accept 回写 folder/custom/path 且音量不变）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **60/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.21 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.21-setup.exe` 108.1 MB；部署 157.8 MB。
+- **版本/文档**：`4.4.120`→`4.4.121`（C++ `0.15.20`→`0.15.21`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.121。**已知限制**：仅「点击音效」走音源包，碰撞音效（旧版 collision_sound_*）C++ 侧尚无碰撞事件故未接；mp3/ogg/m4a 首次点击会同步解码（短音效数毫秒，随后内存缓存）；文件夹超过 128 个音频只取前 128；试听不保存配置（需点保存才落盘，同旧版）；真机出声未自动化断言（离屏测试只验证解析/选择/配置/设置页，未触发 waveOut）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

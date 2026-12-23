@@ -30,6 +30,7 @@
 
 #include "core/CharacterLibrary.h"
 #include "core/ClipPlayer.h"
+#include "core/ClickSound.h"
 #include "core/Config.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
@@ -201,6 +202,8 @@ private slots:
     void proactiveAgentMenusAndDisplayTweaks();
     // M4-T25 点击气泡 → 快速对话气泡
     void quickChatBubbleAndBubbleClick();
+    // M4-T26 点击音效包（内置默认/小黄鸭/自定义单文件/文件夹）+ 试听
+    void clickSoundPackAndPreview();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1098,7 +1101,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.20"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.21"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3692,6 +3695,194 @@ void TestCore::quickChatBubbleAndBubbleClick() {
         QTest::mouseClick(window.bubble(), Qt::LeftButton, Qt::NoModifier, bubbleCenter);
         QCOMPARE(quickSpy.count(), 1);  // 常驻气泡点击 no-op
         window.bubble()->dismiss();
+    }
+}
+
+void TestCore::clickSoundPackAndPreview() {
+    using pet::clicksound::ClickSoundPack;
+
+    // ── 1) 清洗规则（对齐旧版 _clean_click_sound_pack）──
+    QCOMPARE(pet::clicksound::cleanPack(ClickSoundPack{}),
+             pet::clicksound::defaultPack());
+    {
+        ClickSoundPack p;
+        p.kind = QStringLiteral("weird");
+        p.id = QStringLiteral("duck");
+        p.path = QStringLiteral("C:/x.wav");
+        const ClickSoundPack clean = pet::clicksound::cleanPack(p);
+        QCOMPARE(clean.kind, QStringLiteral("builtin"));
+        QCOMPARE(clean.id, QStringLiteral("default"));
+        QVERIFY(clean.path.isEmpty());
+    }
+    {
+        ClickSoundPack p;
+        p.kind = QStringLiteral("builtin");
+        p.id = QStringLiteral("unknown");
+        p.path = QStringLiteral("ignored");
+        const ClickSoundPack clean = pet::clicksound::cleanPack(p);
+        QCOMPARE(clean.id, QStringLiteral("default"));
+        QVERIFY(clean.path.isEmpty());
+        p.id = QStringLiteral("duck");
+        QCOMPARE(pet::clicksound::cleanPack(p).id, QStringLiteral("duck"));
+    }
+    {
+        ClickSoundPack p;
+        p.kind = QStringLiteral("file");
+        p.id = QStringLiteral("whatever");
+        p.path = QStringLiteral("  ") + QString(600, QLatin1Char('a')) + QStringLiteral("  ");
+        const ClickSoundPack clean = pet::clicksound::cleanPack(p);
+        QCOMPARE(clean.kind, QStringLiteral("file"));
+        QCOMPARE(clean.id, QStringLiteral("custom"));
+        QCOMPARE(clean.path.size(), 500);
+    }
+
+    // ── 2) 候选解析：内置默认 / 小黄鸭 / 单文件 / 文件夹 ──
+    QTemporaryDir assets;
+    QVERIFY(assets.isValid());
+    const QDir assetsDir(assets.path());
+    QVERIFY(assetsDir.mkpath(QStringLiteral("sounds/duck")));
+    const auto touch = [](const QString &path, const QByteArray &content) {
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly))
+            f.write(content);
+        return path;
+    };
+    const QString builtClick = touch(assetsDir.filePath(QStringLiteral("sounds/click.wav")), "x");
+    const QString duck1 = touch(assetsDir.filePath(QStringLiteral("sounds/duck/Ya1.mp3")), "x");
+    const QString duck2 = touch(assetsDir.filePath(QStringLiteral("sounds/duck/Ya2.mp3")), "x");
+    touch(assetsDir.filePath(QStringLiteral("sounds/duck/readme.txt")), "x");
+
+    QTemporaryDir userData;
+    QVERIFY(userData.isValid());
+    const QDir dataDir(userData.path());
+    QVERIFY(dataDir.mkpath(QStringLiteral("sounds")));
+    const QString userClick = touch(dataDir.filePath(QStringLiteral("sounds/click.wav")), "x");
+
+    ClickSoundPack pack;  // 默认包：用户覆盖优先，再内置
+    QStringList got = pet::clicksound::resolveCandidates(pack, assets.path(), userData.path());
+    QCOMPARE(got, QStringList({userClick, builtClick}));
+    got = pet::clicksound::resolveCandidates(pack, assets.path(), QString());
+    QCOMPARE(got, QStringList({builtClick}));
+
+    ClickSoundPack duck;
+    duck.id = QStringLiteral("duck");
+    got = pet::clicksound::resolveCandidates(duck, assets.path(), userData.path());
+    QCOMPARE(got, QStringList({duck1, duck2}));  // 按名排序，非音频被排除
+
+    ClickSoundPack file;
+    file.kind = QStringLiteral("file");
+    file.path = duck2;
+    QCOMPARE(pet::clicksound::resolveCandidates(file, assets.path(), userData.path()),
+             QStringList({duck2}));
+    file.path = QStringLiteral("%1/missing.mp3").arg(assets.path());
+    QVERIFY(pet::clicksound::resolveCandidates(file, assets.path(), userData.path()).isEmpty());
+    file.path = QStringLiteral("%1/sounds/duck/readme.txt").arg(assets.path());
+    QVERIFY(pet::clicksound::resolveCandidates(file, assets.path(), userData.path()).isEmpty());
+
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QDir folderDir(folder.path());
+    const QString fB = touch(folderDir.filePath(QStringLiteral("b.mp3")), "x");
+    const QString fA = touch(folderDir.filePath(QStringLiteral("a.ogg")), "x");
+    touch(folderDir.filePath(QStringLiteral("c.txt")), "x");
+    ClickSoundPack folderPack;
+    folderPack.kind = QStringLiteral("folder");
+    folderPack.path = folder.path();
+    got = pet::clicksound::resolveCandidates(folderPack, assets.path(), QString());
+    QCOMPARE(got, QStringList({fA, fB}));
+    folderPack.path = QStringLiteral("%1/nope").arg(folder.path());
+    QVERIFY(pet::clicksound::resolveCandidates(folderPack, assets.path(), QString()).isEmpty());
+
+    // 真实素材：仓库 assets/sounds 的默认包与小黄鸭包都能解析到候选
+    {
+        const QString repoAssets =
+            QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        const QStringList def =
+            pet::clicksound::resolveCandidates(ClickSoundPack{}, repoAssets, QString());
+        QVERIFY(!def.isEmpty());
+        QVERIFY(def.first().endsWith(QStringLiteral("sounds/click.wav")));
+        const QStringList ducks =
+            pet::clicksound::resolveCandidates(duck, repoAssets, QString());
+        QCOMPARE(ducks.size(), 2);
+        QVERIFY(ducks.first().endsWith(QStringLiteral("duck/Ya1.mp3")));
+    }
+
+    // pickCandidate：空 / 单条 / 固定索引（含取模）/ 随机落在候选内
+    QVERIFY(pet::clicksound::pickCandidate(QStringList()).isEmpty());
+    QCOMPARE(pet::clicksound::pickCandidate(QStringList{QStringLiteral("only")}),
+             QStringLiteral("only"));
+    const QStringList three = {QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")};
+    QCOMPARE(pet::clicksound::pickCandidate(three, 0), QStringLiteral("a"));
+    QCOMPARE(pet::clicksound::pickCandidate(three, 2), QStringLiteral("c"));
+    QCOMPARE(pet::clicksound::pickCandidate(three, 7), QStringLiteral("b"));
+    QVERIFY(three.contains(pet::clicksound::pickCandidate(three, -1)));
+    // 无候选 → play 明确失败（不崩）
+    QVERIFY(!pet::clicksound::play(folderPack, assets.path(), QString(), 50));
+
+    // ── 3) Config 往返 / 旧键迁移 / 脏值归一 ──
+    pet::Config cfg = pet::Config::defaults();
+    QCOMPARE(cfg.clickSoundPack, pet::clicksound::defaultPack());
+    cfg.clickSoundPack.kind = QStringLiteral("folder");
+    cfg.clickSoundPack.id = QStringLiteral("custom");
+    cfg.clickSoundPack.path = folder.path();
+    const QJsonObject json = cfg.toJson();
+    QVERIFY(json.value(QStringLiteral("click_sound_pack")).isObject());
+    QCOMPARE(pet::Config::fromJson(json).clickSoundPack, cfg.clickSoundPack);
+
+    QJsonObject legacy = pet::Config::defaults().toJson();
+    legacy.remove(QStringLiteral("click_sound_pack"));
+    legacy.insert(QStringLiteral("click_sound_path"), QStringLiteral("F:/Sounds/meow.mp3"));
+    const pet::Config migrated = pet::Config::fromJson(legacy);
+    QCOMPARE(migrated.clickSoundPack.kind, QStringLiteral("file"));
+    QCOMPARE(migrated.clickSoundPack.id, QStringLiteral("custom"));
+    QCOMPARE(migrated.clickSoundPack.path, QStringLiteral("F:/Sounds/meow.mp3"));
+
+    QJsonObject dirty = pet::Config::defaults().toJson();
+    QJsonObject badPack;
+    badPack.insert(QStringLiteral("kind"), QStringLiteral("bogus"));
+    badPack.insert(QStringLiteral("id"), QStringLiteral("duck"));
+    dirty.insert(QStringLiteral("click_sound_pack"), badPack);
+    QCOMPARE(pet::Config::fromJson(dirty).clickSoundPack, pet::clicksound::defaultPack());
+
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("click_sound_pack")));
+
+    // ── 4) 设置页：音源选择 / 回写配置 ──
+    {
+        pet::Config initial = pet::Config::defaults();
+        initial.clickSoundPack.kind = QStringLiteral("builtin");
+        initial.clickSoundPack.id = QStringLiteral("duck");
+        pet::SettingsDialog dialog(
+            pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+            assets.path(), initial, userData.path());
+        auto *mode = dialog.findChild<QComboBox *>(QStringLiteral("clickSoundPackMode"));
+        auto *pathEdit = dialog.findChild<QLineEdit *>(QStringLiteral("clickSoundPackPath"));
+        auto *previewBtn = dialog.findChild<QPushButton *>(QStringLiteral("clickSoundPreview"));
+        auto *browseBtn = dialog.findChild<QPushButton *>(QStringLiteral("clickSoundBrowse"));
+        QVERIFY(mode != nullptr && pathEdit != nullptr);
+        QVERIFY(previewBtn != nullptr && browseBtn != nullptr);
+        QWidget *pathRow = pathEdit->parentWidget();
+        QVERIFY(pathRow != nullptr);
+        QCOMPARE(mode->currentData().toString(), QStringLiteral("builtin:duck"));
+        QVERIFY(pathRow->isHidden());  // 内置包不显示路径行
+
+        mode->setCurrentIndex(mode->findData(QStringLiteral("folder")));
+        QVERIFY(!pathRow->isHidden());
+        QVERIFY(browseBtn->text().contains(QStringLiteral("文件夹")));
+        pathEdit->setText(folder.path());
+
+        pet::Config captured;
+        bool called = false;
+        QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                         [&](const pet::Config &out) {
+                             captured = out;
+                             called = true;
+                         });
+        dialog.accept();
+        QVERIFY(called);
+        QCOMPARE(captured.clickSoundPack.kind, QStringLiteral("folder"));
+        QCOMPARE(captured.clickSoundPack.id, QStringLiteral("custom"));
+        QCOMPARE(captured.clickSoundPack.path, folder.path());
+        QCOMPARE(captured.clickSoundVolume, initial.clickSoundVolume);
     }
 }
 

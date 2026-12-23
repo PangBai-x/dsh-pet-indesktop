@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "core/ClickSound.h"
 #include "core/MenuAppearance.h"
 
 namespace pet {
@@ -34,6 +35,9 @@ struct Config {
     /// 点击音效开关与音量（0-100）。
     bool clickSoundEnabled = true;
     int clickSoundVolume = 70;
+    /// 点击音效音源（M4-T26，旧版键 click_sound_pack）：内置默认/小黄鸭包，或
+    /// 自定义单文件/文件夹随机。
+    clicksound::ClickSoundPack clickSoundPack;
     /// 点击回应时是否弹自言自语气泡（旧版键 click_show_self_talk，默认关）。
     bool clickShowSelfTalk = false;
     /// 右键菜单「来点趣图」彩蛋开关（M4-T10-3，旧版键 menu_easter_egg.enabled，默认开）。
