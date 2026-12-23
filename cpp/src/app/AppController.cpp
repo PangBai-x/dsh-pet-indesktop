@@ -231,8 +231,34 @@ bool AppController::start() {
             [this](const QString &, const QList<dsh::HistoryRow> &rows) {
                 if (m_chat->isBusy())
                     return;  // 用户在历史返回前已开始新一轮：不覆盖正在进行的对话
+                // 4.4.95：用户在历史返回前又切了会话 → 丢弃（倒错视图）。
+                if (!m_pendingHistoryEntry.isEmpty() &&
+                    m_pendingHistoryEntry != m_chat->activeSession())
+                    return;
                 m_chat->appendHistory(rows);
             });
+    // 4.4.95：侧栏 = DSH 会话投影（D103 口径）——打开窗口拉总览重建；
+    // 拉不到（HTTP 失败/非 JSON）显式空态，不静默留旧内容。
+    connect(m_dsh, &DshClient::petOverviewLoaded, m_chat,
+            [this](const QList<PetSessionRow> &rows) {
+                QStringList entries;
+                for (const PetSessionRow &row : rows)
+                    entries.append(row.entry);
+                m_chat->setSessionEntries(entries);
+            });
+    connect(m_dsh, &DshClient::petOverviewFailed, m_chat,
+            [this](const QString &message) {
+                m_chat->setSessionEntries(QStringList(), message);
+                qWarning().noquote() << "DSH 会话投影失败：" << message;
+            });
+    // 切会话拉对应入口的 DSH 历史（旧版「点侧栏行拉历史」口径；真相在 DSH）。
+    connect(m_chat, &ChatWindow::sessionSelected, this, [this](const QString &entry) {
+        const Config &cfg = m_config.config();
+        if (!cfg.dshEnabled || !cfg.chatEnabled || m_dsh == nullptr || m_dsh->isBusy())
+            return;
+        m_pendingHistoryEntry = entry;
+        m_dsh->fetchHistory(entry);
+    });
     connect(m_dsh, &DshClient::operationFailed, this,
             [this](const QString &operation, const QString &message) {
                 if (operation == QLatin1String("history"))
@@ -627,8 +653,13 @@ void AppController::showChatWindow(bool syncHistory) {
     }
     const Config &cfg = m_config.config();
     if (syncHistory && cfg.dshEnabled && cfg.chatEnabled && !m_dsh->isBusy()) {
-        // 打开即同步 DSH 历史与当前档/角色/会话标题（真相在 DSH）。
+        // 打开即回到配置入口会话（旧版 D103：当前会话 = 插件当前绑定的档），
+        // 同步 DSH 历史与当前档/角色/会话标题（真相在 DSH）。
+        m_chat->switchSession(cfg.dshEntry);
+        m_pendingHistoryEntry = cfg.dshEntry;
         m_dsh->fetchHistory(cfg.dshEntry);
+        // 4.4.95：侧栏 = DSH 会话投影（真实存在的会话才列出来）。
+        m_dsh->fetchPetOverview();
     }
 }
 
@@ -1121,6 +1152,7 @@ void AppController::sendVoiceMessage(const QString &text,
         return;
     }
     showChatWindow(false);
+    m_chat->switchSession(cfg.dshEntry);  // 语音回合固定写进「AI 对话」会话
     m_chat->setBusy(true);
     const QString content = text.trimmed().isEmpty() ? QStringLiteral("请看看这张图片。") : text.trimmed();
     m_chat->appendUserMessage(images.isEmpty()
@@ -1167,6 +1199,7 @@ void AppController::dispatchScreenshotOnly() {
     image.data = png;
     const QList<dsh::ImageAttachment> images{image};
     showChatWindow(false);
+    m_chat->switchSession(cfg.dshEntry);  // 截图回合固定写进「AI 对话」会话
     m_chat->setBusy(true);
     m_chat->appendUserMessage(QStringLiteral("📷 截图（%1 KB）").arg(png.size() / 1024));
     m_chat->beginAssistantReply();

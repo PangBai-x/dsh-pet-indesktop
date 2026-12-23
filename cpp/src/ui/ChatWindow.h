@@ -27,6 +27,10 @@ namespace pet {
 /// （pet-ai「AI 对话」/ pet-files「文件识别」/ pet-screen「看看屏幕」/
 /// pet-shot「截图提问」），各会话独立气泡区，左侧切换；控制器在发送/回复
 /// 前后用 `switchSession(entry)` 把回合写进对应会话。
+/// 4.4.95 对齐旧版 D103：侧栏 = DSH 里真实存在的会话投影（`setSessionEntries`
+/// 由控制器拉总览后重建），不写死入口清单；只有 pet-ai 可以继续聊，
+/// 其余入口只读（旧版 `_DSH_CHAT_ENTRY` 口径）。打开窗口 / 切会话自动滚到
+/// 最新一条（旧版 rangeChanged 贴底跟随口径）。
 /// 本窗只做界面：不联网、不持有配置；连接状态与结果由 AppController 驱动。
 class ChatWindow : public QDialog {
     Q_OBJECT
@@ -37,9 +41,14 @@ public:
     /// 角色切换后刷新主题（保存设置时由控制器调用）。
     void applyTheme(const uitheme::Theme &theme);
 
-    /// 切换当前会话（未知入口 = 空会话占位）；列表选中同步。
+    /// 切换当前会话（未知入口先建视图并补进侧栏）；列表选中同步。
     void switchSession(const QString &entry);
     QString activeSession() const { return m_activeEntry; }
+
+    /// 4.4.95：重建侧栏 = DSH 会话投影（入口显示顺序对齐旧版）；空列表 +
+    /// `emptyHint` 显示空态（DSH 拉不到 / 没有会话时显式说明，不静默）。
+    void setSessionEntries(const QStringList &entries,
+                           const QString &emptyHint = QString());
 
     /// 头部连接信息：未启用显示提示；启用显示「入口 @ 地址」。
     void setConnectionState(bool enabled, const QString &baseUrl, const QString &entry);
@@ -98,6 +107,8 @@ signals:
     void interpretFilesRequested(const QStringList &paths);
     void readAloudRequested();
     void stopReadRequested();
+    /// 4.4.95：侧栏选中变化（控制器据此拉该入口的 DSH 历史）。
+    void sessionSelected(const QString &entry);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -123,12 +134,15 @@ private:
     void updateAttachLabel();
     void updateReadButtons();
     void scrollToBottom();
+    /// composer 可用性 = 不忙且当前会话是 pet-ai（4.4.95：其余入口只读）。
+    void updateComposerLock();
 
     QLabel *m_connLabel = nullptr;
     QLabel *m_statusDot = nullptr;
     QLabel *m_titleLabel = nullptr;
     QLabel *m_sessionLabel = nullptr;
     QListWidget *m_sessionList = nullptr;
+    QLabel *m_sessionEmpty = nullptr;
     QStackedWidget *m_sessionStack = nullptr;
     QString m_activeEntry;
     QMap<QString, SessionView> m_views;

@@ -50,6 +50,15 @@ QString dshNotEnabledMessage();
 /// M2b-2：图片附件（先 POST .../attachments 上传 → 引用随 messages.attachments 发出）；
 /// 会话缺失自愈（404/「会话不在 pet 映射中」→ 两段式 `forget-session` 重置入口映射 →
 /// 重新解析并重试一次）。
+///
+/// 4.4.95：`fetchPetOverview()` = GET /pet/v1/sessions 投影 pet-* 入口行
+/// （对齐旧版 D103：对话窗侧栏 = DSH 里真实存在的会话投影，不是写死入口清单）。
+struct PetSessionRow {
+    QString entry;
+    QString sessionId;
+    QString slotName;
+    QString title;
+};
 class DshClient : public QObject {
     Q_OBJECT
 
@@ -92,6 +101,10 @@ public:
     void fetchLiveStatus();
     /// `GET /pet/v1/sessions` 总览 → `liveOverviewLoaded`（仅 live: 前缀入口行）。
     void fetchLiveOverview();
+    /// pet 入口会话总览（4.4.95，GET /pet/v1/sessions 投影 pet-* 行）→
+    /// `petOverviewLoaded`（空列表 = DSH 里还没有任何桌宠会话）；
+    /// HTTP 失败 → `petOverviewFailed`（侧栏保持原样由调用方决定）。
+    bool fetchPetOverview();
     /// 按会话 id 拉历史（live 窗增量；无会话自愈，404 走 liveRequestFailed）。
     void fetchHistoryById(const QString &sessionId, int limit);
 
@@ -119,6 +132,9 @@ signals:
     void liveOverviewLoaded(const QList<QPair<QString, QString>> &rows);
     /// live 窗历史（按会话 id；LiveRelay 做游标增量）。
     void liveHistoryLoaded(const QString &sessionId, const QList<pet::dsh::HistoryRow> &rows);
+    /// pet 入口会话总览投影（4.4.95：对话窗侧栏数据源）。
+    void petOverviewLoaded(const QList<pet::PetSessionRow> &rows);
+    void petOverviewFailed(const QString &message);
     /// live 轮询单请求失败（operation = live-status / live-overview / live-history；
     /// 单窗失败不拖垮别的窗，顶层退避由 LiveRelay 负责）。
     void liveRequestFailed(const QString &operation, const QString &message);
@@ -137,6 +153,7 @@ private slots:
     void onLiveStatusFinished();
     void onLiveOverviewFinished();
     void onLiveHistoryFinished();
+    void onPetOverviewFinished();
 
 private:
     enum class ResolvePurpose { None, Send, History, ResolveOnly };
@@ -200,6 +217,8 @@ private:
     QPointer<QNetworkReply> m_liveStatusReply;
     QPointer<QNetworkReply> m_liveOverviewReply;
     QPointer<QNetworkReply> m_liveHistoryReply;
+    // pet 入口会话总览（4.4.95：侧栏投影）
+    QPointer<QNetworkReply> m_petOverviewReply;
     QString m_liveHistorySession;
     int m_liveHistoryLimit = 50;
     bool m_cancelRequested = false;

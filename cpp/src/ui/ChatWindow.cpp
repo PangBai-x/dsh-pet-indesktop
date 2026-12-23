@@ -1,5 +1,7 @@
 #include "ui/ChatWindow.h"
 
+#include <algorithm>
+
 #include <QBuffer>
 #include <QClipboard>
 #include <QDragEnterEvent>
@@ -59,6 +61,20 @@ QString sessionDisplayName(const QString &entry) {
     return QStringLiteral("AI 对话");
 }
 
+/// 4.4.95：入口显示顺序对齐旧版 D103（AI 对话 / 看看屏幕 / 截图提问 / 文件识别）；
+/// 未知入口排在最后（按字母序稳定）。
+int sessionEntryRank(const QString &entry) {
+    if (entry == QLatin1String("pet-ai"))
+        return 0;
+    if (entry == QLatin1String("pet-screen"))
+        return 1;
+    if (entry == QLatin1String("pet-shot"))
+        return 2;
+    if (entry == QLatin1String("pet-files"))
+        return 3;
+    return 4;
+}
+
 }  // namespace
 
 ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
@@ -74,7 +90,7 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // ---- 左侧会话列表（M4-T11R，对齐重构前 chat 侧栏）----
+    // ---- 左侧会话列表（M4-T11R；4.4.95 起 = DSH 会话投影，见 setSessionEntries）----
     auto *sidebar = new QFrame(this);
     sidebar->setObjectName(QStringLiteral("chatSidebar"));
     auto *sidebarLayout = new QVBoxLayout(sidebar);
@@ -83,9 +99,19 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     auto *sessionTitle = new QLabel(QStringLiteral("会话"), sidebar);
     sessionTitle->setObjectName(QStringLiteral("chatSessionTitle"));
     sidebarLayout->addWidget(sessionTitle);
+    // 4.4.95：默认只列「AI 对话」占位（打开窗口时控制器拉 DSH 总览重建，
+    // 对齐旧版 D103：侧栏 = DSH 里真实存在的会话，不写死四个入口）。
+    m_sessionEmpty = new QLabel(QString(), sidebar);
+    m_sessionEmpty->setObjectName(QStringLiteral("chatEmpty"));
+    m_sessionEmpty->setWordWrap(true);
+    m_sessionEmpty->setAlignment(Qt::AlignCenter);
+    m_sessionEmpty->setVisible(false);
+    sidebarLayout->addWidget(m_sessionEmpty);
     m_sessionList = new QListWidget(sidebar);
     m_sessionList->setObjectName(QStringLiteral("chatSessionList"));
     for (const QString &entry : sessionEntries()) {
+        if (entry != QLatin1String("pet-ai"))
+            continue;
         m_sessionList->addItem(sessionDisplayName(entry));
         m_sessionList->item(m_sessionList->count() - 1)
             ->setData(Qt::UserRole, entry);
@@ -199,8 +225,13 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
         const QString entry = m_sessionList->item(row)->data(Qt::UserRole).toString();
         if (m_activeEntry != entry && m_sessionStack != nullptr) {
             m_activeEntry = entry;
-            m_sessionStack->setCurrentIndex(row);
+            // 用 setCurrentWidget 而不是 setCurrentIndex：栈的追加顺序可能与
+            // 列表行序不一致（switchSession 会给未知入口动态补视图）。
+            if (m_views.contains(entry))
+                m_sessionStack->setCurrentWidget(m_views.value(entry).scrollHost);
         }
+        updateComposerLock();  // 4.4.95：非 pet-ai 入口只读（composer 禁用）
+        emit sessionSelected(entry);
     });
     m_activeEntry = QStringLiteral("pet-ai");
     m_sessionList->setCurrentRow(0);
@@ -245,6 +276,18 @@ ChatWindow::SessionView &ChatWindow::sessionView(const QString &entry) {
     view.layout->addStretch(1);
     scroll->setWidget(view.host);
     view.scrollHost = scroll;
+    // 4.4.95：贴底跟随（旧版「由 rangeChanged 反复追平」口径）——富文本气泡的
+    // 高度是延迟计算的，单次 singleShot 猜不准；范围变化时若用户本来就贴在
+    // 底部（或刚创建），就一路追平到底；用户往上翻阅时不再打扰。
+    QScrollBar *bar = scroll->verticalScrollBar();
+    bar->setProperty("lastMax", 0);
+    connect(bar, &QScrollBar::rangeChanged, view.host,
+            [bar](int, int maxV) {
+                const int lastMax = bar->property("lastMax").toInt();
+                bar->setProperty("lastMax", maxV);
+                if (lastMax <= 0 || bar->value() + 12 >= lastMax)
+                    bar->setValue(maxV);
+            });
     it = m_views.insert(entry, view);
     return it.value();
 }
@@ -255,17 +298,72 @@ void ChatWindow::switchSession(const QString &entry) {
     (void)sessionView(entry);  // 未知入口先建视图
     if (m_sessionStack->indexOf(m_views.value(entry).scrollHost) < 0)
         m_sessionStack->addWidget(m_views.value(entry).scrollHost);
+    // 4.4.95：侧栏没这一项（如识屏回合刚在 DSH 建了 pet-screen 会话）就补上，
+    // 会话立刻可见；DSH 总览下次打开窗口时仍以投影为准重建。
+    int matchRow = -1;
     for (int row = 0; row < m_sessionList->count(); ++row) {
         if (m_sessionList->item(row)->data(Qt::UserRole).toString() == entry) {
-            if (m_sessionList->currentRow() != row)
-                m_sessionList->setCurrentRow(row);  // 触发 currentRowChanged 切栈
+            matchRow = row;
             break;
         }
     }
+    if (matchRow < 0) {
+        auto *item = new QListWidgetItem(sessionDisplayName(entry), m_sessionList);
+        item->setData(Qt::UserRole, entry);
+        matchRow = m_sessionList->count() - 1;
+        m_sessionList->setVisible(true);
+        m_sessionEmpty->setVisible(false);
+    }
+    if (m_sessionList->currentRow() != matchRow)
+        m_sessionList->setCurrentRow(matchRow);  // 触发 currentRowChanged 切栈
     if (m_activeEntry != entry) {
         m_activeEntry = entry;
         m_sessionStack->setCurrentWidget(m_views.value(entry).scrollHost);
     }
+    updateComposerLock();
+    // 切会话看最新一条（旧版加载历史后 _bottom 口径）。
+    QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
+}
+
+void ChatWindow::setSessionEntries(const QStringList &entries, const QString &emptyHint) {
+    // 顺序对齐旧版 D103：AI 对话 → 看看屏幕 → 截图提问 → 文件识别 → 其余。
+    QStringList ordered = entries;
+    std::stable_sort(ordered.begin(), ordered.end(),
+                     [](const QString &a, const QString &b) {
+                         return sessionEntryRank(a) < sessionEntryRank(b);
+                     });
+    const QString previous = m_activeEntry;
+    m_sessionList->blockSignals(true);
+    m_sessionList->clear();
+    for (const QString &entry : ordered) {
+        (void)sessionView(entry);  // 确保栈里有视图
+        if (m_sessionStack->indexOf(m_views.value(entry).scrollHost) < 0)
+            m_sessionStack->addWidget(m_views.value(entry).scrollHost);
+        auto *item = new QListWidgetItem(sessionDisplayName(entry), m_sessionList);
+        item->setData(Qt::UserRole, entry);
+    }
+    m_sessionList->blockSignals(false);
+    m_sessionList->setVisible(!ordered.isEmpty());
+    m_sessionEmpty->setVisible(ordered.isEmpty());
+    if (ordered.isEmpty()) {
+        m_sessionEmpty->setText(emptyHint.isEmpty()
+                                    ? QStringLiteral("DSH 里还没有会话")
+                                    : emptyHint);
+        return;
+    }
+    const int previousRow =
+        ordered.indexOf(previous);  // -1 = 当前会话已不在投影里（档/会话被删）
+    if (previousRow >= 0) {
+        m_sessionList->setCurrentRow(previousRow);
+        m_activeEntry = previous;
+    } else {
+        m_sessionList->setCurrentRow(0);
+        m_activeEntry = ordered.first();
+    }
+    if (m_views.contains(m_activeEntry))
+        m_sessionStack->setCurrentWidget(m_views.value(m_activeEntry).scrollHost);
+    updateComposerLock();
+    QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
 }
 
 void ChatWindow::scrollToBottom() {
@@ -316,6 +414,10 @@ void ChatWindow::addBubble(SessionView &view, const QString &metaText,
 void ChatWindow::showEvent(QShowEvent *event) {
     QDialog::showEvent(event);
     m_input->setFocus();
+    // 4.4.95：打开窗口落在最新一条（此前停在第一条）——立即 + 布局后再补一次
+    //（富文本气泡高度延迟计算，rangeChanged 贴底跟随会接住后续变化）。
+    scrollToBottom();
+    QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
 }
 
 void ChatWindow::setConnectionState(bool enabled, const QString &baseUrl, const QString &entry) {
@@ -529,13 +631,21 @@ void ChatWindow::showStatus(const QString &message) {
 
 void ChatWindow::setBusy(bool busy) {
     m_busy = busy;
-    m_send->setEnabled(!busy);
-    m_input->setEnabled(!busy);
-    m_pickImage->setEnabled(!busy);
     m_stop->setEnabled(busy);
     m_status->setText(busy ? QStringLiteral("正在回复…") : QStringLiteral("空闲"));
+    updateComposerLock();
     if (!busy)
         m_input->setFocus();
+}
+
+void ChatWindow::updateComposerLock() {
+    // 4.4.95 对齐旧版 _DSH_CHAT_ENTRY：只有 pet-ai 可以继续聊，其余入口只读
+    // （别把闲聊灌进「看看屏幕」「文件识别」——那会污染它们自己的对话面）。
+    const bool chatEntry = m_activeEntry == QLatin1String("pet-ai");
+    const bool enabled = !m_busy && chatEntry;
+    m_send->setEnabled(enabled);
+    m_input->setEnabled(enabled);
+    m_pickImage->setEnabled(enabled);
 }
 
 QString ChatWindow::transcriptPlainText() const {

@@ -144,8 +144,10 @@ private:
     QString m_replyEntry;
     /// 当前轮回复来自语音输入（M3b）：完成时强制朗读（不受自动朗读开关限制）。
     bool m_replyFromVoice = false;
-    /// 识屏（M3c-2）：当前轮回复来自识屏请求（不进对话窗，气泡 + 朗读）。
+    /// 当前轮回复来自识屏请求（气泡 + 朗读；回合记录写进 pet-screen/pet-shot 会话）。
     bool m_replyFromVision = false;
+    /// 4.4.95：进行中的历史拉取目标入口（返回时与会话比对，用户切走了就丢弃）。
+    QString m_pendingHistoryEntry;
     OcrService *m_ocr = nullptr;
     bool m_visionBusy = false;
     bool m_visionWaitingOcr = false;

@@ -1058,6 +1058,62 @@ void DshClient::onLiveOverviewFinished() {
     emit liveOverviewLoaded(rows);
 }
 
+// ── pet 入口会话总览（4.4.95：对话窗侧栏投影）────────────────────────────
+
+bool DshClient::fetchPetOverview() {
+    if (!m_petOverviewReply.isNull())
+        return false;  // 上一次总览还在拉：不并发
+    QNetworkReply *reply = m_nam.get(makeRequest(QStringLiteral("/pet/v1/sessions"),
+                                                 "application/json", false, QByteArray(),
+                                                 kDefaultTimeoutMs));
+    m_petOverviewReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onPetOverviewFinished);
+    return true;
+}
+
+void DshClient::onPetOverviewFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_petOverviewReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_petOverviewReply = nullptr;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    reply->deleteLater();
+    if (status != 200) {
+        emit petOverviewFailed(QStringLiteral("DSH 会话列表拉取失败（HTTP %1）").arg(status));
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) {
+        emit petOverviewFailed(QStringLiteral("DSH 会话列表不是合法 JSON"));
+        return;
+    }
+    QList<PetSessionRow> rows;
+    const QJsonArray sessions = doc.object().value(QStringLiteral("sessions")).toArray();
+    for (const QJsonValue &value : sessions) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject row = value.toObject();
+        const QString entry = row.value(QStringLiteral("entry")).toString();
+        if (!entry.startsWith(QStringLiteral("pet-")))
+            continue;  // live: / QQ / 直播等通道不进对话窗侧栏（D103：只投影桌宠入口）
+        const QString sessionId = row.value(QStringLiteral("sessionId")).toString();
+        if (sessionId.isEmpty())
+            continue;
+        PetSessionRow out;
+        out.entry = entry;
+        out.sessionId = sessionId;
+        out.slotName = row.value(QStringLiteral("slotName")).toString().trimmed();
+        out.title = row.value(QStringLiteral("title")).toString().trimmed();
+        rows.append(out);
+    }
+    emit petOverviewLoaded(rows);
+}
+
 void DshClient::fetchHistoryById(const QString &sessionId, int limit) {
     if (!m_liveHistoryReply.isNull())
         return;  // 上一个窗还在拉：串行由 LiveRelay 保证，这里防御
