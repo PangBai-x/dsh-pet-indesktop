@@ -4,7 +4,9 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QCheckBox>
+#include <QAction>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTreeWidget>
@@ -13,14 +15,17 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMenu>
 #include <QListWidget>
 #include <QTextDocument>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QPainter>
 #include <QSpinBox>
 #include <QSignalSpy>
+#include <QThreadPool>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -35,6 +40,7 @@
 #include <memory>
 
 #include "core/AnimationMenu.h"
+#include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
@@ -235,6 +241,7 @@ private slots:
     void chatBackgroundThemesCropsAndPaint();
     void chatBackgroundSettingsAndConfig();
     void clickTalkBindingsAndPrecache();
+    void animationMenuThumbnailCache();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1132,7 +1139,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.28"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.29"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5321,6 +5328,101 @@ void TestCore::clickTalkBindingsAndPrecache() {
     QVERIFY(gotApplied);
     QVERIFY(!applied.selfTalkVoicePrecacheEnabled);
     QCOMPARE(applied.characterProfiles, other);
+}
+
+void TestCore::animationMenuThumbnailCache() {
+    using namespace pet;
+    using namespace pet::animthumb;
+
+    // 1) 代表帧序号与 128px 缩略图缩放
+    QCOMPARE(representativeFrameIndex(1), 0);
+    QCOMPARE(representativeFrameIndex(0), 0);
+    QCOMPARE(representativeFrameIndex(101), 62);
+    QCOMPARE(representativeFrameIndex(10, 0.0), 0);
+    QCOMPARE(representativeFrameIndex(10, 1.0), 9);
+    QImage big(640, 360, QImage::Format_ARGB32);
+    big.fill(QColor(40, 120, 200, 180));
+    const QImage thumb = toThumbnail(big);
+    QCOMPARE(thumb.width(), 128);
+    QCOMPARE(thumb.height(), 72);
+    QCOMPARE(thumb.pixelColor(10, 10).alpha(), 180);
+    const QImage small(64, 64, QImage::Format_ARGB32);
+    QCOMPARE(toThumbnail(small).size(), small.size());
+
+    // 2) 缓存键（路径 + mtime + 大小），文件不存在时无效
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    const QDir clickDir(assets + QStringLiteral("/characters/dafeiyu/videos/click"));
+    const QStringList clips = clickDir.entryList({QStringLiteral("*.webm")}, QDir::Files);
+    QVERIFY(!clips.isEmpty());
+    const QString clipPath = clickDir.filePath(clips.first());
+    const Key key = makeKey(clipPath);
+    QVERIFY(key.valid());
+    QCOMPARE(key.digest(), makeKey(clipPath).digest());
+    QVERIFY(!makeKey(clickDir.filePath(QStringLiteral("no-such.webm"))).valid());
+
+    // 3) 代表帧解码（WebM 保留 alpha）+ 内存/磁盘缓存 + 并发同键单飞
+    ThumbnailCache::instance().clear();
+    QVERIFY(ThumbnailCache::instance().find(clipPath).isNull());
+    const QImage decoded = decodeRepresentativeFrame(clipPath);
+    QVERIFY(!decoded.isNull());
+    QVERIFY(decoded.width() >= 320 && decoded.height() >= 180);
+    QVERIFY(decoded.hasAlphaChannel());
+    const QImage loaded = ThumbnailCache::instance().load(clipPath);
+    QVERIFY(!loaded.isNull());
+    QVERIFY(qMax(loaded.width(), loaded.height()) <= kThumbnailMaxSide);
+    const QImage cached = ThumbnailCache::instance().find(clipPath);
+    QVERIFY(!cached.isNull());
+    const QString diskPath =
+        QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+            .filePath(QStringLiteral("dsh-pet-thumbs/%1.png").arg(key.digest()));
+    QVERIFY(QFileInfo::exists(diskPath));
+    QAtomicInt concurrentOk(0);
+    for (int i = 0; i < 4; ++i) {
+        QThreadPool::globalInstance()->start([clipPath, &concurrentOk]() {
+            if (!ThumbnailCache::instance().load(clipPath).isNull())
+                concurrentOk.fetchAndAddOrdered(1);
+        });
+    }
+    QThreadPool::globalInstance()->waitForDone();
+    QCOMPARE(concurrentOk.loadAcquire(), 4);
+
+    // 4) 右键「播放动画 → 点击回应」菜单叶子带缩略图图标（缓存命中即时上图标）
+    CharacterLibrary lib;
+    QVERIFY(lib.load(assets, QStringLiteral("dafeiyu")));
+    const QList<CharacterClip> clickClips = lib.clickClips();
+    QVERIFY(!clickClips.isEmpty());
+    for (const CharacterClip &clip : clickClips)
+        QVERIFY(!ThumbnailCache::instance().load(clip.path).isNull());
+    PetWindow window(assets);
+    QTimer::singleShot(0, []() {
+        QMenu *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(popup != nullptr);
+        QAction *animAction = nullptr;
+        for (QAction *action : popup->actions()) {
+            if (action->text().contains(QStringLiteral("播放动画"))) {
+                animAction = action;
+                break;
+            }
+        }
+        QVERIFY(animAction != nullptr && animAction->menu() != nullptr);
+        QMenu *clickMenu = nullptr;
+        for (QAction *action : animAction->menu()->actions()) {
+            if (action->text() == QStringLiteral("点击回应"))
+                clickMenu = action->menu();
+        }
+        QVERIFY(clickMenu != nullptr && !clickMenu->actions().isEmpty());
+        int withIcon = 0;
+        for (QAction *action : clickMenu->actions()) {
+            if (!action->icon().isNull())
+                ++withIcon;
+        }
+        QCOMPARE(withIcon, clickMenu->actions().size());
+        popup->close();
+    });
+    QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), QPoint(10, 10));
+    QApplication::sendEvent(&window, &event);
+    ThumbnailCache::instance().clear();
 }
 
 QTEST_MAIN(TestCore)

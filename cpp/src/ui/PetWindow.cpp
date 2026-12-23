@@ -15,6 +15,12 @@
 #include <QHideEvent>
 #include <QKeyEvent>
 #include <QMenu>
+#include <QThreadPool>
+#include <QRunnable>
+#include <QPixmap>
+#include <QMetaObject>
+#include <QIcon>
+#include <QAction>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRandomGenerator>
@@ -31,6 +37,7 @@
 
 #include "core/AgentLink.h"
 #include "core/AnimationMenu.h"
+#include "core/AnimationThumbnail.h"
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
 #include "core/ClickTalk.h"
@@ -80,6 +87,108 @@ protected:
         QMenu::mouseReleaseEvent(event);
     }
 };
+
+class AnimationMenuIconBinder;
+
+/// 后台解码一个动画代表帧（QThreadPool worker；结果经 QMetaObject::invokeMethod
+/// 投递回 GUI 线程，菜单先销毁时自动丢弃，不碰已删 QAction）。
+class AnimationIconTask : public QRunnable {
+public:
+    AnimationIconTask(QAction *action, const QString &path, QObject *binder)
+        : m_action(action), m_path(path), m_binder(binder) {
+        setAutoDelete(true);
+    }
+    void run() override;
+
+private:
+    QAction *m_action = nullptr;  // 仅作回传标识，绝不解引用
+    QString m_path;
+    QObject *m_binder = nullptr;
+};
+
+/// 动画菜单缩略图绑定器（M4-T34，旧版 context_menus/shared.py 口径）：
+/// 命中缓存立即上图标；未命中先给中性占位圆点，仅在该子菜单展开时按最多
+/// 2 并发后台解码代表帧（0.62 位置、128px），完成再替换 QAction 图标。
+class AnimationMenuIconBinder : public QObject {
+public:
+    explicit AnimationMenuIconBinder(QObject *parent = nullptr) : QObject(parent) {}
+
+    void bind(QAction *action, const QString &clipPath) {
+        if (action == nullptr || clipPath.isEmpty())
+            return;
+        const QImage cached = animthumb::ThumbnailCache::instance().find(clipPath);
+        if (!cached.isNull()) {
+            action->setIcon(fittedIcon(cached));
+            return;
+        }
+        action->setIcon(loadingIcon());
+        m_queue.append({action, clipPath});
+    }
+
+    void start() {
+        while (m_active < animthumb::kMaxConcurrentDecodes && !m_queue.isEmpty()) {
+            const Item item = m_queue.takeFirst();
+            ++m_active;
+            QThreadPool::globalInstance()->start(
+                new AnimationIconTask(item.action, item.path, this));
+        }
+    }
+
+    void onDecoded(QAction *action, const QImage &image) {
+        --m_active;
+        if (!image.isNull() && action != nullptr)
+            action->setIcon(fittedIcon(image));
+        start();
+    }
+
+private:
+    static QIcon fittedIcon(const QImage &image) {
+        QPixmap pix = QPixmap::fromImage(image);
+        if (pix.width() > 20 || pix.height() > 20)
+            pix = pix.scaled(20, 20, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        return QIcon(pix);
+    }
+    static QIcon loadingIcon() {
+        static const QIcon icon = [] {
+            QPixmap pix(18, 18);
+            pix.fill(Qt::transparent);
+            QPainter painter(&pix);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(190, 196, 208, 160));
+            painter.drawEllipse(QRectF(3, 3, 12, 12));
+            painter.end();
+            return QIcon(pix);
+        }();
+        return icon;
+    }
+    struct Item {
+        QAction *action;
+        QString path;
+    };
+    QList<Item> m_queue;
+    int m_active = 0;
+};
+
+void AnimationIconTask::run() {
+    const QImage image = animthumb::ThumbnailCache::instance().load(m_path);
+    QAction *action = m_action;
+    AnimationMenuIconBinder *binder = static_cast<AnimationMenuIconBinder *>(m_binder);
+    QMetaObject::invokeMethod(binder, [action, binder, image]() {
+        binder->onDecoded(action, image);
+    });
+}
+
+AnimationMenuIconBinder *iconBinderFor(AnimMenu *menu) {
+    static QHash<const QMenu *, AnimationMenuIconBinder *> binders;
+    if (AnimationMenuIconBinder *binder = binders.value(menu, nullptr))
+        return binder;
+    auto *binder = new AnimationMenuIconBinder(menu);
+    binders.insert(menu, binder);
+    QObject::connect(menu, &QMenu::aboutToShow, binder, [binder]() { binder->start(); });
+    QObject::connect(menu, &QObject::destroyed, [menu]() { binders.remove(menu); });
+    return binder;
+}
 
 QStringList clipNames(const QList<CharacterClip> &clips) {
     QStringList names;
@@ -1832,35 +1941,41 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             auto *sub = new AnimMenu(target);
             sub->stayOpen = m_cfg.animMenuStayOpen;
             sub->setFont(target->font());
-            auto addPlayLeaf = [this](AnimMenu *parentMenu, const QString &clipName) {
-                QAction *item = parentMenu->addAction(clipName);
+            auto addPlayLeaf = [this](AnimMenu *parentMenu,
+                                                     const CharacterClip &clip) {
+                QAction *item = parentMenu->addAction(clip.name);
                 if (m_cfg.animMenuStayOpen)
                     item->setProperty("animStayOpen", true);
                 connect(item, &QAction::triggered, this,
-                        [this, clipName]() { playAnimationByName(clipName); });
+                        [this, clipName = clip.name]() { playAnimationByName(clipName); });
+                iconBinderFor(parentMenu)->bind(item, clip.path);
                 return item;
             };
-            auto addCategory = [&](const QString &label, const QStringList &names) {
-                if (names.isEmpty())
+            auto addCategory = [&](const QString &label, const QList<CharacterClip> &clips) {
+                if (clips.isEmpty())
                     return;
                 auto *category = new AnimMenu(sub);
                 category->stayOpen = m_cfg.animMenuStayOpen;
                 category->setFont(target->font());
-                for (const QString &name : names)
-                    addPlayLeaf(category, name);
+                for (const CharacterClip &clip : clips)
+                    addPlayLeaf(category, clip);
                 QAction *catAct = sub->addMenu(category);
                 catAct->setText(label);
             };
             if (!m_library.idleClip().name.isEmpty())
-                addCategory(QStringLiteral("待机"), {m_library.idleClip().name});
-            addCategory(QStringLiteral("转向"), clipNames(m_library.turnClips()));
-            addCategory(QStringLiteral("移动"), clipNames(m_library.moveClips()));
-            addCategory(QStringLiteral("点击回应"), clipNames(m_library.clickClips()));
-            const QStringList acts = clipNames(m_library.randomClips());
+                addCategory(QStringLiteral("待机"), {m_library.idleClip()});
+            addCategory(QStringLiteral("转向"), m_library.turnClips());
+            addCategory(QStringLiteral("移动"), m_library.moveClips());
+            addCategory(QStringLiteral("点击回应"), m_library.clickClips());
+            const QList<CharacterClip> allRandom = m_library.randomClips();
+            const QStringList acts = clipNames(allRandom);
             if (!acts.isEmpty()) {
+                QHash<QString, CharacterClip> byName;
+                for (const CharacterClip &clip : allRandom)
+                    byName.insert(clip.name, clip);
                 const QVector<animmenu::Group> groups = animmenu::groupRandomActions(acts);
                 if (groups.isEmpty()) {
-                    addCategory(QStringLiteral("随机动作"), acts);
+                    addCategory(QStringLiteral("随机动作"), allRandom);
                 } else {
                     auto *root = new AnimMenu(sub);
                     root->stayOpen = m_cfg.animMenuStayOpen;
@@ -1870,7 +1985,7 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                         family->stayOpen = m_cfg.animMenuStayOpen;
                         family->setFont(target->font());
                         for (const QString &name : group.names)
-                            addPlayLeaf(family, name);
+                            addPlayLeaf(family, byName.value(name));
                         QAction *familyAct = root->addMenu(family);
                         familyAct->setText(group.label);
                     }
