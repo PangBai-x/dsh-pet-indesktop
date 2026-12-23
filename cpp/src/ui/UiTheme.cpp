@@ -319,6 +319,61 @@ QString chatStyleSheet(const Theme &theme) {
         .arg(theme.accent, theme.accentDark, theme.accentSoft);
 }
 
+QString chatBackgroundOverlayStyleSheet(const Theme &theme, bool dark, int cardOpacity) {
+    const int cardAlpha = qBound(10, cardOpacity, 100) * 255 / 100;
+    if (dark) {
+        return QStringLiteral(
+                   "QDialog { background: transparent; }"
+                   "QFrame#chatHeader { background: rgba(16, 21, 38, 205);"
+                   "    border-bottom: 1px solid rgba(90, 110, 160, 90); }"
+                   "QFrame#chatSidebar { background: rgba(16, 21, 38, 170);"
+                   "    border-right: 1px solid rgba(90, 110, 160, 80); }"
+                   "QLabel#chatTitle { color: #e8ecf8; }"
+                   "QLabel#chatSubtitle, QLabel#chatSessionLabel, QLabel#chatEmpty,"
+                   "QLabel#chatNotice, QLabel#chatActivity, QLabel#chatSessionTitle { color: #9aa5c4; }"
+                   "QListWidget#chatSessionList::item { color: #cbd3e8; }"
+                   "QListWidget#chatSessionList::item:hover { background: rgba(255, 255, 255, 30); }"
+                   "QListWidget#chatSessionList::item:selected { background: rgba(90, 110, 160, 120);"
+                   "    color: #ffffff; }"
+                   "QLabel#userBubble { background: rgba(40, 48, 74, %1); color: #e8ecf8;"
+                   "    border: 1px solid rgba(90, 110, 160, 90); }"
+                   "QLabel#assistantBubble { background: rgba(28, 34, 56, %1); color: #e8ecf8;"
+                   "    border: 1px solid rgba(90, 110, 160, 90); }"
+                   "QFrame#chatComposer { background: rgba(16, 21, 38, 205);"
+                   "    border: 1px solid rgba(90, 110, 160, 110); }"
+                   "QLineEdit#chatInput { color: #e8ecf8; selection-background-color: %2; }"
+                   "QPushButton#chatToolButton { color: #9aa5c4; }"
+                   "QPushButton#chatToolButton:hover { background: rgba(255, 255, 255, 30);"
+                   "    color: #ffffff; }"
+                   "QLabel#chatAttachChip { background: rgba(22, 27, 46, 220);"
+                   "    border: 1px solid rgba(90, 110, 160, 110); color: #e8ecf8; }"
+                   "QLabel#chatError { background: rgba(90, 28, 28, 220);"
+                   "    border: 1px solid rgba(225, 97, 86, 185); color: #ffd9d4; }")
+            .arg(cardAlpha)
+            .arg(theme.accent);
+    }
+    return QStringLiteral(
+               "QDialog { background: transparent; }"
+               "QFrame#chatHeader { background: rgba(255, 255, 255, 218);"
+               "    border-bottom: 1px solid rgba(255, 255, 255, 90); }"
+               "QFrame#chatSidebar { background: rgba(248, 250, 253, 218);"
+               "    border-right: 1px solid rgba(255, 255, 255, 90); }"
+               "QLabel#chatTitle { color: #22252b; }"
+               "QListWidget#chatSessionList::item:hover { background: rgba(231, 235, 242, 190); }"
+               "QListWidget#chatSessionList::item:selected { background: %1; color: #ffffff; }"
+               "QLabel#userBubble { background: rgba(235, 242, 252, %2);"
+               "    border: 1px solid rgba(255, 255, 255, 150); }"
+               "QLabel#assistantBubble { background: rgba(255, 255, 255, %2);"
+               "    border: 1px solid rgba(255, 255, 255, 150); }"
+               "QFrame#chatComposer { background: rgba(255, 255, 255, 232);"
+               "    border: 1px solid rgba(255, 255, 255, 150); }"
+               "QLineEdit#chatInput { background: transparent; }"
+               "QLabel#chatAttachChip { background: rgba(255, 255, 255, 220);"
+               "    border: 1px solid rgba(255, 255, 255, 150); }")
+        .arg(theme.accent)
+        .arg(cardAlpha);
+}
+
 QString translatePanelStyleSheet(const Theme &theme) {
     return QStringLiteral(
                // 无边框圆角卡片（WA_TranslucentBackground 下生效）

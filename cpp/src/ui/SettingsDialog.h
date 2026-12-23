@@ -125,6 +125,20 @@ private:
     QFrame *makeCard(const QString &sectionTitle, QWidget *formWidget);
     QWidget *makeHint(const QString &text);
 
+    // Chat-window appearance (M4-T32): background value + opacity/fill/crop + card opacity.
+    QComboBox *m_chatBgSelect = nullptr;
+    QWidget *m_chatBgCustomRow = nullptr;
+    QLineEdit *m_chatBgPath = nullptr;
+    QSpinBox *m_chatBgOpacity = nullptr;
+    QComboBox *m_chatBgFill = nullptr;
+    QPushButton *m_chatBgCropBtn = nullptr;
+    QSpinBox *m_chatCardOpacity = nullptr;
+    QMap<QString, QRectF> m_chatBgCrops;
+    QString chatBgValueFromUi() const;
+    void updateChatBgRows();
+    void browseChatBg();
+    void cropChatBg();
+
     Config m_base;
     QString m_assetsDir;
     QString m_userDataDir;

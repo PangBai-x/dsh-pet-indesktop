@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QScreen>
 #include <QVBoxLayout>
@@ -87,6 +88,19 @@ QuickChatBubble::QuickChatBubble(const uitheme::Theme &theme, QWidget *parent)
 void QuickChatBubble::applyTheme(const uitheme::Theme &theme) {
     m_theme = theme;
     setStyleSheet(uitheme::quickChatStyleSheet(theme));
+}
+
+void QuickChatBubble::setBackground(const chatbg::Background &background, int cardOpacity) {
+    m_background = background;
+    m_cardOpacity = chatbg::clampCardOpacity(cardOpacity);
+    m_bgSource = QPixmap();
+    if (m_background.hasImage()) {
+        const QPixmap pixmap(m_background.imagePath);
+        if (!pixmap.isNull())
+            m_bgSource = pixmap;
+    }
+    m_bgCache = chatbg::PaintCache();
+    update();
 }
 
 QString QuickChatBubble::displayText() const {
@@ -190,13 +204,30 @@ void QuickChatBubble::showNear(const QRect &petGlobalRect) {
 }
 
 void QuickChatBubble::paintEvent(QPaintEvent *event) {
-    // 无边框半透明窗体：自绘圆角白卡片（QSS 背景在 WA_TranslucentBackground 的
+    // 无边框半透明窗体：自绘圆角卡片（QSS 背景在 WA_TranslucentBackground
     // 顶层 QFrame 上不落；子控件样式仍由 QSS 负责）。
+    // M4-T32：配了对话窗背景时在卡片圆角内绘制背景图 + 半透明白色覆层，
+    // 保证正文可读。
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(QPen(QColor(223, 228, 238), 1.0));
-    painter.setBrush(QColor(255, 255, 255, 250));
-    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+    const QRectF card = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    if (!m_bgSource.isNull()) {
+        QPainterPath clip;
+        clip.addRoundedRect(card, 14.0, 14.0);
+        painter.save();
+        painter.setClipPath(clip);
+        chatbg::paintBackground(painter, card, m_bgSource, m_background, m_bgCache, 14.0);
+        const int veil = qBound(120, 60 + m_cardOpacity, 220);
+        painter.fillPath(clip, QColor(255, 255, 255, veil));
+        painter.restore();
+        painter.setPen(QPen(QColor(255, 255, 255, 170), 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(card, 14.0, 14.0);
+    } else {
+        painter.setPen(QPen(QColor(223, 228, 238), 1.0));
+        painter.setBrush(QColor(255, 255, 255, 250));
+        painter.drawRoundedRect(card, 14.0, 14.0);
+    }
     QFrame::paintEvent(event);
 }
 

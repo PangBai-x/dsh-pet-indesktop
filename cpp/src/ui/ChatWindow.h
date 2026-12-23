@@ -4,6 +4,7 @@
 #include <QList>
 #include <QMap>
 
+#include "core/ChatBackground.h"
 #include "core/DshProtocol.h"
 #include "ui/UiTheme.h"
 
@@ -40,6 +41,11 @@ public:
 
     /// 角色切换后刷新主题（保存设置时由控制器调用）。
     void applyTheme(const uitheme::Theme &theme);
+
+    /// 对话窗外观（M4-T32）：背景图/不透明度/填充/取景框 + 消息卡片不透明度。
+    /// 由控制器按配置解析后下发；无图时保持纯色底座，有图时自绘整窗背景并叠加
+    /// 半透明面板 QSS（深色主题自动换亮字）。
+    void setBackground(const chatbg::Background &background, int cardOpacity = 84);
 
     /// 切换当前会话（未知入口先建视图并补进侧栏）；列表选中同步。
     void switchSession(const QString &entry);
@@ -125,6 +131,7 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -186,6 +193,12 @@ private:
     uitheme::Theme m_theme;
     bool m_busy = false;
     bool m_reading = false;
+    // 对话窗背景（M4-T32）：解析后的背景规格 + 源图 + 缩放缓存 + 卡片不透明度。
+    void applyStyle();
+    chatbg::Background m_background;
+    QPixmap m_bgSource;
+    chatbg::PaintCache m_bgCache;
+    int m_cardOpacity = 84;
 };
 
 }  // namespace pet

@@ -173,6 +173,12 @@ def step_assets() -> None:
     sounds = REPO_ROOT / "assets" / "sounds"
     if sounds.is_dir():
         shutil.copytree(sounds, assets_root / "sounds")
+    # 对话窗内置背景壁纸（M4-T32：builtin:* 主题从 assets/chat/<file> 读取）。
+    chat_assets = REPO_ROOT / "assets" / "chat"
+    if chat_assets.is_dir():
+        shutil.copytree(chat_assets, assets_root / "chat")
+        got = sum(f.stat().st_size for f in chat_assets.rglob("*") if f.is_file())
+        print(f"[package] 对话背景壁纸随包：chat（{got / (1 << 20):.1f} MB）")
     # 彩蛋图片池（4.4.103）：「厉害了我的鲸」与自言自语/点击配图共用
     # assets/big_blue_fat_fish（旧版 popup_image_paths / self_talk_image_dir 默认池）。
     easter = REPO_ROOT / "assets" / "big_blue_fat_fish"

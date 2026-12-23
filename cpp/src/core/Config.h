@@ -2,6 +2,8 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
+#include <QRectF>
 #include <QPoint>
 #include <QString>
 #include <QStringList>
@@ -166,6 +168,22 @@ struct Config {
     QString dshEntry = QStringLiteral("pet-ai");
     /// 拖入文本文件解读开关（旧版 config.json `file_interpret.enabled`，默认 true）。
     bool fileInterpretEnabled = true;
+    /// 对话窗背景（M4-T32，旧版键 `modern_chat_background` 主键；读取时为空则回退
+    /// 旧版经典窗键 `chat_background`）：空=纯色；`builtin:<key>`=内置主题；否则
+    /// 自定义图片路径。渲染规则见 core/ChatBackground.h。
+    QString chatBackground;
+    /// 背景图片不透明度（10–100，旧版键 `modern_chat_background_opacity`，回退
+    /// `chat_background_opacity`；默认 100）。
+    int chatBackgroundOpacity = 100;
+    /// 背景填充方式（旧版键 `modern_chat_background_fill`，回退 `chat_background_fill`：
+    /// cover=填充裁剪 / contain=完整适应 / stretch=拉伸铺满；默认 cover）。
+    QString chatBackgroundFill = QStringLiteral("cover");
+    /// 消息卡片不透明度（旧版键 `modern_chat_card_opacity`，10–100，默认 84）：
+    /// 对话窗有背景图时气泡卡片透出背景的程度。
+    int chatCardOpacity = 84;
+    /// 背景裁切取景（旧版键 `chat_bg_crops`：{背景标识: [x,y,w,h] 归一化}）；
+    /// 自定义选区优先于内置主题默认焦点，清洗见 chatbg::cleanCrops。
+    QMap<QString, QRectF> chatBgCrops;
     /// 助手回复朗读（旧版 config.json `chat_reply_voice_enabled`，默认 false=主动打扰型默认关）。
     bool chatReplyVoiceEnabled = false;
     /// 朗读音量（0-100，默认 100；M3b 新增键 `chat_reply_voice_volume`）。

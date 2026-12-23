@@ -167,6 +167,12 @@ QStringList knownKeys() {
         // 截图翻译（M4-T20）：旧 config.json 嵌套 dict `translation.providers`
         // 由 Config::fromJson 归一（密钥不在配置里，旧钥匙串里的密钥 C++ 可直接读）。
         QStringLiteral("translation"),
+        // 对话窗背景（M4-T32）：现代宽屏键为主、旧经典小手机键回退，两者都计入已识别。
+        QStringLiteral("modern_chat_background"),
+        QStringLiteral("modern_chat_background_opacity"),
+        QStringLiteral("modern_chat_background_fill"),
+        QStringLiteral("modern_chat_card_opacity"),
+        QStringLiteral("chat_bg_crops"),
         // 右键菜单布局与外观（M4-T21，旧版同名顶层键）
         QStringLiteral("context_menu_layout"),
         QStringLiteral("context_menu_appearance"),

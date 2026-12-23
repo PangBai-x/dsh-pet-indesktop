@@ -18,6 +18,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
+#include <QPaintEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -476,13 +478,45 @@ void ChatWindow::clearSessionContext() {
 
 void ChatWindow::applyTheme(const uitheme::Theme &theme) {
     m_theme = theme;
-    // 二次元底座 + 气泡窗专属样式（主题色气泡/发送按钮随角色刷新）
-    setStyleSheet(uitheme::dialogStyleSheet(theme) + uitheme::chatStyleSheet(theme));
+    applyStyle();
     if (m_titleLabel != nullptr)
         m_titleLabel->setText(m_theme.displayName + QStringLiteral(" · AI 对话"));
     if (m_input != nullptr)
         m_input->setPlaceholderText(
             QStringLiteral("对%1说点什么…（Enter 发送；可拖入图片/文本文件）").arg(m_theme.displayName));
+}
+
+void ChatWindow::setBackground(const chatbg::Background &background, int cardOpacity) {
+    m_background = background;
+    m_cardOpacity = chatbg::clampCardOpacity(cardOpacity);
+    m_bgSource = QPixmap();
+    if (m_background.hasImage()) {
+        const QPixmap pixmap(m_background.imagePath);
+        if (!pixmap.isNull())
+            m_bgSource = pixmap;
+    }
+    m_bgCache = chatbg::PaintCache();
+    applyStyle();
+    update();
+}
+
+void ChatWindow::applyStyle() {
+    // 二次元底座 + 气泡窗专属样式；有背景图时追加旧版明/暗面板叠加层 QSS。
+    QString qss = uitheme::dialogStyleSheet(m_theme) + uitheme::chatStyleSheet(m_theme);
+    if (m_bgSource.isNull() == false)
+        qss += uitheme::chatBackgroundOverlayStyleSheet(
+            m_theme, m_background.dark, m_cardOpacity);
+    setStyleSheet(qss);
+}
+
+void ChatWindow::paintEvent(QPaintEvent *event) {
+    if (m_bgSource.isNull()) {
+        QDialog::paintEvent(event);
+        return;
+    }
+    // 整窗自绘背景：白底 + 缩放图（按 opacity/取景框）+ 主题纱罩。
+    QPainter painter(this);
+    chatbg::paintBackground(painter, QRectF(rect()), m_bgSource, m_background, m_bgCache);
 }
 
 void ChatWindow::clearTranscript() {

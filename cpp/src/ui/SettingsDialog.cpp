@@ -36,6 +36,7 @@
 #include <cmath>
 #include <functional>
 
+#include "core/ChatBackground.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
 #include "core/CharacterLibrary.h"
@@ -50,6 +51,7 @@
 #include "core/TranslateService.h"
 #include "platform/AutoStart.h"
 #include "platform/SecretStore.h"
+#include "ui/CropDialog.h"
 #include "ui/MenuLayoutEditor.h"
 
 #ifndef PET_CPP_VERSION
@@ -1092,9 +1094,103 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         edgeParamsLayout->addStretch(1);
         readForm->addRow(QStringLiteral("兜底语速 / 音调"), edgeParamsRow);
 
+        // ---- 对话窗外观（M4-T32）：背景（纯色/内置主题/自定义图片）+ 不透明度 +
+        // 填充方式 + 裁切取景 + 消息卡片不透明度（旧版 AI 设置「外观」行）。----
+        QWidget *chatBgHost = formHost(this);
+        auto *chatBgForm = new QFormLayout(chatBgHost);
+        m_chatBgSelect = new QComboBox(chatBgHost);
+        m_chatBgSelect->setObjectName(QStringLiteral("chatBgSelect"));
+        m_chatBgSelect->addItem(QStringLiteral("纯色背景"), QString());
+        for (const chatbg::Theme &bgTheme : chatbg::themes())
+            m_chatBgSelect->addItem(bgTheme.name, QStringLiteral("builtin:") + bgTheme.key);
+        m_chatBgSelect->addItem(QStringLiteral("自定义图片"), QStringLiteral("custom"));
+        m_chatBgCrops = chatbg::cleanCrops(chatbg::cropsToJson(current.chatBgCrops));
+        const QString chatBgValue = current.chatBackground.trimmed();
+        bool chatBgCustom = false;
+        if (chatBgValue.isEmpty()) {
+            m_chatBgSelect->setCurrentIndex(0);
+        } else if (chatBgValue.startsWith(QLatin1String("builtin:"))
+                   && m_chatBgSelect->findData(chatBgValue) >= 0) {
+            m_chatBgSelect->setCurrentIndex(m_chatBgSelect->findData(chatBgValue));
+        } else {
+            chatBgCustom = true;
+            m_chatBgSelect->setCurrentIndex(m_chatBgSelect->findData(QStringLiteral("custom")));
+        }
+        chatBgForm->addRow(QStringLiteral("对话背景"), m_chatBgSelect);
+
+        m_chatBgCustomRow = new QWidget(chatBgHost);
+        auto *chatBgCustomLayout = new QHBoxLayout(m_chatBgCustomRow);
+        chatBgCustomLayout->setContentsMargins(0, 0, 0, 0);
+        m_chatBgPath = new QLineEdit(m_chatBgCustomRow);
+        m_chatBgPath->setObjectName(QStringLiteral("chatBgPath"));
+        m_chatBgPath->setPlaceholderText(QStringLiteral("背景图片路径（绝对路径，支持常见图片格式）"));
+        m_chatBgPath->setText(chatBgCustom ? chatBgValue : QString());
+        auto *chatBgBrowse = new QPushButton(QStringLiteral("浏览…"), m_chatBgCustomRow);
+        connect(chatBgBrowse, &QPushButton::clicked, this, &SettingsDialog::browseChatBg);
+        chatBgCustomLayout->addWidget(m_chatBgPath, 1);
+        chatBgCustomLayout->addWidget(chatBgBrowse);
+        chatBgForm->addRow(QStringLiteral("背景图片"), m_chatBgCustomRow);
+
+        auto *chatBgOpacityRow = new QWidget(chatBgHost);
+        auto *chatBgOpacityLayout = new QHBoxLayout(chatBgOpacityRow);
+        chatBgOpacityLayout->setContentsMargins(0, 0, 0, 0);
+        m_chatBgOpacity = new QSpinBox(chatBgOpacityRow);
+        m_chatBgOpacity->setRange(10, 100);
+        m_chatBgOpacity->setSingleStep(5);
+        m_chatBgOpacity->setSuffix(QStringLiteral(" %"));
+        m_chatBgOpacity->setValue(chatbg::clampOpacity(current.chatBackgroundOpacity));
+        chatBgOpacityLayout->addWidget(m_chatBgOpacity);
+        chatBgOpacityLayout->addStretch(1);
+        chatBgForm->addRow(QStringLiteral("图片不透明度"), chatBgOpacityRow);
+
+        m_chatBgFill = new QComboBox(chatBgHost);
+        m_chatBgFill->setObjectName(QStringLiteral("chatBgFill"));
+        m_chatBgFill->addItem(QStringLiteral("填充裁剪（可自定义取景）"), QStringLiteral("cover"));
+        m_chatBgFill->addItem(QStringLiteral("完整适应"), QStringLiteral("contain"));
+        m_chatBgFill->addItem(QStringLiteral("拉伸铺满"), QStringLiteral("stretch"));
+        const int chatBgFillIndex =
+            m_chatBgFill->findData(chatbg::normalizeFill(current.chatBackgroundFill));
+        m_chatBgFill->setCurrentIndex(chatBgFillIndex >= 0 ? chatBgFillIndex : 0);
+        chatBgForm->addRow(QStringLiteral("填充方式"), m_chatBgFill);
+
+        auto *chatBgCropRow = new QWidget(chatBgHost);
+        auto *chatBgCropLayout = new QHBoxLayout(chatBgCropRow);
+        chatBgCropLayout->setContentsMargins(0, 0, 0, 0);
+        m_chatBgCropBtn = new QPushButton(QStringLiteral("裁切取景…"), chatBgCropRow);
+        m_chatBgCropBtn->setObjectName(QStringLiteral("chatBgCropBtn"));
+        connect(m_chatBgCropBtn, &QPushButton::clicked, this, &SettingsDialog::cropChatBg);
+        chatBgCropLayout->addWidget(m_chatBgCropBtn);
+        chatBgCropLayout->addStretch(1);
+        chatBgForm->addRow(QStringLiteral("裁切取景"), chatBgCropRow);
+
+        auto *chatCardOpacityRow = new QWidget(chatBgHost);
+        auto *chatCardOpacityLayout = new QHBoxLayout(chatCardOpacityRow);
+        chatCardOpacityLayout->setContentsMargins(0, 0, 0, 0);
+        m_chatCardOpacity = new QSpinBox(chatCardOpacityRow);
+        m_chatCardOpacity->setRange(10, 100);
+        m_chatCardOpacity->setSingleStep(5);
+        m_chatCardOpacity->setSuffix(QStringLiteral(" %"));
+        m_chatCardOpacity->setValue(chatbg::clampCardOpacity(current.chatCardOpacity));
+        chatCardOpacityLayout->addWidget(m_chatCardOpacity);
+        chatCardOpacityLayout->addStretch(1);
+        chatBgForm->addRow(QStringLiteral("消息卡片不透明度"), chatCardOpacityRow);
+
+        chatBgForm->addRow(makeHint(QStringLiteral(
+            "背景在对话窗与快速对话气泡中生效：内置主题带默认取景与纱罩；自定义图片可裁切取景"
+            "（拖拽移动选区、滚轮缩放）。消息卡片不透明度调节气泡透出背景的程度。")));
+
+        connect(m_chatBgSelect, &QComboBox::currentIndexChanged, this,
+                [this](int) { updateChatBgRows(); });
+        connect(m_chatBgPath, &QLineEdit::textChanged, this,
+                [this](const QString &) { updateChatBgRows(); });
+        connect(m_chatBgFill, &QComboBox::currentIndexChanged, this,
+                [this](int) { updateChatBgRows(); });
+        updateChatBgRows();
+
         m_pages->addWidget(makePage(
             QStringLiteral("DSH 连接"),
             {makeCard(QStringLiteral("AI 对话"), dshHost),
+             makeCard(QStringLiteral("对话窗外观"), chatBgHost),
              makeCard(QStringLiteral("回复朗读（TTS）"), readHost)}));
     }
 
@@ -1880,6 +1976,67 @@ Config SettingsDialog::festivalPreviewConfig() const {
     return cfg;
 }
 
+void SettingsDialog::updateChatBgRows() {
+    if (m_chatBgSelect == nullptr)
+        return;
+    const QString value = m_chatBgSelect->currentData().toString();
+    if (m_chatBgCustomRow != nullptr)
+        m_chatBgCustomRow->setVisible(value == QLatin1String("custom"));
+    if (m_chatBgCropBtn != nullptr) {
+        // 仅「填充裁剪」支持自定义取景；有有效背景值才可点（旧版同口径）。
+        const bool cover = m_chatBgFill == nullptr
+                           || m_chatBgFill->currentData().toString() == QLatin1String("cover");
+        const bool hasImage = !chatBgValueFromUi().isEmpty();
+        m_chatBgCropBtn->setEnabled(cover && hasImage);
+    }
+}
+
+QString SettingsDialog::chatBgValueFromUi() const {
+    if (m_chatBgSelect == nullptr)
+        return QString();
+    const QString value = m_chatBgSelect->currentData().toString();
+    if (value == QLatin1String("custom"))
+        return m_chatBgPath != nullptr ? m_chatBgPath->text().trimmed() : QString();
+    return value;
+}
+
+void SettingsDialog::browseChatBg() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择对话背景图片"), QString(),
+        QStringLiteral("图片 (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;所有文件 (*)"));
+    if (!path.isEmpty())
+        m_chatBgPath->setText(QDir::toNativeSeparators(path));
+}
+
+void SettingsDialog::cropChatBg() {
+    const QString value = chatBgValueFromUi();
+    const QString path = chatbg::resolveImagePath(value, m_assetsDir);
+    const QPixmap pixmap(path);
+    if (value.isEmpty() || pixmap.isNull()) {
+        QMessageBox::information(
+            this, QStringLiteral("鲸鱼娘 · 设置"),
+            QStringLiteral("当前背景没有可用图片，先选择内置主题或填写有效的图片路径。"));
+        return;
+    }
+    // 初始选区：已保存的自定义取景 > 主题默认焦点 > 中央竖条；结果记入工作副本
+    // m_chatBgCrops，保存设置时一并落盘（重置 = 删除该背景的自定义条目）。
+    const QRectF initial = chatbg::focusRect(value, m_chatBgCrops);
+    CropDialog dialog(pixmap, initial, chatbg::kDefaultViewAspect, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    if (dialog.resetRequested()) {
+        m_chatBgCrops.remove(value);
+    } else {
+        const QRectF box = dialog.cropBox();
+        m_chatBgCrops.insert(
+            value,
+            QRectF(qRound(box.x() * 10000.0) / 10000.0,
+                   qRound(box.y() * 10000.0) / 10000.0,
+                   qRound(box.width() * 10000.0) / 10000.0,
+                   qRound(box.height() * 10000.0) / 10000.0));
+    }
+}
+
 void SettingsDialog::accept() {
     const double minInterval = m_selfTalkMin->value();
     const double maxInterval = m_selfTalkMax->value();
@@ -1892,6 +2049,12 @@ void SettingsDialog::accept() {
 
     Config out = m_base;
     out.autoUpdateEnabled = m_autoUpdate->isChecked();
+    // 对话窗外观（M4-T32）：背景值 + 不透明度/填充/取景/卡片不透明度。
+    out.chatBackground = chatBgValueFromUi().left(1000);
+    out.chatBackgroundOpacity = chatbg::clampOpacity(m_chatBgOpacity->value());
+    out.chatBackgroundFill = chatbg::normalizeFill(m_chatBgFill->currentData().toString());
+    out.chatCardOpacity = chatbg::clampCardOpacity(m_chatCardOpacity->value());
+    out.chatBgCrops = chatbg::cleanCrops(chatbg::cropsToJson(m_chatBgCrops));
 #ifdef Q_OS_WIN
     out.autoHideFullscreen = m_autoHideFullscreen->isChecked();
     out.fullscreenPassthrough = m_fullscreenPassthrough->isChecked();

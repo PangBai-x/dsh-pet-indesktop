@@ -69,6 +69,7 @@
 #include "platform/ScreenCapture.h"
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
+#include "core/ChatBackground.h"
 #include "ui/FunImageWindow.h"
 #include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
@@ -166,6 +167,7 @@ bool AppController::start() {
     m_dsh = new DshClient(this);
     m_dsh->setConnection(dshConnection());
     m_chat = new ChatWindow(currentTheme());
+    applyChatAppearance();
     refreshChatConnection();
     connect(m_chat, &ChatWindow::sendRequested, this, &AppController::onChatSend);
     connect(m_chat, &ChatWindow::interpretFilesRequested, this, &AppController::onInterpretFiles);
@@ -949,6 +951,7 @@ void AppController::openQuickChat() {
     } else {
         m_quickChat->applyTheme(currentTheme());
     }
+    applyChatAppearance();
     // 快捷气泡占据桌宠头顶上方位置：点掉原气泡（旧版点气泡后不再压着输入框）。
     if (m_window->bubble() != nullptr)
         m_window->bubble()->dismiss();
@@ -1260,6 +1263,7 @@ void AppController::applySettings(const Config &cfg) {
         m_chat->applyTheme(currentTheme());
     if (m_quickChat != nullptr)
         m_quickChat->applyTheme(currentTheme());
+    applyChatAppearance();
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
     // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。
@@ -1335,6 +1339,18 @@ void AppController::onFullscreenTick() {
     const bool hit = ForegroundWindow::foregroundFullscreen();
     if (m_fsPolicy.onProbe(hit, m_window->isVisible()))
         applyFullscreenBehavior();
+}
+
+void AppController::applyChatAppearance() {
+    // M4-T32：对话窗与快速气泡共用同一套背景配置（主题/取景/不透明度/卡片透出）。
+    const Config &cfg = m_config.config();
+    const chatbg::Background background = chatbg::resolveBackground(
+        cfg.chatBackground, cfg.chatBackgroundOpacity, cfg.chatBackgroundFill,
+        cfg.chatBgCrops, m_paths.assetsDir);
+    if (m_chat != nullptr)
+        m_chat->setBackground(background, cfg.chatCardOpacity);
+    if (m_quickChat != nullptr)
+        m_quickChat->setBackground(background, cfg.chatCardOpacity);
 }
 
 void AppController::applyFullscreenConfig() {

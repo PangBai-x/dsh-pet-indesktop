@@ -17,6 +17,8 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QPainter>
+#include <QSpinBox>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -225,6 +227,8 @@ private slots:
     void festivalSettingsAndCelebration();
     // M4-T31 chat markdown rendering
     void chatMarkdownRendering();
+    void chatBackgroundThemesCropsAndPaint();
+    void chatBackgroundSettingsAndConfig();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1122,7 +1126,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.26"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.27"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -4951,6 +4955,201 @@ void TestCore::chatMarkdownRendering() {
         QCOMPARE(quick.displayText(), QStringLiteral("请求失败：DSH <未启用>"));
         QVERIFY(output->text().contains(QStringLiteral("&lt;未启用&gt;")));
     }
+}
+
+void TestCore::chatBackgroundThemesCropsAndPaint() {
+    using namespace pet;
+    using namespace pet::chatbg;
+
+    // 1) 九套内置主题与旧版 pet/chat/themes.py 对齐
+    QCOMPARE(themes().size(), 9);
+    const Theme *whale = findTheme(QStringLiteral("whale"));
+    QVERIFY(whale != nullptr);
+    QCOMPARE(whale->name, QStringLiteral("蓝色幻想 · 鲸鱼娘"));
+    QCOMPARE(whale->accent, QStringLiteral("#4a5fa8"));
+    QCOMPARE(whale->focus, QRectF(0.56, 0.04, 0.38, 0.94));
+    QCOMPARE(whale->scrim.alpha(), 128);
+    QVERIFY(findTheme(QStringLiteral("not-a-theme")) == nullptr);
+    const Theme *cyber = findTheme(QStringLiteral("cyber-night"));
+    QVERIFY(cyber != nullptr && cyber->dark);
+
+    // 2) 枚举与数值清洗
+    QCOMPARE(normalizeFill(QStringLiteral("contain")), QStringLiteral("contain"));
+    QCOMPARE(normalizeFill(QStringLiteral("stretch")), QStringLiteral("stretch"));
+    QCOMPARE(normalizeFill(QStringLiteral("BOGUS")), QStringLiteral("cover"));
+    QCOMPARE(clampOpacity(3), 10);
+    QCOMPARE(clampOpacity(250), 100);
+    QCOMPARE(clampCardOpacity(40), 40);
+    QCOMPARE(clampCardOpacity(-1), 10);
+
+    // 3) 裁切取景框清洗与序列化
+    QRectF box;
+    QVERIFY(!normalizeCrop(QJsonValue(QJsonArray{0.1, 0.1, 0.2}), &box));
+    QVERIFY(!normalizeCrop(QJsonValue(QJsonArray{0.1, 0.1, 0.0, 0.5}), &box));
+    QVERIFY(!normalizeCrop(QJsonValue(QStringLiteral("bad")), &box));
+    QVERIFY(normalizeCrop(QJsonValue(QJsonArray{1.5, -0.2, 0.6, 0.4}), &box));
+    QVERIFY(box.x() >= 0.0 && box.y() >= 0.0);
+    QVERIFY(box.right() <= 1.0 + 1e-6 && box.bottom() <= 1.0 + 1e-6);
+    QMap<QString, QRectF> crops;
+    crops.insert(QStringLiteral("builtin:whale"), QRectF(0.1, 0.2, 0.3, 0.4));
+    crops.insert(QStringLiteral("bad"), QRectF(0.0, 0.0, 0.0, 0.0));
+    const QJsonObject cropsJson = cropsToJson(cleanCrops(cropsToJson(crops)));
+    QVERIFY(cropsJson.contains(QStringLiteral("builtin:whale")));
+    QCOMPARE(cleanCrops(cropsJson).size(), 1);
+    QCOMPARE(focusRect(QStringLiteral("builtin:whale"), QMap<QString, QRectF>()), whale->focus);
+    QCOMPARE(focusRect(QStringLiteral("builtin:whale"), crops),
+             QRectF(0.1, 0.2, 0.3, 0.4));
+    QCOMPARE(focusRect(QStringLiteral("/tmp/custom.png"), QMap<QString, QRectF>()),
+             defaultFocus());
+
+    // 4) 缩放与偏移（cover 保焦点不出白边、contain/stretch 居中）
+    const QSizeF art(1600, 900);
+    const QSizeF target(400, 300);
+    const QSizeF cover = scaledSize(art, target, QStringLiteral("cover"));
+    QVERIFY(cover.width() >= target.width() - 0.01 && cover.height() >= target.height() - 0.01);
+    QCOMPARE(scaledSize(art, target, QStringLiteral("contain")), QSizeF(400, 225));
+    QCOMPARE(scaledSize(art, target, QStringLiteral("stretch")), target);
+    const QRectF rect(0, 0, 400, 300);
+    const QPointF off = drawOffset(rect, cover, QRectF(0.25, 0.0, 0.5, 1.0),
+                                   QStringLiteral("cover"));
+    QVERIFY(off.x() <= 0.01 && off.x() >= rect.width() - cover.width() - 0.01);
+    QVERIFY(qAbs(off.y()) <= 0.01);
+    QCOMPARE(drawOffset(rect, QSizeF(400, 225), defaultFocus(), QStringLiteral("contain")),
+             QPointF(0.0, 37.5));
+
+    // 5) 裁切选区保比例夹取
+    const QRectF clamped = clampCropBox(0.9, 0.9, 0.8, 16.0 / 9.0, 1.0);
+    QVERIFY(clamped.right() <= 1.0 + 1e-6 && clamped.bottom() <= 1.0 + 1e-6);
+    QVERIFY(qAbs((clamped.width() * (16.0 / 9.0)) / clamped.height() - 1.0) < 0.01);
+    const QRectF defaultBox = defaultCropBox(16.0 / 9.0, 1.0);
+    QVERIFY(defaultBox.width() > 0.0 && defaultBox.height() > 0.0);
+    QVERIFY(qAbs((defaultBox.x() + defaultBox.width() / 2.0) - 0.5) < 0.001);
+
+    // 6) 主题资产解析（源码树 assets/chat）+ 渲染规格
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    const QString whalePath = resolveImagePath(QStringLiteral("builtin:whale"), assets);
+    QVERIFY(!whalePath.isEmpty() && QFileInfo::exists(whalePath));
+    QVERIFY(resolveImagePath(QStringLiteral("builtin:missing"), assets).isEmpty());
+    QVERIFY(resolveImagePath(QString(), assets).isEmpty());
+    const Background bg = resolveBackground(QStringLiteral("builtin:cyber-night"), 5,
+                                            QStringLiteral("invalid"), crops, assets);
+    QVERIFY(bg.hasImage());
+    QVERIFY(bg.themeSelected && bg.dark);
+    QCOMPARE(bg.opacity, 10);
+    QCOMPARE(bg.fill, QStringLiteral("cover"));
+    QCOMPARE(bg.focus, cyber->focus);
+    QCOMPARE(bg.accent, QStringLiteral("#00e5ff"));
+    QVERIFY(!resolveBackground(QString(), 100, QStringLiteral("cover"), {}, assets).hasImage());
+
+    // 7) 实际绘制到 QImage：有背景时不全白，且缩放缓存复用
+    QImage canvas(120, 90, QImage::Format_ARGB32);
+    canvas.fill(Qt::white);
+    {
+        QPainter painter(&canvas);
+        PaintCache cache;
+        QVERIFY(paintBackground(painter, QRectF(canvas.rect()), QPixmap(whalePath), bg, cache));
+        QCOMPARE(cache.scaledFor, QSize(120, 90));
+        const QPixmap first = cache.scaled;
+        QVERIFY(paintBackground(painter, QRectF(canvas.rect()), QPixmap(whalePath), bg, cache));
+        QCOMPARE(cache.scaled.cacheKey(), first.cacheKey());
+    }
+    bool nonWhite = false;
+    for (int y = 0; y < canvas.height() && !nonWhite; ++y) {
+        for (int x = 0; x < canvas.width(); ++x) {
+            if (canvas.pixelColor(x, y) != QColor(Qt::white)) {
+                nonWhite = true;
+                break;
+            }
+        }
+    }
+    QVERIFY(nonWhite);
+
+    // 8) ChatWindow / QuickChatBubble 接入背景（QSS 叠加层生效，无崩溃）
+    const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+    ChatWindow chat(theme);
+    chat.setBackground(bg, 84);
+    QVERIFY(chat.styleSheet().contains(QStringLiteral("rgba(28, 34, 56")));
+    chat.show();
+    QCOMPARE(chat.size(), QSize(700, 700));
+    chat.setBackground(Background(), 84);  // 切回纯色背景
+    QVERIFY(!chat.styleSheet().contains(QStringLiteral("rgba(28, 34, 56")));
+    QuickChatBubble quick(theme);
+    quick.setBackground(bg, 84);
+    quick.show();
+    quick.hide();
+}
+
+void TestCore::chatBackgroundSettingsAndConfig() {
+    using namespace pet;
+    // 1) Config 往返（modern_* 主键 + chat_bg_crops）
+    Config cfg = Config::defaults();
+    cfg.chatBackground = QStringLiteral("builtin:whale");
+    cfg.chatBackgroundOpacity = 55;
+    cfg.chatBackgroundFill = QStringLiteral("contain");
+    cfg.chatCardOpacity = 70;
+    cfg.chatBgCrops.insert(QStringLiteral("builtin:whale"), QRectF(0.1, 0.2, 0.3, 0.4));
+    cfg.chatBgCrops.insert(QStringLiteral("bad"), QRectF(0.0, 0.0, -1.0, 0.2));
+    const Config restored = Config::fromJson(cfg.toJson());
+    QCOMPARE(restored.chatBackground, QStringLiteral("builtin:whale"));
+    QCOMPARE(restored.chatBackgroundOpacity, 55);
+    QCOMPARE(restored.chatBackgroundFill, QStringLiteral("contain"));
+    QCOMPARE(restored.chatCardOpacity, 70);
+    QCOMPARE(restored.chatBgCrops.size(), 1);
+    QCOMPARE(restored.chatBgCrops.value(QStringLiteral("builtin:whale")),
+             QRectF(0.1, 0.2, 0.3, 0.4));
+    // 脏值夹取
+    QJsonObject dirty = cfg.toJson();
+    dirty.insert(QStringLiteral("modern_chat_background_opacity"), 999);
+    dirty.insert(QStringLiteral("modern_chat_card_opacity"), -7);
+    dirty.insert(QStringLiteral("modern_chat_background_fill"), QStringLiteral("bogus"));
+    QCOMPARE(Config::fromJson(dirty).chatBackgroundOpacity, 100);
+    QCOMPARE(Config::fromJson(dirty).chatCardOpacity, 10);
+    QCOMPARE(Config::fromJson(dirty).chatBackgroundFill, QStringLiteral("cover"));
+
+    // 2) 旧版经典键回退（旧小手机风格用户导入后仍能沿用背景）
+    QJsonObject classic;
+    classic.insert(QStringLiteral("chat_background"), QStringLiteral("builtin:harbor"));
+    classic.insert(QStringLiteral("chat_background_opacity"), 75);
+    classic.insert(QStringLiteral("chat_background_fill"), QStringLiteral("stretch"));
+    const Config fromClassic = pet::legacy::importConfig(classic);
+    QCOMPARE(fromClassic.chatBackground, QStringLiteral("builtin:harbor"));
+    QCOMPARE(fromClassic.chatBackgroundOpacity, 75);
+    QCOMPARE(fromClassic.chatBackgroundFill, QStringLiteral("stretch"));
+    QJsonObject both;
+    both.insert(QStringLiteral("chat_background"), QStringLiteral("builtin:harbor"));
+    both.insert(QStringLiteral("modern_chat_background"), QStringLiteral("builtin:miku"));
+    QCOMPARE(pet::legacy::importConfig(both).chatBackground, QStringLiteral("builtin:miku"));
+
+    // 3) 设置页「对话窗外观」控件与保存
+    const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+    SettingsDialog dialog(theme, QString(), cfg);
+    auto *select = dialog.findChild<QComboBox *>(QStringLiteral("chatBgSelect"));
+    auto *path = dialog.findChild<QLineEdit *>(QStringLiteral("chatBgPath"));
+    auto *opacity = dialog.findChild<QSpinBox *>();
+    auto *fill = dialog.findChild<QComboBox *>(QStringLiteral("chatBgFill"));
+    auto *cropBtn = dialog.findChild<QPushButton *>(QStringLiteral("chatBgCropBtn"));
+    QVERIFY(select != nullptr && path != nullptr && opacity != nullptr);
+    QVERIFY(fill != nullptr && cropBtn != nullptr);
+    QCOMPARE(select->count(), 11);  // 纯色 + 9 内置主题 + 自定义图片
+    QCOMPARE(select->currentData().toString(), QStringLiteral("builtin:whale"));
+    QVERIFY(!cropBtn->isEnabled());  // contain 下取景不可点
+    select->setCurrentIndex(select->findData(QStringLiteral("builtin:cyber-night")));
+    fill->setCurrentIndex(fill->findData(QStringLiteral("cover")));
+    QCOMPARE(cropBtn->isEnabled(), fill->currentData().toString() == QLatin1String("cover")
+             && !select->currentData().toString().isEmpty());
+    QVERIFY(cropBtn->isEnabled());
+    Config applied;
+    bool gotApplied = false;
+    connect(&dialog, &SettingsDialog::settingsApplied, &dialog,
+            [&](const Config &next) { applied = next; gotApplied = true; });
+    dialog.accept();
+    QVERIFY(gotApplied);
+    QCOMPARE(applied.chatBackground, QStringLiteral("builtin:cyber-night"));
+    QCOMPARE(applied.chatBackgroundFill, QStringLiteral("cover"));
+    QCOMPARE(applied.chatCardOpacity, 70);
+    QVERIFY(applied.chatBgCrops.contains(QStringLiteral("builtin:whale")));
+    QVERIFY(!applied.chatBgCrops.contains(QStringLiteral("bad")));
 }
 
 QTEST_MAIN(TestCore)

@@ -4,6 +4,7 @@
 #include <QRect>
 #include <QString>
 
+#include "core/ChatBackground.h"
 #include "ui/UiTheme.h"
 
 class QLabel;
@@ -32,6 +33,8 @@ public:
 
     /// 角色主题换肤（切换角色 / 保存设置后刷新 QSS）。
     void applyTheme(const uitheme::Theme &theme);
+
+    void setBackground(const chatbg::Background &background, int cardOpacity = 84);
 
     /// 摆到桌宠窗口矩形（全局坐标）正上方且水平居中；上方空间不足则落到下方；
     /// 夹回屏幕可用区域。显示并聚焦输入框。
@@ -85,6 +88,10 @@ private:
     QString m_replyFull;
     QString m_shownText;  ///< 展示区原文（M4-T31：展示区走 Markdown，displayText 仍返原文）
     bool m_busy = false;
+    chatbg::Background m_background;
+    QPixmap m_bgSource;
+    chatbg::PaintCache m_bgCache;
+    int m_cardOpacity = 84;
 };
 
 }  // namespace pet

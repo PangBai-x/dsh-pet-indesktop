@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 291 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 292 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -304,6 +304,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T29——彩蛋入口自定义 + 播放动画分类子菜单（4.4.124） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.124 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T30——节日设置补全（节日动画/生日/自定义文案/立即试听）（4.4.125） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.125 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T31——对话窗 Markdown 渲染（4.4.126） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.126 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T32——对话窗背景外观（4.4.127） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.127 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2245,6 +2246,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（64→65 passed）：`chatMarkdownRendering`（preserveLineBreaks 单换行/代码块/表格补空行；围栏异字符与更短收尾行；缩进代码块保护区；表格紧跟文字行；加粗/等宽/表格/原始 HTML 转义/链接/无 9pt 字体/标题缩档/链接自定义色；裸 URL 与动作段、行内代码保护、一层嵌套、动作段内 code 与 strong；ChatWindow 助手渲染+链接可点+转写原文、用户不渲染、流式渲染；QuickChatBubble 渲染与 displayText 原文、错误转义）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **65/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.26 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.26-setup.exe` 108.2 MB；部署 158.0 MB。
 - **版本/文档**：`4.4.125`→`4.4.126`（C++ `0.15.25`→`0.15.26`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.126。**已知限制**：流式输出每次 delta 全量重解析 Markdown（旧版按渲染耗时 >8ms 节流合并未移植）；对话窗背景图（chat_background_*）与裁切取景未做（下一轮）；仅助手回复渲染，用户消息保持纯文本（旧版口径）；Qt 6.12 toHtml 把代码块每行输出为独立 `<pre>`（旧版测试合并全部 pre 断言，C++ 测试同口径）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T32——对话窗背景外观（4.4.127）**。用户口径：「继续」（差旧版清单「对话窗外观 chat_background_*」，移植旧版 `pet/chat/themes.py`、`pet/chat/crop_dialog.py`、`pet/chat/widgets.py`/`legacy_widgets.py` 的背景渲染与取景口径；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **`core/ChatBackground.{h,cpp}`**（新文件）：九套内置主题表（whale/whale-v2/whale-mom/whale-song/furina/harbor/cyber-night/miku/summer，含 name/file/accent/focus/anchor/dark/scrim，与旧版一一对应）；`resolveImagePath`（builtin:* → `<assetsDir>/chat/<file>`，自定义支持 `~` 展开、文件存在校验）；`cleanCrops`/`focusRect`（`chat_bg_crops[背景值]` 自定义选区优先于主题默认 focus，缺省中央竖条）；`normalizeFill`/`clampOpacity`/`clampCardOpacity`；`scaledSize`/`drawOffset`（cover 保焦点完整可见并钳制不出白边，contain/stretch 居中）；`clampCropBox`/`defaultCropBox`；`resolveBackground` 与 `paintBackground`（白底 + 缩放缓存 + 不透明度 + 主题纱罩，支持圆角裁切）。
+- **对话窗 / 快速气泡**：`ChatWindow::setBackground` + `paintEvent` 整窗自绘背景，`uitheme::chatBackgroundOverlayStyleSheet` 明/暗面板叠加层（赛博夜城等深色主题自动换深墨半透明面板 + 亮字；消息卡片不透明度控制气泡透出程度）；`QuickChatBubble::setBackground` 在 360px 圆角卡片内绘制同一背景 + 半透明白色覆层保证正文可读；`AppController::applyChatAppearance` 在启动、保存设置与懒建快速气泡时统一下发。
+- **设置「DSH 连接 → 对话窗外观」**：纯色 / 九套内置主题 / 自定义图片路径 + 浏览、图片不透明度 10–100%、填充方式（填充裁剪/完整适应/拉伸铺满）、裁切取景（新 `ui/CropDialog.{h,cpp}`：contain 展示原图、选区外压暗 + 三分线、拖拽移动 + 滚轮缩放、重置为主题默认）、消息卡片不透明度 10–100%；仅 cover 下裁切可点，保存后对话窗与快速气泡即时生效。
+- **Config / 导入**：新增 `chatBackground`/`chatBackgroundOpacity`/`chatBackgroundFill`/`chatCardOpacity`/`chatBgCrops` 五个字段，读写键沿用旧版 `modern_chat_background*` + `modern_chat_card_opacity` + `chat_bg_crops`；旧版 `modern_chat_background` 为空时整组回退经典键 `chat_background*`（图片/不透明度/填充成组，不混搭）；`legacy::knownKeys` 同步五个主键；`package_windows.py` 随包复制 `assets/chat`（2.4 MB）。
+- **测试**：test_core +2（65→67 passed）：`chatBackgroundThemesCropsAndPaint`（九套主题、枚举与数值清洗、裁切清洗/序列化/焦点优先级、cover/contain/stretch 缩放与偏移、保比例夹取、资产解析、渲染规格、QImage 实际绘制与缓存复用、ChatWindow/QuickChatBubble 接入）；`chatBackgroundSettingsAndConfig`（Config 往返与脏值夹取、旧经典键回退、设置页控件与保存信号）。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **67/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.27 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.27-setup.exe` 110.6 MB；部署 160.4 MB。
+- **版本/文档**：`4.4.126`→`4.4.127`（C++ `0.15.26`→`0.15.27`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.127。**已知限制**：C++ 只有一种宽屏对话窗，未做旧版 classic/modern 双风格切换与两套背景并存；裁切默认纵横比按 C++ 窗默认 700×700，窗口缩放后由 cover 兜底对齐选区中心；真机观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

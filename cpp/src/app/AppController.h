@@ -166,6 +166,8 @@ private:
     // 1Hz 探测前台全屏 → 自动隐藏 / 全屏穿透（隐藏优先）；同时把全屏态喂给免打扰。
     void onFullscreenTick();
     void applyFullscreenConfig();
+    /// 对话窗 / 快速气泡背景（M4-T32）：按配置解析后统一下发。
+    void applyChatAppearance();
     void applyFullscreenBehavior();
     /// 当前角色主题（M4-T11）：主窗素材库已加载时用 manifest 主题色，
     /// 否则按 config 角色 id 映射（大肥鱼蓝白 / 小克橙白）。

@@ -1,6 +1,7 @@
 #include "core/Config.h"
 
 #include "core/DshProtocol.h"
+#include "core/ChatBackground.h"
 #include "core/HotkeySpec.h"
 #include "core/Festival.h"
 #include "core/LegacyConfigImport.h"
@@ -139,6 +140,12 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("file_interpret"),
                 QJsonObject{{QStringLiteral("enabled"), fileInterpretEnabled}});
     root.insert(QStringLiteral("chat_reply_voice_enabled"), chatReplyVoiceEnabled);
+    // 对话窗背景（M4-T32）：主键沿用旧版肥鱼版 DeepSeek 的 modern_* 前缀。
+    root.insert(QStringLiteral("modern_chat_background"), chatBackground);
+    root.insert(QStringLiteral("modern_chat_background_opacity"), chatBackgroundOpacity);
+    root.insert(QStringLiteral("modern_chat_background_fill"), chatBackgroundFill);
+    root.insert(QStringLiteral("modern_chat_card_opacity"), chatCardOpacity);
+    root.insert(QStringLiteral("chat_bg_crops"), chatbg::cropsToJson(chatBgCrops));
     root.insert(QStringLiteral("chat_reply_voice_volume"), chatReplyVoiceVolume);
     root.insert(QStringLiteral("voice_chime_voice"), edgeTtsVoice);
     root.insert(QStringLiteral("voice_chime_rate"), edgeTtsRate);
@@ -517,6 +524,26 @@ Config Config::fromJson(const QJsonObject &obj) {
         const QJsonValue enabled = interpretValue.toObject().value(QStringLiteral("enabled"));
         if (enabled.isBool())
             cfg.fileInterpretEnabled = enabled.toBool();
+    }
+    {
+        // 对话窗背景（M4-T32）：主键 modern_chat_background*（肥鱼版宽屏对话窗口径）；
+        // 主键背景为空而旧经典键 chat_background 有值时整组回退经典键（图片/不透明度/
+        // 填充成组取，不混搭）。清洗规则见 core/ChatBackground.h。
+        const QString modernBg =
+            obj.value(QStringLiteral("modern_chat_background")).toString().trimmed();
+        const QString classicBg =
+            obj.value(QStringLiteral("chat_background")).toString().trimmed();
+        const bool useClassic = modernBg.isEmpty() && !classicBg.isEmpty();
+        const QString prefix =
+            useClassic ? QStringLiteral("chat_background") : QStringLiteral("modern_chat_background");
+        cfg.chatBackground = (useClassic ? classicBg : modernBg).left(1000);
+        cfg.chatBackgroundOpacity = chatbg::clampOpacity(
+            intOr(obj.value(prefix + QStringLiteral("_opacity")), 100));
+        cfg.chatBackgroundFill =
+            chatbg::normalizeFill(obj.value(prefix + QStringLiteral("_fill")).toString());
+        cfg.chatCardOpacity = chatbg::clampCardOpacity(
+            intOr(obj.value(QStringLiteral("modern_chat_card_opacity")), 84));
+        cfg.chatBgCrops = chatbg::cleanCrops(obj.value(QStringLiteral("chat_bg_crops")).toObject());
     }
     if (obj.value(QStringLiteral("chat_reply_voice_enabled")).isBool())
         cfg.chatReplyVoiceEnabled = obj.value(QStringLiteral("chat_reply_voice_enabled")).toBool();

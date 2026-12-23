@@ -50,6 +50,12 @@ QString settingsStyleSheet(const Theme &theme);
 /// chatError / chatComposer / chatInput / chatSend / chatToolButton / chatAttachChip。
 QString chatStyleSheet(const Theme &theme);
 
+/// 对话窗背景叠加层 QSS（M4-T32，移植旧版 chat_themes 的明/暗面板叠加层）：
+/// 叠在 dialogStyleSheet + chatStyleSheet 之后生效——有背景图时头/侧栏/气泡/输入区
+/// 半透明让背景透出；dark=true（赛博夜城等深色主题）时改用深墨半透明面板 + 亮字。
+/// cardOpacity 10–100 = 消息卡片不透明度（旧版 modern_chat_card_opacity）。
+QString chatBackgroundOverlayStyleSheet(const Theme &theme, bool dark, int cardOpacity);
+
 /// 截图翻译结果面板 QSS（M4-T20）：无边框圆角卡片 + 主题色标题/主按钮。
 /// objectName 约定：translatePanel / translateTitle / translateStatus /
 /// translateSlot / translateView / translateDivider / translateCopy /
