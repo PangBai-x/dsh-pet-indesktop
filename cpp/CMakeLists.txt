@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.8
+    VERSION 0.15.9
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -123,6 +123,8 @@ add_library(pet_cpp_core STATIC
     src/core/ReplySpeechReader.h
     src/core/ProactiveData.cpp
     src/core/ProactiveData.h
+    src/core/AgentLinkDshState.cpp
+    src/core/AgentLinkDshState.h
     src/core/ProactiveScreen.cpp
     src/core/ProactiveScreen.h
     src/core/ProactiveWatcher.cpp
@@ -368,6 +370,20 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_proactive_tests COMMAND pet_cpp_proactive_tests)
     set_tests_properties(pet_cpp_proactive_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Agent 联动核心单测（M4-T12e：状态映射/回合分流/真人白名单/端口候选/
+    # 写者状态折叠/回合身份追踪与镜像去重/收敛器多实例折叠/审批问题锁存/
+    # 中止与失败收尾/离线基线与写者退役）。
+    qt_add_executable(pet_cpp_agent_link_tests tests/test_agent_link.cpp)
+    set_target_properties(pet_cpp_agent_link_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_agent_link_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_agent_link_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_agent_link_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_agent_link_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_agent_link_tests COMMAND pet_cpp_agent_link_tests)
+    set_tests_properties(pet_cpp_agent_link_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # M3c-2 单测（本地 OCR：阅读顺序 / 模型目录 / 真实模型识别 / 识屏提示词与 DSH 附件链路）。
     qt_add_executable(pet_cpp_m3c2_tests tests/test_m3c2.cpp)

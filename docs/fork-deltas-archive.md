@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 271 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 272 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -284,6 +284,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12b——天气模块移植（4.4.106） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.106 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12c——待办提醒移植（4.4.107） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.107 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12d——主动识屏移植（4.4.108） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.108 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T12e——Agent 联动核心移植（4.4.109） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.109 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1980,6 +1981,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **配置**：`proactive_screen_*` 平铺 13 键（enabled/dry_run/preset/allow_when_mouse_through/whitelist/dwell_seconds/require_idle/min_idle_seconds/cooldown_minutes/daily_cap/min_request_interval_seconds/change_threshold/pre_cue，Config 读写 + clamp + `proactiveScreenRaw()` 组装）；LegacyConfigImport knownKeys 65→78（嵌套 `proactive_screen` dict 逐键展平，缺省不覆盖显式值；dict 名不进清单——同 menu_easter_egg 惯例）。**设置页「功能」新增「主动识屏」卡**：开关（DSH 未启用联动置灰）/ 节奏预设下拉 / 白名单多行编辑 / 自定义预设频控参数（停留/冷却/每日上限）。
 - **测试**：新 `pet_cpp_proactive_tests` **15 passed**（白名单 fnmatch、有效配置 clamp、dHash 渐变固定模式 + Hamming、活动分类、上下文与标记、守卫谓词、频控预算/最小间隔/冷却/跨实例共享、熔断 3 次、跨天重置、损坏回退、陪伴记忆往返与截断、配置往返 + raw 组装、legacy 嵌套展平）；其余八套 41/9/12/11/13/11/16/12 全绿；部署自检 99 PASS（0.15.8 exe）；ruff 净。测试自检修正四处：`*player*` 本不该匹配 vlc.exe、竖条纹 dHash 全 0（改水平渐变）、FakeClock 起点 0 触发最小间隔拒绝（改大偏移对齐真实 time.time()）、单次失败不熔断。
 - **版本/文档**：`4.4.107`→`4.4.108`（C++ `0.15.7`→`0.15.8`；未发布 Release）；台账 R32 追加。**已知差异**：C++ 版单进程 → 旧版记忆三层锁收拢为进程内互斥；Agent 联动去重守卫（G2.5）随 Agent 联动模块（待移植）补挂；免打扰（quiet_blocked）拦截与暂存队列属通知层，随桌面通知体系接线时补。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T12e——Agent 联动核心移植（4.4.109）**。用户口径：「都挨个做吧。昨晚再看还有没有比旧版缺的」（缺失清单第 5 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/agent_link/dsh_state.py` 的 A 层纯逻辑核心（旧模块 7147 行，完整移植拆多轮）。
+
+- **纯逻辑 `cpp/src/core/AgentLinkDshState.*`**（namespace `pet::agentlink`）：`DshState` 八态枚举（toString/fromString）；`mapEventToState` 事件→状态映射（20 行映射表 + AgentStatus 分流 + cordis/request-run 双保险 `requiresApproval` 严格 true 才锁存 + turn/end 按 `reasonKind` 分流 aborted→Idle / error→Error / 其余 SUCCESS）；`isHumanUserMessage` 真人消息白名单（sourceKind ∈ {"user", ""}）；`candidatePorts` 候选端口（QSet{19387,3001,3080,38080} + 显式端口 + `DSH_PORT` 环境变量，数值排序去重）；`foldWriterStates` 多写者折叠（等待用户输入>忙>终态>待机，同优先级取 seq 大者）；`TurnCompletionTracker` 回合完成追踪（全局单调代次 + (会话,回合号) 绑定表两级 LRU 512，防镜像/迟到重投）；`DshStateConverger` 多写者状态收敛器（ClockFn 注入、按 owner 分片 admit/reclaimQuietScope/fold/handleRecord 全分支、setOnline、tick 120s 锁存超时兜底、retireScope 绝不产出 success）。
+- **测试**：新 `pet_cpp_agent_link_tests` **14 passed**（状态映射、turn/end 分流、真人白名单、候选端口排序、写者折叠、回合追踪器身份/镜像去重、收敛器忙跳待机、审批锁存跨写者隔离、问题锁存并存、中止与失败收尾零产出、离线基线）。
+- **验证**：全量 Release 编译零警告错误；十套测试 41/12/9/16/12/11/13/11/15/14 全绿；ruff 净；`cpp/build/deploy` 重新组装并 `--self-test` 99 PASS（0.15.9）。
+- **版本/文档**：`4.4.108`→`4.4.109`（C++ `0.15.8`→`0.15.9`；未发布 Release）；台账 R32 追加。**已知限制**：本轮只移植 A 层纯逻辑——JSONL tail 监视器（ByteOffsetTailer/DirGlobTailer）、hooks/CLI/pnpm 安装集成不移植（旧版独立进程模型，C++ 单进程下随接线轮另行落地）；呈现面接线（状态→气泡/动作、识屏 G2.5 `busyAgentOwnsProcess`、DSH 桌面端口探测）待 AppController 接线轮补挂。
 
 
 ## ▌语音与视觉（桌宠 + 插件）
