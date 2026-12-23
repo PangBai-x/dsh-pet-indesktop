@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 276 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 277 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -289,6 +289,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T16——对话窗历史翻页 + DSH 离线兜底（4.4.111） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.111 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T17——截图提问框选 + 动作条（4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 | R32 / 12-24 · C++ 移植剩余缺口复核（4.4.109–4.4.112 八项清单全部完成后盘点；纯文档登记，不改代码、版本号保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
+| R32 / 12-24 · 更正上一条「剩余缺口复核」——剔除已退役/已删功能，给出有入口与代码引用佐证的现行缺口（纯文档更正，版本保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2032,6 +2033,25 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 8. **工程收尾**：M4-T9-3 包体瘦身与三端 CI/正式发布；识屏/朗读/热键在真机的高 DPI 与多屏表现验收；主动识屏暂只在 Windows 可用（linux/macos 为桩，与旧版 `_platform_ok` 口径一致）。
 
 - **验证**：本条为只读代码盘点 + 台账登记；ruff 净；`ledger_index.py` 刷新并 `--check` 通过。
+
+**R32 / 2026-12-24 追加：更正上一条「剩余缺口复核」——剔除已退役/已删功能，给出有入口与代码引用佐证的现行缺口（纯文档更正，版本保持 4.4.112）**。用户口径：「你把咱们旧版删掉的上游的功能的也算进去了？咱们删除过的功能就不要重做了。比如子宠这些，咱们都删过了。现在排查现在还差哪些旧版(不包含被删过的)的功能。还有已经删过的功能你又写进来的有哪些」。上一条复核段**未先核对退役清单**，把「仓库里还有文件或还被引用，但用户/产品已裁定退役或不再作为入口的功能」混进了待做清单，现按用户口径更正并撤回其中错误项（上一条原文保留作历史，本条为准）。
+
+- **上一条中被撤回、不重做的项**：
+  1. **第 5 条「多宠/overlay 壳层（多子宠同屏）」整体撤回**——用户明确「子宠咱们都删过了」。代码侧佐证：右键菜单 `modern-default-v1` 与 `context_menus/registry.py` 已无子宠创建项；`app.py` 残留的 `spawn_pet`/overlay 分支不构成 C++ 要补的功能目标。
+  2. **第 2 条免打扰中的「全屏自动免打扰」撤回**——`config.py` `_RETIRED_TOP_LEVEL_KEYS` 含 `quiet_also_on_fullscreen`（4.4.75 已清），属 D88 全屏免打扰退役部分。现行免打扰只保留**手动免打扰开关**（菜单 `quiet_mode`「免打扰」现行在树）。
+  3. **第 1 条台词预设与第 7 条部分内容需按精确口径收窄**：① 台词机制不是「人设切换」那么简单，现行 `settings_pet_controls.py:485` 是**台词模式三选（默认模式 legacy / 鲸鱼娘女仆模式 whale_maid / 自定义台词 custom）+ 各事件自定义台词覆盖**（`persona_phrases.py`），机制现行，口径更正；② 上一条写的「对话窗思考/工具活动面板持久化」降级为不列入本轮待做（属旧版面板打磨项，非入口缺失）；③ 上一条「主动识屏收件箱回看」：经复查 `proactive_inbox` 在 `app.py` 现行接线中，但入口在 overlay 壳路径——按「子宠/overlay 壳层不移植」的用户裁定一并撤下，待用户单独点名再做。
+- **逐项核对后确认「已删/已退役」、C++ 代码里也都确实没有写回的功能**（只读检查 C++ 源码通过）：SAPI/豆包/MiMo 本地 TTS（C++ 只有 DSH TTS + edge 兜底）；AI 对话热键（C++ 热键仅看看屏幕/截图提问/语音 3 键，无 `open_chat`）；灵动岛（D52）与快速启动（D51）；子宠及多子宠；本地记忆/场景扮演（`chat_memory_*`、`roleplay_*`）；chat 本地 LLM provider/自定义提示词/联网搜索（`providers`、`default_system_prompt`、`web_search`）；Agent 提示音（D91 `sound_*`）、Agent 概率门/卡住检测/行为模式/探索看门狗、余额与成本展示（D51 `balance_*`/`agent_cost`/`click_show_balance`）、子宠播种（`spawn_inherit_*`）、游戏帧率、harness 启动（D95 `harness_*`）、网络探测（`island_network_*`/`network_probe_*`）、金色旋转（`golden_spin_*`）、插件合成旧开关（D86/D92 `voice_enabled`/`voice_chime_use_plugin_tts`）。**彩蛋菜单项显隐符合 4.4.64**（`PetWindow.cpp` 仅 `menuEasterEggEnabled` 为真才加「厉害了我的鲸」）。结论：**没有已删功能被写进 C++ 代码**；误报只发生在上一条文档的「待做清单」文字里，现已更正。
+
+- **更正后的现行缺口清单（每条均有现行菜单项 / 设置页 / 运行代码引用佐证；C++ 侧只读确认缺失）**：
+  1. **手动免打扰**（菜单 `quiet_mode`「免打扰」现行）：手动开关 + 普通气泡/提醒按免打扰抑制、状态类告警穿透的口径（不含已退役的全屏免打扰）；顺带把主动识屏 `quiet_blocked` 守卫接上。
+  2. **截图翻译体系**（设置「功能 → 截图翻译」页现行；框选动作条旧版有「翻译」按钮）：`translate.py`/`translate_api.py` + 翻译服务 providers 配置与密钥（`_default_translation_data` 现行）+ 框选动作条补「翻译」与结果面板换目标语言重译。
+  3. **系统工具＝回收内存**（现行 `features.py` `system_tools` pinned 恒开，菜单 `memory_trim`「回收内存」；D95 harness 已退役、D96 卡片已退役，只剩这一项）：右键菜单补「回收内存」（Windows，其它程序闲置物理内存交还系统，读 `mem_skip_foreground`/`mem_min_size_mb`）。**这是我上一轮漏掉、且 T12e 原计划标题里写了却未做的真缺口**。
+  4. **Agent 联动的其余联动源与落地链路**（现行配置 `dsh`/`claude`/`cursor`/`opencode`/`custom_agents` 与「Agent 联动」设置页现行）：非 DSH 的 Claude/Cursor/OpenCode/自定义 Agent 事件文件状态解析（`agent_link/__init__.py` 的 `cursor_line_state`/`opencode_event_state` 等）；DSH 侧 tail 监视器（ByteOffsetTailer/DirGlobTailer）与桥接插件安装/刷新（`bridge_link_stale`）；状态→气泡/动作呈现接线与识屏 G2.5 去重守卫（`busyAgentOwnsProcess`）。（不含已退役的概率门/提示音/卡住检测等。）
+  5. **台词模式与自定义台词**（设置「桌宠控制/公开台词」现行，三模式 legacy/whale_maid/custom + 各事件台词覆盖，`persona_phrases.py` + `pet/persona_presets/*.json`）：C++ 目前只有 `selfTalkTexts`（自言自语），无三模式与分事件台词池。
+  6. **菜单现行项的小缺口**：`playback_speed`「播放速率」、`size`「大小」、`edge_probe`「边缘探头」、`memory_trim`「回收内存」（见第 3 条）、`deepseek_web`「打开网页版 DeepSeek」（C++ 菜单与设置均无）。
+  7. **角色包清单与分件下载**（设置「角色与素材」页现行挂载 `character_packs_page.build_content`，`library.py`/`pack_download.py` 运行时被引用）：C++ 只有本地 `CharacterLibrary`，无在线包清单/分件下载。
+  8. **点击普通气泡弹「快捷对话」**（现行 `window.py` `_on_speech_bubble_clicked` → `open_quick_chat` → `quick_chat.py`）：C++ 点击气泡不弹快捷输入。与完整 AI 对话窗不是一回事，未被删（已删的是 4.4.64 的「AI 对话」全局热键）。
+  9. **菜单项里既有的其余小差距与工程收尾**：主动识屏 / Agent 联动 / 免打扰 三个菜单快捷开关项（现行菜单 `proactive_screen`、`agent_link`、`quiet_mode`——C++ 右键菜单还没有这三项快捷开关）；菜单/外观设置细项（菜单字体/密度/透明度、窗口锁定位置/体重倍率等 C++ 设置未列的现行键，逐键对 `modern_settings_dialog.py` 再核后补）；M4-T9-3 工程收尾（包体瘦身后续与三端 CI）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）
