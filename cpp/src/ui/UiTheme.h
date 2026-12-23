@@ -23,17 +23,19 @@ Theme themeForCharacter(const QString &characterId, const QString &manifestTheme
 /// 右键菜单 / 托盘菜单 QSS（共用一份二次元样式：白底大圆角、悬停浅主题底）。
 QString menuStyleSheet(const Theme &theme);
 
-/// 设置页 / 对话窗底座 QSS（浅灰白整窗 + 白卡片分组 + 主题色点缀 + 圆角输入控件）。
+/// 设置页底座 QSS（浅灰白整窗 + 圆角输入控件 + 主题色点缀），与分类导航/白卡片
+/// 样式（settingsStyleSheet）配套使用。
 QString dialogStyleSheet(const Theme &theme);
 
-/// 对话窗专属附加 QSS（消息区 / 输入区 / 工具行）。
+/// 设置窗分类导航 + 白卡片 QSS（M4-T11 修订：像重构前那样左侧分类 + 右侧分页）。
+/// objectName 约定：settingsSidebar / settingsPages / settingsPageTitle /
+/// settingsCard / settingsSectionTitle / settingHint。
+QString settingsStyleSheet(const Theme &theme);
+
+/// 对话窗专属 QSS（M4-T11 修订：真圆角 widget 气泡 + 头部状态栏 + 圆角 composer）。
+/// objectName 约定：chatHeader / chatTitle / chatStatusDot / chatSessionLabel /
+/// chatScroll / userBubble / assistantBubble / bubbleMeta / chatActivity /
+/// chatError / chatComposer / chatInput / chatSend / chatToolButton / chatAttachChip。
 QString chatStyleSheet(const Theme &theme);
-
-/// 用户消息气泡 HTML（右对齐浅灰蓝底 + 主色署名）。
-QString userBubbleHtml(const Theme &theme, const QString &escapedBody);
-
-/// AI 消息气泡 HTML（左对齐浅主题底 + 角色名徽标署名）。
-QString assistantBubbleHtml(const Theme &theme, const QString &speakerLabel,
-                            const QString &escapedBody);
 
 }  // namespace pet::uitheme

@@ -2,12 +2,12 @@
 
 #include <QBuffer>
 #include <QClipboard>
-#include <QColor>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
@@ -16,12 +16,11 @@
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QShowEvent>
-#include <QTextBrowser>
-#include <QTextCharFormat>
-#include <QTextCursor>
-#include <QTextDocument>
+#include <QStyle>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -29,64 +28,139 @@
 
 namespace pet {
 
+namespace {
+
+/// 正文进富文本 QLabel：转义 + 换行。
+QString bubbleBodyHtml(const QString &text) {
+    return text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+}
+
+/// 动态属性变了之后让 QSS 立刻生效（状态点等）。
+void repolish(QWidget *widget) {
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
+}
+
+}  // namespace
+
 ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     : QDialog(parent), m_theme(theme) {
     applyTheme(m_theme);
     setWindowTitle(QStringLiteral("鲸鱼娘 · 对话"));
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
-    resize(580, 660);
-    setMinimumSize(420, 380);
+    resize(620, 700);
+    setMinimumSize(460, 420);
     setAcceptDrops(true);
 
     auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
 
-    m_connLabel = new QLabel(this);
-    m_connLabel->setWordWrap(true);
-    m_connLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    root->addWidget(m_connLabel);
-
-    m_sessionLabel = new QLabel(this);
-    m_sessionLabel->setWordWrap(true);
+    // ---- 头部：状态点 + 角色徽标 + 连接信息 ----
+    auto *header = new QFrame(this);
+    header->setObjectName(QStringLiteral("chatHeader"));
+    auto *headerLayout = new QVBoxLayout(header);
+    headerLayout->setContentsMargins(16, 12, 16, 10);
+    headerLayout->setSpacing(2);
+    auto *headerRow = new QHBoxLayout;
+    headerRow->setSpacing(8);
+    m_statusDot = new QLabel(QStringLiteral("●"), header);
+    m_statusDot->setObjectName(QStringLiteral("chatStatusDot"));
+    m_statusDot->setProperty("state", QStringLiteral("off"));
+    m_titleLabel = new QLabel(m_theme.displayName + QStringLiteral(" · AI 对话"), header);
+    m_titleLabel->setObjectName(QStringLiteral("chatTitle"));
+    m_connLabel = new QLabel(header);
+    m_connLabel->setObjectName(QStringLiteral("chatSubtitle"));
+    headerRow->addWidget(m_statusDot);
+    headerRow->addWidget(m_titleLabel);
+    headerRow->addStretch(1);
+    headerRow->addWidget(m_connLabel);
+    headerLayout->addLayout(headerRow);
+    m_sessionLabel = new QLabel(header);
+    m_sessionLabel->setObjectName(QStringLiteral("chatSessionLabel"));
     m_sessionLabel->setVisible(false);
-    root->addWidget(m_sessionLabel);
+    headerLayout->addWidget(m_sessionLabel);
+    root->addWidget(header);
 
-    m_view = new QTextBrowser(this);
-    m_view->setOpenExternalLinks(false);
-    m_view->setReadOnly(true);
-    root->addWidget(m_view, 1);
+    // ---- 消息区：气泡列表（widget 真圆角，对齐重构前）----
+    m_scroll = new QScrollArea(this);
+    m_scroll->setObjectName(QStringLiteral("chatScroll"));
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_bubbleHost = new QWidget(m_scroll);
+    m_bubbleHost->setObjectName(QStringLiteral("chatBubbleHost"));
+    m_bubbleLayout = new QVBoxLayout(m_bubbleHost);
+    m_bubbleLayout->setContentsMargins(16, 14, 16, 14);
+    m_bubbleLayout->setSpacing(10);
+    m_emptyLabel = new QLabel(QStringLiteral("和%1聊点什么吧～").arg(m_theme.displayName),
+                              m_bubbleHost);
+    m_emptyLabel->setObjectName(QStringLiteral("chatEmpty"));
+    m_emptyLabel->setAlignment(Qt::AlignCenter);
+    m_bubbleLayout->addWidget(m_emptyLabel, 0, Qt::AlignHCenter);
+    m_bubbleLayout->addStretch(1);
+    m_scroll->setWidget(m_bubbleHost);
+    root->addWidget(m_scroll, 1);
 
-    m_attachLabel = new QLabel(this);
+    // ---- 附件 chip（有待发送图片才出现）----
+    auto *midArea = new QWidget(this);
+    auto *midLayout = new QVBoxLayout(midArea);
+    midLayout->setContentsMargins(16, 6, 16, 0);
+    midLayout->setSpacing(4);
+    m_attachLabel = new QLabel(midArea);
+    m_attachLabel->setObjectName(QStringLiteral("chatAttachChip"));
     m_attachLabel->setWordWrap(true);
-    m_attachLabel->setStyleSheet(QStringLiteral("color: #6e7781;"));
     m_attachLabel->setVisible(false);
-    root->addWidget(m_attachLabel);
+    midLayout->addWidget(m_attachLabel);
+    root->addWidget(midArea);
 
-    auto *inputRow = new QHBoxLayout;
-    m_input = new QLineEdit(this);
-    m_input->setPlaceholderText(QStringLiteral("对鲸鱼娘说点什么…（Enter 发送；可拖入图片/文本文件）"));
+    // ---- composer：圆角输入区 + 主题色发送 / 停止 ----
+    auto *composerArea = new QWidget(this);
+    auto *composerAreaLayout = new QVBoxLayout(composerArea);
+    composerAreaLayout->setContentsMargins(16, 8, 16, 4);
+    composerAreaLayout->setSpacing(6);
+    auto *composer = new QFrame(composerArea);
+    composer->setObjectName(QStringLiteral("chatComposer"));
+    auto *composerLayout = new QHBoxLayout(composer);
+    composerLayout->setContentsMargins(4, 4, 4, 4);
+    composerLayout->setSpacing(8);
+    m_input = new QLineEdit(composer);
+    m_input->setObjectName(QStringLiteral("chatInput"));
+    m_input->setPlaceholderText(
+        QStringLiteral("对%1说点什么…（Enter 发送；可拖入图片/文本文件）").arg(m_theme.displayName));
     m_input->installEventFilter(this);
-    m_pickImage = new QPushButton(QStringLiteral("图片…"), this);
-    m_send = new QPushButton(QStringLiteral("发送"), this);
+    m_send = new QPushButton(QStringLiteral("发送"), composer);
+    m_send->setObjectName(QStringLiteral("chatSend"));
     m_send->setDefault(true);
-    m_stop = new QPushButton(QStringLiteral("停止"), this);
+    m_send->setCursor(Qt::PointingHandCursor);
+    m_stop = new QPushButton(QStringLiteral("停止"), composer);
+    m_stop->setObjectName(QStringLiteral("chatStop"));
     m_stop->setEnabled(false);
-    inputRow->addWidget(m_input, 1);
-    inputRow->addWidget(m_pickImage);
-    inputRow->addWidget(m_send);
-    inputRow->addWidget(m_stop);
-    root->addLayout(inputRow);
+    m_stop->setCursor(Qt::PointingHandCursor);
+    composerLayout->addWidget(m_input, 1);
+    composerLayout->addWidget(m_send);
+    composerLayout->addWidget(m_stop);
+    composerAreaLayout->addWidget(composer);
 
-    auto *bottomRow = new QHBoxLayout;
-    m_status = new QLabel(QStringLiteral("空闲"), this);
-    bottomRow->addWidget(m_status, 1);
-    m_readAloud = new QPushButton(QStringLiteral("朗读"), this);
+    // ---- 工具行：状态 + 图片 + 朗读 ----
+    auto *toolRow = new QHBoxLayout;
+    toolRow->setContentsMargins(20, 0, 20, 10);
+    toolRow->setSpacing(6);
+    m_status = new QLabel(QStringLiteral("空闲"), composerArea);
+    m_status->setObjectName(QStringLiteral("chatNotice"));
+    toolRow->addWidget(m_status, 1);
+    m_pickImage = new QPushButton(QStringLiteral("图片…"), composerArea);
+    m_readAloud = new QPushButton(QStringLiteral("朗读"), composerArea);
     m_readAloud->setToolTip(QStringLiteral("朗读最近一条 AI 回复（不受自动朗读开关影响）"));
     m_readAloud->setEnabled(false);
-    m_stopRead = new QPushButton(QStringLiteral("停止朗读"), this);
+    m_stopRead = new QPushButton(QStringLiteral("停止朗读"), composerArea);
     m_stopRead->setEnabled(false);
-    bottomRow->addWidget(m_readAloud);
-    bottomRow->addWidget(m_stopRead);
-    root->addLayout(bottomRow);
+    for (QPushButton *button : {m_pickImage, m_readAloud, m_stopRead})
+        button->setObjectName(QStringLiteral("chatToolButton"));
+    toolRow->addWidget(m_pickImage);
+    toolRow->addWidget(m_readAloud);
+    toolRow->addWidget(m_stopRead);
+    composerAreaLayout->addLayout(toolRow);
+    root->addWidget(composerArea);
 
     connect(m_send, &QPushButton::clicked, this, &ChatWindow::submitInput);
     connect(m_input, &QLineEdit::returnPressed, this, &ChatWindow::submitInput);
@@ -114,11 +188,12 @@ void ChatWindow::setConnectionState(bool enabled, const QString &baseUrl, const 
     m_connLabel->setVisible(true);
     if (enabled) {
         m_connLabel->setText(QStringLiteral("已连接 DSH：%1（入口 %2）").arg(baseUrl, entry));
-        m_connLabel->setStyleSheet(QStringLiteral("color: #1a7f37;"));
+        m_statusDot->setProperty("state", QString());
     } else {
         m_connLabel->setText(QStringLiteral("未连接 DSH：到「设置 → DSH 连接」打开「启用 DSH 原生后端」后可用对话"));
-        m_connLabel->setStyleSheet(QStringLiteral("color: #b45309;"));
+        m_statusDot->setProperty("state", QStringLiteral("off"));
     }
+    repolish(m_statusDot);
 }
 
 void ChatWindow::setSessionContext(const QString &slotName, const QString &cardName,
@@ -143,31 +218,73 @@ void ChatWindow::clearSessionContext() {
     m_sessionLabel->setVisible(false);
 }
 
-void ChatWindow::appendBlock(const QString &html) {
-    QTextCursor cursor(m_view->document());
-    cursor.movePosition(QTextCursor::End);
-    if (m_hasContent)
-        cursor.insertBlock();
-    cursor.insertHtml(html);
-    m_hasContent = true;
-    m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());
+// ── 气泡列表（M4-T11 修订）──────────────────────────────────────────────
+
+void ChatWindow::scrollToBottom() {
+    QScrollBar *bar = m_scroll->verticalScrollBar();
+    bar->setValue(bar->maximum());
+}
+
+void ChatWindow::addRow(QWidget *row) {
+    m_emptyLabel->setVisible(false);
+    // stretch 固定占最后一格：新行插到它前面。
+    m_bubbleLayout->insertWidget(m_bubbleLayout->count() - 1, row);
+    QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
+}
+
+void ChatWindow::addBubble(const QString &metaText, const QString &escapedBody,
+                           const QString &transcriptRow, bool userSide) {
+    auto *column = new QWidget(m_bubbleHost);
+    auto *layout = new QVBoxLayout(column);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(3);
+    if (!metaText.isEmpty()) {
+        auto *meta = new QLabel(metaText, column);
+        meta->setObjectName(QStringLiteral("bubbleMeta"));
+        layout->addWidget(meta);
+    }
+    auto *bubble = new QLabel(escapedBody, column);
+    bubble->setObjectName(userSide ? QStringLiteral("userBubble")
+                                   : QStringLiteral("assistantBubble"));
+    bubble->setTextFormat(Qt::RichText);
+    bubble->setWordWrap(true);
+    bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    bubble->setMaximumWidth(460);
+    bubble->setProperty("transcriptRow", transcriptRow);
+    layout->addWidget(bubble);
+    auto *row = new QWidget(m_bubbleHost);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->setSpacing(0);
+    if (userSide)
+        rowLayout->addStretch(1);  // 用户消息右对齐：空白吃掉左侧余量
+    rowLayout->addWidget(column);
+    addRow(row);
 }
 
 void ChatWindow::applyTheme(const uitheme::Theme &theme) {
     m_theme = theme;
-    // 二次元底座（浅灰白整窗 + 白卡片 + 主题色点缀）+ 对话窗专属（消息白卡/输入聚焦描边）
+    // 二次元底座 + 气泡窗专属样式（主题色气泡/发送按钮随角色刷新）
     setStyleSheet(uitheme::dialogStyleSheet(theme) + uitheme::chatStyleSheet(theme));
-    // 连接状态/会话标签的颜色随主题点缀（保持可读性用 accentDark）
-    if (m_connLabel != nullptr)
-        m_connLabel->setStyleSheet(QStringLiteral("color: #6e7781;"));
+    if (m_titleLabel != nullptr)
+        m_titleLabel->setText(m_theme.displayName + QStringLiteral(" · AI 对话"));
+    if (m_input != nullptr)
+        m_input->setPlaceholderText(
+            QStringLiteral("对%1说点什么…（Enter 发送；可拖入图片/文本文件）").arg(m_theme.displayName));
 }
 
 void ChatWindow::clearTranscript() {
-    m_view->clear();
-    m_hasContent = false;
-    m_replyOpen = false;
-    m_lastAssistantText.clear();
-    updateReadButtons();
+    m_streamingMeta = nullptr;
+    m_streamingBubble = nullptr;
+    m_streamingText.clear();
+    // 布局结构固定为 [emptyLabel, 行…] [stretch]：只清中间的行。
+    for (int i = m_bubbleLayout->count() - 2; i >= 1; --i) {
+        QLayoutItem *item = m_bubbleLayout->takeAt(i);
+        if (item->widget() != nullptr)
+            item->widget()->deleteLater();
+        delete item;
+    }
+    m_emptyLabel->setVisible(true);
 }
 
 void ChatWindow::updateReadButtons() {
@@ -191,17 +308,21 @@ bool ChatWindow::stopReadEnabled() const {
 }
 
 void ChatWindow::appendUserMessage(const QString &text) {
-    m_replyOpen = false;
-    const QString body = text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
-    appendBlock(uitheme::userBubbleHtml(m_theme, body));
+    m_streamingMeta = nullptr;
+    m_streamingBubble = nullptr;
+    m_streamingText.clear();
+    addBubble(QString(), bubbleBodyHtml(text), QStringLiteral("你：") + text, true);
 }
 
 void ChatWindow::appendAssistantMessage(const QString &text) {
-    m_replyOpen = false;
+    m_streamingMeta = nullptr;
+    m_streamingBubble = nullptr;
+    m_streamingText.clear();
     m_lastAssistantText = text;
     updateReadButtons();
-    const QString body = text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
-    appendBlock(uitheme::assistantBubbleHtml(m_theme, QStringLiteral("鲸鱼娘"), body));
+    // 转写行固定「鲸鱼娘：」前缀（测试契约与旧版口径一致）；气泡署名用角色名。
+    addBubble(m_theme.displayName, bubbleBodyHtml(text),
+              QStringLiteral("鲸鱼娘：") + text, false);
 }
 
 void ChatWindow::appendHistory(const QList<dsh::HistoryRow> &rows) {
@@ -215,32 +336,43 @@ void ChatWindow::appendHistory(const QList<dsh::HistoryRow> &rows) {
 }
 
 void ChatWindow::beginAssistantReply() {
-    m_replyOpen = false;
+    m_streamingText.clear();
     m_lastAssistantText.clear();
     updateReadButtons();
-    QTextCursor cursor(m_view->document());
-    cursor.movePosition(QTextCursor::End);
-    if (m_hasContent)
-        cursor.insertBlock();
-    cursor.insertHtml(QStringLiteral("<span style=\"color:%1;\"><b>鲸鱼娘：</b></span>")
-                          .arg(m_theme.accentDark));
-    m_hasContent = true;
-    m_replyOpen = true;
-    m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());
+    auto *column = new QWidget(m_bubbleHost);
+    auto *layout = new QVBoxLayout(column);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(3);
+    m_streamingMeta = new QLabel(m_theme.displayName + QStringLiteral(" · 正在输入"), column);
+    m_streamingMeta->setObjectName(QStringLiteral("bubbleMeta"));
+    layout->addWidget(m_streamingMeta);
+    m_streamingBubble = new QLabel(column);
+    m_streamingBubble->setObjectName(QStringLiteral("assistantBubble"));
+    m_streamingBubble->setTextFormat(Qt::RichText);
+    m_streamingBubble->setWordWrap(true);
+    m_streamingBubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_streamingBubble->setMaximumWidth(460);
+    m_streamingBubble->setText(QStringLiteral("…"));
+    m_streamingBubble->setProperty("transcriptRow", QStringLiteral("鲸鱼娘："));
+    layout->addWidget(m_streamingBubble);
+    auto *row = new QWidget(m_bubbleHost);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->addWidget(column);
+    addRow(row);
 }
 
 void ChatWindow::appendAssistantDelta(const QString &text) {
     if (text.isEmpty())
         return;
-    if (!m_replyOpen)
+    if (m_streamingBubble == nullptr)
         beginAssistantReply();
     m_lastAssistantText += text;
-    QTextCursor cursor(m_view->document());
-    cursor.movePosition(QTextCursor::End);
-    QTextCharFormat format;
-    format.setForeground(QColor(QStringLiteral("#1f2328")));
-    cursor.insertText(text, format);
-    m_view->verticalScrollBar()->setValue(m_view->verticalScrollBar()->maximum());
+    m_streamingText += text;
+    m_streamingBubble->setText(bubbleBodyHtml(m_streamingText));
+    m_streamingBubble->setProperty("transcriptRow",
+                                   QStringLiteral("鲸鱼娘：") + m_streamingText);
+    scrollToBottom();
 }
 
 void ChatWindow::appendActivity(const QString &label) {
@@ -248,9 +380,20 @@ void ChatWindow::appendActivity(const QString &label) {
 }
 
 void ChatWindow::appendNoticeWithColor(const QString &text, const QString &color) {
-    m_replyOpen = false;
-    appendBlock(QStringLiteral("<span style=\"color:%1;\">%2</span>")
-                    .arg(color, text.toHtmlEscaped()));
+    m_streamingMeta = nullptr;
+    m_streamingBubble = nullptr;
+    m_streamingText.clear();
+    auto *label = new QLabel(text.toHtmlEscaped(), m_bubbleHost);
+    const bool isError = color == QLatin1String("#cf222e");
+    label->setObjectName(isError ? QStringLiteral("chatError")
+                                 : QStringLiteral("chatNotice"));
+    label->setTextFormat(Qt::RichText);
+    label->setWordWrap(true);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    label->setProperty("transcriptRow", text);
+    if (!isError && color != QLatin1String("#6e7781"))
+        label->setStyleSheet(QStringLiteral("color: %1;").arg(color));
+    addRow(label);
 }
 
 void ChatWindow::appendNotice(const QString &text) {
@@ -258,8 +401,17 @@ void ChatWindow::appendNotice(const QString &text) {
 }
 
 void ChatWindow::finishAssistantReply(const QString &reason) {
-    m_replyOpen = false;
-    updateReadButtons();
+    updateReadButtons();  // 流式结束：按最终 lastAssistantText 刷新「朗读」可用性
+    if (m_streamingMeta != nullptr)
+        m_streamingMeta->setText(m_theme.displayName);
+    if (m_streamingBubble != nullptr && m_streamingText.trimmed().isEmpty()) {
+        m_streamingBubble->setText(QStringLiteral("（这轮没有返回内容）"));
+        m_streamingBubble->setProperty("transcriptRow",
+                                       QStringLiteral("鲸鱼娘：（这轮没有返回内容）"));
+    }
+    m_streamingMeta = nullptr;
+    m_streamingBubble = nullptr;
+    m_streamingText.clear();
     if (reason == QLatin1String("duplicate"))
         appendNotice(QStringLiteral("（这条消息之前已发送过，DSH 未重复处理）"));
     else if (reason == QLatin1String("cancelled"))
@@ -270,7 +422,9 @@ void ChatWindow::finishAssistantReply(const QString &reason) {
 }
 
 void ChatWindow::showError(const QString &message) {
-    m_replyOpen = false;
+    m_streamingMeta = nullptr;
+    m_streamingBubble = nullptr;
+    m_streamingText.clear();
     appendNoticeWithColor(QStringLiteral("⚠ ").append(message), QStringLiteral("#cf222e"));
     m_status->setText(QStringLiteral("出错"));
 }
@@ -288,6 +442,28 @@ void ChatWindow::setBusy(bool busy) {
     m_status->setText(busy ? QStringLiteral("正在回复…") : QStringLiteral("空闲"));
     if (!busy)
         m_input->setFocus();
+}
+
+QString ChatWindow::transcriptPlainText() const {
+    // 每个气泡/活动行把自己的「署名：正文」行存在 transcriptRow 属性上。
+    QStringList lines;
+    for (int i = 0; i < m_bubbleLayout->count(); ++i) {
+        const QLayoutItem *item = m_bubbleLayout->itemAt(i);
+        const QWidget *widget = item->widget();
+        if (widget == nullptr)
+            continue;
+        const QVariant row = widget->property("transcriptRow");
+        if (row.isValid())
+            lines.append(row.toString());
+        // 气泡行外层是 HBox(column + stretch)，transcriptRow 在内层 QLabel 上。
+        const QList<QLabel *> labels = widget->findChildren<QLabel *>();
+        for (const QLabel *label : labels) {
+            const QVariant inner = label->property("transcriptRow");
+            if (inner.isValid())
+                lines.append(inner.toString());
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 // ── 待发送图片与文件拖放（M2b-2）────────────────────────────────────────
@@ -444,10 +620,6 @@ void ChatWindow::restoreInput(const QString &text) {
 
 QString ChatWindow::inputText() const {
     return m_input->text();
-}
-
-QString ChatWindow::transcriptPlainText() const {
-    return m_view->toPlainText();
 }
 
 QString ChatWindow::connectionText() const {

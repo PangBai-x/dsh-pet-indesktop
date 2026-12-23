@@ -6,8 +6,7 @@
 //   （dafeiyu→#4a90d9 蓝白、xiaoke→#F49B35 橙白），未知回落蓝白；
 // - 深一档/浅一档由主色现算（QColor darker/lighter），不逐角色手调；
 // - QMenu 圆角依赖 WA_TranslucentBackground（调用方设置，见 PetWindow::showContextMenu）；
-// - 气泡 HTML 走 QTextDocument 支持的子集（background-color / 表格对齐，
-//   不用 border-radius——Qt 富文本不支持）。
+// - 对话气泡为 widget 真圆角（QLabel + border-radius QSS），不再走 QTextDocument。
 
 #include "ui/UiTheme.h"
 
@@ -117,35 +116,102 @@ QString dialogStyleSheet(const Theme &theme) {
         .arg(theme.accent, theme.accentDark, theme.accentSoft);
 }
 
+QString settingsStyleSheet(const Theme &theme) {
+    return QStringLiteral(
+               // 分类导航（对齐重构前：灰白侧栏 + 圆角行 + 选中浅主题底）
+               "QListWidget#settingsSidebar { background: transparent; border: none;"
+               "    outline: none; font-size: 13px; font-weight: 500; padding: 4px 0; }"
+               "QListWidget#settingsSidebar::item { min-height: 30px; padding: 4px 12px;"
+               "    margin: 2px 8px; border-radius: 9px; color: #4e5560; }"
+               "QListWidget#settingsSidebar::item:hover { background: #eef1f6;"
+               "    color: #2c313a; }"
+               "QListWidget#settingsSidebar::item:selected { background: %3;"
+               "    color: %2; font-weight: 600; border-left: 3px solid %1; }"
+               "QWidget#sidebarPane { background: #f7f8fb; border: none;"
+               "    border-right: 1px solid #e3e7ef; border-top-left-radius: 12px;"
+               "    border-bottom-left-radius: 12px; }"
+               "QLabel#sidebarBrand { color: %2; font-size: 15px; font-weight: 700;"
+               "    padding: 14px 16px 4px 16px; background: transparent; }"
+               "QLabel#sidebarVersion { color: #8a8f99; font-size: 11px;"
+               "    padding: 2px 16px 10px 16px; background: transparent; }"
+               // 页面标题与白卡片
+               "QLabel#settingsPageTitle { color: #22252b; font-size: 20px;"
+               "    font-weight: 600; background: transparent; }"
+               "QFrame#settingsCard { background: #ffffff; border: 1px solid #e3e7ef;"
+               "    border-radius: 12px; }"
+               "QLabel#settingsSectionTitle { color: %2; font-size: 14px;"
+               "    font-weight: 600; background: transparent; }"
+               "QLabel#settingHint { color: #8a8f99; font-size: 12px;"
+               "    background: transparent; }"
+               "QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget"
+               "> QWidget { background: transparent; }"
+               "QFrame#cardSeparator { background: #edf0f5; border: none;"
+               "    max-height: 1px; }")
+        .arg(theme.accent, theme.accentDark, theme.accentSoft);
+}
+
 QString chatStyleSheet(const Theme &theme) {
     return QStringLiteral(
-               // 对话窗：消息区白底圆角卡片 + 输入区聚焦主色描边
-               "QTextEdit#chatInput { background: #ffffff; border: 1px solid #d9dfeb;"
-               "                      border-radius: 10px; padding: 6px 10px;"
-               "                      selection-background-color: %2; }"
-               "QTextEdit#chatInput:focus { border: 1px solid %1; }"
-               "QTextBrowser#chatView { background: #ffffff; border: 1px solid #e3e8f1;"
-               "                        border-radius: 12px; padding: 8px; }")
-        .arg(theme.accent, theme.accentDark);
-}
-
-QString userBubbleHtml(const Theme &theme, const QString &escapedBody) {
-    // 用户消息：右对齐 + 浅灰蓝底色块（QTextDocument 不支持圆角，用色块 + 署名行）
-    return QStringLiteral(
-               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
-               "<td style=\"background-color:#eef1f7;\">"
-               "<span style=\"color:%1;\"><b>你：</b></span>%2</td></tr></table>")
-        .arg(theme.accentDark, escapedBody);
-}
-
-QString assistantBubbleHtml(const Theme &theme, const QString &speakerLabel,
-                            const QString &escapedBody) {
-    // AI 消息：左对齐 + 浅主题底色块 + 角色名徽标
-    return QStringLiteral(
-               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
-               "<td style=\"background-color:%1;\">"
-               "<span style=\"color:%2;\"><b>%3：</b></span>%4</td></tr></table>")
-        .arg(theme.accentSoft, theme.accentDark, speakerLabel, escapedBody);
+               // 头部：角色徽标 + 状态点
+               "QFrame#chatHeader { background: #ffffff; border: none;"
+               "    border-bottom: 1px solid #edf0f5; }"
+               "QLabel#chatTitle { color: #22252b; font-size: 15px; font-weight: 600;"
+               "    background: transparent; }"
+               "QLabel#chatSubtitle { color: %2; font-size: 11px;"
+               "    background: transparent; }"
+               "QLabel#chatStatusDot { color: #28a56b; font-size: 10px;"
+               "    background: transparent; }"
+               "QLabel#chatStatusDot[state=\"off\"] { color: #dc8a24; }"
+               "QLabel#chatSessionLabel { color: #8a8f99; font-size: 11px;"
+               "    background: transparent; }"
+               // 消息区与气泡（widget 真圆角，对齐重构前）
+               "QScrollArea#chatScroll, QScrollArea#chatScroll > QWidget > QWidget"
+               " { background: transparent; border: none; }"
+               "QWidget#chatBubbleHost { background: transparent; }"
+               "QLabel#userBubble { background: #eef1f7; border-radius: 12px;"
+               "    padding: 8px 12px; color: #2c313a; font-size: 13px; }"
+               "QLabel#assistantBubble { background: %3; border-radius: 12px;"
+               "    padding: 8px 12px; color: #2c313a; font-size: 13px; }"
+               "QLabel#bubbleMeta { color: %2; font-size: 10px; font-weight: 600;"
+               "    background: transparent; padding: 0 2px; }"
+               "QLabel#chatActivity { color: #8a8f99; font-size: 11px;"
+               "    background: transparent; }"
+               "QLabel#chatNotice { color: #8a8f99; font-size: 11px;"
+               "    background: transparent; }"
+               "QLabel#chatError { color: #b3261e; font-size: 12px;"
+               "    background: #fdf1ef; border: 1px solid #f0c8c3;"
+               "    border-radius: 10px; padding: 7px 11px; }"
+               "QLabel#chatEmpty { color: #969da8; font-size: 14px;"
+               "    background: transparent; }"
+               // 附件 chip 与 composer
+               "QLabel#chatAttachChip { background: #f5f7fb; border: 1px solid #dfe3e9;"
+               "    border-radius: 10px; padding: 5px 10px; color: #343b45;"
+               "    font-size: 11px; }"
+               "QFrame#chatComposer { background: #ffffff; border: 1px solid #dfe3e9;"
+               "    border-radius: 16px; }"
+               "QFrame#chatComposer:focus-within { border: 1px solid %1; }"
+               "QLineEdit#chatInput { background: transparent; border: none;"
+               "    padding: 8px 6px 8px 14px; color: #2c313a; font-size: 13px;"
+               "    selection-background-color: %3; }"
+               // 圆形主题色发送按钮 + 工具小按钮
+               "QPushButton#chatSend { background: %1; border: none; border-radius: 16px;"
+               "    color: #ffffff; font-size: 13px; font-weight: 600; min-width: 56px;"
+               "    min-height: 32px; max-height: 32px; }"
+               "QPushButton#chatSend:hover { background: %2; }"
+               "QPushButton#chatSend:disabled { background: #c8d2e6; color: #ffffff; }"
+               "QPushButton#chatToolButton { background: transparent; border: none;"
+               "    border-radius: 8px; color: #5a6070; font-size: 12px;"
+               "    padding: 4px 10px; }"
+               "QPushButton#chatToolButton:hover { background: #eef1f6; color: %2; }"
+               "QPushButton#chatToolButton:disabled { color: #b6bcc7; }"
+               "QPushButton#chatToolButton:disabled:hover { background: transparent; }"
+               "QPushButton#chatStop { background: transparent; border: 1px solid %1;"
+               "    border-radius: 16px; color: %2; font-size: 13px; font-weight: 600;"
+               "    min-width: 56px; min-height: 30px; max-height: 30px; }"
+               "QPushButton#chatStop:hover { background: %3; }"
+               "QPushButton#chatStop:disabled { border-color: #d5dbe6;"
+               "    color: #b6bcc7; }")
+        .arg(theme.accent, theme.accentDark, theme.accentSoft);
 }
 
 }  // namespace pet::uitheme

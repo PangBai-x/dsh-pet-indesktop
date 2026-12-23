@@ -9,7 +9,8 @@
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QTextBrowser;
+class QScrollArea;
+class QVBoxLayout;
 
 namespace pet {
 
@@ -19,7 +20,9 @@ namespace pet {
 /// M2b-2：拖入图片文件 / 从剪贴板粘贴图片 → 作为待发送附件随下一条消息发出；
 /// 拖入文本文件 → 通过 `interpretFilesRequested` 交给控制器走 pet-files 文件解读。
 ///
-/// M4-T11：二次元样式 + 角色主题色（大肥鱼蓝白 / 小克橙白），气泡化消息；
+/// M4-T11 修订（用户反馈「AI 对话不美观，和重构前没法比」）：消息区改为
+/// widget 气泡列表（QLabel + border-radius，真圆角，对齐重构前 phone-shell 视觉），
+/// 头部加角色徽标 + 连接状态点，composer 圆角输入区 + 主题色圆形发送按钮。
 /// 本窗只做界面：不联网、不持有配置；连接状态与结果由 AppController 驱动。
 class ChatWindow : public QDialog {
     Q_OBJECT
@@ -30,7 +33,7 @@ public:
     /// 角色切换后刷新主题（保存设置时由控制器调用）。
     void applyTheme(const uitheme::Theme &theme);
 
-    /// 标题栏连接信息：未启用显示提示；启用显示「入口 @ 地址」。
+    /// 头部连接信息：未启用显示提示；启用显示「入口 @ 地址」。
     void setConnectionState(bool enabled, const QString &baseUrl, const QString &entry);
     /// 会话元数据（来自 /pet/v1/sessions 响应）：档名 / 角色卡名 / 会话标题。
     void setSessionContext(const QString &slotName, const QString &cardName,
@@ -95,14 +98,27 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    void appendBlock(const QString &html);
+    /// 消息区加一行 widget（空态提示随之隐藏，并滚到底部）。
+    void addRow(QWidget *row);
+    /// 气泡行：署名（可空）+ 圆角气泡文本；transcriptRow 存「署名：正文」行。
+    void addBubble(const QString &metaText, const QString &escapedBody,
+                   const QString &transcriptRow, bool userSide);
     void appendNoticeWithColor(const QString &text, const QString &color);
     void updateAttachLabel();
     void updateReadButtons();
+    void scrollToBottom();
 
     QLabel *m_connLabel = nullptr;
+    QLabel *m_statusDot = nullptr;
+    QLabel *m_titleLabel = nullptr;
     QLabel *m_sessionLabel = nullptr;
-    QTextBrowser *m_view = nullptr;
+    QScrollArea *m_scroll = nullptr;
+    QWidget *m_bubbleHost = nullptr;
+    QVBoxLayout *m_bubbleLayout = nullptr;
+    QLabel *m_emptyLabel = nullptr;
+    QLabel *m_streamingMeta = nullptr;
+    QLabel *m_streamingBubble = nullptr;
+    QString m_streamingText;
     QLabel *m_attachLabel = nullptr;
     QLineEdit *m_input = nullptr;
     QPushButton *m_send = nullptr;
@@ -116,8 +132,6 @@ private:
     QString m_lastAssistantText;
     uitheme::Theme m_theme;
     bool m_busy = false;
-    bool m_replyOpen = false;
-    bool m_hasContent = false;
     bool m_reading = false;
 };
 
