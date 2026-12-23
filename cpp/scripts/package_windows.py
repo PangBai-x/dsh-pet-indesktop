@@ -40,6 +40,8 @@ FFMPEG_DLLS = [
     "avutil-60.dll",
     "swscale-9.dll",
     "swresample-6.dll",
+    "libvpx-1.dll",          # 裁剪版（M4-T9-2）：vp9 alpha 解码
+    "libwinpthread-1.dll",   # 裁剪版：mingw 线程运行时（libvpx 依赖）
 ]
 ONNX_DLLS = ["onnxruntime.dll", "onnxruntime_providers_shared.dll"]
 
@@ -94,8 +96,14 @@ def step_files(ffmpeg_root: Path, onnx_extract: Path) -> None:
         if not src.exists():
             die(f"构建产物缺 DLL（先 cmake --build）：{src}")
         shutil.copy2(src, DEPLOY / name)
-    # 许可文件随包（红线 9）
-    shutil.copy2(ffmpeg_root / "LICENSE.txt", DEPLOY / "FFmpeg-LICENSE.txt")
+    # 许可文件随包（红线 9）：完整构建带 LICENSE.txt（LGPL-3.0），裁剪构建带
+    # FFmpeg-COPYING.LGPLv2.1（LGPL-2.1）——按实际存在自动选择
+    ffmpeg_license = ffmpeg_root / "LICENSE.txt"
+    if not ffmpeg_license.exists():
+        ffmpeg_license = ffmpeg_root / "FFmpeg-COPYING.LGPLv2.1"
+    if not ffmpeg_license.exists():
+        die(f"FFmpeg 许可文件缺失（LICENSE.txt 或 FFmpeg-COPYING.LGPLv2.1）：{ffmpeg_root}")
+    shutil.copy2(ffmpeg_license, DEPLOY / "FFmpeg-LICENSE.txt")
     shutil.copy2(onnx_extract / "LICENSE", DEPLOY / "ONNXRuntime-LICENSE.txt")
     shutil.copy2(onnx_extract / "ThirdPartyNotices.txt",
                  DEPLOY / "ONNXRuntime-ThirdPartyNotices.txt")

@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T9-1：Windows 打包链落地（含素材随包与安装生命周期实测），M4 余 T9-2/T9-3，2026-12-23）
+## 现状（M4-T9-2：FFmpeg 裁剪瘦身 126→7 MB，部署 141 MB / 安装包 92 MB；M4 余 T9-3，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -241,10 +241,22 @@ Qt 6.12 LTS 与项目 AGPL-3.0-or-later 兼容，按 **LGPLv3 动态链接**使�
 - **验证**：`F:\ffmpeg\8.1\lgpl-shared\bin\ffmpeg.exe -hide_banner -decoders | findstr libvpx-vp9`
   应输出 `libvpx-vp9`（本机 `libvpx v1.17.0`）。
 - **CMake 定位**：`-DPET_FFMPEG_ROOT=<路径>` > 环境变量 `FFMPEG_ROOT` > 默认
-  `F:/ffmpeg/8.1/lgpl-shared`（不存在则配置阶段直接报错提示）。
-- **随包运行库**：只拷 5 个 DLL（`avcodec-62` / `avformat-62` / `avutil-60` /
-  `swscale-9` / `swresample-6`，合计约 126 MB）到可执行文件旁；不拷
-  `avfilter`/`avdevice`。部署目录当前约 **178 MB**（Qt ~30 MB + FFmpeg ~126 MB + ONNXRuntime ~20.6 MB）。
+  **先探测 `F:/ffmpeg/8.1/trimmed-shared`（M4-T9-2 裁剪版，推荐）→ 回退 `F:/ffmpeg/8.1/lgpl-shared`（完整版）**
+  （两者都不存在则配置阶段直接报错提示）。
+- **裁剪构建（M4-T9-2，默认形态）**：完整 lgpl-shared 五件套 ~126 MB 里本仓只用到
+  matroska demux + libvpx_vp9 解码（原生 vp9 丢 alpha）+ mp3/wav + swscale/swresample。
+  用 MSYS2 UCRT64 工具链（winget 装 MSYS2 + `pacman -S make nasm
+  mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libvpx pkg-config diffutils`）跑
+  `--disable-everything` 白名单构建（demuxer=matroska,wav,mp3 / decoder=libvpx_vp9,vp9,
+  mp3float,PCM 族 / parser=vp9,mpegaudio / protocol=file，其余全禁），**五件套 126 → 约 7 MB**
+  （avcodec 89.9 → 1.57）。构建脚本与流程：`F:/ffmpeg/8.1/trimmed-src/build.sh`（约 3 分钟），
+  产物 `F:/ffmpeg/8.1/trimmed-shared`；运行库多两个：`libvpx-1.dll`（1.3 MB）与
+  `libwinpthread-1.dll`（0.1 MB，libvpx 依赖），依赖经 `dumpbin /DEPENDENTS` 审计仅
+  KERNEL32 + UCRT（Win10+ 自带）。**改白名单后重建约 3 分钟**；许可 LGPL-2.1-or-later
+  （`FFmpeg-COPYING.LGPLv2.1` 随包），打包脚本按根目录自动选择许可文件。
+- **随包运行库**：裁剪版 7 个 DLL（五件套 + libvpx-1 + libwinpthread-1，约 8 MB）；完整版
+  5 个 DLL（约 126 MB）。部署目录当前约 **140.9 MB**（Qt ~30 + FFmpeg ~8 + ONNXRuntime ~20.6
+  + OCR 模型 31 + 核心素材 50）。
 - **许可**：该构建启用了 `--enable-version3`，属 **LGPL-3.0-or-later**；动态链接使用，
   与项目 AGPL-3.0-or-later 兼容。部署/打包时须随包携带 `FFmpeg-LICENSE.txt`
   （取自 `F:\ffmpeg\8.1\lgpl-shared\LICENSE.txt`）与 `THIRD_PARTY_NOTICES.md` 第 9 节。
@@ -292,7 +304,7 @@ Get-Content C:\Users\13307\AppData\Local\Temp\petcpp_test.txt
 ```
 
 部署（M4-T9-1 起推荐一条龙脚本 `python cpp/scripts/package_windows.py`，见下文「Windows 打包一条龙」；
-手动组装参考，部署目录约 **258.2 MB**，含 Qt6Network/Qt6WebSockets + ONNXRuntime + OCR 模型 + 核心素材）：
+手动组装参考，部署目录约 **140.9 MB**，含 Qt6Network/Qt6WebSockets + 裁剪 FFmpeg + ONNXRuntime + OCR 模型 + 核心素材）：
 
 ```powershell
 $env:PATH = "F:\Qt\6.12.1\msvc2022_64\bin;$env:PATH"
@@ -321,18 +333,16 @@ Copy-Item F:\onnxruntime\extract\ThirdPartyNotices.txt build\deploy\ONNXRuntime-
 流程：windeployqt → 主程序 + FFmpeg 5 DLL + ONNXRuntime 2 DLL → 许可随包（FFmpeg / ONNXRuntime /
 `THIRD_PARTY_NOTICES.md`）→ 模型随包 + `SHA256SUMS` 生成并逐行复核 → 部署真实平台 `--self-test`（99 PASS
 门禁）→ ISCC 编译 `cpp/packaging/whale-pet-cpp.iss`（版本从 CMake 读取经 `/DMyAppVersion` 注入）→
-`cpp/build/package/whale-pet-cpp-<ver>-setup.exe`（实测 0.12.0 = **127.6 MB** 含素材，lzma2/max 约 45 s）。
+`cpp/build/package/whale-pet-cpp-<ver>-setup.exe`（实测 0.13.0 = **92.1 MB** 含素材与裁剪 FFmpeg，lzma2/max 约 45 s）。
 安装包按用户安装（`{localappdata}\Programs\whale-pet-cpp`，免管理员，AGPL License 页，`CloseApplications=no`
 ——RestartManager 查询在非交互/静默升级会卡死），与旧 Python 版目录互不覆盖。
 **素材随包**：`pet.catalog.CHARACTERS`（dafeiyu）的 videos 核心六类 + manifest + `assets/sounds/` + `icon.ico`
 ；**frameseq（~1.5 GB）与 events C++ 不读，不随包**。
 安装生命周期已实测：静默安装 7.8 s → 装位自检 99 PASS → 静默卸载清空。
 
-**瘦身体积账（T9-2 评估，部署 208.5 MB）**：FFmpeg 5 DLL ≈ **126 MB**（`avcodec-62` **89.9** /
-`avformat` 19.0 / `swscale` 12.4 / `avutil` 2.9 / `swresample` 1.7）、`onnxruntime` 19.6、Qt 件套 ≈29、
-模型 31、主程序 1.2。自编译裁剪 FFmpeg（matroska + vp9 + mp3/wav + 最小 swscale）预计 126 → **20–30 MB**
-（净省约 95–100 MB，需 MSYS2/nasm + webm alpha / mp3 / wav 三链解码回归）；换 libvpx 直连需自写 EBML
-demux，风险高不推荐；ONNXRuntime CPU-only 19.6 MB 已是官方最小形态，暂不动。
+**瘦身已完成（T9-2）**：FFmpeg 裁剪版五件套 126 → **约 7 MB**（部署 258.2 → 140.9 MB，安装包
+127.6 → 92.1 MB）；三链回归全绿（webm alpha 走 libvpx-vp9 + 新 mp3 fixture + wav）；ONNXRuntime
+19.6 MB 为官方 CPU-only 最小形态，暂不动。见上文「裁剪构建」。
 
 **部署目录口径（2026-12-23 起）**：以后里程碑直接更新 `cpp/build/deploy`（覆盖 `whale-pet-cpp.exe` 与新增 DLL），
 不再新建 `deploy-m3bN` 副本；`build/deploy-m3b1` / `build/deploy-m3b2` 已删除。部署目录自检**不要**设
@@ -398,6 +408,7 @@ cpp/
 │     └─ AppController.*   # 配置 + 主窗 + 托盘 + 设置页 + 对话窗/DSH 客户端 + 语音通道/回复朗读 + 位置/朝向保存
 └─ tests/
    ├─ data/ocr_sample.png # M3c-2 OCR 合成样本（800×240 白底两行中文+英文）
+   ├─ data/audio_sample.mp3 # M4-T9-2 mp3 解码回归 fixture（24kHz 单声道 1s 正弦，libmp3lame 生成）
    ├─ test_core.cpp        # Qt Test 单测（主窗/DSH/聊天/文件解读等 + 真实 DSH 门控用例）
    ├─ test_voice.cpp       # Qt Test 单测（M3a 语音：文本/TTS/解码/通道/朗读器 + 真实 TTS 门控用例）
    ├─ test_m3b.cpp         # Qt Test 单测（M3b-1：热键/语音输入/手动朗读/音量 + 真实 STT 门控用例）
@@ -427,10 +438,10 @@ cpp/
 | M4-T7 | 平台层按平台拆分：公共头留 `platform/`（调用方 include 不变）、win 实现原样迁入 `platform/win/`（内容零改动）、`platform/linux|macos/` 显式失败桩、CMake `PET_PLATFORM_SOURCES` 按平台选源、截屏下沉 `ScreenCapture`（AppController 一行委托） | ✅ 4.4.95 |
 | M4-T8 | 旧版 `config.json` 一次性导入：首次启动（`cpp-config.json` 不存在）按候选优先级（`whale-pet-standalone-*` → `dsh-pet-standalone` → 上游 webm-chat）发现旧文件，复用 `Config::fromJson` 同一套容错解析导入功能键（50 键清单）、原子落盘、显式日志；**档/绑定/记忆等 AI 配置不导入（红线 1/2/8）、旧文件只读** | ✅ 4.4.96 |
 | M4-T9-1 | Windows 打包链：`cpp/scripts/package_windows.py` 一条龙（windeployqt → 主程序/DLL → 许可随包 → OCR 模型随包 + SHA256SUMS → 内置角色核心素材随包 → 部署自检 99 PASS 门禁 → ISCC 版本注入）、`cpp/packaging/whale-pet-cpp.iss`（按用户安装/lzma2/max/CloseApplications=no），安装包 127.6 MB / 部署 258.2 MB；静默安装→装位自检→卸载生命周期实测通过 | ✅ 4.4.97 |
-| M4-T9-2 | FFmpeg/ONNXRuntime 瘦身：自编译裁剪 FFmpeg（126 → 约 20–30 MB，需 MSYS2/nasm + webm alpha/mp3/wav 解码回归）；ONNXRuntime 暂不动 | 待做 |
+| M4-T9-2 | FFmpeg 自编译裁剪（MSYS2 UCRT64 + libvpx，`--disable-everything` 白名单）：五件套 126 → **约 7 MB**、部署 258.2 → **140.9 MB**、安装包 127.6 → **92.1 MB**；三链解码回归全绿（webm alpha + 新 mp3 fixture + wav）；ONNXRuntime 暂不动 | ✅ 4.4.98 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
-> M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7 平台层拆分（4.4.95）、M4-T8 旧配置导入（4.4.96）、M4-T9-1 Windows 打包链（4.4.97）完成；下一步 T9-2 瘦身 / T9-3 跨平台。
+> M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现）。
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
 > （看看屏幕、截图提问、语音录音/发送/截图发送）全部依赖 M3 的语音与 OCR/截图能力，

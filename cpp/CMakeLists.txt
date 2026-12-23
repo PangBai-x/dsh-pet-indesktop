@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.12.0
+    VERSION 0.13.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -19,6 +19,11 @@ set(PET_FFMPEG_ROOT "" CACHE PATH "FFmpeg 共享开发包根目录（含 include
 if(NOT PET_FFMPEG_ROOT AND DEFINED ENV{FFMPEG_ROOT})
     file(TO_CMAKE_PATH "$ENV{FFMPEG_ROOT}" _pet_env_ffmpeg)
     set(PET_FFMPEG_ROOT "${_pet_env_ffmpeg}")
+endif()
+if(NOT PET_FFMPEG_ROOT AND WIN32 AND EXISTS "F:/ffmpeg/8.1/trimmed-shared/include/libavcodec/avcodec.h")
+    # 裁剪版优先（M4-T9-2：avcodec 等五件套 ~7 MB，只含 matroska/vp9/mp3 链路）；
+    # 完整 lgpl-shared（~126 MB）作为回退。
+    set(PET_FFMPEG_ROOT "F:/ffmpeg/8.1/trimmed-shared")
 endif()
 if(NOT PET_FFMPEG_ROOT AND WIN32 AND EXISTS "F:/ffmpeg/8.1/lgpl-shared/include/libavcodec/avcodec.h")
     set(PET_FFMPEG_ROOT "F:/ffmpeg/8.1/lgpl-shared")
@@ -182,7 +187,10 @@ function(pet_copy_ffmpeg_runtime target)
             "${PET_FFMPEG_ROOT}/bin/avformat*.dll"
             "${PET_FFMPEG_ROOT}/bin/avutil*.dll"
             "${PET_FFMPEG_ROOT}/bin/swscale*.dll"
-            "${PET_FFMPEG_ROOT}/bin/swresample*.dll")
+            "${PET_FFMPEG_ROOT}/bin/swresample*.dll"
+            # 裁剪版（M4-T9-2）额外运行库：libvpx（vp9 alpha 解码）与 mingw 线程运行时
+            "${PET_FFMPEG_ROOT}/bin/libvpx*.dll"
+            "${PET_FFMPEG_ROOT}/bin/libwinpthread*.dll")
         if(NOT _pet_ffmpeg_dlls)
             message(FATAL_ERROR "在 ${PET_FFMPEG_ROOT}/bin 下找不到 FFmpeg 运行库 DLL")
         endif()
@@ -243,6 +251,8 @@ if(BUILD_TESTING)
     qt_add_executable(pet_cpp_voice_tests tests/test_voice.cpp)
     set_target_properties(pet_cpp_voice_tests PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(pet_cpp_voice_tests PRIVATE pet_cpp_core Qt6::Test)
+    target_compile_definitions(pet_cpp_voice_tests PRIVATE
+        PET_CPP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     pet_copy_ffmpeg_runtime(pet_cpp_voice_tests)
     pet_copy_onnxruntime_runtime(pet_cpp_voice_tests)
     if(MSVC)

@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 260 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 261 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -273,6 +273,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T7——平台层按平台拆分与截屏下沉（4.4.95） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.95 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T8——旧版 config.json 一次性导入（4.4.96） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.96 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T9-1——Windows 打包链：部署一条龙 + 模型随包 + Inno 安装包（4.4.97） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.97 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T9-2——FFmpeg 自编译裁剪瘦身（4.4.98） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.98 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1864,6 +1865,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **版本/文档**：`4.4.96`→`4.4.97`（C++ `0.11.0`→`0.12.0`；**首次产出 C++ 安装包但不发布 Release**）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T9-1-4.4.97-2026-12-23.md`（登记 INDEX）、cpp/README 打包一节与路线图拆 T9-1 ✅ / T9-2 / T9-3 待做、AGENTS 快照 4.4.97。
 - **同轮补充（素材随包 + 静默安装修正）**：① 首版安装包漏带 `assets/`（装位自检 86 PASS、素材 13 项 FAIL——装好的桌宠没动画）→ 打包脚本补 `step_assets()`：`pet.catalog.CHARACTERS`（dafeiyu）的 videos 核心六类 + manifest 文件 + `assets/sounds/` + `icon.ico` 随包 exe 旁（**frameseq ~1.5 GB 与 events C++ 不读，不随包**，延续 4.4.80 只打内置角色口径）；② `CloseApplications=yes` 在非交互会话卡死（RestartManager 阻塞、日志都不落）→ 改 `CloseApplications=no`（ISCC 6.7.3 无 ForceCloseApplications 指令，弃用）；③ 安装生命周期实测：静默安装 **7.8 s** → 装位 263 MB → 装位自检 **99 PASS** → 静默卸载目录清空；产物更新为安装包 **127.6 MB** / 部署 **258.2 MB**（lzma2 ≈2.02:1）。版本不变（T9-1 收尾，同 4.4.97）。
 - **遗留**：T9-2 自编译 FFmpeg 瘦身（需 MSYS2/nasm + 三链解码回归）；T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现）；安装包升级链未实测；M3b/M3c 真机人感确认项不变。
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T9-2——FFmpeg 自编译裁剪瘦身（4.4.98）**。用户口径：「继续」（同意装 MSYS2；T9-1 收尾后推进 T9-2；只重构桌宠，旧 Python 版与插件未动）。
+
+- **裁剪构建**：winget 装 MSYS2（40s）+ pacman 装 gcc 16.2/nasm/make/libvpx/pkg-config；`--disable-everything` 白名单只留 demuxer=matroska/wav/mp3、decoder=libvpx_vp9/vp9/mp3float/PCM 族、parser=vp9/mpegaudio、protocol=file、swscale/swresample，avdevice/avfilter/programs/network 全禁；`--enable-small`。构建 3m19s（-j8），产物 `F:/ffmpeg/8.1/trimmed-shared`（include/lib/bin + LGPL-2.1 许可）。
+- **体积**：五件套 126 → 约 7 MB（avcodec 89.9→1.57 / avformat 19.0→0.31 / swscale 12.4→0.82 / avutil 2.9→0.71 / swresample 1.7→0.10）+ 新随包 libvpx-1.dll 1.3MB、libwinpthread-1.dll 0.1MB；部署 **258.2 → 140.9 MB**；安装包 **127.6 → 92.1 MB**。
+- **依赖审计**：dumpbin /DEPENDENTS——avcodec/avformat/libvpx 依赖仅 KERNEL32 + UCRT api-sets（Win10+ 自带）+ ole32 + libvpx-1 + libwinpthread-1，零 mingw 运行时残留。
+- **回归**：webm alpha 必须走 libvpx-vp9（原生 vp9 丢 alpha）→ CONFIG_LIBVPX=yes、自检「VP9 走 libvpx-vp9」PASS（libvpx 1.17.0）；新增固定 fixture 用例 `audioClipDecodesMp3Fixture`（tests/data/audio_sample.mp3，libmp3lame 生成）锁住 mp3float+swresample 链 → voice 9 passed；wav 既有用例。六套 **37/9/12/11/13/11** passed；自检 99 PASS；Python ruff 净 + 全量并行全绿。
+- **适配**：CMake 默认根探测顺序 裁剪 → 完整（lgpl-shared 回退）；`pet_copy_ffmpeg_runtime` 与打包脚本 DLL 清单补 libvpx-1/libwinpthread-1；FFmpeg 许可按根目录自动选择（完整 LICENSE.txt / 裁剪 COPYING.LGPLv2.1）。
+- **安装生命周期复测（裁剪版）**：静默安装 5.4s → 装位自检 99 PASS → 卸载清空。
+- **版本/文档**：`4.4.97`→`4.4.98`（C++ `0.12.0`→`0.13.0`；未发布 Release）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T9-2-4.4.98-2026-12-23.md`（登记 INDEX）、cpp/README FFmpeg 裁剪构建一节与路线图 T9-2 ✅、AGENTS 快照 4.4.98。
+- **遗留**：白名单扩展需重建（build.sh 在仓外 trimmed-src，3 分钟级）；T9-3 Linux/macOS 打包与 CI；M3b/M3c 真机人感确认项不变。
 ## ▌语音与视觉（桌宠 + 插件）
 
 

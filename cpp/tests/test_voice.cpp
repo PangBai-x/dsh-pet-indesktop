@@ -155,6 +155,7 @@ class TestVoice : public QObject {
 private slots:
     void speechTextCleanAndSplit();
     void audioClipDecodesWav();
+    void audioClipDecodesMp3Fixture();
     void dshTtsFakeServerAndVerdicts();
     void voiceChannelSpeaksAndHandlesFailures();
     void replySpeechReaderDripsSentences();
@@ -225,6 +226,22 @@ void TestVoice::audioClipDecodesWav() {
     QVERIFY(!pet::decodeAudioFile(junkPath, &bad, &error));
     QVERIFY(!error.isEmpty());
     QVERIFY(bad.isEmpty());
+}
+
+void TestVoice::audioClipDecodesMp3Fixture() {
+    // M4-T9-2 裁剪 FFmpeg 回归：真实 mp3（tests/data/audio_sample.mp3，24000 Hz
+    // 单声道 1 s 正弦，libmp3lame 生成）必须继续解码成功——mp3float 解码器与
+    // swresample 在裁剪配置里不可缺席。
+    const QString mp3Path = QDir(QStringLiteral(PET_CPP_TEST_DATA_DIR))
+                                .filePath(QStringLiteral("audio_sample.mp3"));
+    QVERIFY(QFileInfo::exists(mp3Path));
+    pet::PcmClip clip;
+    QString error;
+    QVERIFY2(pet::decodeAudioFile(mp3Path, &clip, &error), qPrintable(error));
+    QCOMPARE(clip.sampleRate, 24000);
+    QCOMPARE(clip.channels, 1);
+    QVERIFY(qAbs(clip.durationMs() - 1000) <= 120);  // mp3 帧边界允许少量偏差
+    QVERIFY(clip.pcm.size() >= 24000);               // ≥1s * 24000 * 2B 的一半（防静音截断）
 }
 
 void TestVoice::voiceConfigFlagRoundTrip() {
