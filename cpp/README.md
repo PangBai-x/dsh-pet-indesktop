@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T8：旧版 config.json 一次性导入；M4 余 T9 打包，2026-12-23）
+## 现状（M4-T9-1：Windows 打包链落地，安装包 78.5 MB；M4 余 T9-2/T9-3，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -291,7 +291,8 @@ Get-Content C:\Users\13307\AppData\Local\Temp\petcpp_test.txt
 .\build\Release\whale-pet-cpp.exe
 ```
 
-部署（M3a 已产出独立可运行目录约 158 MB，含 `Qt6Network.dll`；M3b-2 起另需 `Qt6WebSockets.dll`；M3c-2 起再 + ONNXRuntime 约 20.6 MB，部署目录约 **178 MB**）：
+部署（M4-T9-1 起推荐一条龙脚本 `python cpp/scripts/package_windows.py`，见下文「Windows 打包一条龙」；
+手动组装参考，部署目录约 **208.5 MB**，含 Qt6Network/Qt6WebSockets + ONNXRuntime + OCR 模型）：
 
 ```powershell
 $env:PATH = "F:\Qt\6.12.1\msvc2022_64\bin;$env:PATH"
@@ -307,8 +308,28 @@ Copy-Item F:\onnxruntime\extract\LICENSE build\deploy\ONNXRuntime-LICENSE.txt
 Copy-Item F:\onnxruntime\extract\ThirdPartyNotices.txt build\deploy\ONNXRuntime-ThirdPartyNotices.txt
 ```
 
-**模型目录**：`cpp/build/deploy` 不复制模型；开发期 `resolveModelDir` 从可执行文件向上 3 级找到仓库
-`resources/rapidocr_models`（三端打包时须把该目录随包放到可执行文件旁并加 sha256 校验，见 M4）。
+**模型目录**：开发期 `resolveModelDir` 从可执行文件向上 3 级找到仓库 `resources/rapidocr_models`；
+打包（M4-T9-1）起模型随包放到 exe 旁 `resources/rapidocr_models`（含 `SHA256SUMS`），安装版不再依赖回退。
+
+**Windows 打包一条龙（M4-T9-1）**：
+
+```bash
+/f/code/鲸鱼娘/.venv/Scripts/python.exe cpp/scripts/package_windows.py
+# 可选：--skip-installer 只组装部署目录；--qt-bin / --iscc / --ffmpeg-root / --onnx-license-dir 覆盖默认路径
+```
+
+流程：windeployqt → 主程序 + FFmpeg 5 DLL + ONNXRuntime 2 DLL → 许可随包（FFmpeg / ONNXRuntime /
+`THIRD_PARTY_NOTICES.md`）→ 模型随包 + `SHA256SUMS` 生成并逐行复核 → 部署真实平台 `--self-test`（99 PASS
+门禁）→ ISCC 编译 `cpp/packaging/whale-pet-cpp.iss`（版本从 CMake 读取经 `/DMyAppVersion` 注入）→
+`cpp/build/package/whale-pet-cpp-<ver>-setup.exe`（实测 0.12.0 = **78.5 MB**，lzma2/max 约 38 s）。
+安装包按用户安装（`{localappdata}\Programs\whale-pet-cpp`，免管理员，AGPL License 页），与旧 Python 版
+目录互不覆盖。
+
+**瘦身体积账（T9-2 评估，部署 208.5 MB）**：FFmpeg 5 DLL ≈ **126 MB**（`avcodec-62` **89.9** /
+`avformat` 19.0 / `swscale` 12.4 / `avutil` 2.9 / `swresample` 1.7）、`onnxruntime` 19.6、Qt 件套 ≈29、
+模型 31、主程序 1.2。自编译裁剪 FFmpeg（matroska + vp9 + mp3/wav + 最小 swscale）预计 126 → **20–30 MB**
+（净省约 95–100 MB，需 MSYS2/nasm + webm alpha / mp3 / wav 三链解码回归）；换 libvpx 直连需自写 EBML
+demux，风险高不推荐；ONNXRuntime CPU-only 19.6 MB 已是官方最小形态，暂不动。
 
 **部署目录口径（2026-12-23 起）**：以后里程碑直接更新 `cpp/build/deploy`（覆盖 `whale-pet-cpp.exe` 与新增 DLL），
 不再新建 `deploy-m3bN` 副本；`build/deploy-m3b1` / `build/deploy-m3b2` 已删除。部署目录自检**不要**设
@@ -380,6 +401,10 @@ cpp/
    ├─ test_m3b2.cpp        # Qt Test 单测（M3b-2：本地 edge 兜底 + 真实 edge 门控用例）
    ├─ test_m3c1.cpp        # Qt Test 单测（M3c-1：报时/节日/每日一签/主动唤醒取件与调度）
    └─ test_m3c2.cpp        # Qt Test 单测（M3c-2：本地 OCR/阅读行/模型解析/识屏 DSH 端到端）
+├─ scripts/
+│  └─ package_windows.py  # Windows 打包一条龙（windeployqt/DLL/许可/模型 SHA256/自检门禁/ISCC，M4-T9-1）
+└─ packaging/
+   └─ whale-pet-cpp.iss   # Inno Setup 模板（按用户安装；版本由脚本注入，不随版本改）
 ```
 
 ## 路线图
@@ -398,9 +423,11 @@ cpp/
 | M3c-2 | 本地 OCR（`OcrService`：ONNXRuntime C++ 1.32.0 + `resources/rapidocr_models` det/cls/rec，RapidOCR 预处理/DB 后处理/CTC 复刻，阅读行与提示词对齐旧 Python）、看看屏幕（`pet-screen`）/ 截图提问（`pet-shot`）热键/右键/托盘全链（截主屏 → OCR → 附截图与 OCR 文本发 DSH → 气泡 + 朗读）、ONNXRuntime 许可随包与自检 91 项 | ✅ 4.4.94 |
 | M4-T7 | 平台层按平台拆分：公共头留 `platform/`（调用方 include 不变）、win 实现原样迁入 `platform/win/`（内容零改动）、`platform/linux|macos/` 显式失败桩、CMake `PET_PLATFORM_SOURCES` 按平台选源、截屏下沉 `ScreenCapture`（AppController 一行委托） | ✅ 4.4.95 |
 | M4-T8 | 旧版 `config.json` 一次性导入：首次启动（`cpp-config.json` 不存在）按候选优先级（`whale-pet-standalone-*` → `dsh-pet-standalone` → 上游 webm-chat）发现旧文件，复用 `Config::fromJson` 同一套容错解析导入功能键（50 键清单）、原子落盘、显式日志；**档/绑定/记忆等 AI 配置不导入（红线 1/2/8）、旧文件只读** | ✅ 4.4.96 |
-| M4-T9 | 三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg 126 MB / ONNXRuntime 20.6 MB 评估、`resources/rapidocr_models` 随包 + sha256 校验、许可文件随包）；Linux/macOS 桩换真实实现 | 待做 |
+| M4-T9-1 | Windows 打包链：`cpp/scripts/package_windows.py` 一条龙（windeployqt → 主程序/DLL → 许可随包 → OCR 模型随包 exe 旁 + SHA256SUMS 复核 → 部署自检 99 PASS 门禁 → ISCC 版本注入）、`cpp/packaging/whale-pet-cpp.iss`（按用户安装/lzma2/max），安装包 78.5 MB / 部署 208.5 MB | ✅ 4.4.97 |
+| M4-T9-2 | FFmpeg/ONNXRuntime 瘦身：自编译裁剪 FFmpeg（126 → 约 20–30 MB，需 MSYS2/nasm + webm alpha/mp3/wav 解码回归）；ONNXRuntime 暂不动 | 待做 |
+| M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
-> M3c 至此全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7 平台层拆分（4.4.95）与 M4-T8 旧配置导入（4.4.96）完成；下一步 M4-T9 三端打包与瘦身。
+> M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7 平台层拆分（4.4.95）、M4-T8 旧配置导入（4.4.96）、M4-T9-1 Windows 打包链（4.4.97）完成；下一步 T9-2 瘦身 / T9-3 跨平台。
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
 > （看看屏幕、截图提问、语音录音/发送/截图发送）全部依赖 M3 的语音与 OCR/截图能力，

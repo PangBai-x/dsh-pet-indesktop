@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 259 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 260 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -272,6 +272,7 @@
 | R32 / 12-23 · C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.85 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T7——平台层按平台拆分与截屏下沉（4.4.95） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.95 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T8——旧版 config.json 一次性导入（4.4.96） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.96 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T9-1——Windows 打包链：部署一条龙 + 模型随包 + Inno 安装包（4.4.97） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.97 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1853,6 +1854,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **验证**：单测新增 2 用例（候选优先级/容错导入/脏值夹取/first-wins/全坏显式失败/端到端落盘与旧文件逐字节未动/重启不重导）→ `pet_cpp_tests` **37 passed** / 1 skipped；其余五套 8/12/11/13/11 passed；`--self-test` **99 PASS**（+8 导入检查；源码离屏 + 部署真实平台）；**真实旧配置端到端**：临时数据目录启动导入 `dsh-pet-standalone/config.json` 35 项 / 忽略 69 项，chat.dsh 真实地址、五热键、报时/抽签状态全带入，cpp-config.json 50 键，chat_memory 零残留；ruff 净；Python 全量并行 372 文件 / 7510 用例 → 7495 passed / 0 failed / 15 skipped / 0 errors（158.1 s）。
 - **版本/文档**：`4.4.95`→`4.4.96`（C++ `0.10.0`→`0.11.0`；未打包、未发 Release）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T8-4.4.96-2026-12-23.md`（登记 INDEX）、cpp/README 现状/路线图/目录树同步、AGENTS 快照 4.4.96。
 - **遗留**：M4 余 T9 三端打包与瘦身（Linux/macOS 桩换真实实现、FFmpeg/ONNXRuntime 瘦身、rapidocr_models 随包 sha256）；旧版 `festival_birthday`/`voice_chime_tts_backend` 等未实现键被忽略；M3b/M3c 真机人感确认项不变。
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T9-1——Windows 打包链：部署一条龙 + 模型随包 + Inno 安装包（4.4.97）**。用户口径：「继续吧」（M4-T8 与分仓清理后推进 M4-T9；本轮 T9-1；FFmpeg/ONNX 瘦身评估记 T9-2、Linux/macOS 真实实现 + CI 记 T9-3；只重构桌宠，旧 Python 版与插件未动）。
+
+- **打包脚本** `cpp/scripts/package_windows.py`：windeployqt 组装 deploy → 主程序 + FFmpeg 5 DLL（avcodec-62/avformat-62/avutil-60/swscale-9/swresample-6）+ ONNXRuntime 2 DLL → 许可随包（FFmpeg-LICENSE.txt / ONNXRuntime-LICENSE.txt / ONNXRuntime-ThirdPartyNotices.txt / THIRD_PARTY_NOTICES.md）→ `resources/rapidocr_models`（31 MB 三模型 + 模型许可）随包拷 exe 旁首选解析位，生成标准 SHA256SUMS 并逐行复核 → 部署真实平台 `--self-test` 门禁（99 PASS 才继续）→ ISCC 编译安装包；`--skip-installer` 可只组装部署；全部机器路径有默认值 + 参数覆盖；失败显式 die 不静默。
+- **Inno 模板** `cpp/packaging/whale-pet-cpp.iss`（UTF-8 BOM）：AppId 固定 GUID、按用户安装（PrivilegesRequired=lowest、{localappdata}\Programs\whale-pet-cpp，与旧 Python 版目录互不覆盖）、AGPL License 页、开始菜单快捷方式 + 卸载项、lzma2/max 固实压缩、CloseApplications=yes；版本经 /DMyAppVersion 由脚本从 CMake project VERSION 注入，模板不随版本改动。
+- **产物**：安装包 `cpp/build/package/whale-pet-cpp-0.12.0-setup.exe` **78.5 MB**（lzma2/max 37.7 s）；部署目录 **208.5 MB**（179 + 模型 31 + NOTICES）。
+- **瘦身体积账（T9-2 评估输入）**：FFmpeg 5 DLL ≈126 MB（avcodec-62 **89.9** / avformat 19.0 / swscale 12.4 / avutil 2.9 / swresample 1.7）、onnxruntime 19.6、Qt 件套 ≈29、模型 31、主程序 1.2；自编译裁剪 FFmpeg（matroska+vp9+mp3/wav+最小 swscale）预计 126 → 20-30 MB（净省约 95-100 MB），换 libvpx 直连需自写 EBML demux 不推荐，ONNXRuntime CPU-only 已官方最小暂不动。
+- **验证**：打包链端到端一次通过（模型 SHA256 复核 + 部署自检 99 PASS + ISCC 37.7 s）；六套 Qt Test 37/8/12/11/13/11 passed（client-version 0.12.0 断言同步）；ruff 净；Python 全量并行全绿（见台账 INDEX 刷新段）。
+- **版本/文档**：`4.4.96`→`4.4.97`（C++ `0.11.0`→`0.12.0`；**首次产出 C++ 安装包但不发布 Release**）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T9-1-4.4.97-2026-12-23.md`（登记 INDEX）、cpp/README 打包一节与路线图拆 T9-1 ✅ / T9-2 / T9-3 待做、AGENTS 快照 4.4.97。
+- **遗留**：T9-2 自编译 FFmpeg 瘦身（需 MSYS2/nasm + 三链解码回归）；T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现）；安装包真机安装/卸载/升级未实测；M3b/M3c 真机人感确认项不变。
 ## ▌语音与视觉（桌宠 + 插件）
 
 
