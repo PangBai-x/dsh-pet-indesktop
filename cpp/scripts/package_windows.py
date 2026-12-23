@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 REPO_ROOT = Path(__file__).resolve().parents[2]  # 桌宠仓根（cpp/scripts → cpp → 根）
 CPP_ROOT = REPO_ROOT / "cpp"
@@ -51,7 +52,7 @@ ONNX_EXTRACT_DEFAULT = Path("F:/onnxruntime/extract")
 ISCC_DEFAULT = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe"
 
 
-def die(msg: str) -> "NoReturn":  # type: ignore[valid-type]
+def die(msg: str) -> NoReturn:
     print(f"[package] 错误：{msg}", file=sys.stderr)
     sys.exit(1)
 

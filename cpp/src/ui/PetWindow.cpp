@@ -1312,6 +1312,7 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     festivalToggleAct->setChecked(m_cfg.festivalReminderEnabled);
     QAction *divinationAct = menu.addAction(QStringLiteral("抽支签"));
     QAction *weatherAct = menu.addAction(QStringLiteral("查看天气"));
+    QAction *todoAct = menu.addAction(QStringLiteral("待办提醒"));
     QMenu *weatherCityMenu = menu.addMenu(QStringLiteral("天气城市"));
     for (const QString &city : m_cfg.weatherCityList) {
         QAction *cityAct = weatherCityMenu->addAction(city);
@@ -1375,6 +1376,8 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                            festivalToggleAct->isChecked());
     } else if (picked == divinationAct) {
         emit divinationDrawRequested();
+    } else if (picked == todoAct) {
+        emit todoPanelRequested();
     } else if (picked == weatherAct) {
         emit weatherNowRequested();
     } else if (picked->parentWidget() == weatherCityMenu) {

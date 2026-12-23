@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
 #include <QIcon>
 #include <QMenu>
 #include <QInputDialog>
@@ -37,6 +38,7 @@
 #include "core/Logging.h"
 #include "core/OcrService.h"
 #include "core/ProactiveScheduler.h"
+#include "core/TodoReminder.h"
 #include "core/ReplySpeechReader.h"
 #include "core/Updater.h"
 #include "core/Weather.h"
@@ -54,6 +56,7 @@
 #include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
+#include "ui/TodoPanelDialog.h"
 
 namespace pet {
 
@@ -395,6 +398,7 @@ bool AppController::start() {
     connect(m_window, &PetWindow::weatherNowRequested, this, &AppController::showWeatherNow);
     connect(m_window, &PetWindow::weatherCityRequested, this,
             &AppController::onWeatherCityCommand);
+    connect(m_window, &PetWindow::todoPanelRequested, this, &AppController::openTodoPanel);
 
     // live 桌宠半表达侧（M4-T10-6）：三窗轮询 + 仲裁 + 呈现。呈现 = 头顶气泡
     // （来源徽标前缀，分源配色 SpeechBubble 暂不支持，记已知限制）+ 朗读投喂
@@ -458,6 +462,14 @@ bool AppController::start() {
             });
     connect(m_weather, &WeatherService::citySearchReady, this,
             &AppController::onWeatherCitySearchReady);
+    // 待办提醒（M4-T12c）：30s tick 推进触发（旧版 TICK_INTERVAL_MS=30000）；
+    // 启动即推进一次（登录自启场景宽限窗内的提醒不必等首个 tick）。
+    m_todoItems = todo::TodoStore(todo::todoItemsPath(m_paths.dataDir)).load();
+    m_todoTimer = new QTimer(this);
+    m_todoTimer->setInterval(30 * 1000);
+    connect(m_todoTimer, &QTimer::timeout, this, &AppController::onTodoTick);
+    m_todoTimer->start();
+    onTodoTick();
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
     // 右键菜单直连开关/入口（M4-T11R：菜单树对齐旧版 modern-default-v1）。
@@ -504,6 +516,8 @@ bool AppController::start() {
             m_proactive->stop();
         if (m_ocr != nullptr)
             m_ocr->shutdown();
+            if (m_todoTimer != nullptr)
+                m_todoTimer->stop();
         if (m_recording) {
             m_recordTimer->stop();
             m_audioIn->cancel();
@@ -552,6 +566,7 @@ void AppController::setupTray() {
     QAction *festivalAct = menu->addAction(QStringLiteral("今日节日"));
     QAction *divinationAct = menu->addAction(QStringLiteral("抽支签"));
     QAction *weatherAct = menu->addAction(QStringLiteral("查看天气"));
+    QAction *todoAct = menu->addAction(QStringLiteral("待办提醒"));
     menu->addSeparator();
     QAction *settingsAct = menu->addAction(QStringLiteral("桌宠设置"));
     QAction *updateAct = menu->addAction(QStringLiteral("检查更新"));
@@ -576,6 +591,7 @@ void AppController::setupTray() {
             m_proactive->drawDivinationNow();
     });
     connect(weatherAct, &QAction::triggered, this, &AppController::showWeatherNow);
+    connect(todoAct, &QAction::triggered, this, &AppController::openTodoPanel);
     connect(settingsAct, &QAction::triggered, this, &AppController::openSettings);
     connect(updateAct, &QAction::triggered, this, [this]() {
         if (m_updater != nullptr)
@@ -1084,6 +1100,63 @@ void AppController::onWeatherCitySearchReady(bool ok,
         qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
     applySettings(cfg);
     showBubbleFor(QStringLiteral("已添加天气城市「%1」，点「查看天气」试试").arg(label), 5000);
+}
+
+// ── 待办提醒（M4-T12c）─────────────────────────────────────────────────────
+
+void AppController::onTodoTick() {
+    const Config &cfg = m_config.config();
+    todo::TodoPrefs prefs;
+    prefs.enabled = cfg.todoReminderEnabled;
+    prefs.leadMinutes = cfg.todoReminderLeadMinutes;
+    auto [fires, newItems] =
+        todo::advanceTodoState(m_todoItems, prefs, QDateTime::currentDateTime());
+    if (newItems.size() != m_todoItems.size() || fires.size() > 0) {
+        // 盖戳/归档只在条目变化时落盘（旧版口径）；这里粗略以「有 fire 或状态
+        // 可能变」为条件重存一次（advanceTodoState 出窗静默盖戳也会变列表）。
+    }
+    bool changed = false;
+    if (newItems.size() == m_todoItems.size()) {
+        for (int i = 0; i < newItems.size(); ++i) {
+            if (!(newItems[i].firedLeadSlot == m_todoItems[i].firedLeadSlot &&
+                  newItems[i].firedDueSlot == m_todoItems[i].firedDueSlot &&
+                  newItems[i].enabled == m_todoItems[i].enabled)) {
+                changed = true;
+                break;
+            }
+        }
+    } else {
+        changed = true;
+    }
+    if (changed) {
+        m_todoItems = newItems;
+        if (!todo::TodoStore(todo::todoItemsPath(m_paths.dataDir)).save(m_todoItems))
+            qWarning().noquote() << "待办条目落盘失败：" << m_paths.dataDir;
+    }
+    for (const todo::TodoFire &fire : fires) {
+        const QString text = todo::fireText(fire);
+        showBubbleFor(text, 8000);
+        qInfo().noquote() << "待办提醒：" << fire.title << fire.phase;
+        if (cfg.todoReminderSpeak && m_voice != nullptr)
+            m_voice->speak(text, QString(), QStringLiteral("pet-ai"),
+                           QStringLiteral("待办提醒"));
+    }
+}
+
+void AppController::openTodoPanel() {
+    TodoPanelDialog dialog(m_todoItems, m_window);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    // 整体替换 + 立即落盘（旧版 set_items 口径）。
+    const QJsonArray cleaned = todo::itemsToJson(dialog.items());
+    QList<todo::TodoItem> cleanedItems = todo::cleanTodoItems(cleaned);
+    if (todo::TodoStore(todo::todoItemsPath(m_paths.dataDir)).save(cleanedItems)) {
+        m_todoItems = cleanedItems;
+        showBubbleFor(QStringLiteral("待办清单已保存（%1 条）").arg(cleanedItems.size()),
+                      3200);
+    } else {
+        showBubbleFor(QStringLiteral("待办清单落盘失败：检查数据目录权限"), 6000);
+    }
 }
 
 // ── 全局热键（M3b）───────────────────────────────────────────────────────

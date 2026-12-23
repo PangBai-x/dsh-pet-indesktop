@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 269 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 270 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -282,6 +282,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T11R4——对话窗贴底与会话投影对齐旧版 D103（4.4.104） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.104 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12a——趣图 image_dir 配置项移植（4.4.105） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.105 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12b——天气模块移植（4.4.106） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.106 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T12c——待办提醒移植（4.4.107） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.107 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1957,6 +1958,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **配置**：`weather_enabled`(默认 true)/`weather_city`/`weather_city_list`/`weather_city_codes` 四键（Config 读写 + 清洗 + 当前城市空退列表首项）；LegacyConfigImport knownKeys 58→62（旧版同名平铺键）。
 - **测试**：新 `pet_cpp_weather_tests` **16 passed**（城市名/列表/码表、文案表、检索解析与候选挑选、双源实况解析、假 HTTP 双源取数（按码直取/检索回落/源 B 回落/两源都失败点名）、配置往返、服务忙门与显式失败文案）；其余六套 41/9/12/11/13/11 全绿；部署自检 99 PASS（0.15.6）；ruff 净。修掉三处移植自检出的 bug：`reading.temperature` 漏赋值、单请求失败清零预算、`fetchCn` 检索后 `budget=0` 残留。
 - **版本/文档**：`4.4.105`→`4.4.106`（C++ `0.15.5`→`0.15.6`；未发布 Release）；台账 R32 追加。**已知限制**：城市管理暂只在右键菜单（旧版设置页天气分组待后续）；多档天气节气播报/自动播报旧版也没有（旧版即只有手动查看）。
+
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T12c——待办提醒移植（4.4.107）**。用户口径：「都挨个做吧。昨晚再看还有没有比旧版缺的」（缺失清单第 3 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **纯逻辑 `cpp/src/core/TodoReminder.*`**：逐项移植旧版 `pet/todo/reminder.py`——条目模型 `TodoItem{id,title,kind,time,date,enabled,firedLeadSlot,firedDueSlot}`（version 1、上限 100、标题 80 字）；`normalizeHhmm`/`normalizeIsoDate`/`newTodoItem`（非法 kind 钳 once、once 缺日期用今天）/`cleanTodoItems`（id 冲突重生成）；`dailyDue` **昨天/今天/明天三选一**（旧版 `_daily_due` 逐行对齐：昨天正点档仍在宽限窗内判昨天——23:59 睡着 00:00 醒来补发；今天正点已过且明天提前档已到判明天——跨午夜提前提醒不被当出窗盖戳）；`advanceTodoState` lead/due 两档触发、宽限窗（默认 10 分钟）内 fire、**出窗静默盖戳**防休眠唤醒轰炸、盖戳键按触发时刻日期算（`yyyy-MM-ddTHH:MM#phase`）、once 过 due+grace 自动归档（enabled=False 面板置灰可见）；`fireText`「⏰ 待办提醒：标题（时间）」、`summarizeNext`（daily 下次就在今天以「每天」开头，已过顺延次日走通用 今天/明天/M月D日 前缀，旧版口径）；`TodoStore` QSaveFile 原子落盘 + mkpath。
+- **面板 `cpp/src/ui/TodoPanelDialog.*`**：清单 QListWidget + 新建/编辑/删除/启用切换 + Close；编辑对话框标题（80 字上限）/类型（once/daily，daily 禁用日期）/QTimeEdit/QDateEdit 日历弹窗；条目标签「☑ 标题（每天/日期 时间）」。
+- **接线 AppController**：`m_todoTimer` 30s tick + 启动即推进一次（登录自启宽限窗内提醒不等首 tick，旧版口径）；`onTodoTick()` → advanceTodoState → 变更落盘 → 气泡 8000ms + `speak(text, "", "pet-ai", "待办提醒")`（`todo_reminder_speak` 门控在旧版走 ensure_audio_channel，C++ 侧经 voice speak 通道）；托盘/右键「待办提醒…」开面板，保存即 cleanTodoItems + 落盘 +「已保存 N 条」；`aboutToQuit` 停 timer。
+- **配置**：`todo_reminder_enabled`(true)/`todo_reminder_lead_minutes`(5，0–60 夹取)/`todo_reminder_speak`(false) 三键；LegacyConfigImport knownKeys 62→65。
+- **测试**：新 `pet_cpp_todo_tests` **12 passed**（归一化/清洗钳取、once lead→盖戳防重发→due→归档、daily 当天触发/提前窗/**跨午夜宽限补发 + 出窗静默盖戳 + 不重发**、总开关关原样返回、fireText/summarizeNext 文案表、存储往返、配置往返越界夹 60）；其余七套 41/9/12/11/13/11/16 全绿；部署自检 99 PASS（0.15.7 exe）；ruff 净（顺手修掉 `package_windows.py` 历史 F821：`typing.NoReturn` 显式导入）。测试期望两处按旧版语义校正：00:15 出窗时 `_daily_due` 判今天那次（未到不盖戳），出窗静默盖戳改用 daily 00:10 @ 00:25 场景验证；`summarizeNext` daily 当天已过顺延次日（「明天 09:00 晨会」早于「明天 18:00 取快递」）。
+- **版本/文档**：`4.4.106`→`4.4.107`（C++ `0.15.6`→`0.15.7`；未发布 Release）；台账 R32 追加。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

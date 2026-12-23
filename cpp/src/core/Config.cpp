@@ -39,6 +39,9 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
     root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
     root.insert(QStringLiteral("menu_easter_egg_image_dir"), menuEasterEggImageDir);
+    root.insert(QStringLiteral("todo_reminder_enabled"), todoReminderEnabled);
+    root.insert(QStringLiteral("todo_reminder_lead_minutes"), todoReminderLeadMinutes);
+    root.insert(QStringLiteral("todo_reminder_speak"), todoReminderSpeak);
     root.insert(QStringLiteral("weather_enabled"), weatherEnabled);
     root.insert(QStringLiteral("weather_city"), weatherCity);
     QJsonArray weatherCityArr;
@@ -285,6 +288,10 @@ Config Config::fromJson(const QJsonObject &obj) {
         const QJsonValue v = obj.value(key);
         return v.isString() ? v.toString() : fallback;
     };
+    cfg.todoReminderEnabled = boolOr(QStringLiteral("todo_reminder_enabled"), true);
+    cfg.todoReminderLeadMinutes =
+        qBound(0, intOr(obj.value(QStringLiteral("todo_reminder_lead_minutes")), 5), 60);
+    cfg.todoReminderSpeak = boolOr(QStringLiteral("todo_reminder_speak"), false);
     cfg.weatherEnabled = boolOr(QStringLiteral("weather_enabled"), true);
     cfg.weatherCity = stringOr(QStringLiteral("weather_city"), QString()).trimmed().left(weather::kMaxCityName);
     {

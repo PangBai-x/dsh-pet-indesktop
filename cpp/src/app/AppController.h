@@ -5,6 +5,7 @@
 #include <functional>
 #include <QImage>
 #include <QPointer>
+#include <QTimer>
 #include <QPoint>
 
 #include "core/Config.h"
@@ -13,6 +14,7 @@
 #include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/VoiceInput.h"
+#include "core/TodoReminder.h"
 #include "core/WeatherService.h"
 #include "ui/UiTheme.h"
 
@@ -112,6 +114,9 @@ private:
     void onWeatherCityCommand(const QString &command, const QString &name);
     void onWeatherCitySearchReady(bool ok, const QList<weather::CityCandidate> &candidates,
                                   const QString &error);
+    // 待办提醒（M4-T12c）：30s tick 推进触发 + 面板保存入口。
+    void onTodoTick();
+    void openTodoPanel();
     // 主动播报与唤醒（M3c-1）：主动唤醒取件呈现（气泡 + 按「念出回复」投喂朗读）。
     void onProactiveItems(const QList<pet::ProactiveItem> &items);
     // 桌面通知（M4-T10-2）：右下角自绘气泡（自启失效清理 / 更新提示等）。
@@ -157,6 +162,8 @@ private:
     OcrService *m_ocr = nullptr;
     WeatherService *m_weather = nullptr;
     QString m_pendingCityAdd;  ///< 添加城市：检索中的名字（回调对账用）
+    QList<todo::TodoItem> m_todoItems;
+    QTimer *m_todoTimer = nullptr;
     bool m_visionBusy = false;
     bool m_visionWaitingOcr = false;
     QString m_visionKind;   ///< "look"（看看屏幕）/ "shot"（截图提问）

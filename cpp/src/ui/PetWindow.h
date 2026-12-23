@@ -124,6 +124,8 @@ signals:
     /// 右键菜单「查看天气 / 天气城市」（M4-T12b）：command ∈ select/remove/add。
     void weatherNowRequested();
     void weatherCityRequested(const QString &command, const QString &name);
+    /// 右键菜单「待办提醒」（M4-T12c）。
+    void todoPanelRequested();
     /// 右键「桌宠控制/功能」里的开关切换（M4-T11R 对齐旧版菜单：键名沿用
     /// 旧 config 平铺键，控制器改配置落盘并回放）。
     void configToggled(const QString &key, bool value);

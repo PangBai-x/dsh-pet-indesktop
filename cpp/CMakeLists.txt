@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.6
+    VERSION 0.15.7
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -132,9 +132,11 @@ add_library(pet_cpp_core STATIC
     src/core/ProactiveScheduler.cpp
     src/core/ProactiveScheduler.h
     src/core/OcrService.cpp
+    src/core/TodoReminder.cpp
     src/core/Weather.cpp
     src/core/WeatherService.cpp
     src/core/OcrService.h
+    src/core/TodoReminder.h
     src/core/Weather.h
     src/core/WeatherService.h
     src/core/Logging.cpp
@@ -152,7 +154,9 @@ add_library(pet_cpp_core STATIC
     src/platform/ScreenCapture.h
     src/platform/AutoStart.h
     ${PET_PLATFORM_SOURCES}
+    src/ui/TodoPanelDialog.cpp
     src/ui/SpeechBubble.cpp
+    src/ui/TodoPanelDialog.h
     src/ui/SpeechBubble.h
     src/ui/SettingsDialog.cpp
     src/ui/SettingsDialog.h
@@ -329,6 +333,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_weather_tests COMMAND pet_cpp_weather_tests)
     set_tests_properties(pet_cpp_weather_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 待办单测（M4-T12c：字段归一化/清洗钳制、once 归档、daily 三选一与跨日、
+    # 盖戳去重、开关关闭原样返回、文案与摘要、存储往返、配置钳制）。
+    qt_add_executable(pet_cpp_todo_tests tests/test_todo.cpp)
+    set_target_properties(pet_cpp_todo_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_todo_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_todo_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_todo_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_todo_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_todo_tests COMMAND pet_cpp_todo_tests)
+    set_tests_properties(pet_cpp_todo_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # M3c-2 单测（本地 OCR：阅读顺序 / 模型目录 / 真实模型识别 / 识屏提示词与 DSH 附件链路）。
     qt_add_executable(pet_cpp_m3c2_tests tests/test_m3c2.cpp)

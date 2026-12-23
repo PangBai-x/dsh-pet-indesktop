@@ -60,6 +60,11 @@ struct Config {
     bool dragPhysics = false;
     /// 甩出力度档位（旧版键 throw_strength：gentle / standard / strong / crazy）。
     QString throwStrength = QStringLiteral("standard");
+    /// 待办提醒（M4-T12c，键名沿用旧 Python 平铺键）：总开关（默认开）/
+    /// 提前提醒分钟数（0-60）/ 到点是否语音播报。条目在独立 todo_items.json。
+    bool todoReminderEnabled = true;
+    int todoReminderLeadMinutes = 5;
+    bool todoReminderSpeak = false;
     /// 天气（M4-T12b，键名沿用旧 Python 平铺键）：总开关 / 当前城市 /
     /// 城市清单（上限 12）/ 城市 → 地区码（同名城市靠它区分，机器维护）。
     bool weatherEnabled = true;
