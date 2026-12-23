@@ -1,0 +1,132 @@
+#include "core/LegacyConfigImport.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QStandardPaths>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
+namespace pet {
+namespace legacy {
+
+QString roamingBaseDir() {
+    // 排障 / 测试覆盖入口：显式指定旧配置基目录。
+    const QByteArray overrideDir = qgetenv("DSH_PET_LEGACY_CONFIG_DIR");
+    if (!overrideDir.isEmpty())
+        return QString::fromLocal8Bit(overrideDir);
+#ifdef Q_OS_WIN
+    // 旧 Python `_default_base`：win32 用 %APPDATA%（找不到环境变量回退主目录）。
+    const QString appData = qEnvironmentVariable("APPDATA");
+    if (!appData.trimmed().isEmpty())
+        return appData;
+#endif
+    // 非 Windows：旧版用 ~/.config（Linux）或 ~/Library/Application Support（macOS）。
+    const QString generic =
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    return generic.isEmpty() ? QDir::homePath() : generic;
+}
+
+QStringList candidatePaths(const QString &baseDir) {
+    QStringList paths;
+    const QDir base(baseDir);
+    if (!base.exists())
+        return paths;
+
+    // 1) fork 打包变体目录（whale-pet-standalone-<variant>，按目录名排序保证稳定）。
+    const QFileInfoList forkDirs =
+        base.entryInfoList(QStringList{QStringLiteral("whale-pet-standalone-*")},
+                           QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo &dir : forkDirs) {
+        const QString candidate = QDir(dir.filePath()).filePath(QStringLiteral("config.json"));
+        if (QFileInfo::exists(candidate))
+            paths.append(candidate);
+    }
+    // 2) fork 源码运行共享目录（DSH 时期的活跃配置）。
+    const QString shared =
+        QDir(base).filePath(QStringLiteral("dsh-pet-standalone/config.json"));
+    if (QFileInfo::exists(shared))
+        paths.append(shared);
+    // 3) 上游变体目录（兜底；其 chat.dsh 可能缺席、provider 键会被忽略）。
+    const QString upstream =
+        QDir(base).filePath(QStringLiteral("dsh-pet-standalone-webm-chat/config.json"));
+    if (QFileInfo::exists(upstream))
+        paths.append(upstream);
+    return paths;
+}
+
+QStringList knownKeys() {
+    return {
+        QStringLiteral("character"),
+        QStringLiteral("window"),
+        QStringLiteral("click_through"),
+        QStringLiteral("click_sound_enabled"),
+        QStringLiteral("click_sound_volume"),
+        QStringLiteral("click_show_self_talk"),
+        QStringLiteral("self_talk_enabled"),
+        QStringLiteral("self_talk_texts"),
+        QStringLiteral("self_talk_duration_seconds"),
+        QStringLiteral("self_talk_min_interval"),
+        QStringLiteral("self_talk_max_interval"),
+        QStringLiteral("facing"),
+        QStringLiteral("no_move"),
+        QStringLiteral("drag_physics"),
+        QStringLiteral("throw_strength"),
+        QStringLiteral("chat"),
+        QStringLiteral("file_interpret"),
+        QStringLiteral("chat_reply_voice_enabled"),
+        QStringLiteral("chat_reply_voice_volume"),
+        QStringLiteral("voice_chime_voice"),
+        QStringLiteral("voice_chime_rate"),
+        QStringLiteral("voice_chime_pitch"),
+        QStringLiteral("hotkey_look_screen"),
+        QStringLiteral("hotkey_screen_capture"),
+        QStringLiteral("hotkey_voice_record"),
+        QStringLiteral("hotkey_voice_send"),
+        QStringLiteral("hotkey_voice_capture"),
+        QStringLiteral("voice_chime_enabled"),
+        QStringLiteral("voice_chime_schedule"),
+        QStringLiteral("voice_chime_custom_times"),
+        QStringLiteral("voice_chime_volume"),
+        QStringLiteral("voice_chime_show_bubble"),
+        QStringLiteral("voice_chime_show_quote"),
+        QStringLiteral("voice_chime_custom_quotes_zh"),
+        QStringLiteral("voice_chime_custom_quotes_en"),
+        QStringLiteral("festival_reminder_enabled"),
+        QStringLiteral("festival_reminder_cn"),
+        QStringLiteral("festival_reminder_solar_terms"),
+        QStringLiteral("festival_reminder_west"),
+        QStringLiteral("festival_reminder_mode"),
+        QStringLiteral("festival_reminder_count"),
+        QStringLiteral("festival_reminder_times"),
+        QStringLiteral("festival_reminder_show_quote"),
+        QStringLiteral("festival_reminder_speak"),
+        QStringLiteral("festival_custom_quotes_cn"),
+        QStringLiteral("festival_custom_quotes_west"),
+        QStringLiteral("divination_enabled"),
+        QStringLiteral("divination_speak"),
+        QStringLiteral("divination_hint"),
+        QStringLiteral("divination_state"),
+    };
+}
+
+Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignoredKeys) {
+    const QStringList keys = knownKeys();
+    int imported = 0;
+    for (const QString &key : keys) {
+        if (legacyRoot.contains(key))
+            ++imported;
+    }
+    if (importedKeys != nullptr)
+        *importedKeys = imported;
+    if (ignoredKeys != nullptr)
+        *ignoredKeys = legacyRoot.size() - imported;
+    // 同一套容错解析：键名同形（M0 起约定），缺键保默认、脏值夹取、未知键忽略。
+    return Config::fromJson(legacyRoot);
+}
+
+}  // namespace legacy
+}  // namespace pet

@@ -2,6 +2,7 @@
 
 #include "core/DshProtocol.h"
 #include "core/HotkeySpec.h"
+#include "core/LegacyConfigImport.h"
 
 #include <QDir>
 #include <QtGlobal>
@@ -298,6 +299,40 @@ bool ConfigStore::load() {
     }
     m_config = Config::fromJson(doc.object());
     return true;
+}
+
+bool ConfigStore::configFileExists() const {
+    return QFileInfo::exists(m_filePath);
+}
+
+bool ConfigStore::importLegacyFrom(const QStringList &candidatePaths, QString *sourcePath,
+                                   int *importedKeys, int *ignoredKeys) {
+    m_lastError.clear();
+    if (sourcePath != nullptr)
+        sourcePath->clear();
+    QStringList tried;
+    for (const QString &path : candidatePaths) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            tried.append(QStringLiteral("%1（%2）").arg(path, file.errorString()));
+            continue;
+        }
+        QJsonParseError parseError{};
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+        if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+            tried.append(
+                QStringLiteral("%1（%2）").arg(path, parseError.errorString()));
+            continue;
+        }
+        m_config = legacy::importConfig(doc.object(), importedKeys, ignoredKeys);
+        if (sourcePath != nullptr)
+            *sourcePath = path;
+        return true;
+    }
+    m_lastError = tried.isEmpty()
+                      ? QStringLiteral("没有可用的旧版 config.json 候选")
+                      : QStringLiteral("旧版配置候选均不可用：%1").arg(tried.join(QStringLiteral("；")));
+    return false;
 }
 
 bool ConfigStore::save() const {

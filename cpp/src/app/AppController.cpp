@@ -29,6 +29,7 @@
 #include "core/EdgeTts.h"
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
+#include "core/LegacyConfigImport.h"
 #include "core/Logging.h"
 #include "core/OcrService.h"
 #include "core/ProactiveScheduler.h"
@@ -72,6 +73,24 @@ bool AppController::start() {
     if (!m_config.load()) {
         qWarning().noquote() << "配置读取失败，已回退默认值：" << m_config.lastError();
     } else {
+        // 首次启动（cpp-config.json 尚不存在）：一次性导入旧 Python 版 config.json
+        // （M4-T8；同名键容错导入，档/绑定/记忆等 AI 配置不导入，红线 1/2/8）。
+        if (!m_config.configFileExists()) {
+            QString sourcePath;
+            int importedKeys = 0;
+            int ignoredKeys = 0;
+            if (m_config.importLegacyFrom(legacy::candidatePaths(legacy::roamingBaseDir()),
+                                          &sourcePath, &importedKeys, &ignoredKeys) &&
+                m_config.save()) {
+                qInfo().noquote() << "已从旧版配置导入：" << sourcePath << "| 可导入键"
+                                  << importedKeys << "项 / 忽略" << ignoredKeys << "项 →"
+                                  << m_config.filePath();
+            } else if (!m_config.lastError().isEmpty()) {
+                qWarning().noquote() << "旧版配置导入未生效：" << m_config.lastError();
+            } else {
+                qInfo().noquote() << "未找到旧版 config.json，使用全新默认配置";
+            }
+        }
         qInfo().noquote() << "配置：" << m_config.filePath()
                           << "| 角色=" << m_config.config().character
                           << "| 朝向=" << m_config.config().facing

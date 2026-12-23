@@ -110,6 +110,17 @@ public:
     /// 时保留默认值并返回 false（由调用方记日志，不抛异常）。
     bool load();
 
+    /// `cpp-config.json` 是否已存在（false = 首次启动，可尝试导入旧版配置）。
+    bool configFileExists() const;
+
+    /// 旧版 `config.json` 一次性导入（M4-T8）：按给定候选路径依次尝试，第一个
+    /// 「存在且是合法 JSON 对象」的文件胜出，经 `legacy::importConfig`（与
+    /// `fromJson` 同一套容错解析）覆盖内存配置。**只读旧文件，不写回旧目录**；
+    /// 是否落盘由调用方决定（`save()` 原子写）。全部候选失败返回 false 并把
+    /// 原因写进 lastError()。`importedKeys` / `ignoredKeys` 可空（键数统计）。
+    bool importLegacyFrom(const QStringList &candidatePaths, QString *sourcePath = nullptr,
+                          int *importedKeys = nullptr, int *ignoredKeys = nullptr);
+
     /// 原子写盘（QSaveFile）。失败返回 false，原因见 lastError()。
     bool save() const;
 

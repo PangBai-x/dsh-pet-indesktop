@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 258 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 259 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -271,6 +271,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M1——webm 透明动画、点击回应与门禁、气泡、点击音效（4.4.86） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.86 |
 | R32 / 12-23 · C++（Qt 6.12 LTS）重构底座 M0——新建 `cpp/` 独立工程、旧 Python 版原样保留（4.4.85） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.85 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T7——平台层按平台拆分与截屏下沉（4.4.95） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.95 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T8——旧版 config.json 一次性导入（4.4.96） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.96 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1843,6 +1844,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **验证**：重新 configure + Release 全量编译通过；六套 Qt Test 全绿（35/8/12/11/13/11 passed，前四套各 1 skipped）；`--self-test` 91 PASS（源码离屏 + `build/deploy` 真实平台各一次，0.10.0）；部署目录直接更新为 0.10.0（179 MB）；ruff 净；Python 全量并行 372 文件 / 7508 用例 → 7493 passed / 0 failed / 15 skipped / 0 errors（153.5 s，并发 8）；部署版真实桌面运行 8 秒无告警（0.10.0 启动/主窗/托盘/libvpx-vp9 解码正常）。
 - **报告**：`docs/PR-REPORT-CPP-REWRITE-M4-T7-4.4.95-2026-12-23.md`（登记 `docs/INDEX.md`）。
 - **遗留**：Linux/macOS 为显式失败桩（真实实现待 T9 三端出包前补）；M4 余下 T8 配置全量迁移、T9 三端打包与瘦身待做；M3b/M3c 真机人感确认项不变。
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T8——旧版 config.json 一次性导入（4.4.96）**。用户口径：「继续吧。还有为什么会推送主仓，是插件代码有变动吗。」（M4-T7 后按交接文档推进 M4-T8 配置迁移；主仓推送经核实为纯文档同步、插件零改动；只重构桌宠，旧 Python 版与插件未动）。
+
+- **候选发现** `cpp/src/core/LegacyConfigImport.*`：基目录 = `%APPDATA%`（旧 `_default_base` 同口径，`DSH_PET_LEGACY_CONFIG_DIR` 可覆盖）；候选顺序 ① fork 打包变体 `whale-pet-standalone-*`（按名排序）② 源码共享目录 `dsh-pet-standalone`（DSH 时期活跃配置）③ 上游变体 `dsh-pet-standalone-webm-chat`（兜底）；只收存在文件。
+- **导入解析**：复用 `Config::fromJson` 同一套容错解析（键名 M0 起同形约定），缺键保默认、脏值夹取（如 festival_reminder_count 9→6）、热键 normalize、chat.dsh 地址/入口归一化；`knownKeys()` 50 键 = `Config::toJson` 全集；`chat_memory_*` / provider / 音乐 / 天气等退役键忽略并计数。
+- **接缝**：`ConfigStore::configFileExists()` + `importLegacyFrom()`（first-valid-wins、全败显式 lastError 逐因）；`AppController::start()` 首次启动（cpp-config.json 不存在）→ 导入 → QSaveFile 原子落盘 → 日志「已从旧版配置导入：<源> | 可导入键 N 项 / 忽略 M 项」；老用户永不触发、旧文件只读不写回。
+- **红线边界**：档/绑定/记忆/模型等 AI 配置不导入（红线 1/2/8，owner 是 DSH）；会话历史等数据不导入（红线 6）。
+- **验证**：单测新增 2 用例（候选优先级/容错导入/脏值夹取/first-wins/全坏显式失败/端到端落盘与旧文件逐字节未动/重启不重导）→ `pet_cpp_tests` **37 passed** / 1 skipped；其余五套 8/12/11/13/11 passed；`--self-test` **99 PASS**（+8 导入检查；源码离屏 + 部署真实平台）；**真实旧配置端到端**：临时数据目录启动导入 `dsh-pet-standalone/config.json` 35 项 / 忽略 69 项，chat.dsh 真实地址、五热键、报时/抽签状态全带入，cpp-config.json 50 键，chat_memory 零残留；ruff 净；Python 全量并行 372 文件 / 7510 用例 → 7495 passed / 0 failed / 15 skipped / 0 errors（158.1 s）。
+- **版本/文档**：`4.4.95`→`4.4.96`（C++ `0.10.0`→`0.11.0`；未打包、未发 Release）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T8-4.4.96-2026-12-23.md`（登记 INDEX）、cpp/README 现状/路线图/目录树同步、AGENTS 快照 4.4.96。
+- **遗留**：M4 余 T9 三端打包与瘦身（Linux/macOS 桩换真实实现、FFmpeg/ONNXRuntime 瘦身、rapidocr_models 随包 sha256）；旧版 `festival_birthday`/`voice_chime_tts_backend` 等未实现键被忽略；M3b/M3c 真机人感确认项不变。
 ## ▌语音与视觉（桌宠 + 插件）
 
 

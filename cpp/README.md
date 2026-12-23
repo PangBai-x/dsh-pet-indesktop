@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T7：平台层按平台拆分与截屏下沉；M3 全部完成，2026-12-23）
+## 现状（M4-T8：旧版 config.json 一次性导入；M4 余 T9 打包，2026-12-23）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；按 0.72 缩放绘制（窗口 461×259）。
@@ -354,7 +354,8 @@ cpp/
 │  │  ├─ Divination.*      # 每日一签：splitmix64 抽签引擎、状态清洗、气泡/详版/播报文本
 │  │  ├─ ProactiveScheduler.* # 主动播报调度：报时/节日 tick、每日一签流程、主动唤醒轮询与退避
 │  │  ├─ OcrService.*      # 本地 OCR：ONNXRuntime C++ 推理 + RapidOCR 前/后处理 + 阅读行/提示词 + 异步服务
-│  │  └─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
+│  │  ├─ Movement.*        # 漫游可达界 / 朝向滞回 / 步幅量化 / 逐帧位移进度（纯函数）
+│  │  └─ LegacyConfigImport.* # 旧版 config.json 一次性导入（候选发现/键清单/容错导入，M4-T8）
 │  ├─ platform/           # 平台层：公共头在此，实现按平台分目录（M4-T7，CMake 按平台选源）
 │  │  ├─ SoundPlayer.h    # 音效播放 API（win= winmm waveOut；linux/macos= 显式失败桩）
 │  │  ├─ AudioOut.h       # 语音播放 API（win= winmm waveOut 独立设备；其余显式失败）
@@ -396,10 +397,10 @@ cpp/
 | M3c-1 | 主动播报与唤醒：`Chime`（六种节奏/中文口播与气泡/台词洗牌/自定义台词）、`Festival` + `FestivalCalendar` + `FestivalTables.h`（46 项节日/节气/西方节日、1900–2100 农历与节气查表、提醒时间/槽位/文案池）、`Divination`（48 支签确定性抽签/一轮不重复/等待→揭签）、`ProactiveScheduler`（20s tick 槽位去重、节日语音让位、通道忙覆盖重试、手动入口）、`DshClient::claimProactive`（R26 取件、5s/60s 轮询、退避 ×2 封顶 ×20）、配置旧平铺键 + 设置页「主动播报」分组 + 右键/托盘三项 | ✅ 4.4.93 |
 | M3c-2 | 本地 OCR（`OcrService`：ONNXRuntime C++ 1.32.0 + `resources/rapidocr_models` det/cls/rec，RapidOCR 预处理/DB 后处理/CTC 复刻，阅读行与提示词对齐旧 Python）、看看屏幕（`pet-screen`）/ 截图提问（`pet-shot`）热键/右键/托盘全链（截主屏 → OCR → 附截图与 OCR 文本发 DSH → 气泡 + 朗读）、ONNXRuntime 许可随包与自检 91 项 | ✅ 4.4.94 |
 | M4-T7 | 平台层按平台拆分：公共头留 `platform/`（调用方 include 不变）、win 实现原样迁入 `platform/win/`（内容零改动）、`platform/linux|macos/` 显式失败桩、CMake `PET_PLATFORM_SOURCES` 按平台选源、截屏下沉 `ScreenCapture`（AppController 一行委托） | ✅ 4.4.95 |
-| M4-T8 | 上下文/配置全量迁移（兼容导入旧 `config.json`：档/绑定/角色/热键/自言自语/语音/行为键，脏值容错、原子写盘） | 待做 |
+| M4-T8 | 旧版 `config.json` 一次性导入：首次启动（`cpp-config.json` 不存在）按候选优先级（`whale-pet-standalone-*` → `dsh-pet-standalone` → 上游 webm-chat）发现旧文件，复用 `Config::fromJson` 同一套容错解析导入功能键（50 键清单）、原子落盘、显式日志；**档/绑定/记忆等 AI 配置不导入（红线 1/2/8）、旧文件只读** | ✅ 4.4.96 |
 | M4-T9 | 三端打包（Windows Inno、Linux、macOS）与 CI（含精简 FFmpeg 126 MB / ONNXRuntime 20.6 MB 评估、`resources/rapidocr_models` 随包 + sha256 校验、许可文件随包）；Linux/macOS 桩换真实实现 | 待做 |
 
-> M3c 至此全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7 平台层拆分完成（4.4.95）；下一步 M4-T8 / T9。
+> M3c 至此全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7 平台层拆分（4.4.95）与 M4-T8 旧配置导入（4.4.96）完成；下一步 M4-T9 三端打包与瘦身。
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
 > （看看屏幕、截图提问、语音录音/发送/截图发送）全部依赖 M3 的语音与 OCR/截图能力，

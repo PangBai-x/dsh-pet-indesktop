@@ -25,6 +25,7 @@
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/FileInterpret.h"
+#include "core/LegacyConfigImport.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
@@ -143,6 +144,8 @@ private slots:
     void dshClientImageAttachments();
     void dshClientSessionHealRetry();
     void fileInterpretBuildRequest();
+    void legacyConfigImportCandidatesAndParse();
+    void legacyConfigImportFirstRunEndToEnd();
     void dshRealServerProbe();
 };
 
@@ -1011,7 +1014,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.10.0"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.11.0"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1438,6 +1441,138 @@ void TestCore::fileInterpretBuildRequest() {
         pet::fileinterpret::buildRequest({emptyPath, QDir(tmp.path()).filePath(QStringLiteral("missing.txt"))});
     QVERIFY(!empty.ok());
     QCOMPARE(empty.skipped.size(), 2);
+}
+
+void TestCore::legacyConfigImportCandidatesAndParse() {
+    // 键清单完整性：与 Config::toJson 同形（抽查嵌套形状键）。
+    const QStringList keys = pet::legacy::knownKeys();
+    QVERIFY(keys.contains(QStringLiteral("chat")));
+    QVERIFY(keys.contains(QStringLiteral("file_interpret")));
+    QVERIFY(keys.contains(QStringLiteral("hotkey_voice_record")));
+    QVERIFY(keys.contains(QStringLiteral("divination_state")));
+    QCOMPARE(keys.size(), pet::Config::defaults().toJson().size());  // 清单 = 写出的键全集
+
+    // 候选路径：按优先级（whale 打包变体按名排序 → 源码共享目录 → 上游变体）。
+    QTemporaryDir base;
+    QVERIFY(base.isValid());
+    const auto makeFile = [&base](const QString &rel, const QByteArray &content) {
+        QDir(base.path()).mkpath(QFileInfo(rel).path());
+        QFile file(QDir(base.path()).filePath(rel));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(content);
+    };
+    makeFile(QStringLiteral("whale-pet-standalone-b/config.json"), "{}");
+    makeFile(QStringLiteral("whale-pet-standalone-a/config.json"), "{}");
+    makeFile(QStringLiteral("dsh-pet-standalone/config.json"), "{}");
+    makeFile(QStringLiteral("dsh-pet-standalone-webm-chat/config.json"), "{}");
+    const QStringList paths = pet::legacy::candidatePaths(base.path());
+    QCOMPARE(paths.size(), 4);
+    QVERIFY(paths.at(0).endsWith(QStringLiteral("whale-pet-standalone-a/config.json")));
+    QVERIFY(paths.at(1).endsWith(QStringLiteral("whale-pet-standalone-b/config.json")));
+    QVERIFY(paths.at(2).endsWith(QStringLiteral("dsh-pet-standalone/config.json")));
+    QVERIFY(paths.at(3).endsWith(QStringLiteral("dsh-pet-standalone-webm-chat/config.json")));
+
+    // 同一套容错解析：同名键导入、脏值夹取、未知键（记忆/provider/退役键）忽略。
+    const QJsonObject legacy = QJsonDocument::fromJson(QStringLiteral(R"({
+        "character": "dafeiyu",
+        "no_move": true,
+        "chat": {"enabled": true, "dsh": {"enabled": true, "base_url": "http://192.168.1.170:3001/", "entry": "pet-ai"}},
+        "hotkey_screen_capture": "Ctrl+Alt+A",
+        "voice_chime_enabled": true,
+        "festival_reminder_count": 9,
+        "divination_state": {"hint_date": "2026-12-22"},
+        "chat_memory_enabled": true,
+        "music_sing_enabled": true
+    })").toUtf8()).object();
+    int imported = 0;
+    int ignored = 0;
+    const pet::Config cfg = pet::legacy::importConfig(legacy, &imported, &ignored);
+    QCOMPARE(imported, 7);   // character/no_move/chat/hotkey_screen_capture/voice_chime_enabled/festival_reminder_count/divination_state
+    QCOMPARE(ignored, 2);    // chat_memory_enabled / music_sing_enabled
+    QCOMPARE(cfg.character, QStringLiteral("dafeiyu"));
+    QVERIFY(cfg.noMove);
+    QVERIFY(cfg.chatEnabled && cfg.dshEnabled);
+    QCOMPARE(cfg.dshBaseUrl, QStringLiteral("http://192.168.1.170:3001"));  // 尾斜杠归一化
+    QCOMPARE(cfg.hotkeyScreenCapture, QStringLiteral("Ctrl+Alt+A"));
+    QVERIFY(cfg.chimeEnabled);
+    QCOMPARE(cfg.festivalReminderCount, 6);  // 脏值 9 夹到上限 6
+    QCOMPARE(cfg.divinationState.value(QStringLiteral("hint_date")).toString(),
+             QStringLiteral("2026-12-22"));
+
+    // ConfigStore.importLegacyFrom：第一个可解析候选胜出（whale-b 内容 {} 合法）。
+    QTemporaryDir dataDir;
+    QVERIFY(dataDir.isValid());
+    pet::ConfigStore store(dataDir.path());
+    QString sourcePath;
+    const QStringList firstWins = paths.mid(1, 2);  // whale-b → dsh-pet-standalone
+    QVERIFY(store.importLegacyFrom(firstWins, &sourcePath));
+    QVERIFY(sourcePath.endsWith(QStringLiteral("whale-pet-standalone-b/config.json")));
+
+    QTemporaryDir badBase;
+    QVERIFY(badBase.isValid());
+    QDir(badBase.path()).mkpath(QStringLiteral("dsh-pet-standalone"));
+    QFile bad(QDir(badBase.path()).filePath(QStringLiteral("dsh-pet-standalone/config.json")));
+    QVERIFY(bad.open(QIODevice::WriteOnly));
+    bad.write("not-json");
+    bad.close();
+    pet::ConfigStore badStore(dataDir.path());
+    QString badSource;
+    QVERIFY(!badStore.importLegacyFrom(pet::legacy::candidatePaths(badBase.path()), &badSource));
+    QVERIFY(badStore.lastError().contains(QStringLiteral("旧版配置候选均不可用")));
+    QVERIFY(badSource.isEmpty());
+}
+
+void TestCore::legacyConfigImportFirstRunEndToEnd() {
+    // 基目录放一份「源码运行共享目录」旧配置；数据目录为空 → 首次启动导入 → 落盘。
+    QTemporaryDir base;
+    QVERIFY(base.isValid());
+    QDir(base.path()).mkpath(QStringLiteral("dsh-pet-standalone"));
+    const QByteArray legacyBody = QByteArrayLiteral(
+        R"({"no_move": true, "throw_strength": "crazy", "self_talk_enabled": true,)"
+        R"("self_talk_texts": ["早呀主人。", "  ", "摸鱼啦？"],)"
+        R"("chat": {"enabled": true, "dsh": {"enabled": true, "base_url": "http://192.168.1.170:3001", "entry": "pet-ai"}},)"
+        R"("hotkey_voice_record": "Ctrl+1", "voice_chime_voice": "zh-CN-YunxiNeural",)"
+        R"("divination_enabled": true, "divination_state": {"hint_date": "2026-12-22"},)"
+        R"("chat_memory_enabled": true})");
+    QFile legacyFile(QDir(base.path()).filePath(QStringLiteral("dsh-pet-standalone/config.json")));
+    QVERIFY(legacyFile.open(QIODevice::WriteOnly));
+    legacyFile.write(legacyBody);
+    legacyFile.close();
+
+    QTemporaryDir dataDir;
+    QVERIFY(dataDir.isValid());
+    pet::ConfigStore store(dataDir.path());
+    QVERIFY(!store.configFileExists());
+    QVERIFY(store.load());  // 首次启动：默认值
+
+    QString sourcePath;
+    int imported = 0;
+    int ignored = 0;
+    QVERIFY(store.importLegacyFrom(pet::legacy::candidatePaths(base.path()), &sourcePath,
+                                   &imported, &ignored));
+    QVERIFY(sourcePath.endsWith(QStringLiteral("dsh-pet-standalone/config.json")));
+    QCOMPARE(imported, 9);  // no_move/throw_strength/self_talk_enabled/self_talk_texts/chat/hotkey_voice_record/voice_chime_voice/divination_enabled/divination_state
+
+    const pet::Config &cfg = store.config();
+    QVERIFY(cfg.noMove && cfg.selfTalkEnabled);
+    QCOMPARE(cfg.throwStrength, QStringLiteral("crazy"));
+    const QStringList expectedTexts = {QStringLiteral("早呀主人。"), QStringLiteral("摸鱼啦？")};
+    QCOMPARE(cfg.selfTalkTexts, expectedTexts);
+    QVERIFY(cfg.dshEnabled);
+    QCOMPARE(cfg.dshBaseUrl, QStringLiteral("http://192.168.1.170:3001"));
+    QCOMPARE(cfg.edgeTtsVoice, QStringLiteral("zh-CN-YunxiNeural"));
+
+    // 旧文件只读不动；导入结果原子落盘；再次加载读的是 cpp-config.json。
+    QVERIFY(store.save());
+    QFile after(QDir(base.path()).filePath(QStringLiteral("dsh-pet-standalone/config.json")));
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    QCOMPARE(after.readAll(), legacyBody);
+    pet::ConfigStore reloaded(dataDir.path());
+    QVERIFY(reloaded.configFileExists());
+    QVERIFY(reloaded.load());
+    QCOMPARE(reloaded.config().dshBaseUrl, QStringLiteral("http://192.168.1.170:3001"));
+    QCOMPARE(reloaded.config().edgeTtsVoice, QStringLiteral("zh-CN-YunxiNeural"));
+    QVERIFY(reloaded.config().noMove);
 }
 
 void TestCore::dshRealServerProbe() {
