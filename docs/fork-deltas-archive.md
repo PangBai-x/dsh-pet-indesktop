@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 294 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 295 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -307,6 +307,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T32——对话窗背景外观（4.4.127） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.127 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T33——点击动画台词绑定 + 台词 TTS 预缓存（4.4.128） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.128 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T34——播放动画菜单缩略图（4.4.129） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.129 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T35——Agent 联动三内置监视器（4.4.130） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.130 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2280,6 +2281,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（68→69 passed）：`animationMenuThumbnailCache`（代表帧序号、128px 缩放与 alpha、缓存键与失效、真实 WebM 代表帧解码、内存/磁盘缓存与 4 线程同键并发单飞、右键「播放动画 → 点击回应」叶子缓存命中即带图标）。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **69/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.29 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.29-setup.exe` 110.6 MB；部署 160.5 MB。
 - **版本/文档**：`4.4.128`→`4.4.129`（C++ `0.15.28`→`0.15.29`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.129。**已知限制**：首次展开未缓存的动画分类会异步陆续填充图标（非阻塞）；内存/磁盘缓存上限与旧版一致，磁盘缓存放系统临时目录；真机 HiDPI 观感未人工验收。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T35——Agent 联动三内置监视器（4.4.130）**。用户口径：「继续」（差旧版清单「Agent 联动 Claude Code / Cursor / OpenCode 三个监视器」，移植旧版 `pet/agent_link/__init__.py` 中 `ClaudeCodeMonitor` / `CursorMonitor` / `OpenCodeMonitor` 的核心语义；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **`core/AgentLinkMonitors.{h,cpp}`**（新文件）：
+  - `cursorLineState` / `cursorLineTool`：role=user → thinking、assistant 含 tool_use → working（带工具名）、assistant 纯文本 → idle、其余忽略（绝不默认 working）；显式 state 优先；
+  - `opencodeEventState` / `opencodeEventTool`：message.updated(user) → thinking、step-start → working、reasoning → thinking、step-finish(reason=tool-calls) 忽略、step-finish → idle、session.created → idle、part.type=tool → 工具名；
+  - `ClaudeHooks`：按旧版数组对象格式注入 `~/.claude/settings.json` 的 6 个官方 hooks（x-dsh-pet 标记 + claude_event_hook 脚本名兜底识别），落地 `<dataDir>/agent-events/claude_event_hook.ps1`（Windows，不依赖 Python）或 `.py`（其它平台）；QSaveFile 原子写，用户自有 hooks 原样保留，settings.json 解析失败绝不覆盖，卸载只删本桌宠条目；
+  - `BuiltinAgentMonitors`：统一事件协议 `<dataDir>/agent-events/<agent>.jsonl` 增量 tail（首次发现从末尾起读、不回放历史、半行缓冲 + 单次 64KB）；Cursor 只读 `~/.cursor/projects/**/agent-transcripts/*.jsonl`（24h 内、最多 50 文件、30s 目录发现降频）；OpenCode 只读 `~/.local/share/opencode/opencode.db` 的 event 表（QSQLITE_OPEN_READONLY、rowid 增量 ≤200/拍、rowid 回退视为换库重新 backfill、按 session.parent_id 过滤子代理会话，工具事件补发 working+tool）。
+- **接线与授权**：`AgentEventMonitor` 驱动内置三监视器并转发 `stateChanged`；`AppController::applyAgentLinkConfig` 与右键「Agent 联动」子菜单、设置「Agent 联动」页四内置开关全部生效；**开启 Claude Code 联动前弹窗征求用户同意**并注入 hooks，关闭时自动卸载（拒绝/失败回滚勾选态）；`CMakeLists.txt` 加 Qt6::Sql，`package_windows.py` 显式随包 `plugins/sqldrivers/qsqlite.dll`（windeployqt 默认不复制）。
+- **测试**：test_agent_link +2（18→20 passed）：`builtinMonitorsParsingAndHooks`（Cursor/OpenCode 状态与工具归一、Claude hooks 注入/幂等/保留用户条目/卸载/坏 JSON 不覆盖）、`builtinMonitorsCursorAndOpenCode`（统一 JSONL 历史不回放、Cursor transcript 直读、OpenCode SQLite backfill 与 rowid 增量、子代理与 tool-calls 过滤）。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **69/9/12/11/13/16/12/15/18/9/11**（agent_link 20/0/0）全绿（0.15.30 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS** + qsqlite.dll 随包）；安装包 `whale-pet-cpp-0.15.30-setup.exe` 112.3 MB；部署 165.2 MB。
+- **版本/文档**：`4.4.129`→`4.4.130`（C++ `0.15.29`→`0.15.30`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.130。**已知限制**：Claude hooks 卸载未做多开实例共享检测（单实例口径）；Cursor 新 transcript 最长 30s 才发现且发现即跳到末尾；OpenCode 仅 Windows 本机 SQLite（只读）；未做真机三 Agent 端到端验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

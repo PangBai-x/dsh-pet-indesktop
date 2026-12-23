@@ -175,10 +175,12 @@ QString bridgeDirFor(const QString &dataDir)
 }
 
 AgentEventMonitor::AgentEventMonitor(const QString &dataDir, QObject *parent)
-    : QObject(parent), m_dataDir(dataDir)
+    : QObject(parent), m_dataDir(dataDir), m_builtins(dataDir)
 {
     m_timer.setInterval(kPollIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, &AgentEventMonitor::poll);
+    connect(&m_builtins, &BuiltinAgentMonitors::stateChanged,
+            this, &AgentEventMonitor::stateChanged);
 }
 
 void AgentEventMonitor::applyConfig(const QJsonObject &agentLink)
@@ -186,6 +188,7 @@ void AgentEventMonitor::applyConfig(const QJsonObject &agentLink)
     m_watches.clear();
     m_converger.reset();
     m_dshEnabled = agentLinkFlag(agentLink, QStringLiteral("dsh"));
+    m_builtins.applyConfig(agentLink);
     if (m_dshEnabled) {
         Watch watch;
         watch.agentKey = QStringLiteral("dsh");
@@ -245,6 +248,7 @@ void AgentEventMonitor::pollNow()
 
 void AgentEventMonitor::poll()
 {
+    m_builtins.poll();
     for (Watch &watch : m_watches)
         scanWatch(watch);
     if (m_dshEnabled) {

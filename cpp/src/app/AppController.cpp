@@ -43,6 +43,7 @@
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
 #include "core/AgentLink.h"
+#include "core/AgentLinkMonitors.h"
 #include "core/PersonaPhrases.h"
 #include "core/LiveRelay.h"
 #include "core/Logging.h"
@@ -710,6 +711,30 @@ bool AppController::start() {
             [this](const QString &key, bool on) {
                 if (key.trimmed().isEmpty())
                     return;
+                // Claude Code hooks 写在用户外部配置 ~/.claude/settings.json，必须先弹窗授权。
+                if (key == QLatin1String("claude")) {
+                    if (on) {
+                        const auto answer = QMessageBox::question(
+                            m_window, QStringLiteral("开启 Claude Code 联动"),
+                            QStringLiteral("开启联动需要在 ~/.claude/settings.json 中配置事件 hooks，\n"
+                                           "用于在 Agent 干活时同步通知桌宠播放对应动作。\n\n"
+                                           "是否允许注入 hooks 配置？（关闭联动时会自动移除）"));
+                        if (answer != QMessageBox::Yes) {
+                            applySettings(m_config.config());  // 回滚菜单勾选态
+                            return;
+                        }
+                        if (!agentlink::ClaudeHooks::installHooks(
+                                agentlink::BuiltinAgentMonitors::eventsDirFor(m_paths.dataDir))) {
+                            QMessageBox::warning(
+                                m_window, QStringLiteral("开启 Claude Code 联动"),
+                                QStringLiteral("hooks 配置写入失败，联动未开启。"));
+                            applySettings(m_config.config());
+                            return;
+                        }
+                    } else if (!agentlink::ClaudeHooks::uninstallHooks()) {
+                        qWarning().noquote() << "Claude hooks 卸载未完全成功";
+                    }
+                }
                 QJsonObject link = m_config.config().agentLink;
                 link.insert(key, on);
                 Config next = m_config.config();
@@ -720,7 +745,8 @@ bool AppController::start() {
                 applySettings(next);
                 if (!on)
                     return;
-                bool wired = key == QLatin1String("dsh");
+                bool wired = key == QLatin1String("dsh") || key == QLatin1String("claude")
+                             || key == QLatin1String("cursor") || key == QLatin1String("opencode");
                 if (!wired) {
                     for (const agentlink::CustomAgent &agent :
                          agentlink::customAgents(next.agentLink)) {
@@ -735,7 +761,7 @@ bool AppController::start() {
                     showBubbleFor(QStringLiteral("已开启 %1 状态联动监听～").arg(upper), 4000);
                 else
                     showBubbleFor(
-                        QStringLiteral("已开启 %1 状态联动（C++ 版暂只接 DSH 与自定义通道）")
+                        QStringLiteral("已开启 %1 状态联动（暂只接内置 Agent 与自定义通道）")
                             .arg(upper),
                         4000);
             });
@@ -1106,6 +1132,9 @@ void AppController::applyAgentLinkConfig() {
     const QJsonObject agentLink = m_config.config().agentLink;
     m_agentMonitor->applyConfig(agentLink);
     const bool hasWork = agentlink::agentLinkFlag(agentLink, QStringLiteral("dsh"))
+                         || agentlink::agentLinkFlag(agentLink, QStringLiteral("claude"))
+                         || agentlink::agentLinkFlag(agentLink, QStringLiteral("cursor"))
+                         || agentlink::agentLinkFlag(agentLink, QStringLiteral("opencode"))
                          || !agentlink::customAgents(agentLink).isEmpty();
     if (hasWork) {
         m_agentMonitor->start();

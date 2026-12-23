@@ -8,6 +8,9 @@
 #include <QTemporaryDir>
 
 #include "core/AgentLink.h"
+#include "core/AgentLinkMonitors.h"
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include "core/AgentLinkDshState.h"
 #include "core/PersonaPhrases.h"
 
@@ -43,6 +46,8 @@ private slots:
     void normalizeEventStateMap();
     void eventMonitorTailsDshAndCustom();
     void personaPhrasesBasics();
+    void builtinMonitorsParsingAndHooks();
+    void builtinMonitorsCursorAndOpenCode();
 };
 
 void TestAgentLink::stateMapping() {
@@ -608,6 +613,222 @@ void TestAgentLink::personaPhrasesBasics() {
     QCOMPARE(legacyPhrases.value(QStringLiteral("global")).toObject()
                  .value(QStringLiteral("model_access.one")).toArray().at(0).toString(),
              QStringLiteral("{name} 限流 {failureType} {errorMessage}"));
+}
+
+
+void TestAgentLink::builtinMonitorsParsingAndHooks() {
+    // 1) Cursor transcript 行解析（未知行不默认 working）
+    QCOMPARE(cursorLineState(QJsonObject{{"role", "user"}}), QStringLiteral("thinking"));
+    QCOMPARE(cursorLineState(QJsonObject{
+                 {"role", "assistant"},
+                 {"message", QJsonObject{{"content", QJsonArray{
+                     QJsonObject{{"type", "text"}, {"text", "hi"}},
+                     QJsonObject{{"type", "tool_use"}, {"name", "bash"}}}}}}}),
+             QStringLiteral("working"));
+    QCOMPARE(cursorLineTool(QJsonObject{
+                 {"role", "assistant"},
+                 {"message", QJsonObject{{"content", QJsonArray{
+                     QJsonObject{{"type", "tool_use"}, {"name", "edit"}}}}}}}),
+             QStringLiteral("edit"));
+    QCOMPARE(cursorLineState(QJsonObject{
+                 {"role", "assistant"},
+                 {"message", QJsonObject{{"content", QJsonArray{
+                     QJsonObject{{"type", "text"}, {"text", "done"}}}}}}}),
+             QStringLiteral("idle"));
+    QCOMPARE(cursorLineState(QJsonObject{{"role", "system"}}), QString());
+    QCOMPARE(cursorLineState(QJsonObject{{"state", "attention"}}), QStringLiteral("attention"));
+
+    // 2) OpenCode SQLite event 表解析
+    QCOMPARE(opencodeEventState(QStringLiteral("message.updated"),
+                                R"({"info":{"role":"user"}})"),
+             QStringLiteral("thinking"));
+    QCOMPARE(opencodeEventState(QStringLiteral("message.updated"),
+                                R"({"info":{"role":"assistant"}})"),
+             QString());
+    QCOMPARE(opencodeEventState(QStringLiteral("message.part.updated"),
+                                R"({"part":{"type":"step-start"}})"),
+             QStringLiteral("working"));
+    QCOMPARE(opencodeEventState(QStringLiteral("message.part.updated"),
+                                R"({"part":{"type":"reasoning"}})"),
+             QStringLiteral("thinking"));
+    QCOMPARE(opencodeEventState(QStringLiteral("message.part.updated"),
+                                R"({"part":{"type":"step-finish","reason":"tool-calls"}})"),
+             QString());
+    QCOMPARE(opencodeEventState(QStringLiteral("message.part.updated"),
+                                R"({"part":{"type":"step-finish","reason":"stop"}})"),
+             QStringLiteral("idle"));
+    QCOMPARE(opencodeEventState(QStringLiteral("session.created"), R"({})"),
+             QStringLiteral("idle"));
+    QCOMPARE(opencodeEventTool(QStringLiteral("message.part.updated"),
+                               R"({"part":{"type":"tool","tool":"read"}})"),
+             QStringLiteral("read"));
+    QCOMPARE(opencodeEventTool(QStringLiteral("session.created"), R"({})"), QString());
+    QCOMPARE(opencodeEventState(QStringLiteral("unknown.event"), R"({})"), QString());
+
+    // 3) Claude hooks 注入/卸载（保留用户条目 + 幂等 + 坏 JSON 不覆盖）
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString eventsDir = temp.path() + QStringLiteral("/agent-events");
+    const QString settingsPath = temp.path() + QStringLiteral("/settings.json");
+    {
+        QFile file(settingsPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"my-own-hook"}]}]}})");
+    }
+    QVERIFY(ClaudeHooks::installHooks(eventsDir, settingsPath));
+    QVERIFY(QFileInfo::exists(ClaudeHooks::hookScriptPath(eventsDir)));
+    auto readHooks = [&]() -> QJsonObject {
+        QFile file(settingsPath);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        return QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("hooks")).toObject();
+    };
+    QJsonObject hooks = readHooks();
+    QCOMPARE(hooks.size(), ClaudeHooks::hookEvents().size());
+    const QJsonArray pre = hooks.value(QStringLiteral("PreToolUse")).toArray();
+    QCOMPARE(pre.size(), 2);
+    QCOMPARE(pre.at(0).toObject().value(QStringLiteral("hooks")).toArray()
+                 .at(0).toObject().value(QStringLiteral("command")).toString(),
+             QStringLiteral("my-own-hook"));
+    QVERIFY(ClaudeHooks::isOurHookEntry(pre.at(1)));
+    QVERIFY(!ClaudeHooks::isOurHookEntry(pre.at(0)));
+    QVERIFY(pre.at(1).toObject().value(QStringLiteral("hooks")).toArray()
+                .at(0).toObject().value(QStringLiteral("command")).toString()
+                .contains(QStringLiteral("PreToolUse")));
+    // 幂等重复注入
+    QVERIFY(ClaudeHooks::installHooks(eventsDir, settingsPath));
+    QCOMPARE(readHooks().value(QStringLiteral("PreToolUse")).toArray().size(), 2);
+    // 卸载只删自己的条目
+    QVERIFY(ClaudeHooks::uninstallHooks(settingsPath));
+    hooks = readHooks();
+    QCOMPARE(hooks.size(), 1);
+    QCOMPARE(hooks.value(QStringLiteral("PreToolUse")).toArray().size(), 1);
+    QCOMPARE(hooks.value(QStringLiteral("PreToolUse")).toArray().at(0)
+                 .toObject().value(QStringLiteral("hooks")).toArray().at(0)
+                 .toObject().value(QStringLiteral("command")).toString(),
+             QStringLiteral("my-own-hook"));
+
+    // 坏 JSON 绝不覆盖用户已有配置
+    {
+        QFile file(settingsPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{ broken json");
+    }
+    QVERIFY(!ClaudeHooks::installHooks(eventsDir, settingsPath));
+    QFile verify(settingsPath);
+    QVERIFY(verify.open(QIODevice::ReadOnly));
+    QCOMPARE(verify.readAll(), QByteArray("{ broken json"));
+}
+
+void TestAgentLink::builtinMonitorsCursorAndOpenCode() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dataDir = temp.path() + QStringLiteral("/data");
+    const QString homeDir = temp.path() + QStringLiteral("/home");
+    const QString eventsDir = BuiltinAgentMonitors::eventsDirFor(dataDir);
+    QVERIFY(QDir().mkpath(eventsDir));
+    auto appendLine = [](const QString &path, const QString &line) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::Append));
+        file.write(line.toUtf8() + "\n");
+        file.close();
+    };
+
+    BuiltinAgentMonitors monitors(dataDir, homeDir);
+    monitors.setCursorScanIntervalMs(0);
+    QSignalSpy spy(&monitors, &BuiltinAgentMonitors::stateChanged);
+    monitors.applyConfig(QJsonObject{
+        {QStringLiteral("claude"), true},
+        {QStringLiteral("cursor"), true},
+        {QStringLiteral("opencode"), true}});
+
+    // 历史内容（开启前已存在）不回放
+    const QString claudeEvents = QDir(eventsDir).filePath(QStringLiteral("claude.jsonl"));
+    appendLine(claudeEvents, QStringLiteral(R"({"event":"UserPromptSubmit"})"));
+    monitors.poll();
+    QCOMPARE(spy.count(), 0);
+
+    // Claude 统一协议新事件
+    appendLine(claudeEvents,
+               QStringLiteral(R"({"event":"PreToolUse","tool":"bash"})"));
+    monitors.poll();
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("claude"));
+    QCOMPARE(spy.at(0).at(1).toString(), QStringLiteral("Claude Code"));
+    QCOMPARE(spy.at(0).at(2).toString(), QStringLiteral("working"));
+    QCOMPARE(spy.at(0).at(3).toString(), QStringLiteral("bash"));
+
+    // Cursor transcript 直读（24h 内文件）
+    const QString transcriptDir = QDir(BuiltinAgentMonitors::cursorBaseFor(homeDir)).filePath(
+        QStringLiteral("proj/agent-transcripts"));
+    QVERIFY(QDir().mkpath(transcriptDir));
+    const QString transcript = QDir(transcriptDir).filePath(QStringLiteral("t1.jsonl"));
+    appendLine(transcript, QStringLiteral(R"({"role":"user","message":{"content":[]}})"));
+    appendLine(transcript, QStringLiteral(
+        R"({"role":"assistant","message":{"content":[{"type":"tool_use","name":"edit"}]}})"));
+    monitors.poll();  // 首次发现：初始化游标到末尾，不回放
+    QCOMPARE(spy.count(), 1);
+    appendLine(transcript, QStringLiteral(R"({"role":"assistant","message":{"content":[]}})"));
+    monitors.poll();
+    QCOMPARE(spy.count(), 2);
+    QCOMPARE(spy.at(1).at(0).toString(), QStringLiteral("cursor"));
+    QCOMPARE(spy.at(1).at(2).toString(), QStringLiteral("idle"));
+
+    // OpenCode SQLite：建库 + 历史行 backfill + 主/子会话新事件
+    const QString dbPath = BuiltinAgentMonitors::openCodeDbFor(homeDir);
+    QVERIFY(QDir().mkpath(QFileInfo(dbPath).absolutePath()));
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("t35_seed"));
+        db.setDatabaseName(dbPath);
+        QVERIFY(db.open());
+        QSqlQuery q(db);
+        QVERIFY(q.exec(QStringLiteral("CREATE TABLE event (id INTEGER PRIMARY KEY, type TEXT, data TEXT)")));
+        QVERIFY(q.exec(QStringLiteral("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT)")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO event(rowid,type,data) VALUES(1,'message.part.updated',"
+            "'{\"sessionID\":\"root\",\"part\":{\"type\":\"step-start\"}}')")));
+        QVERIFY(q.exec(QStringLiteral("INSERT INTO session(id,parent_id) VALUES('root',NULL)")));
+        QVERIFY(q.exec(QStringLiteral("INSERT INTO session(id,parent_id) VALUES('sub','root')")));
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("t35_seed"));
+    monitors.poll();  // backfill 初始化，历史事件不回放
+    QCOMPARE(spy.count(), 2);
+
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("t35_append"));
+        db.setDatabaseName(dbPath);
+        QVERIFY(db.open());
+        QSqlQuery q(db);
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO event(rowid,type,data) VALUES(2,'message.part.updated',"
+            "'{\"sessionID\":\"root\",\"part\":{\"type\":\"step-start\"}}')")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO event(rowid,type,data) VALUES(3,'message.part.updated',"
+            "'{\"sessionID\":\"root\",\"part\":{\"type\":\"tool\",\"tool\":\"bash\"}}')")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO event(rowid,type,data) VALUES(4,'message.part.updated',"
+            "'{\"sessionID\":\"sub\",\"part\":{\"type\":\"step-start\"}}')")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO event(rowid,type,data) VALUES(5,'message.part.updated',"
+            "'{\"sessionID\":\"root\",\"part\":{\"type\":\"step-finish\",\"reason\":\"tool-calls\"}}')")));
+        QVERIFY(q.exec(QStringLiteral(
+            "INSERT INTO event(rowid,type,data) VALUES(6,'message.part.updated',"
+            "'{\"sessionID\":\"root\",\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\"}}')")));
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("t35_append"));
+    monitors.poll();
+    // 期望 3 条：working(step-start)、tool 事件 working、idle(step-finish stop)；
+    // 子代理 session 与 tool-calls 中间态均忽略。
+    QCOMPARE(spy.count(), 5);
+    QCOMPARE(spy.at(2).at(0).toString(), QStringLiteral("opencode"));
+    QCOMPARE(spy.at(2).at(1).toString(), QStringLiteral("OpenCode"));
+    QCOMPARE(spy.at(2).at(2).toString(), QStringLiteral("working"));
+    QCOMPARE(spy.at(3).at(3).toString(), QStringLiteral("bash"));
+    QCOMPARE(spy.at(4).at(2).toString(), QStringLiteral("idle"));
+    QSqlDatabase::database(QStringLiteral("agentlink_opencode_ro")).close();
+    QSqlDatabase::removeDatabase(QStringLiteral("agentlink_opencode_ro"));
 }
 
 QTEST_MAIN(TestAgentLink)

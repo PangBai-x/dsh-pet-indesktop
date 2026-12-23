@@ -40,6 +40,7 @@
 #include "core/ClickTalk.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
+#include "core/AgentLinkMonitors.h"
 #include "core/CharacterLibrary.h"
 #include "core/ClickSound.h"
 #include "core/DshProtocol.h"
@@ -1595,10 +1596,30 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             "%1/dsh*.jsonl；桌宠按事件切换状态并弹对应台词气泡（思考中 / 开始干活 / "
             "等待确认 / 出错 / 完成）。").arg(QDir::toNativeSeparators(
             agentlink::bridgeDirFor(userDataDir)))));
+        m_agentClaude = new QCheckBox(
+            QStringLiteral("启用 Claude Code 联动（开启时询问是否注入 ~/.claude/settings.json hooks）"),
+            linkHost);
+        m_agentClaude->setObjectName(QStringLiteral("agentClaudeCheck"));
+        m_agentClaude->setChecked(agentlink::agentLinkFlag(current.agentLink, QStringLiteral("claude")));
+        linkForm->addRow(m_agentClaude);
+        m_agentCursor = new QCheckBox(
+            QStringLiteral("启用 Cursor 联动（只读扫描 ~/.cursor/projects 下 24h 内的 agent-transcripts）"),
+            linkHost);
+        m_agentCursor->setObjectName(QStringLiteral("agentCursorCheck"));
+        m_agentCursor->setChecked(agentlink::agentLinkFlag(current.agentLink, QStringLiteral("cursor")));
+        linkForm->addRow(m_agentCursor);
+        m_agentOpenCode = new QCheckBox(
+            QStringLiteral("启用 OpenCode 联动（只读 ~/.local/share/opencode/opencode.db 事件表）"),
+            linkHost);
+        m_agentOpenCode->setObjectName(QStringLiteral("agentOpenCodeCheck"));
+        m_agentOpenCode->setChecked(agentlink::agentLinkFlag(current.agentLink, QStringLiteral("opencode")));
+        linkForm->addRow(m_agentOpenCode);
         linkForm->addRow(makeHint(QStringLiteral(
-            "说明：Claude Code / Cursor / OpenCode 的监视器（hooks 注入 / transcript 直读）"
-            "尚未移植，旧配置里的开关会被保留但不生效；自定义 Agent 走统一事件协议，"
-            "现在即可用。")));
+            "三个内置 Agent 均只读本地事件；统一事件通道为 %1/<agent>.jsonl。"
+            "Claude Code 需授权注入官方 hooks（只删本桌宠标记的条目，用户自有 hooks 不碰）；"
+            "Cursor 每 30s 发现新 transcript、不回放历史；OpenCode 按 rowid 增量并过滤子代理会话。")
+            .arg(QDir::toNativeSeparators(
+                agentlink::BuiltinAgentMonitors::eventsDirFor(userDataDir)))));
 
         QWidget *agentListHost = formHost(this);
         m_agentListHost = agentListHost;
@@ -2246,11 +2267,36 @@ void SettingsDialog::accept() {
             out.dialoguePhrases = m_base.dialoguePhrases;
         }
     }
-    // Agent 联动（M4-T22）：保留旧配置其余字段（claude/cursor/opencode 等），
-    // 只更新本页可控项（DSH 开关 + 自定义 Agent 列表），再由清洗器规范化。
+    // Agent 联动（M4-T35）：四内置开关 + 自定义 Agent 列表；
+    // Claude hooks 写入外部配置前必须弹窗征得同意，拒绝/失败则回滚开关。
     {
         QJsonObject link = m_base.agentLink;
         link.insert(QStringLiteral("dsh"), m_agentDsh->isChecked());
+        link.insert(QStringLiteral("claude"), m_agentClaude->isChecked());
+        link.insert(QStringLiteral("cursor"), m_agentCursor->isChecked());
+        link.insert(QStringLiteral("opencode"), m_agentOpenCode->isChecked());
+        const bool wasClaude = agentlink::agentLinkFlag(m_base.agentLink, QStringLiteral("claude"));
+        const bool nowClaude = m_agentClaude->isChecked();
+        if (nowClaude && !wasClaude) {
+            const auto answer = QMessageBox::question(
+                this, QStringLiteral("开启 Claude Code 联动"),
+                QStringLiteral("开启联动需要在 ~/.claude/settings.json 中配置事件 hooks，\n"
+                               "用于在 Agent 干活时同步通知桌宠播放对应动作。\n\n"
+                               "是否允许注入 hooks 配置？（关闭联动时会自动移除）"));
+            if (answer != QMessageBox::Yes) {
+                QMessageBox::warning(this, QStringLiteral("开启 Claude Code 联动"),
+                                     QStringLiteral("未授权注入 hooks，Claude Code 联动未开启。"));
+                link.insert(QStringLiteral("claude"), false);
+            } else if (!agentlink::ClaudeHooks::installHooks(
+                           agentlink::BuiltinAgentMonitors::eventsDirFor(m_userDataDir))) {
+                QMessageBox::warning(this, QStringLiteral("开启 Claude Code 联动"),
+                                     QStringLiteral("hooks 配置写入失败，Claude Code 联动未开启。"));
+                link.insert(QStringLiteral("claude"), false);
+            }
+        } else if (!nowClaude && wasClaude) {
+            if (!agentlink::ClaudeHooks::uninstallHooks())
+                qWarning().noquote() << "Claude hooks 卸载未完全成功";
+        }
         QJsonArray agents;
         for (const AgentRow &row : m_agentRows) {
             QJsonObject item;

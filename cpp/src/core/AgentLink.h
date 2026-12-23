@@ -23,6 +23,7 @@
 #include <QTimer>
 
 #include "core/AgentLinkDshState.h"
+#include "core/AgentLinkMonitors.h"
 
 namespace pet::agentlink {
 
@@ -97,6 +98,7 @@ private:
     bool m_active = false;
     bool m_dshEnabled = false;
     DshStateConverger m_converger;
+    BuiltinAgentMonitors m_builtins;
 };
 
 }  // namespace pet::agentlink

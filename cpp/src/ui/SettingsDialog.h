@@ -111,6 +111,9 @@ private:
     QPlainTextEdit *m_dialoguePhrasesEdit = nullptr;
     QString m_dialoguePhrasesInitial;
     QCheckBox *m_agentDsh = nullptr;
+    QCheckBox *m_agentClaude = nullptr;
+    QCheckBox *m_agentCursor = nullptr;
+    QCheckBox *m_agentOpenCode = nullptr;
     QList<AgentRow> m_agentRows;
     QWidget *m_agentListHost = nullptr;
     QVBoxLayout *m_agentListLayout = nullptr;

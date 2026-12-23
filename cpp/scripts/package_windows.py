@@ -87,6 +87,14 @@ def step_windeployqt(qt_bin: Path) -> None:
         "--no-system-d3d-compiler", "--no-opengl-sw", "--dir", DEPLOY,
         RELEASE / "whale-pet-cpp.exe",
     ])
+    # Qt6::Sql 的 QSQLITE 驱动（OpenCode 只读事件库）：windeployqt 默认不随 exe 复制。
+    sqlite_src = qt_bin.parent / "plugins" / "sqldrivers" / "qsqlite.dll"
+    if not sqlite_src.exists():
+        die(f"找不到 Qt SQLite 驱动：{sqlite_src}")
+    sqlite_dst = DEPLOY / "plugins" / "sqldrivers"
+    sqlite_dst.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(sqlite_src, sqlite_dst / "qsqlite.dll")
+    print("[package] SQLite 驱动已随包：plugins/sqldrivers/qsqlite.dll")
 
 
 def step_files(ffmpeg_root: Path, onnx_extract: Path) -> None:
