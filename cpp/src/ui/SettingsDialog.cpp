@@ -24,8 +24,11 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QRegularExpression>
+#include <QAbstractSpinBox>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSet>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -38,6 +41,7 @@
 
 #include "core/ChatBackground.h"
 #include "core/ClickTalk.h"
+#include "core/SettingsIO.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
 #include "core/AgentLinkMonitors.h"
@@ -248,7 +252,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     resize(760, 640);
     setMinimumSize(680, 540);
     // 二次元样式（M4-T11R）：底座 + 侧栏导航/白卡片（分类对齐旧版一级域）
-    setStyleSheet(uitheme::dialogStyleSheet(theme) + uitheme::settingsStyleSheet(theme));
+    setStyleSheet(uitheme::dialogStyleSheet(theme) + uitheme::settingsStyleSheet(theme)
+                  + QStringLiteral("[searchMatch=\"true\"]{border:1px solid #ff7aa2;border-radius:4px;}"));
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(10, 10, 10, 10);
@@ -270,6 +275,19 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     auto *version = new QLabel(QStringLiteral("C++ 桌宠 v" PET_CPP_VERSION), sidebarPane);
     version->setObjectName(QStringLiteral("sidebarVersion"));
     sideLayout->addWidget(version);
+    // 设置搜索（M4-T36，对齐旧版 settingsSearch / searchStatus）：Ctrl+F 聚焦，
+    // 输入即时切页并高亮命中控件，回车循环跳到下一项。
+    m_searchEdit = new QLineEdit(sidebarPane);
+    m_searchEdit->setObjectName(QStringLiteral("settingsSearch"));
+    m_searchEdit->setPlaceholderText(QStringLiteral("搜索设置…"));
+    m_searchEdit->setClearButtonEnabled(true);
+    sideLayout->addWidget(m_searchEdit);
+    m_searchStatus = new QLabel(sidebarPane);
+    m_searchStatus->setObjectName(QStringLiteral("searchStatus"));
+    m_searchStatus->setWordWrap(true);
+    m_searchStatus->hide();
+    sideLayout->addWidget(m_searchStatus);
+
     m_sidebar = new QListWidget(sidebarPane);
     m_sidebar->setObjectName(QStringLiteral("settingsSidebar"));
     for (const QString &label : {QStringLiteral("常规"), QStringLiteral("桌宠行为"),
@@ -1668,10 +1686,42 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             {makeCard(QStringLiteral("关于鲸鱼娘 C++ 桌宠"), aboutHost)}));
     }
 
-    // ---- 侧栏切换分页 + 底部按钮 ----
+    // ---- 侧栏切换分页 + 搜索 + 命令按钮 ----
     connect(m_sidebar, &QListWidget::currentRowChanged, m_pages,
             &QStackedWidget::setCurrentIndex);
     m_sidebar->setCurrentRow(0);
+    rebuildSearchIndex();
+    connect(m_searchEdit, &QLineEdit::textChanged, this, &SettingsDialog::onSearchChanged);
+    auto *findShortcut = new QShortcut(QKeySequence::Find, this);
+    connect(findShortcut, &QShortcut::activated, this, [this]() {
+        m_searchEdit->setFocus();
+        m_searchEdit->selectAll();
+    });
+    connect(m_searchEdit, &QLineEdit::returnPressed, this, [this]() { jumpToSearchMatch(1); });
+
+    // 重置设置 / 配置导出 / 配置导入（M4-T36，对齐旧版 settings_reset_defaults.py）。
+    auto *cmdRow = new QHBoxLayout;
+    cmdRow->setSpacing(8);
+    m_resetDefaultsBtn = new QPushButton(QStringLiteral("重置设置…"), this);
+    m_resetDefaultsBtn->setObjectName(QStringLiteral("resetDefaults"));
+    m_resetDefaultsBtn->setToolTip(QStringLiteral(
+        "把桌宠设置恢复为默认值；保留 AI 密钥、桌宠档案与会话历史；开机自启按默认关闭。"));
+    m_exportConfigBtn = new QPushButton(QStringLiteral("配置导出"), this);
+    m_exportConfigBtn->setObjectName(QStringLiteral("exportConfig"));
+    m_exportConfigBtn->setToolTip(QStringLiteral("把当前全部设置导出为 JSON 文件（可直接再导入）。"));
+    m_importConfigBtn = new QPushButton(QStringLiteral("配置导入"), this);
+    m_importConfigBtn->setObjectName(QStringLiteral("importConfig"));
+    m_importConfigBtn->setToolTip(QStringLiteral("从 JSON 文件导入设置，只接受本应用认识的配置键。"));
+    for (QPushButton *btn : {m_resetDefaultsBtn, m_exportConfigBtn, m_importConfigBtn}) {
+        btn->setAutoDefault(false);
+        btn->setDefault(false);
+        cmdRow->addWidget(btn);
+    }
+    cmdRow->addStretch(1);
+    connect(m_resetDefaultsBtn, &QPushButton::clicked, this, &SettingsDialog::onResetDefaults);
+    connect(m_exportConfigBtn, &QPushButton::clicked, this, &SettingsDialog::onExportConfig);
+    connect(m_importConfigBtn, &QPushButton::clicked, this, &SettingsDialog::onImportConfig);
+    root->addLayout(cmdRow);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton *okButton = buttons->button(QDialogButtonBox::Ok))
@@ -2356,6 +2406,232 @@ void SettingsDialog::accept() {
 
     emit settingsApplied(out);
     QDialog::accept();
+}
+
+
+namespace {
+
+/// 控件自身参与搜索的文本（文案 + 提示 + 选项 + objectName）。
+QString searchableWidgetText(QWidget *widget) {
+    QStringList parts;
+    if (auto *label = qobject_cast<QLabel *>(widget)) {
+        parts << label->text();
+    } else if (auto *check = qobject_cast<QCheckBox *>(widget)) {
+        parts << check->text();
+    } else if (auto *button = qobject_cast<QPushButton *>(widget)) {
+        parts << button->text() << button->toolTip();
+    } else if (auto *line = qobject_cast<QLineEdit *>(widget)) {
+        parts << line->text() << line->placeholderText();
+    } else if (auto *edit = qobject_cast<QPlainTextEdit *>(widget)) {
+        parts << edit->placeholderText();
+    } else if (auto *combo = qobject_cast<QComboBox *>(widget)) {
+        for (int i = 0; i < combo->count(); ++i)
+            parts << combo->itemText(i);
+    } else if (auto *spin = qobject_cast<QAbstractSpinBox *>(widget)) {
+        parts << spin->text();
+    }
+    parts << widget->objectName();
+    return parts.join(QLatin1Char(' '));
+}
+
+}  // namespace
+
+void SettingsDialog::rebuildSearchIndex() {
+    m_searchEntries.clear();
+    m_searchWidgets.clear();
+    for (int page = 0; page < m_pages->count(); ++page) {
+        auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(page));
+        QWidget *body = scroll != nullptr ? scroll->widget() : m_pages->widget(page);
+        if (body == nullptr)
+            continue;
+        auto *pageTitle = body->findChild<QLabel *>(QStringLiteral("settingsPageTitle"));
+        const QString title = pageTitle != nullptr ? pageTitle->text() : QString();
+        const QList<QFrame *> cards = body->findChildren<QFrame *>(QStringLiteral("settingsCard"));
+        for (QFrame *card : cards) {
+            QStringList cardText{title};
+            if (auto *section = card->findChild<QLabel *>(QStringLiteral("settingsSectionTitle")))
+                cardText << section->text();
+            for (QLabel *hint : card->findChildren<QLabel *>(QStringLiteral("settingHint")))
+                cardText << hint->text();
+            int autoId = 0;
+            for (QWidget *widget : card->findChildren<QWidget *>()) {
+                const QString objName = widget->objectName();
+                if (objName == QLatin1String("settingsPageTitle")
+                    || objName == QLatin1String("settingsSectionTitle")
+                    || objName == QLatin1String("settingHint"))
+                    continue;
+                const QString key = objName.isEmpty()
+                                        ? QStringLiteral("auto_%1_%2").arg(page).arg(autoId++)
+                                        : objName;
+                if (m_searchWidgets.contains(key))
+                    continue;
+                const QString own = searchableWidgetText(widget);
+                if (own.trimmed().isEmpty())
+                    continue;
+                m_searchWidgets.insert(key, widget);
+                m_searchEntries.append({key, cardText.join(QLatin1Char(' ')) + QLatin1Char(' ') + own,
+                                        page});
+            }
+        }
+    }
+}
+
+void SettingsDialog::onSearchChanged(const QString &query) {
+    for (QWidget *widget : m_searchWidgets.values())
+        widget->setProperty("searchMatch", false);
+    m_searchMatchKeys = settingssearch::findMatches(m_searchEntries, query);
+    m_searchIndex = -1;
+    if (query.trimmed().isEmpty()) {
+        m_searchStatus->clear();
+        m_searchStatus->hide();
+        return;
+    }
+    if (m_searchMatchKeys.isEmpty()) {
+        m_searchStatus->setText(QStringLiteral("未找到匹配的设置"));
+        m_searchStatus->show();
+        return;
+    }
+    m_searchStatus->setText(QStringLiteral("找到 %1 项匹配设置（Enter 下一项）")
+                                .arg(m_searchMatchKeys.size()));
+    m_searchStatus->show();
+    jumpToSearchMatch(1);
+}
+
+void SettingsDialog::jumpToSearchMatch(int delta) {
+    if (m_searchMatchKeys.isEmpty())
+        return;
+    const int count = m_searchMatchKeys.size();
+    m_searchIndex = (m_searchIndex + delta + count) % count;
+    const QString key = m_searchMatchKeys.at(m_searchIndex);
+    QWidget *widget = m_searchWidgets.value(key, nullptr);
+    settingssearch::Entry entry;
+    for (const settingssearch::Entry &item : m_searchEntries) {
+        if (item.key == key) {
+            entry = item;
+            break;
+        }
+    }
+    if (widget == nullptr)
+        return;
+    for (QWidget *item : m_searchWidgets.values())
+        item->setProperty("searchMatch", false);
+    widget->setProperty("searchMatch", true);
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
+    m_sidebar->setCurrentRow(entry.page);
+    m_pages->setCurrentIndex(entry.page);
+    if (auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(entry.page)))
+        scroll->ensureWidgetVisible(widget);
+    widget->setFocus(Qt::ShortcutFocusReason);
+    m_searchStatus->setText(QStringLiteral("找到 %1 项 · 第 %2/%3 项（Enter 下一项）")
+                                .arg(count).arg(m_searchIndex + 1).arg(count));
+}
+
+void SettingsDialog::onResetDefaults() {
+    if (m_configFilePath.trimmed().isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("重置设置失败"),
+                             QStringLiteral("无法确定配置文件路径，设置未重置。"));
+        return;
+    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("重置设置"));
+    box.setText(QStringLiteral("将重置设置为默认值（不可撤销）。"));
+    box.setInformativeText(QStringLiteral(
+        "保留：AI 对话密钥、每个桌宠的档案、活跃状态与会话历史。\n"
+        "开机自启按默认关闭，设置窗口将随即关闭。"));
+    auto *confirm = box.addButton(QStringLiteral("重置设置"), QMessageBox::DestructiveRole);
+    auto *cancel = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    if (box.clickedButton() != confirm)
+        return;
+    if (!settingsio::writeDefaults(m_configFilePath)) {
+        QMessageBox::warning(this, QStringLiteral("重置设置失败"),
+                             QStringLiteral("配置未能写入磁盘，设置未重置。\n\n") + m_configFilePath);
+        return;
+    }
+    if (AutoStart::isEnabled())
+        AutoStart::disable();
+    closeAfterExternalWrite();
+}
+
+void SettingsDialog::onExportConfig() {
+    const QString path = QFileDialog::getSaveFileName(
+        this, QStringLiteral("导出配置"), QStringLiteral("dsh-pet-config.json"),
+        QStringLiteral("JSON (*.json);;所有文件 (*)"));
+    if (path.isEmpty())
+        return;
+    if (!settingsio::exportConfig(m_base, path)) {
+        QMessageBox::warning(this, QStringLiteral("导出配置失败"),
+                             QStringLiteral("配置未能写入所选文件。\n\n") + path);
+        return;
+    }
+}
+
+void SettingsDialog::onImportConfig() {
+    if (m_configFilePath.trimmed().isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("导入配置失败"),
+                             QStringLiteral("无法确定配置文件路径，导入未生效。"));
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("导入配置"), QString(),
+        QStringLiteral("JSON (*.json);;所有文件 (*)"));
+    if (path.isEmpty())
+        return;
+    const settingsio::ReadResult result = settingsio::readImportFile(path);
+    if (result.status == settingsio::ReadStatus::InvalidJson) {
+        QMessageBox::warning(this, QStringLiteral("导入配置失败"),
+                             QStringLiteral("所选文件不是有效的 JSON 配置。\n\n") + path);
+        return;
+    }
+    if (result.status == settingsio::ReadStatus::NotObject) {
+        QMessageBox::warning(this, QStringLiteral("导入配置失败"),
+                             QStringLiteral("所选文件的顶层不是键值结构，不是本应用的配置文件。\n\n") + path);
+        return;
+    }
+    if (result.status == settingsio::ReadStatus::NoKnownKeys) {
+        QMessageBox::warning(this, QStringLiteral("导入配置失败"),
+                             QStringLiteral("文件里没有可识别的配置项，未做任何修改。"));
+        return;
+    }
+    if (result.status != settingsio::ReadStatus::Ok) {
+        QMessageBox::warning(this, QStringLiteral("导入配置失败"),
+                             QStringLiteral("无法读取所选文件。\n\n") + path);
+        return;
+    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("导入配置"));
+    box.setText(QStringLiteral("将导入 %1 项设置并覆盖当前同名项（不可撤销）。")
+                    .arg(result.known.size()));
+    box.setInformativeText(QStringLiteral(
+        "只导入本应用认识的配置键，未知键与 version 忽略；"
+        "导入后设置窗口将随即关闭，运行中的桌宠自动应用新值。"));
+    auto *confirm = box.addButton(QStringLiteral("导入"), QMessageBox::DestructiveRole);
+    auto *cancel = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    if (box.clickedButton() != confirm)
+        return;
+    const Config imported = settingsio::applyImported(m_base, result.known);
+    QSaveFile file(m_configFilePath);
+    if (!file.open(QIODevice::WriteOnly)
+        || file.write(QJsonDocument(imported.toJson()).toJson(QJsonDocument::Indented)) < 0
+        || !file.commit()) {
+        QMessageBox::warning(this, QStringLiteral("导入配置失败"),
+                             QStringLiteral("配置未能写入磁盘，导入未生效。\n\n") + m_configFilePath);
+        return;
+    }
+    closeAfterExternalWrite();
+}
+
+void SettingsDialog::closeAfterExternalWrite() {
+    emit externalConfigWritten();
+    QDialog::reject();  // 不触发 accept()，避免用控件里的旧值覆盖刚写盘的配置
 }
 
 }  // namespace pet

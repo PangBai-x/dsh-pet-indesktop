@@ -4,6 +4,7 @@
 #include <QHash>
 
 #include "core/Config.h"
+#include "core/SettingsSearch.h"
 #include "ui/UiTheme.h"
 
 class QCheckBox;
@@ -39,12 +40,16 @@ public:
     SettingsDialog(const uitheme::Theme &theme, const QString &assetsDir,
                    const Config &current, const QString &userDataDir = QString(),
                    QWidget *parent = nullptr);
+    /// 设置文件路径（M4-T36 重置/导入导出直接写盘；空则禁用这些命令）。
+    void setConfigFilePath(const QString &path) { m_configFilePath = path; }
 
 signals:
     void settingsApplied(const Config &cfg);
     /// 节日设置「立即试听」（M4-T30）：携带界面当前（未保存）节日配置，
     /// 控制器据此立即演示一次提醒（气泡 + 可选朗读/动画），不写调度状态。
     void festivalPreviewRequested(const Config &cfg);
+    /// 重置/导入已直接写盘（M4-T36）：控制器应重新加载配置并应用，且不要再回写控件值。
+    void externalConfigWritten();
 
 public slots:
     void accept() override;
@@ -160,6 +165,16 @@ private:
     QCheckBox *m_edgeProbe = nullptr;
     // 角色包导入（M4-T10-7）
     QLabel *m_importStatus = nullptr;
+    QLineEdit *m_searchEdit = nullptr;
+    QLabel *m_searchStatus = nullptr;
+    QPushButton *m_resetDefaultsBtn = nullptr;
+    QPushButton *m_exportConfigBtn = nullptr;
+    QPushButton *m_importConfigBtn = nullptr;
+    QString m_configFilePath;
+    QList<settingssearch::Entry> m_searchEntries;
+    QHash<QString, QWidget *> m_searchWidgets;
+    QStringList m_searchMatchKeys;
+    int m_searchIndex = -1;
     QComboBox *m_character = nullptr;
     QCheckBox *m_clickSoundEnabled = nullptr;
     QSpinBox *m_clickSoundVolume = nullptr;
@@ -246,6 +261,15 @@ private:
     QSpinBox *m_proScreenDwell = nullptr;
     QDoubleSpinBox *m_proScreenCooldown = nullptr;
     QSpinBox *m_proScreenCap = nullptr;
+
+    // 设置搜索 / 重置 / 导入导出（M4-T36）
+    void rebuildSearchIndex();
+    void onSearchChanged(const QString &query);
+    void jumpToSearchMatch(int delta);
+    void onResetDefaults();
+    void onExportConfig();
+    void onImportConfig();
+    void closeAfterExternalWrite();
 };
 
 }  // namespace pet

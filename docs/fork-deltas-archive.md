@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 295 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 296 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -308,6 +308,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T33——点击动画台词绑定 + 台词 TTS 预缓存（4.4.128） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.128 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T34——播放动画菜单缩略图（4.4.129） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.129 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T35——Agent 联动三内置监视器（4.4.130） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.130 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T36——设置页搜索 / 重置 / 导入导出（4.4.131） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.131 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2294,6 +2295,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_agent_link +2（18→20 passed）：`builtinMonitorsParsingAndHooks`（Cursor/OpenCode 状态与工具归一、Claude hooks 注入/幂等/保留用户条目/卸载/坏 JSON 不覆盖）、`builtinMonitorsCursorAndOpenCode`（统一 JSONL 历史不回放、Cursor transcript 直读、OpenCode SQLite backfill 与 rowid 增量、子代理与 tool-calls 过滤）。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **69/9/12/11/13/16/12/15/18/9/11**（agent_link 20/0/0）全绿（0.15.30 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS** + qsqlite.dll 随包）；安装包 `whale-pet-cpp-0.15.30-setup.exe` 112.3 MB；部署 165.2 MB。
 - **版本/文档**：`4.4.129`→`4.4.130`（C++ `0.15.29`→`0.15.30`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.130。**已知限制**：Claude hooks 卸载未做多开实例共享检测（单实例口径）；Cursor 新 transcript 最长 30s 才发现且发现即跳到末尾；OpenCode 仅 Windows 本机 SQLite（只读）；未做真机三 Agent 端到端验收。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T36——设置页搜索 / 重置 / 导入导出（4.4.131）**。用户口径：「继续」（差旧版清单「设置搜索/重置/导入导出」，移植旧版 `pet/settings_search.py` 与 `pet/settings_reset_defaults.py` 的核心语义；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **`core/SettingsSearch.{h,cpp}`**（新文件）：设置页搜索匹配纯逻辑，关键词命中（控件文案 + 提示 + 卡片/页标题 + objectName，大小写不敏感）优先、口语别名（别名 ⊂ 查询，如「开机启动/自启动/壁纸/快捷键/热键/副屏/多屏/tts/语音合成/agent 联动/弹幕/翻译/密钥/重置/导入/导出」）追加、跨源去重保序；空查询返回空表。
+- **`core/SettingsIO.{h,cpp}`**（新文件）：导出 = `Config::toJson()` 整份 UTF-8 缩进 JSON；导入 = 与出厂默认键集取交集（排除 `version` 与未知键），区分 FileError/InvalidJson/NotObject/NoKnownKeys，覆盖同名项后经 `Config::fromJson` 清洗返回新配置；`writeDefaults` 写回出厂默认；全部原子写（QSaveFile）。
+- **设置页接线**：侧栏新增 `settingsSearch` 搜索框 + `searchStatus` 状态标签，Ctrl+F 聚焦、输入即时切页并高亮命中控件（QSS `searchMatch`）、回车循环跳到下一项；底部新增「重置设置…」「配置导出」「配置导入」命令按钮（破坏性操作默认按钮为取消，重置保留 AI 密钥/档案/会话历史并收敛系统自启）；重置/导入写盘后发 `externalConfigWritten`，由 `AppController` 重新加载配置并全链应用，同时直接关窗避免控件旧值回写。
+- **测试**：test_core +1（69→70 passed）：`settingsSearchAndImportExport`（关键词/别名/去重保序、导出导入往返、白名单与 version 排除、坏 JSON/顶层非对象/无可识别键/文件缺失、重置写盘、设置页搜索框与三命令按钮接线）。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **70/9/12/11/13/16/12/15/18/9/11**（agent_link 20/0/0）全绿（0.15.31 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS** + qsqlite.dll 随包）；安装包 `whale-pet-cpp-0.15.31-setup.exe` 112.3 MB；部署 165.3 MB。
+- **版本/文档**：`4.4.130`→`4.4.131`（C++ `0.15.30`→`0.15.31`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.131。**已知限制**：C++ 仅一份全局配置面（无旧版每宠 slot 双配置面）；搜索索引以控件为粒度而非旧版 SettingRow 行，不含折叠组标题；真机交互观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

@@ -933,8 +933,15 @@ void AppController::openSettings() {
     }
     m_settings = new SettingsDialog(currentTheme(), m_paths.assetsDir,
                                     m_config.config(), m_paths.dataDir);
+    m_settings->setConfigFilePath(m_config.filePath());
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
     connect(m_settings, &SettingsDialog::settingsApplied, this, &AppController::applySettings);
+    // 重置/导入已由设置窗直接写盘（M4-T36）：重新加载并全链应用，避免控件旧值回写。
+    connect(m_settings, &SettingsDialog::externalConfigWritten, this, [this]() {
+        if (!m_config.load())
+            qWarning().noquote() << "重置/导入后重新加载配置失败：" << m_config.lastError();
+        applySettings(m_config.config());
+    });
     // 节日设置「立即试听」（M4-T30）：按界面当前（未保存）节日配置演示一次。
     connect(m_settings, &SettingsDialog::festivalPreviewRequested, this,
             [this](const Config &preview) {

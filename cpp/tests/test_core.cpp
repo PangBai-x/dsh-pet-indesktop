@@ -46,6 +46,8 @@
 #include "core/ClickSound.h"
 #include "core/ClickTalk.h"
 #include "core/SelfTalkVoice.h"
+#include "core/SettingsIO.h"
+#include "core/SettingsSearch.h"
 #include "core/Config.h"
 #include "core/EdgeProbe.h"
 #include "core/FullscreenPolicy.h"
@@ -242,6 +244,7 @@ private slots:
     void chatBackgroundSettingsAndConfig();
     void clickTalkBindingsAndPrecache();
     void animationMenuThumbnailCache();
+    void settingsSearchAndImportExport();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1139,7 +1142,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.30"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.31"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5423,6 +5426,99 @@ void TestCore::animationMenuThumbnailCache() {
     QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), QPoint(10, 10));
     QApplication::sendEvent(&window, &event);
     ThumbnailCache::instance().clear();
+}
+
+
+void TestCore::settingsSearchAndImportExport() {
+    using namespace pet;
+
+    // 1) 搜索纯逻辑：关键词优先 → 别名追加，去重保序，空查询空表。
+    const QList<settingssearch::Entry> entries{
+        {QStringLiteral("autostart"), QStringLiteral("开机自动启动 自启 autostart"), 0},
+        {QStringLiteral("chatBgSelect"), QStringLiteral("对话窗背景 自定义背景图片"), 4},
+        {QStringLiteral("agentDshCheck"), QStringLiteral("启用 DSH 联动"), 6},
+        {QStringLiteral("dialogueModeSelect"), QStringLiteral("表达风格"), 6},
+    };
+    QCOMPARE(settingssearch::findMatches(entries, QString()), QStringList{});
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("开机")),
+             (QStringList{QStringLiteral("autostart")}));
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("壁纸")),
+             (QStringList{QStringLiteral("chatBgSelect")}));
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("agent 联动")),
+             (QStringList{QStringLiteral("agentDshCheck"), QStringLiteral("dialogueModeSelect")}));
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("自启动 壁纸 开机")),
+             (QStringList{QStringLiteral("autostart"), QStringLiteral("chatBgSelect")}));
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("不存在的词")), QStringList{});
+
+    // 2) 导出/导入往返、白名单、version 排除、坏文件。
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString cfgPath = QDir(dir.path()).filePath(QStringLiteral("cpp-config.json"));
+    Config cfg;
+    cfg.petOpacity = 55;
+    cfg.edgeTtsVoice = QStringLiteral("zh-CN-XiaoxiaoNeural");
+    QVERIFY(settingsio::exportConfig(cfg, cfgPath));
+    const settingsio::ReadResult first = settingsio::readImportFile(cfgPath);
+    QCOMPARE(first.status, settingsio::ReadStatus::Ok);
+    QCOMPARE(settingsio::applyImported(Config(), first.known).petOpacity, 55);
+    QCOMPARE(settingsio::applyImported(Config(), first.known).edgeTtsVoice,
+             QStringLiteral("zh-CN-XiaoxiaoNeural"));
+    QVERIFY(settingsio::isImportableKey(QStringLiteral("pet_opacity")));
+    QVERIFY(!settingsio::isImportableKey(QStringLiteral("version")));
+    QVERIFY(!settingsio::isImportableKey(QStringLiteral("unknown_key_xyz")));
+
+    // 未知键与 version 被忽略（其余键正常导入）。
+    {
+        QJsonObject raw = first.known;
+        raw.insert(QStringLiteral("version"), 99999);
+        raw.insert(QStringLiteral("unknown_key_xyz"), QStringLiteral("junk"));
+        QFile file(cfgPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(raw).toJson(QJsonDocument::Indented));
+    }
+    const settingsio::ReadResult filtered = settingsio::readImportFile(cfgPath);
+    QCOMPARE(filtered.status, settingsio::ReadStatus::Ok);
+    QCOMPARE(filtered.ignoredKeys, 2);
+    QVERIFY(!filtered.known.contains(QStringLiteral("version")));
+    QCOMPARE(settingsio::applyImported(Config(), filtered.known).petOpacity, 55);
+
+    // 坏 JSON / 顶层非对象 / 无可识别键。
+    auto writeRaw = [&cfgPath](const QByteArray &data) {
+        QFile file(cfgPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(data);
+    };
+    writeRaw("{ broken");
+    QCOMPARE(settingsio::readImportFile(cfgPath).status, settingsio::ReadStatus::InvalidJson);
+    writeRaw("[1, 2, 3]");
+    QCOMPARE(settingsio::readImportFile(cfgPath).status, settingsio::ReadStatus::NotObject);
+    writeRaw(R"({"version": 1, "unknown": true})");
+    QCOMPARE(settingsio::readImportFile(cfgPath).status, settingsio::ReadStatus::NoKnownKeys);
+    QCOMPARE(settingsio::readImportFile(QDir(dir.path()).filePath(QStringLiteral("missing.json"))).status,
+             settingsio::ReadStatus::FileError);
+
+    // 重置写盘 = 出厂默认。
+    QVERIFY(settingsio::writeDefaults(cfgPath));
+    QCOMPARE(settingsio::applyImported(cfg, settingsio::readImportFile(cfgPath).known).petOpacity,
+             Config().petOpacity);
+
+    // 3) 设置页搜索框与命令按钮接线。
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          QString(), cfg);
+    dialog.setConfigFilePath(cfgPath);
+    auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("settingsSearch"));
+    auto *status = dialog.findChild<QLabel *>(QStringLiteral("searchStatus"));
+    QVERIFY(search != nullptr && status != nullptr);
+    QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("resetDefaults")) != nullptr);
+    QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("exportConfig")) != nullptr);
+    QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("importConfig")) != nullptr);
+    search->setText(QStringLiteral("壁纸"));
+    QVERIFY(status->text().contains(QStringLiteral("找到")));
+    QVERIFY(status->text().contains(QStringLiteral("1")));
+    search->setText(QStringLiteral("zzz不存在的设置zzz"));
+    QCOMPARE(status->text(), QStringLiteral("未找到匹配的设置"));
+    search->clear();
+    QVERIFY(status->text().isEmpty());
 }
 
 QTEST_MAIN(TestCore)
