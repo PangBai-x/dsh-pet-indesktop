@@ -69,6 +69,10 @@ QStringList knownKeys() {
         QStringLiteral("click_show_self_talk"),
         QStringLiteral("menu_easter_egg_enabled"),
         QStringLiteral("menu_easter_egg_image_dir"),
+        QStringLiteral("menu_easter_egg_title"),
+        QStringLiteral("menu_easter_egg_hint"),
+        QStringLiteral("menu_easter_egg_avatar"),
+        QStringLiteral("anim_menu_stay_open"),
         QStringLiteral("auto_update_enabled"),
         QStringLiteral("on_top"),
         QStringLiteral("auto_hide_fullscreen"),
@@ -196,6 +200,16 @@ Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignor
         if (!imageDir.isEmpty() &&
             !root.contains(QStringLiteral("menu_easter_egg_image_dir")))
             root.insert(QStringLiteral("menu_easter_egg_image_dir"), imageDir);
+        // 4.4.124（M4-T29）：彩蛋入口标题 / 提示 / 头像同样从旧嵌套 dict 展平。
+        const QString title = egg.value(QStringLiteral("title")).toString().trimmed();
+        if (!title.isEmpty() && !root.contains(QStringLiteral("menu_easter_egg_title")))
+            root.insert(QStringLiteral("menu_easter_egg_title"), title);
+        const QString hint = egg.value(QStringLiteral("hint")).toString().trimmed();
+        if (!hint.isEmpty() && !root.contains(QStringLiteral("menu_easter_egg_hint")))
+            root.insert(QStringLiteral("menu_easter_egg_hint"), hint);
+        const QString avatar = egg.value(QStringLiteral("avatar")).toString().trimmed();
+        if (!avatar.isEmpty() && !root.contains(QStringLiteral("menu_easter_egg_avatar")))
+            root.insert(QStringLiteral("menu_easter_egg_avatar"), avatar);
     }
     // 旧版 proactive_screen 是嵌套 dict（DEFAULT_PROACTIVE_CONFIG 键集）：逐键
     // 展平成 C++ 平铺前缀键（缺省不覆盖显式值；与平铺键同名的旧键优先）。

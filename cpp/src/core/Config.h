@@ -46,6 +46,17 @@ struct Config {
     /// menu_easter_egg_image_dir，默认 assets/big_blue_fat_fish）：相对路径兼容
     /// 旧写法（assets/ 前缀按内置 assets 根解析），失效回退内置彩蛋池。
     QString menuEasterEggImageDir = QStringLiteral("assets/big_blue_fat_fish");
+    /// 彩蛋入口标题（M4-T29，旧版 menu_easter_egg.title，默认「厉害了我的鲸」，
+    /// 清洗后 ≤40 字；空/非法回落默认）。
+    QString menuEasterEggTitle = QStringLiteral("厉害了我的鲸");
+    /// 彩蛋入口右侧提示（旧版 menu_easter_egg.hint，默认「请点击」，≤20 字）。
+    QString menuEasterEggHint = QStringLiteral("请点击");
+    /// 彩蛋入口圆形头像（旧版 menu_easter_egg.avatar，默认内置 ojingjing.jpg；
+    /// 相对路径按内置 assets 根解析）。
+    QString menuEasterEggAvatar = QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg");
+    /// 动画菜单连播（M4-T29，旧键 anim_menu_stay_open，默认关）：开 = 点动作
+    /// 叶子菜单不收起可连点；不进设置页（旧版口径：config.json 里改）。
+    bool animMenuStayOpen = false;
     /// 自动检查更新（M4-T10-8，键 auto_update_enabled；默认关——手动「检查更新」不受它影响）。
     bool autoUpdateEnabled = false;
     /// 窗口置顶（旧版键 on_top，默认开；右键「桌宠控制」子菜单切换）。

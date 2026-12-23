@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 288 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 289 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -301,6 +301,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T26——点击音效包 + 试听（4.4.121） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.121 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T27——窗口行为（全屏隐藏 / 全屏穿透 / 录屏隐藏 / 跨屏）+ 桌面通知开关（4.4.122） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.122 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T28——边缘探头（4.4.123） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.123 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T29——彩蛋入口自定义 + 播放动画分类子菜单（4.4.124） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.124 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2206,6 +2207,18 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（61→62 passed）：`edgeProbeAndMenuSettings`（几何——rotatedBounds 0°/90°/45° 宽高、edgeSideAtRest 左右缘与 1px 容差/中部、probeTargetX 左右 × 1.0/0.55；状态机——关闭不动、0.35s 静止进入、150ms 过渡角 39.375°、Peeking 45°/0.55、点击→Straightening→Straightened 0°/0.82、5s 倒计时与再点重置、8.6s 退回→Peeking、RETURNING 可拉直；拖拽取消需重新累计、抛掷 arm 5s 到点重进、thrown 兜底打断、关闭复位；Config 往返/knownKeys、菜单注册与模板位置、设置页勾选回写；PetWindow 真窗集成——贴左缘进入 Peeking、窗口放大且 x<屏左缘、按旋转后身体中心点击 → Straightened、关闭开关恢复基础尺寸与贴左缘位置）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **62/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.23 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.23-setup.exe` 108.1 MB；部署 157.8 MB。
 - **版本/文档**：`4.4.122`→`4.4.123`（C++ `0.15.22`→`0.15.23`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.123。**已知限制**：单窗架构下进入探头时窗口会临时放大到旋转外接正方形（透明区域扩大，部分藏出屏缘）；隐藏/缩放/换角直接退出探头而非旧版 pause 冻结；探头期间不发截屏/拖拽相关动画；跨屏开启时贴边按所有屏并集边界、关闭时按当前屏；真机手感（45° 观感/露出比例/点击拉直）未做人工验收（离屏 QTest 已覆盖状态机/姿态/窗口几何/点击拉直/恢复）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T29——彩蛋入口自定义 + 播放动画分类子菜单（4.4.124）**。用户口径：「继续」（缺口清单「彩蛋自定义标题/头像、动画分类子菜单」；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。
+
+- **`core/FunEntry.*`**（新文件）：`builtinAvatarPath`（assets/big_blue_fat_fish/ojingjing.jpg）、`resolveFunAsset`（旧版 resolve_fun_asset：空/绝对缺失回落 fallback；相对先试 assetsRoot/<value> 再试仓库根/<value>，兼容旧版存成 `assets/...`）、`resolveImageDir`（空/失效→内置彩蛋池，再按 basename 试 assetsRoot 下同名目录）；`AppController::openFunImages` 改用之，并把 `menu_easter_egg_title` 作为趣图窗标题。
+- **`core/AnimationMenu.*`**（新文件）：`groupRandomActions` 移植旧版 `shared.group_animation_entries`（<24 条不分组；`-` 前缀键 + 首字族最长公共前缀 ≤4 字；族 ≥3 人且总组数 ≥2 才拆；成员数降序稳定、余项归「更多」；不丢项）。
+- **`ui/OjingjingMenuEntry.*`**（新文件）：右键首行彩蛋入口 QWidgetAction 自绘控件（27px 圆形头像 + 105px 省略标题 + 右侧 54×20 指针图标与提示；悬停圆角 9 高亮；showEvent 合成初始 hover；左键松开发 activated）。
+- **`PetWindow`**：ojingjing 分支改为自定义 widget 入口（标题取菜单别名或 config，颜色随菜单外观/角色主题；激活后 0ms 关闭菜单再发 funImagesRequested）；`animations_hub` 改为「播放动画」子菜单：待机/转向/移动/点击回应/随机动作（随机动作踩分组再分家族子菜单）；新增 `playAnimationByName(name)`（全池按名查找：待机续播/转向翻朝向/点击回应置点击门禁/随机动作/移动走 beginMove；打断点击门禁、退探头）；`anim_menu_stay_open` 连播：`AnimMenu` 子类对带 `animStayOpen` 属性的叶子拦截左键释放只 trigger 不收起（键盘/普通菜单不受影响）。
+- **Config / 设置 / 导入**：`menu_easter_egg_title`（≤40，默认「厉害了我的鲸」）、`menu_easter_egg_hint`（≤20，默认「请点击」）、`menu_easter_egg_avatar`（默认内置 ojingjing.jpg）、`anim_menu_stay_open`（默认关，不进设置页）→ toJson/fromJson/knownKeys +4；旧嵌套 `menu_easter_egg.{title,hint,avatar}` 展平（平铺键优先）；设置「菜单」页新增「彩蛋入口」卡片（显示彩蛋开关 + 标题/提示 + 头像选图 + 弹窗目录选文件夹，关闭时其余置灰；原「互动·自言自语」里的「趣图弹窗目录」迁入并去重）。
+- **测试**：test_core +1（62→63 passed）：`easterEggEntryAndAnimationMenu`（Config 默认/往返/清洗截断/knownKeys 与 toJson 数量一致/旧嵌套展平与平铺优先；FunEntry 头像与目录解析；分组 25 条 4 族+更多、成员数与顺序、全族不分组；OjingjingMenuEntry 尺寸/默认回落/坏头像/截断/点击信号；PetWindow playAnimationByName 随机动作/转向/点击回应门禁/待机/未知名与门禁清理；设置页蛋卡开关联动与持久化）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **63/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.24 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.24-setup.exe` 108.2 MB；部署 157.9 MB。
+- **版本/文档**：`4.4.123`→`4.4.124`（C++ `0.15.23`→`0.15.24`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.124。**已知限制**：动画子菜单不做缩略图（旧版异步首帧图标未移植，仅名字列表）；`anim_menu_stay_open` 仅鼠标点击连播，键盘触发仍会收起；彩蛋入口自定义 widget 在菜单里的视觉细节（头像圆裁/悬停高亮）未做真机人工验收（离屏测试覆盖控件与路径解析，未覆盖 QMenu 中的实际渲染）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

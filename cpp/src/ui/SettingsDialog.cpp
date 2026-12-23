@@ -741,13 +741,6 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         imageParamsLayout->addStretch(1);
         talkForm->addRow(imageParamsRow);
 
-        // 趣图弹窗目录（4.4.105，旧版 menu_easter_egg.image_dir）
-        m_funImageDir = new QLineEdit(talkHost);
-        m_funImageDir->setPlaceholderText(
-            QStringLiteral("留空或失效 = 内置彩蛋图片池（big_blue_fat_fish）"));
-        m_funImageDir->setText(current.menuEasterEggImageDir);
-        talkForm->addRow(QStringLiteral("趣图弹窗目录"), m_funImageDir);
-
         talkForm->addRow(makeHint(QStringLiteral(
             "配图概率：点击/定时自言自语时显示配图的概率（其余显示文本）；"
             "配图大小 100% 为默认基准宽。")));
@@ -913,6 +906,83 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
                                          appearance.darkBackground, appearance.darkForeground,
                                          appearance.darkHover);
 
+        // 彩蛋入口（M4-T29，旧版「菜单 · 外观 · 彩蛋入口」五行：开关/标题/提示/头像/目录）
+        QWidget *eggHost = formHost(this);
+        auto *eggForm = new QFormLayout(eggHost);
+        m_eggEnabled = new QCheckBox(QStringLiteral("显示彩蛋（右键菜单首行的头像入口）"), eggHost);
+        m_eggEnabled->setObjectName(QStringLiteral("eggEnabled"));
+        m_eggEnabled->setChecked(current.menuEasterEggEnabled);
+        eggForm->addRow(m_eggEnabled);
+
+        m_eggTitle = new QLineEdit(eggHost);
+        m_eggTitle->setObjectName(QStringLiteral("eggTitleEdit"));
+        m_eggTitle->setMaxLength(40);
+        m_eggTitle->setText(current.menuEasterEggTitle);
+        eggForm->addRow(QStringLiteral("入口标题"), m_eggTitle);
+
+        m_eggHint = new QLineEdit(eggHost);
+        m_eggHint->setObjectName(QStringLiteral("eggHintEdit"));
+        m_eggHint->setMaxLength(20);
+        m_eggHint->setText(current.menuEasterEggHint);
+        eggForm->addRow(QStringLiteral("右侧提示"), m_eggHint);
+
+        auto *eggAvatarRow = new QWidget(eggHost);
+        auto *eggAvatarLayout = new QHBoxLayout(eggAvatarRow);
+        eggAvatarLayout->setContentsMargins(0, 0, 0, 0);
+        eggAvatarLayout->setSpacing(6);
+        m_eggAvatar = new QLineEdit(eggAvatarRow);
+        m_eggAvatar->setObjectName(QStringLiteral("eggAvatarEdit"));
+        m_eggAvatar->setPlaceholderText(
+            QStringLiteral("圆形头像图片（留空 = 内置 ojingjing.jpg）"));
+        m_eggAvatar->setText(current.menuEasterEggAvatar);
+        auto *eggAvatarBrowse = new QPushButton(QStringLiteral("选择图片…"), eggAvatarRow);
+        eggAvatarBrowse->setAutoDefault(false);
+        connect(eggAvatarBrowse, &QPushButton::clicked, this, [this]() {
+            const QString picked = QFileDialog::getOpenFileName(
+                this, QStringLiteral("选择彩蛋头像"), m_eggAvatar->text().trimmed(),
+                QStringLiteral("图片 (*.jpg *.jpeg *.png *.webp *.bmp *.gif)"));
+            if (!picked.isEmpty())
+                m_eggAvatar->setText(picked);
+        });
+        eggAvatarLayout->addWidget(m_eggAvatar, 1);
+        eggAvatarLayout->addWidget(eggAvatarBrowse);
+        eggForm->addRow(QStringLiteral("头像图片"), eggAvatarRow);
+
+        auto *eggDirRow = new QWidget(eggHost);
+        auto *eggDirLayout = new QHBoxLayout(eggDirRow);
+        eggDirLayout->setContentsMargins(0, 0, 0, 0);
+        eggDirLayout->setSpacing(6);
+        m_funImageDir = new QLineEdit(eggDirRow);
+        m_funImageDir->setObjectName(QStringLiteral("eggImageDirEdit"));
+        m_funImageDir->setPlaceholderText(
+            QStringLiteral("留空或失效 = 内置彩蛋图片池（big_blue_fat_fish）"));
+        m_funImageDir->setText(current.menuEasterEggImageDir);
+        auto *eggDirBrowse = new QPushButton(QStringLiteral("选择文件夹…"), eggDirRow);
+        eggDirBrowse->setAutoDefault(false);
+        connect(eggDirBrowse, &QPushButton::clicked, this, [this]() {
+            const QString picked = QFileDialog::getExistingDirectory(
+                this, QStringLiteral("选择趣图弹窗目录"), m_funImageDir->text().trimmed());
+            if (!picked.isEmpty())
+                m_funImageDir->setText(picked);
+        });
+        eggDirLayout->addWidget(m_funImageDir, 1);
+        eggDirLayout->addWidget(eggDirBrowse);
+        eggForm->addRow(QStringLiteral("弹窗图片目录"), eggDirRow);
+
+        eggForm->addRow(makeHint(QStringLiteral(
+            "标题显示在圆形头像右侧；右侧提示显示在鼠标指针图标后；弹窗图片目录每次"
+            "点击随机出一张图。相对路径按内置 assets 解析，失效回退内置彩蛋池。")));
+        auto syncEggEnabled = [this, eggAvatarBrowse, eggDirBrowse](bool on) {
+            m_eggTitle->setEnabled(on);
+            m_eggHint->setEnabled(on);
+            m_eggAvatar->setEnabled(on);
+            m_funImageDir->setEnabled(on);
+            eggAvatarBrowse->setEnabled(on);
+            eggDirBrowse->setEnabled(on);
+        };
+        connect(m_eggEnabled, &QCheckBox::toggled, this, syncEggEnabled);
+        syncEggEnabled(current.menuEasterEggEnabled);
+
         // 菜单编排：可视化树编辑 + 右侧实时预览
         auto *editorHost = formHost(this);
         auto *editorLayout = new QVBoxLayout(editorHost);
@@ -929,6 +999,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_pages->addWidget(makePage(
             QStringLiteral("菜单"),
             {makeCard(QStringLiteral("菜单外观"), appearanceHost), lightCard, darkCard,
+             makeCard(QStringLiteral("彩蛋入口"), eggHost),
              makeCard(QStringLiteral("菜单编排"), editorHost)}));
     }
 
@@ -1789,6 +1860,16 @@ void SettingsDialog::accept() {
     out.selfTalkImageDir = m_selfTalkImageDir->text().trimmed().left(500);
     out.selfTalkImageChance = qBound(0, m_selfTalkImageChance->value(), 100);
     out.selfTalkImageScale = qBound(50, m_selfTalkImageScale->value(), 300);
+    out.menuEasterEggEnabled = m_eggEnabled->isChecked();
+    out.menuEasterEggTitle = m_eggTitle->text().trimmed().left(40);
+    if (out.menuEasterEggTitle.isEmpty())
+        out.menuEasterEggTitle = QStringLiteral("厉害了我的鲸");
+    out.menuEasterEggHint = m_eggHint->text().trimmed().left(20);
+    if (out.menuEasterEggHint.isEmpty())
+        out.menuEasterEggHint = QStringLiteral("请点击");
+    out.menuEasterEggAvatar = m_eggAvatar->text().trimmed().left(500);
+    if (out.menuEasterEggAvatar.isEmpty())
+        out.menuEasterEggAvatar = QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg");
     out.menuEasterEggImageDir = m_funImageDir->text().trimmed().left(500);
     out.selfTalkSpeakEnabled = m_selfTalkSpeak->isChecked();
     out.dragPhysics = m_dragPhysics->isChecked();

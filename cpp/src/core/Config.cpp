@@ -47,6 +47,10 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("click_sound_pack"), clicksound::packToJson(clickSoundPack));
     root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
     root.insert(QStringLiteral("menu_easter_egg_image_dir"), menuEasterEggImageDir);
+    root.insert(QStringLiteral("menu_easter_egg_title"), menuEasterEggTitle);
+    root.insert(QStringLiteral("menu_easter_egg_hint"), menuEasterEggHint);
+    root.insert(QStringLiteral("menu_easter_egg_avatar"), menuEasterEggAvatar);
+    root.insert(QStringLiteral("anim_menu_stay_open"), animMenuStayOpen);
     root.insert(QStringLiteral("todo_reminder_enabled"), todoReminderEnabled);
     root.insert(QStringLiteral("todo_reminder_lead_minutes"), todoReminderLeadMinutes);
     root.insert(QStringLiteral("todo_reminder_speak"), todoReminderSpeak);
@@ -361,6 +365,23 @@ Config Config::fromJson(const QJsonObject &obj) {
                 .left(500);
         if (cfg.menuEasterEggImageDir.isEmpty())
             cfg.menuEasterEggImageDir = QStringLiteral("assets/big_blue_fat_fish");
+        cfg.menuEasterEggTitle =
+            obj.value(QStringLiteral("menu_easter_egg_title")).toString().trimmed().left(40);
+        if (cfg.menuEasterEggTitle.isEmpty())
+            cfg.menuEasterEggTitle = QStringLiteral("厉害了我的鲸");
+        cfg.menuEasterEggHint =
+            obj.value(QStringLiteral("menu_easter_egg_hint")).toString().trimmed().left(20);
+        if (cfg.menuEasterEggHint.isEmpty())
+            cfg.menuEasterEggHint = QStringLiteral("请点击");
+        cfg.menuEasterEggAvatar = obj.value(QStringLiteral("menu_easter_egg_avatar"))
+                                      .toString()
+                                      .trimmed()
+                                      .left(500);
+        if (cfg.menuEasterEggAvatar.isEmpty())
+            cfg.menuEasterEggAvatar =
+                QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg");
+        cfg.animMenuStayOpen =
+            obj.value(QStringLiteral("anim_menu_stay_open")).toBool(false);
         cfg.autoUpdateEnabled = obj.value(QStringLiteral("auto_update_enabled")).toBool(false);
         cfg.onTop = obj.value(QStringLiteral("on_top")).toBool(true);
         cfg.autoHideFullscreen =

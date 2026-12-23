@@ -88,6 +88,11 @@ private:
     QDoubleSpinBox *m_menuOpacity = nullptr;
     QHash<QString, QLineEdit *> m_menuColorEdits;
     MenuLayoutEditor *m_menuEditor = nullptr;
+    // 彩蛋入口（M4-T29，旧版「菜单 · 外观 · 彩蛋入口」）：开关 / 标题 / 提示 / 头像。
+    QCheckBox *m_eggEnabled = nullptr;
+    QLineEdit *m_eggTitle = nullptr;
+    QLineEdit *m_eggHint = nullptr;
+    QLineEdit *m_eggAvatar = nullptr;
 
     // ---- Agent 联动（M4-T22）：表达风格 + 台词模式 + 自定义 Agent 列表 ----
     struct AgentRow {

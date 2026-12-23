@@ -101,6 +101,9 @@ public:
     /// 自动行为入口（待机掷骰内部调用；也供测试/后续菜单直接触发）。
     bool beginTurn();
     bool beginRandomAction();
+    /// 右键「播放动画」分类子菜单（M4-T29，旧版 build_animation_categories）：
+    /// 按素材名播放指定动画（待机/转向/移动/点击回应/随机动作全池查找）。
+    bool playAnimationByName(const QString &name);
     /// 文件投喂吃动画（M4-T10-5）：优先吃相关名（吃Token 等）→ 关键词 → 随机兜底。
     bool playEatingAnimation();
     /// 计划一次走动；`clipName` 空 = 从 move/ 池随机。空间不足/无素材/物理中返回 false。

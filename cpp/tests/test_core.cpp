@@ -28,6 +28,7 @@
 #include <limits>
 #include <memory>
 
+#include "core/AnimationMenu.h"
 #include "core/CharacterLibrary.h"
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
@@ -39,6 +40,7 @@
 #include "core/DshProtocol.h"
 #include "core/Feeding.h"
 #include "core/FileInterpret.h"
+#include "core/FunEntry.h"
 #include "core/LegacyConfigImport.h"
 #include "core/MemoryTrim.h"
 #include "core/Movement.h"
@@ -57,6 +59,7 @@
 #include "ui/TranslatePanel.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
+#include "ui/OjingjingMenuEntry.h"
 #include "ui/QuickChatBubble.h"
 #include "ui/SettingsDialog.h"
 #include "ui/SpeechBubble.h"
@@ -211,6 +214,8 @@ private slots:
     void windowBehaviorAndNotifications();
     // M4-T28 边缘探头（状态机 / 姿态几何 / 菜单与设置）
     void edgeProbeAndMenuSettings();
+    // M4-T29 彩蛋入口自定义 + 播放动画分类子菜单
+    void easterEggEntryAndAnimationMenu();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1108,7 +1113,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.23"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.24"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -4272,6 +4277,270 @@ void TestCore::edgeProbeAndMenuSettings() {
         QCOMPARE(window.height(), window.displayHeight());
         QCOMPARE(window.x(), avail.left() - bx);  // 身体贴回左缘（帧画布留有透明边）
         window.close();
+    }
+}
+
+void TestCore::easterEggEntryAndAnimationMenu() {
+    using namespace pet;
+
+    // ── 1) Config 新键：默认 / 往返 / 清洗 / 旧嵌套 dict 展平 / knownKeys ──
+    {
+        const Config defaults = Config::defaults();
+        QCOMPARE(defaults.menuEasterEggTitle, QStringLiteral("厉害了我的鲸"));
+        QCOMPARE(defaults.menuEasterEggHint, QStringLiteral("请点击"));
+        QCOMPARE(defaults.menuEasterEggAvatar,
+                 QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg"));
+        QVERIFY(defaults.menuEasterEggEnabled);
+        QVERIFY(!defaults.animMenuStayOpen);
+
+        Config cfg = defaults;
+        cfg.menuEasterEggEnabled = false;
+        cfg.menuEasterEggTitle = QStringLiteral("我的小鲸");
+        cfg.menuEasterEggHint = QStringLiteral("点我");
+        cfg.menuEasterEggAvatar = QStringLiteral("assets/custom/avatar.png");
+        cfg.menuEasterEggImageDir = QStringLiteral("assets/my_pool");
+        cfg.animMenuStayOpen = true;
+        const QJsonObject json = cfg.toJson();
+        QVERIFY(json.contains(QStringLiteral("menu_easter_egg_title")));
+        QVERIFY(json.contains(QStringLiteral("menu_easter_egg_hint")));
+        QVERIFY(json.contains(QStringLiteral("menu_easter_egg_avatar")));
+        QVERIFY(json.contains(QStringLiteral("anim_menu_stay_open")));
+        const Config back = Config::fromJson(json);
+        QVERIFY(!back.menuEasterEggEnabled);
+        QCOMPARE(back.menuEasterEggTitle, QStringLiteral("我的小鲸"));
+        QCOMPARE(back.menuEasterEggHint, QStringLiteral("点我"));
+        QCOMPARE(back.menuEasterEggAvatar, QStringLiteral("assets/custom/avatar.png"));
+        QCOMPARE(back.menuEasterEggImageDir, QStringLiteral("assets/my_pool"));
+        QVERIFY(back.animMenuStayOpen);
+
+        // 脏值：空白回落默认、超长截断、非布尔取默认。
+        const QString longHint = QStringLiteral("示").repeated(30);
+        const Config clean = Config::fromJson(QJsonObject{
+            {QStringLiteral("menu_easter_egg_title"), QStringLiteral("  ")},
+            {QStringLiteral("menu_easter_egg_hint"), longHint},
+            {QStringLiteral("menu_easter_egg_avatar"), QStringLiteral("   ")},
+            {QStringLiteral("anim_menu_stay_open"), QStringLiteral("yes")}});
+        QCOMPARE(clean.menuEasterEggTitle, QStringLiteral("厉害了我的鲸"));
+        QCOMPARE(clean.menuEasterEggHint, longHint.left(20));
+        QCOMPARE(clean.menuEasterEggAvatar,
+                 QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg"));
+        QVERIFY(!clean.animMenuStayOpen);
+
+        const QStringList keys = legacy::knownKeys();
+        for (const QString &key :
+             {QStringLiteral("menu_easter_egg_title"), QStringLiteral("menu_easter_egg_hint"),
+              QStringLiteral("menu_easter_egg_avatar"), QStringLiteral("anim_menu_stay_open")})
+            QVERIFY2(keys.contains(key), qPrintable(key));
+        QCOMPARE(keys.size(), defaults.toJson().size());
+
+        // 旧版嵌套 dict menu_easter_egg 展平（enabled/title/hint/avatar/image_dir）。
+        const QJsonObject legacyRoot{
+            {QStringLiteral("menu_easter_egg"),
+             QJsonObject{{QStringLiteral("enabled"), false},
+                         {QStringLiteral("title"), QStringLiteral("旧标题")},
+                         {QStringLiteral("hint"), QStringLiteral("点这里")},
+                         {QStringLiteral("avatar"), QStringLiteral("assets/old.jpg")},
+                         {QStringLiteral("image_dir"), QStringLiteral("assets/old_pool")}}}};
+        const Config imported = legacy::importConfig(legacyRoot);
+        QVERIFY(!imported.menuEasterEggEnabled);
+        QCOMPARE(imported.menuEasterEggTitle, QStringLiteral("旧标题"));
+        QCOMPARE(imported.menuEasterEggHint, QStringLiteral("点这里"));
+        QCOMPARE(imported.menuEasterEggAvatar, QStringLiteral("assets/old.jpg"));
+        QCOMPARE(imported.menuEasterEggImageDir, QStringLiteral("assets/old_pool"));
+
+        // 平铺键优先于嵌套 dict。
+        const QJsonObject flatWins{
+            {QStringLiteral("menu_easter_egg_title"), QStringLiteral("平铺标题")},
+            {QStringLiteral("menu_easter_egg"),
+             QJsonObject{{QStringLiteral("title"), QStringLiteral("嵌套标题")}}}};
+        QCOMPARE(legacy::importConfig(flatWins).menuEasterEggTitle, QStringLiteral("平铺标题"));
+    }
+
+    // ── 2) 素材路径解析（core/FunEntry）──
+    {
+        const QString assets = QDir::cleanPath(
+            QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets")));
+        const QDir assetsDir(assets);
+        const QString builtinAvatar = funentry::builtinAvatarPath(assets);
+        QVERIFY(QFileInfo::exists(builtinAvatar));
+        QCOMPARE(builtinAvatar, assetsDir.filePath(QStringLiteral("big_blue_fat_fish/ojingjing.jpg")));
+        QCOMPARE(funentry::resolveFunAsset(QString(), assets, builtinAvatar), builtinAvatar);
+        QCOMPARE(funentry::resolveFunAsset(QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg"),
+                                           assets, builtinAvatar),
+                 builtinAvatar);
+        QCOMPARE(funentry::resolveFunAsset(builtinAvatar, assets, QStringLiteral("fallback")),
+                 builtinAvatar);
+        QCOMPARE(funentry::resolveFunAsset(QStringLiteral("/no/such/avatar.png"), assets,
+                                           builtinAvatar),
+                 builtinAvatar);
+        QCOMPARE(funentry::resolveFunAsset(QStringLiteral("missing.png"), assets, builtinAvatar),
+                 builtinAvatar);
+
+        const QString builtinPool = assetsDir.filePath(QStringLiteral("big_blue_fat_fish"));
+        QCOMPARE(funentry::resolveImageDir(QString(), assets), builtinPool);
+        QCOMPARE(funentry::resolveImageDir(QStringLiteral("assets/big_blue_fat_fish"), assets),
+                 builtinPool);
+        QCOMPARE(funentry::resolveImageDir(QStringLiteral("does_not_exist"), assets), builtinPool);
+        QCOMPARE(funentry::resolveImageDir(QStringLiteral("big_blue_fat_fish"), assets), builtinPool);
+    }
+
+    // ── 3) 随机动作分组（core/AnimationMenu，旧版 group_animation_entries）──
+    {
+        QStringList shortList;
+        for (int i = 0; i < 10; ++i)
+            shortList << QStringLiteral("吃%1").arg(i);
+        QVERIFY(animmenu::groupRandomActions(shortList).isEmpty());
+
+        QStringList names;
+        for (int i = 0; i < 8; ++i)
+            names << QStringLiteral("吃%1").arg(i);
+        for (int i = 0; i < 5; ++i)
+            names << QStringLiteral("原地%1").arg(i);
+        for (int i = 0; i < 4; ++i)
+            names << QStringLiteral("放%1").arg(i);
+        for (int i = 0; i < 3; ++i)
+            names << QStringLiteral("余额-%1").arg(i);
+        for (const QString &odd : {QStringLiteral("甲"), QStringLiteral("乙"), QStringLiteral("丙"),
+                                   QStringLiteral("丁"), QStringLiteral("戊")})
+            names << odd;
+        QCOMPARE(names.size(), 25);
+        const QVector<animmenu::Group> groups = animmenu::groupRandomActions(names);
+        QCOMPARE(groups.size(), 5);
+        QCOMPARE(groups.at(0).label, QStringLiteral("吃"));
+        QCOMPARE(groups.at(0).names.size(), 8);
+        QCOMPARE(groups.at(1).label, QStringLiteral("原地"));
+        QCOMPARE(groups.at(1).names.size(), 5);
+        QCOMPARE(groups.at(2).label, QStringLiteral("放"));
+        QCOMPARE(groups.at(2).names.size(), 4);
+        QCOMPARE(groups.at(3).label, QStringLiteral("余额"));
+        QCOMPARE(groups.at(3).names.size(), 3);
+        QCOMPARE(groups.at(4).label, QStringLiteral("更多"));
+        QCOMPARE(groups.at(4).names.last(), QStringLiteral("戊"));
+        int total = 0;
+        for (const animmenu::Group &group : groups)
+            total += group.names.size();
+        QCOMPARE(total, names.size());
+
+        // 整份清单都在同一族 → 不分组。
+        QStringList single;
+        for (int i = 0; i < 30; ++i)
+            single << QStringLiteral("吃%1").arg(i);
+        QVERIFY(animmenu::groupRandomActions(single).isEmpty());
+    }
+
+    // ── 4) 彩蛋入口控件（ui/OjingjingMenuEntry）──
+    {
+        const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        const QString avatar = funentry::builtinAvatarPath(assets);
+        const QFont font;
+        OjingjingMenuEntry entry(QStringLiteral("厉害了我的鲸"), QStringLiteral("请点击"), avatar,
+                                 QColor(QStringLiteral("#3d4350")),
+                                 QColor(QStringLiteral("#e8f0ff")), font);
+        QCOMPARE(entry.sizeHint(), QSize(224, 39));
+        QVERIFY(entry.hasAvatar());
+        QCOMPARE(entry.titleText(), QStringLiteral("厉害了我的鲸"));
+        QCOMPARE(entry.hintText(), QStringLiteral("请点击"));
+        entry.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&entry));
+        QSignalSpy spy(&entry, &OjingjingMenuEntry::activated);
+        QTest::mouseClick(&entry, Qt::LeftButton, Qt::NoModifier, QPoint(50, 20));
+        QCOMPARE(spy.count(), 1);
+        entry.close();
+
+        OjingjingMenuEntry fallback(QStringLiteral("   "), QStringLiteral("  "),
+                                    QStringLiteral("/no/such/avatar.png"),
+                                    QColor(QStringLiteral("#ffffff")),
+                                    QColor(QStringLiteral("#333333")), font);
+        QCOMPARE(fallback.titleText(), QStringLiteral("厉害了我的鲸"));
+        QCOMPARE(fallback.hintText(), QStringLiteral("请点击"));
+        QVERIFY(!fallback.hasAvatar());
+
+        OjingjingMenuEntry clipped(QStringLiteral("标").repeated(60),
+                                   QStringLiteral("示").repeated(30), avatar,
+                                   QColor(QStringLiteral("#ffffff")),
+                                   QColor(QStringLiteral("#333333")), font);
+        QCOMPARE(clipped.titleText().size(), 40);
+        QCOMPARE(clipped.hintText().size(), 20);
+    }
+
+    // ── 5) PetWindow::playAnimationByName（分类子菜单叶子播放）──
+    {
+        const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        PetWindow window(assets);
+        Config wcfg = Config::defaults();
+        wcfg.clickSoundEnabled = false;
+        wcfg.selfTalkEnabled = false;
+        wcfg.dragPhysics = false;
+        window.applyConfig(wcfg);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        QVERIFY(!window.library().randomClips().isEmpty());
+        const CharacterClip actClip = window.library().randomClips().first();
+        QVERIFY(window.playAnimationByName(actClip.name));
+        QCOMPARE(window.mode(), PetWindow::Mode::Action);
+        QVERIFY(!window.playAnimationByName(QStringLiteral("__no_such_clip__")));
+
+        if (!window.library().turnClips().isEmpty()) {
+            const CharacterClip turn = window.library().turnClips().first();
+            QVERIFY(window.playAnimationByName(turn.name));
+            QCOMPARE(window.mode(), PetWindow::Mode::Turn);
+        }
+        if (!window.library().clickClips().isEmpty()) {
+            const CharacterClip click = window.library().clickClips().first();
+            QVERIFY(window.playAnimationByName(click.name));
+            QCOMPARE(window.mode(), PetWindow::Mode::Click);
+            QVERIFY(window.clickGateActive());
+        }
+        const CharacterClip idle = window.library().idleClip();
+        QVERIFY(!idle.name.isEmpty());
+        QVERIFY(window.playAnimationByName(idle.name));
+        QCOMPARE(window.mode(), PetWindow::Mode::Idle);
+        QVERIFY(!window.clickGateActive());
+        window.close();
+    }
+
+    // ── 6) 设置「菜单 · 彩蛋入口」卡片 ──
+    {
+        const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        Config initial = Config::defaults();
+        SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                              assets, initial);
+        auto *enabled = dialog.findChild<QCheckBox *>(QStringLiteral("eggEnabled"));
+        auto *title = dialog.findChild<QLineEdit *>(QStringLiteral("eggTitleEdit"));
+        auto *hint = dialog.findChild<QLineEdit *>(QStringLiteral("eggHintEdit"));
+        auto *avatar = dialog.findChild<QLineEdit *>(QStringLiteral("eggAvatarEdit"));
+        auto *dir = dialog.findChild<QLineEdit *>(QStringLiteral("eggImageDirEdit"));
+        QVERIFY(enabled != nullptr && title != nullptr && hint != nullptr && avatar != nullptr &&
+                dir != nullptr);
+        QVERIFY(enabled->isChecked());
+        QCOMPARE(title->text(), QStringLiteral("厉害了我的鲸"));
+        QCOMPARE(hint->text(), QStringLiteral("请点击"));
+        QCOMPARE(avatar->text(), QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg"));
+        QCOMPARE(dir->text(), QStringLiteral("assets/big_blue_fat_fish"));
+        enabled->setChecked(false);
+        QVERIFY(!title->isEnabled());
+        enabled->setChecked(true);
+        QVERIFY(title->isEnabled());
+        title->setText(QStringLiteral("  可爱鲸  "));
+        hint->setText(QStringLiteral("点我"));
+        avatar->setText(QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg"));
+        dir->setText(QStringLiteral("assets/my_pool"));
+        Config captured;
+        bool called = false;
+        QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                         [&](const Config &out) {
+                             captured = out;
+                             called = true;
+                         });
+        dialog.accept();
+        QVERIFY(called);
+        QVERIFY(captured.menuEasterEggEnabled);
+        QCOMPARE(captured.menuEasterEggTitle, QStringLiteral("可爱鲸"));
+        QCOMPARE(captured.menuEasterEggHint, QStringLiteral("点我"));
+        QCOMPARE(captured.menuEasterEggAvatar,
+                 QStringLiteral("assets/big_blue_fat_fish/ojingjing.jpg"));
+        QCOMPARE(captured.menuEasterEggImageDir, QStringLiteral("assets/my_pool"));
     }
 }
 

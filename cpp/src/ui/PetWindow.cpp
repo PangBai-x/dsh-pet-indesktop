@@ -24,15 +24,18 @@
 #include <QStyle>
 #include <QStyleOption>
 #include <QTimer>
+#include <QWidgetAction>
 
 #include <cmath>
 #include <functional>
 
 #include "core/AgentLink.h"
+#include "core/AnimationMenu.h"
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
 #include "core/EdgeProbe.h"
 #include "core/Feeding.h"
+#include "core/FunEntry.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Physics.h"
@@ -41,6 +44,7 @@
 #include "platform/AutoStart.h"
 #include "platform/CaptureExclusion.h"
 #include "platform/SoundPlayer.h"
+#include "ui/OjingjingMenuEntry.h"
 #include "ui/SpeechBubble.h"
 #include "ui/UiTheme.h"
 
@@ -52,6 +56,35 @@ constexpr int kCornerMarginY = 96;
 constexpr int kDragThreshold = 5;
 constexpr int kHeadTopY = 60;  // 画布坐标（640×360）；manifest 缺失时的气泡锚点
 constexpr int kPhysicsTickMs = 16;
+
+/// 动画叶子菜单（M4-T29，旧版 anim_menu_stay_open）：stayOpen 时点击带
+/// animStayOpen 属性的叶子只触发动作、不收起菜单（可连点多个动作连播）。
+class AnimMenu : public QMenu {
+public:
+    explicit AnimMenu(QWidget *parent = nullptr) : QMenu(parent) {}
+    bool stayOpen = false;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if (stayOpen && event->button() == Qt::LeftButton) {
+            QAction *act = actionAt(event->pos());
+            if (act != nullptr && act->isEnabled() && !act->isSeparator() &&
+                act->menu() == nullptr && act->property("animStayOpen").toBool()) {
+                act->trigger();
+                event->accept();
+                return;
+            }
+        }
+        QMenu::mouseReleaseEvent(event);
+    }
+};
+
+QStringList clipNames(const QList<CharacterClip> &clips) {
+    QStringList names;
+    for (const CharacterClip &clip : clips)
+        names.append(clip.name);
+    return names;
+}
 
 }  // namespace
 
@@ -713,6 +746,72 @@ bool PetWindow::beginRandomAction() {
         return false;
     m_lastAnim = clip.name;
     return true;
+}
+
+bool PetWindow::playAnimationByName(const QString &name) {
+    if (name.isEmpty())
+        return false;
+    if (m_dragging || m_mode == Mode::Drag || m_mode == Mode::Thrown)
+        return false;
+    if (m_edgeProbe.active() || m_probeWindowActive) {
+        m_edgeProbe.reset();
+        applyProbePose();
+    }
+    m_movePlan.active = false;
+    m_idleTimer->stop();
+    // 手动切换动画即打断进行中的点击回应：清掉点击门禁（点击回应分支下面重设）。
+    m_clickReactionActive = false;
+    m_clickBubbleActive = false;
+
+    // 待机（单素材）：同素材续播只重开掷骰计时。
+    const CharacterClip idle = m_library.idleClip();
+    if (!idle.name.isEmpty() && idle.name == name) {
+        if (m_mode != Mode::Idle || m_currentClipPath != idle.path ||
+            !m_player->isPlaying()) {
+            if (!playClip(idle.path, /*loop=*/true, Mode::Idle))
+                return false;
+        }
+        m_lastAnim = name;
+        rescheduleIdleRollFromCurrent();
+        return true;
+    }
+    // 转向：播完才翻朝向（走既有 onClipFinished 收口）。
+    for (const CharacterClip &clip : m_library.turnClips()) {
+        if (clip.name != name)
+            continue;
+        if (!playClip(clip.path, /*loop=*/false, Mode::Turn))
+            return false;
+        m_lastAnim = name;
+        return true;
+    }
+    // 点击回应：置点击门禁（与点击互动同口径）。
+    for (const CharacterClip &clip : m_library.clickClips()) {
+        if (clip.name != name)
+            continue;
+        m_clickReactionActive = true;
+        m_clickBubbleActive = false;
+        if (!playClip(clip.path, /*loop=*/false, Mode::Click)) {
+            m_clickReactionActive = false;
+            return false;
+        }
+        m_lastAnim = name;
+        return true;
+    }
+    // 随机动作。
+    for (const CharacterClip &clip : m_library.randomClips()) {
+        if (clip.name != name)
+            continue;
+        if (!playClip(clip.path, /*loop=*/false, Mode::Action))
+            return false;
+        m_lastAnim = name;
+        return true;
+    }
+    // 移动：走既有 beginMove（空间/朝向/步幅量化都在里面）。
+    for (const CharacterClip &clip : m_library.moveClips()) {
+        if (clip.name == name)
+            return beginMove(name);
+    }
+    return false;
 }
 
 bool PetWindow::playEatingAnimation() {
@@ -1659,9 +1758,40 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         [&](QMenu *target, const menulayout::Node &node) -> QAction * {
         const QString &id = node.id;
         if (id == QLatin1String("ojingjing")) {
-            QAction *act = target->addAction(displayText(node, QStringLiteral("厉害了我的鲸")));
-            connect(act, &QAction::triggered, this, &PetWindow::funImagesRequested);
-            return act;
+            // 彩蛋入口（M4-T29，旧版 fun_entry.OjingjingMenuEntry）：圆形头像 + 标题
+            // + 右侧「请点击」提示的 QWidgetAction；标题/提示/头像可配置，enabled 关
+            // 时本项已从 available 里剔除。
+            const QString avatar = funentry::resolveFunAsset(
+                m_cfg.menuEasterEggAvatar, m_assetsDir,
+                funentry::builtinAvatarPath(m_assetsDir));
+            const QString title =
+                node.alias.isEmpty() ? m_cfg.menuEasterEggTitle : node.alias;
+            const bool dark = appearance.theme == QLatin1String("dark") ||
+                              (appearance.theme == QLatin1String("system") && systemDark);
+            QColor foreground;
+            QColor hover;
+            if (appearance.theme == QLatin1String("theme")) {
+                foreground = QColor(QStringLiteral("#3d4350"));
+                hover = QColor(theme.accentSoft);
+            } else {
+                foreground =
+                    QColor(dark ? appearance.darkForeground : appearance.lightForeground);
+                hover = QColor(dark ? appearance.darkHover : appearance.lightHover);
+            }
+            auto *action = new QWidgetAction(target);
+            action->setText(title);
+            auto *entry = new OjingjingMenuEntry(title, m_cfg.menuEasterEggHint, avatar,
+                                                 foreground, hover, target->font(), target);
+            action->setDefaultWidget(entry);
+            connect(entry, &OjingjingMenuEntry::activated, this, [this, &menu]() {
+                // 等菜单事件收尾后关菜单再弹趣图（旧版 defer_menu_callback 口径）。
+                QTimer::singleShot(0, &menu, [this, &menu]() {
+                    menu.close();
+                    emit funImagesRequested();
+                });
+            });
+            target->addAction(action);
+            return action;
         }
         if (id == QLatin1String("chat")) {
             QAction *act = target->addAction(displayText(node, QStringLiteral("AI 对话")));
@@ -1679,8 +1809,64 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             return act;
         }
         if (id == QLatin1String("animations_hub")) {
+            // 播放动画（M4-T29，旧版 build_animation_categories）：五类子菜单
+            // 待机/转向/移动/点击回应/随机动作；随机动作按前缀家族再分一层
+            // （旧版 group_animation_entries），叶子按素材名播放。
             QAction *act = target->addAction(displayText(node, QStringLiteral("播放动画")));
-            connect(act, &QAction::triggered, this, [this]() { beginRandomAction(); });
+            auto *sub = new AnimMenu(target);
+            sub->stayOpen = m_cfg.animMenuStayOpen;
+            sub->setFont(target->font());
+            auto addPlayLeaf = [this](AnimMenu *parentMenu, const QString &clipName) {
+                QAction *item = parentMenu->addAction(clipName);
+                if (m_cfg.animMenuStayOpen)
+                    item->setProperty("animStayOpen", true);
+                connect(item, &QAction::triggered, this,
+                        [this, clipName]() { playAnimationByName(clipName); });
+                return item;
+            };
+            auto addCategory = [&](const QString &label, const QStringList &names) {
+                if (names.isEmpty())
+                    return;
+                auto *category = new AnimMenu(sub);
+                category->stayOpen = m_cfg.animMenuStayOpen;
+                category->setFont(target->font());
+                for (const QString &name : names)
+                    addPlayLeaf(category, name);
+                QAction *catAct = sub->addMenu(category);
+                catAct->setText(label);
+            };
+            if (!m_library.idleClip().name.isEmpty())
+                addCategory(QStringLiteral("待机"), {m_library.idleClip().name});
+            addCategory(QStringLiteral("转向"), clipNames(m_library.turnClips()));
+            addCategory(QStringLiteral("移动"), clipNames(m_library.moveClips()));
+            addCategory(QStringLiteral("点击回应"), clipNames(m_library.clickClips()));
+            const QStringList acts = clipNames(m_library.randomClips());
+            if (!acts.isEmpty()) {
+                const QVector<animmenu::Group> groups = animmenu::groupRandomActions(acts);
+                if (groups.isEmpty()) {
+                    addCategory(QStringLiteral("随机动作"), acts);
+                } else {
+                    auto *root = new AnimMenu(sub);
+                    root->stayOpen = m_cfg.animMenuStayOpen;
+                    root->setFont(target->font());
+                    for (const animmenu::Group &group : groups) {
+                        auto *family = new AnimMenu(root);
+                        family->stayOpen = m_cfg.animMenuStayOpen;
+                        family->setFont(target->font());
+                        for (const QString &name : group.names)
+                            addPlayLeaf(family, name);
+                        QAction *familyAct = root->addMenu(family);
+                        familyAct->setText(group.label);
+                    }
+                    QAction *rootAct = sub->addMenu(root);
+                    rootAct->setText(QStringLiteral("随机动作"));
+                }
+            }
+            if (sub->actions().isEmpty()) {
+                QAction *empty = sub->addAction(QStringLiteral("（没有可用动画）"));
+                empty->setEnabled(false);
+            }
+            attachSubmenu(act, sub);
             return act;
         }
         if (id == QLatin1String("character")) {
