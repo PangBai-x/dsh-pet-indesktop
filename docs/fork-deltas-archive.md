@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 282 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 283 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -295,6 +295,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T20——截图翻译（4.4.115） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.115 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T21——菜单布局编辑器 + 菜单外观（4.4.116） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.116 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T22——台词模式（表达风格）+ Agent 联动本地事件闭环（4.4.117） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.117 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T23——播放速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口（4.4.118） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.118 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2126,6 +2127,20 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_agent_link` +4（14→18 passed）：`agentLinkConfigClean`、`normalizeEventStateMap`、`eventMonitorTailsDshAndCustom`（真实临时文件：历史不回放/DSH AgentStatus working→idle 边沿/自定义显式 state+tool/Stop 事件→attention/半行缓冲/未知事件忽略/停止）、`personaPhrasesBasics`（预设 28 键×3 变体/渲染/轮换/双层与扁平路由/custom 未命中回落/清洗上限/迁移幂等）；`test_core` +2（54→56 passed）：`configDialogueAndAgentLinkRoundTrip`（往返/旧形状迁移/退役键/knownKeys）、`settingsDialogAgentPage`（模式下拉+JSON 编辑+DSH 开关+自定义行保存与清洗、未改台词不误清空）。
 - **验证**：全量 Release 编译零错；十一套测试 **56/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.17 断言同步）；离屏截图自检「Agent 联动」页通过；打包自检 **99 PASS**（deploy-next 隔离目录：旧实例运行中锁住 deploy/ exe 与 DLL，新版部署在 `cpp/build/deploy-next`、安装包 `whale-pet-cpp-0.15.17-setup.exe` 108.1 MB、部署 157.7 MB）。
 - **版本/文档**：`4.4.116`→`4.4.117`（C++ `0.15.16`→`0.15.17`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.117。**已知限制**：Claude Code hooks 注入、Cursor transcript 直读、OpenCode SQLite 直读、DSH 插件安装/卸载与端口探活（offline 判定）、交互回写均未移植（config 里 claude/cursor/opencode 开关保留不生效）；呈现只做状态边沿（thinking/start/attention/error/done.success），未做旧版工具级过程汇报/审批提问带工具与问题正文/模型访问与 LLM 错误细分/bridge 安装事件/60s 同文案节流与沉睡恢复细腻逻辑；DshStateConverger 的写者 liveness（retireScope）未接进程探活；旧版「台词模式」相关的事件专属文案编辑网格/模板导出仅以 JSON 编辑框等价替代。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T23——播放速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口（4.4.118）**。用户口径：「继续」（缺口清单第 6 项「菜单现行项的小缺口」+ 拖拽输入细项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `build_speed_menu` / `build_size_menu` / `open_deepseek_web` 与 `playback_speed` / `scale` / `lock_position` / `shift_drag` / `drop_gravity` / `slingshot_enabled` 六个现行配置键。
+
+- **播放速率 `playback_speed`**：Config 新字段 `playbackSpeed`（默认 1.0；读入 clamp 0.1–8.0，非有限回落 1.0）；`ClipPlayer::setSpeed` 实时改帧间隔（`intervalMs = 1000/(fps×speed)`，≥1ms，播放中 `setInterval` 立即生效；`speed()` 访问器；非法/≤0 归一 1.0、上限 8.0）；`PetWindow::applyConfig` 每次同步到播放器；右键「播放速率」子菜单 1.0x–2.0x 每 0.1 一档单选（旧版 `build_speed_menu` 逐字 `%.1fx`，当前值打勾）；设置「桌宠行为 → 动画与移动」下拉（0.5/0.75/1.0/1.25/1.5/2.0/3.0/4.0，配置为列表外值则追加保留当前值）。
+- **大小 `scale`**：Config 新字段 `scale`（默认 0.72，clamp 0.1–4.0，非有限回落 0.72）；`PetWindow` 去掉固定 640×360×0.72 显示常量，改 `displayWidth()/displayHeight()` 按 `m_scale` 计算 + `setPetScale()`（旧版 `change_scale` 口径：脚底不动 = 底边中心锚定，可见时 `move` 保持；同值 early-return）；`applyConfig` 应用大小（并在 `lock_position` 生效时结束进行中的拖动/瞄准）；`moveSpace` 身体框、走动步幅 `stride`、气泡锚点 `headTop` 全部改用 `m_scale`（点击命中 `alphaHit` 本就按窗口比例换算，自适应）；右键「大小」子菜单四档（0.5 / 0.72 / 0.85 / 1.0 → 320px / 461px / 544px / 640px，旧版 `build_size_menu`）；设置「显示」加「桌宠大小」下拉。
+- **拖拽输入开关**：`lock_position`（按下只记点击候选 `m_clickOnlyPress`，不进入拖动；松手仍走 `triggerClickReaction`；生效时结束进行中的拖动/瞄准）；`shift_drag`（越过阈值时未按 Shift → 取消本次拖动尝试回待机，松手不触发点击；按住 Shift 正常拖动）；`drop_gravity`（非贴地低速松手零初速 `startThrow(0,0)` 受重力落地；`dragPhysics` 开/关两路都生效，贴地不触发；`isAtGround()` 贴屏幕可用区底边判定）；`slingshot_enabled`（关闭时 `enterSlingshot` 直接拒绝，拖拽中右键不进瞄准、不弹菜单）。设置「拖拽与弹射」加四个勾选（静止放手下落 / 弹弓弹射 / 锁定位置 / SHIFT+左键拖动）。
+- **DeepSeek 网页入口 `deepseek_web`**：`MenuLayout` 注册「打开网页版 DeepSeek」，默认模板 `tools_help` 子菜单首位（对齐旧版 modern-default-v1：deepseek_web、check_update、github_project）；`PetWindow` 发 `deepseekWebRequested` → AppController `QDesktopServices::openUrl("https://chat.deepseek.com/")`。
+- **默认菜单模板**：`defaultNodes` 在 `character` 后插入 `playback_speed`、`size`（旧版模板位置）；新注册动作随 resolve 的「后来新增默认动作补回」对旧用户覆写自动补回。
+- **AppController**：菜单播放速率/大小信号 → 改配置 → 落盘 → `applySettings`；`applySettings` 在 `applyConfig` 后补写窗口位置（缩放导致 `setPetScale` 内部 `move` 后位置要落盘，否则下次重启回旧坐标）。
+- **配置/导入**：`Config.h/.cpp` + 六键读写与归一（键名沿用旧版平铺键）；`LegacyConfigImport` knownKeys +6（`playback_speed` / `scale` / `lock_position` / `shift_drag` / `drop_gravity` / `slingshot_enabled`）。
+- **测试**：test_core +1（56→57 passed）：`animationSpeedScaleAndDragSwitches`（配置往返 + 脏值夹取/类型不对取默认；菜单注册、默认模板 character→playback_speed→size 顺序、tools_help 首项 deepseek_web；`ClipPlayer` 速率归一/上限/NaN；PetWindow 尺寸与底边中心锚定、applyConfig scale、锁定位置拖不动且松手点击、SHIFT 未按取消拖动与按住可拖、弹弓开关右键瞄准进不去、静止下落 Thrown→Idle 且贴地；设置页新字段保存带出）。
+- **验证**：全量 Release 编译零错；十一套测试 **57/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.18 断言同步）；`cpp/build/deploy` 直接换新 exe（运行中旧实例的 exe 先改名为 `whale-pet-cpp.exe.running`，新 exe 从 deploy-next 拷入；deploy 自检 **99 PASS**、日志版本 `0.15.18`）；安装包 `whale-pet-cpp-0.15.18-setup.exe` 108.1 MB（由 deploy-next 组装：安装包源目录用临时 iss 指向 deploy-next；deploy 与 deploy-next 内容一致，仅 exe 差异）；部署 157.7 MB。
+- **版本/文档**：`4.4.117`→`4.4.118`（C++ `0.15.17`→`0.15.18`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.118。**已知限制**：菜单/设置改播放速率与大小无实时预览；缩放时正在显示的气泡不重排（旧版 `bubble.reflow` 有，C++ 下次冒泡按新锚点）；`edge_probe`「边缘探头」仍未移植（菜单/设置暂无该项）；`drop_gravity` 未做悬空 clip 绑定（与 C++ 单窗口径一致，保持当前动画落地）；`playback_speed` 只改帧间隔，走动位移按帧数不走时间（旧版同口径）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

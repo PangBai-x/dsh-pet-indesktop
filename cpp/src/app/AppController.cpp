@@ -651,6 +651,27 @@ bool AppController::start() {
         QDesktopServices::openUrl(
             QUrl(QStringLiteral("https://github.com/PangBai-x/dsh-pet-indesktop")));
     });
+    connect(m_window, &PetWindow::deepseekWebRequested, this, []() {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://chat.deepseek.com/")));
+    });
+    // 右键「播放速率 / 大小」子菜单（M4-T23）：改配置 → 落盘 → 全链回放。
+    connect(m_window, &PetWindow::playbackSpeedChangeRequested, this,
+            [this](double speed) {
+                Config next = m_config.config();
+                next.playbackSpeed = qBound(0.1, speed, 8.0);
+                m_config.config() = next;
+                if (!m_config.save())
+                    qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+                applySettings(next);
+            });
+    connect(m_window, &PetWindow::scaleChangeRequested, this, [this](double scale) {
+        Config next = m_config.config();
+        next.scale = qBound(0.1, scale, 4.0);
+        m_config.config() = next;
+        if (!m_config.save())
+            qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+        applySettings(next);
+    });
     connect(m_window, &PetWindow::lookScreenRequested, this, &AppController::lookAtScreen);
     connect(m_window, &PetWindow::screenCaptureRequested, this,
             &AppController::screenCaptureAsk);
@@ -1108,6 +1129,12 @@ void AppController::applySettings(const Config &cfg) {
         m_chat->applyTheme(currentTheme());
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
+    // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。
+    if (m_window != nullptr && m_window->pos() != m_config.config().windowPos) {
+        m_config.config().windowPos = m_window->pos();
+        if (!m_config.save())
+            qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+    }
     applyAgentLinkConfig();  // Agent 联动（M4-T22）：开关/自定义列表即时生效
     if (m_dsh != nullptr) {
         const bool nowEnabled = next.dshEnabled && next.chatEnabled;

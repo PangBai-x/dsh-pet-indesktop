@@ -194,6 +194,8 @@ private slots:
     // M4-T22 台词模式 + Agent 联动配置/设置页
     void configDialogueAndAgentLinkRoundTrip();
     void settingsDialogAgentPage();
+    // M4-T23 动画速率 / 大小 / 拖拽输入开关 / DeepSeek 网页入口
+    void animationSpeedScaleAndDragSwitches();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1091,7 +1093,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.17"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.18"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3160,6 +3162,252 @@ void TestCore::settingsDialogAgentPage() {
     QCOMPARE(captured2.dialoguePhrases.value(QStringLiteral("global")).toObject()
                  .value(QStringLiteral("start")).toArray().at(0).toString(),
              QStringLiteral("x"));
+}
+
+
+void TestCore::animationSpeedScaleAndDragSwitches() {
+    // ── 1) 配置往返 + 脏值归一（M4-T23，旧版键 playback_speed / scale /
+    //       lock_position / shift_drag / drop_gravity / slingshot_enabled）──
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QCOMPARE(store.config().playbackSpeed, 1.0);
+        QCOMPARE(store.config().scale, 0.72);
+        QVERIFY(!store.config().lockPosition);
+        QVERIFY(!store.config().shiftDrag);
+        QVERIFY(!store.config().dropGravity);
+        QVERIFY(store.config().slingshotEnabled);
+        store.config().playbackSpeed = 1.5;
+        store.config().scale = 0.85;
+        store.config().lockPosition = true;
+        store.config().shiftDrag = true;
+        store.config().dropGravity = true;
+        store.config().slingshotEnabled = false;
+        QVERIFY(store.save());
+    }
+    {
+        pet::ConfigStore reloaded(tmp.path());
+        QVERIFY(reloaded.load());
+        QCOMPARE(reloaded.config().playbackSpeed, 1.5);
+        QCOMPARE(reloaded.config().scale, 0.85);
+        QVERIFY(reloaded.config().lockPosition);
+        QVERIFY(reloaded.config().shiftDrag);
+        QVERIFY(reloaded.config().dropGravity);
+        QVERIFY(!reloaded.config().slingshotEnabled);
+    }
+    const QJsonObject dirty{{QStringLiteral("playback_speed"), 99.0},
+                            {QStringLiteral("scale"), 0.0},
+                            {QStringLiteral("lock_position"), QStringLiteral("yes")},
+                            {QStringLiteral("slingshot_enabled"), 0}};
+    const pet::Config cfgDirty = pet::Config::fromJson(dirty);
+    QCOMPARE(cfgDirty.playbackSpeed, 8.0);
+    QCOMPARE(cfgDirty.scale, 0.1);
+    QVERIFY(!cfgDirty.lockPosition);
+    QVERIFY(cfgDirty.slingshotEnabled);  // 类型不对取默认 true
+    const QJsonObject dirty2{{QStringLiteral("playback_speed"), QStringLiteral("fast")},
+                             {QStringLiteral("scale"), 9.0}};
+    const pet::Config cfgDirty2 = pet::Config::fromJson(dirty2);
+    QCOMPARE(cfgDirty2.playbackSpeed, 1.0);
+    QCOMPARE(cfgDirty2.scale, 4.0);
+
+    // ── 2) 菜单动作注册 / 默认模板（旧版 modern-default-v1 位置）──
+    {
+        using namespace pet::menulayout;
+        QVERIFY(registeredIds().contains(QStringLiteral("playback_speed")));
+        QVERIFY(registeredIds().contains(QStringLiteral("size")));
+        QVERIFY(registeredIds().contains(QStringLiteral("deepseek_web")));
+        QCOMPARE(defaultLabel(QStringLiteral("playback_speed")), QStringLiteral("播放速率"));
+        QCOMPARE(defaultLabel(QStringLiteral("size")), QStringLiteral("大小"));
+        QCOMPARE(defaultLabel(QStringLiteral("deepseek_web")),
+                 QStringLiteral("打开网页版 DeepSeek"));
+        const QList<Node> defs = defaultNodes();
+        int idxAnim = -1, idxChar = -1, idxSpeed = -1, idxSize = -1;
+        bool toolsOk = false;
+        for (int i = 0; i < defs.size(); ++i) {
+            const Node &n = defs.at(i);
+            if (n.id == QLatin1String("animations_hub"))
+                idxAnim = i;
+            if (n.id == QLatin1String("character"))
+                idxChar = i;
+            if (n.id == QLatin1String("playback_speed"))
+                idxSpeed = i;
+            if (n.id == QLatin1String("size"))
+                idxSize = i;
+            if (n.id == QLatin1String("tools_help")) {
+                toolsOk = n.children.size() >= 3 &&
+                          n.children.first().id == QLatin1String("deepseek_web") &&
+                          n.children.at(1).id == QLatin1String("check_update") &&
+                          n.children.at(2).id == QLatin1String("github_project");
+            }
+        }
+        QVERIFY(idxAnim >= 0 && idxChar == idxAnim + 1);
+        QCOMPARE(idxSpeed, idxChar + 1);
+        QCOMPARE(idxSize, idxSpeed + 1);
+        QVERIFY(toolsOk);
+    }
+
+    // ── 3) ClipPlayer 播放速率归一 ──
+    {
+        pet::ClipPlayer player;
+        player.setSpeed(2.5);
+        QCOMPARE(player.speed(), 2.5);
+        player.setSpeed(0.0);
+        QCOMPARE(player.speed(), 1.0);
+        player.setSpeed(std::numeric_limits<double>::quiet_NaN());
+        QCOMPARE(player.speed(), 1.0);
+        player.setSpeed(100.0);
+        QCOMPARE(player.speed(), 8.0);
+        player.setSpeed(0.5);
+        QCOMPARE(player.speed(), 0.5);
+    }
+
+    // ── 4) PetWindow：大小 / 锁定位置 / SHIFT 拖拽 / 弹弓开关 / 静止下落 ──
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = false;
+    window.applyConfig(cfg);
+    QCOMPARE(window.petScale(), 0.72);
+    QCOMPARE(window.size(), QSize(461, 259));
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.animationReady(), 5000);
+
+    // 大小：脚底（底边中心）锚定，窗口尺寸按 640×360 × scale。
+    window.move(100, 80);
+    const int oldCenterX = 100 + window.width() / 2;
+    const int oldBottom = 80 + window.height();
+    window.setPetScale(1.0);
+    QCOMPARE(window.width(), 640);
+    QCOMPARE(window.height(), 360);
+    QCOMPARE(window.x() + window.width() / 2, oldCenterX);
+    QCOMPARE(window.y() + window.height(), oldBottom);
+    cfg.scale = 0.5;
+    window.applyConfig(cfg);
+    QCOMPARE(window.size(), QSize(320, 180));
+    cfg.scale = 0.72;
+    window.applyConfig(cfg);
+    QCOMPARE(window.size(), QSize(461, 259));
+
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    QVERIFY(screen != nullptr);
+    const QRect avail = screen->availableGeometry();
+    auto centerPet = [&window, &avail]() {
+        window.move(avail.center() - QPoint(window.width() / 2, window.height() / 2));
+    };
+
+    // 锁定位置：拖不动，松手仍触发点击回应。
+    centerPet();
+    cfg.lockPosition = true;
+    window.applyConfig(cfg);
+    const QPoint lockedPos = window.pos();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230, 130));
+    QTest::mouseMove(&window, QPoint(300, 130));
+    QTest::mouseMove(&window, QPoint(400, 130));
+    QTest::qWait(40);
+    QCOMPARE(window.pos(), lockedPos);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(400, 130));
+    QVERIFY2(window.clickGateActive() || window.mode() == pet::PetWindow::Mode::Click,
+             "锁定位置时松手仍应触发点击回应");
+    QMetaObject::invokeMethod(&window, "onClipFinished", Qt::DirectConnection);
+    window.bubble()->dismiss();
+    QTest::qWait(30);
+    QVERIFY(!window.clickGateActive());
+
+    // SHIFT+左键拖动：未按 SHIFT 越过阈值 → 取消拖动，位置不变。
+    cfg.lockPosition = false;
+    cfg.shiftDrag = true;
+    window.applyConfig(cfg);
+    centerPet();
+    const QPoint shiftPos = window.pos();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230, 130));
+    QTest::mouseMove(&window, QPoint(260, 130));
+    QTest::qWait(30);
+    QCOMPARE(window.pos(), shiftPos);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(260, 130));
+    QTest::qWait(30);
+    QCOMPARE(window.pos(), shiftPos);
+
+    // 按住 SHIFT 再移动 → 正常拖动。
+    QTest::mousePress(&window, Qt::LeftButton, Qt::ShiftModifier, QPoint(230, 130));
+    {
+        QMouseEvent moveEvent(QEvent::MouseMove, QPointF(330, 130),
+                              QPointF(window.mapToGlobal(QPoint(330, 130))), Qt::NoButton,
+                              Qt::LeftButton, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(&window, &moveEvent);
+    }
+    QTest::qWait(40);
+    QVERIFY2(window.pos().x() > shiftPos.x(), "按住 SHIFT 移动应能拖动窗口");
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::ShiftModifier, QPoint(330, 130));
+    QTest::qWait(40);
+
+    // 弹弓开关：开启时拖拽中右键进瞄准（再右键取消）；关闭时进不了瞄准。
+    cfg.shiftDrag = false;
+    cfg.dragPhysics = true;
+    cfg.slingshotEnabled = true;
+    window.applyConfig(cfg);
+    centerPet();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230, 130));
+    QTest::mouseMove(&window, QPoint(280, 130));
+    QTest::qWait(30);
+    QTest::mousePress(&window, Qt::RightButton, Qt::NoModifier, QPoint(280, 130));
+    QVERIFY(window.slingshotAiming());
+    QTest::mousePress(&window, Qt::RightButton, Qt::NoModifier, QPoint(280, 130));
+    QVERIFY(!window.slingshotAiming());
+    cfg.slingshotEnabled = false;
+    window.applyConfig(cfg);
+    QTest::mousePress(&window, Qt::RightButton, Qt::NoModifier, QPoint(280, 130));
+    QVERIFY2(!window.slingshotAiming(), "弹弓关闭时拖拽中右键不应进入瞄准");
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(280, 130));
+    QTest::qWait(60);
+
+    // 静止放手下落：非贴地低速松手 → 零初速进入抛掷，落地回待机且贴地。
+    cfg.dragPhysics = false;
+    cfg.slingshotEnabled = true;
+    cfg.dropGravity = true;
+    window.applyConfig(cfg);
+    centerPet();
+    if (!window.isAtGround()) {
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(230, 130));
+        QTest::mouseMove(&window, QPoint(240, 130));
+        QTest::qWait(40);
+        QTest::mouseMove(&window, QPoint(250, 130));
+        QTest::qWait(40);
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(250, 130));
+        QCOMPARE(window.mode(), pet::PetWindow::Mode::Thrown);
+        QTRY_COMPARE_WITH_TIMEOUT(window.mode(), pet::PetWindow::Mode::Idle, 10000);
+        QVERIFY(window.isAtGround());
+    }
+    window.close();
+
+    // ── 5) 设置页：新字段随保存带出 ──
+    pet::Config base = pet::Config::defaults();
+    base.playbackSpeed = 1.5;
+    base.scale = 0.85;
+    base.lockPosition = true;
+    base.shiftDrag = true;
+    base.dropGravity = true;
+    base.slingshotEnabled = false;
+    pet::SettingsDialog dialog(
+        pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base);
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &out) {
+                         captured = out;
+                         called = true;
+                     });
+    dialog.accept();
+    QVERIFY(called);
+    QCOMPARE(captured.playbackSpeed, 1.5);
+    QCOMPARE(captured.scale, 0.85);
+    QVERIFY(captured.lockPosition);
+    QVERIFY(captured.shiftDrag);
+    QVERIFY(captured.dropGravity);
+    QVERIFY(!captured.slingshotEnabled);
 }
 
 QTEST_MAIN(TestCore)

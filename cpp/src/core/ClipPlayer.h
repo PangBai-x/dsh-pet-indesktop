@@ -33,6 +33,11 @@ public:
     bool playFile(const QString &path, bool loop, int frameLimit = 0,
                   QString *error = nullptr);
 
+    /// 播放速率倍率（M4-T23，旧版 playback_speed 口径：0.1–8.0，非有限/越界归一）。
+    /// 运行时改变立即生效（正在播放的帧间隔重算，素材本身不变）。
+    void setSpeed(double speed);
+    double speed() const { return m_speed; }
+
     /// 停止当前片段（幂等）。
     void stop();
 
@@ -57,12 +62,14 @@ private:
     struct Shared;
 
     void finishWorker();
+    int intervalMs() const;
 
     std::shared_ptr<Shared> m_state;
     std::thread m_worker;
     QTimer *m_timer = nullptr;
     bool m_loop = false;
     double m_fps = 24.0;
+    double m_speed = 1.0;
     QString m_path;
     media::ClipInfo m_info;
 };

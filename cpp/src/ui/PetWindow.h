@@ -86,6 +86,8 @@ public:
     bool clickGateActive() const { return m_clickReactionActive; }
     /// 触发一次点击回应（门禁生效/无点击素材时返回 false）。
     bool triggerClickReaction();
+    /// 窗口底边是否贴屏幕可用区底部（drop_gravity 贴地不触发下落）。
+    bool isAtGround() const;
 
     /// 自动行为入口（待机掷骰内部调用；也供测试/后续菜单直接触发）。
     bool beginTurn();
@@ -98,6 +100,14 @@ public:
     Mode mode() const { return m_mode; }
     /// 当前朝向："left"（原图）或 "right"（水平镜像）。
     QString facingName() const { return m_facing; }
+    /// 当前显示大小倍率 / 窗口像素尺寸（M4-T23，旧版 scale 口径）。
+    double petScale() const { return m_scale; }
+    int displayWidth() const;
+    int displayHeight() const;
+    /// 应用显示大小（旧版 change_scale 口径：脚底不动=底边中心锚定）。
+    void setPetScale(double scale);
+    /// 弹弓瞄准会话是否进行中（测试/菜单观察用）。
+    bool slingshotAiming() const { return m_slingAiming; }
     /// 自动自言自语是否已排程（定时器在跑）。
     bool selfTalkScheduled() const;
 
@@ -141,9 +151,13 @@ signals:
     void configToggled(const QString &key, bool value);
     /// 右键「切换角色」子菜单选中（旧版同款入口）。
     void characterSwitchRequested(const QString &characterId);
-    /// 右键「工具与帮助」：检查更新 / GitHub 项目页（旧版同款入口）。
+    /// 右键「工具与帮助」：打开网页版 DeepSeek / 检查更新 / GitHub 项目页（旧版同款入口）。
+    void deepseekWebRequested();
     void checkUpdateRequested();
     void githubProjectRequested();
+    /// 右键「播放速率 / 大小」子菜单（M4-T23，旧版 build_speed_menu / build_size_menu）。
+    void playbackSpeedChangeRequested(double speed);
+    void scaleChangeRequested(double scale);
     /// 文件拖到桌宠窗口上（M2b-2）：由控制器打开对话窗并按文本/图片分流。
     void filesDropped(const QStringList &paths);
     void clickReactionStarted(const QString &clipName);
@@ -247,6 +261,10 @@ private:
     /// 语音播放期间压低点击音效（duck）。
     bool m_audioDuck = false;
     bool m_dragMoved = false;
+    /// 锁定位置（M4-T23）：按下只记点击候选，不进入拖动；松手走点击回应。
+    bool m_clickOnlyPress = false;
+    /// 显示大小倍率（M4-T23，旧版 scale；默认 0.72 = 461×259）。
+    double m_scale = CharacterLibrary::kDefaultScale;
     QPoint m_dragOffset;
     QPoint m_pressGlobal;
 

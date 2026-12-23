@@ -49,13 +49,40 @@ constexpr int kDragThreshold = 5;
 constexpr int kHeadTopY = 60;  // 画布坐标（640×360）；manifest 缺失时的气泡锚点
 constexpr int kPhysicsTickMs = 16;
 
-int displayWidth() {
-    return qRound(CharacterLibrary::kCanvasWidth * CharacterLibrary::kDefaultScale);
-}
-int displayHeight() {
-    return qRound(CharacterLibrary::kCanvasHeight * CharacterLibrary::kDefaultScale);
-}
 }  // namespace
+
+int PetWindow::displayWidth() const {
+    return qRound(CharacterLibrary::kCanvasWidth * m_scale);
+}
+int PetWindow::displayHeight() const {
+    return qRound(CharacterLibrary::kCanvasHeight * m_scale);
+}
+
+void PetWindow::setPetScale(double scale) {
+    if (!qIsFinite(scale) || scale <= 0.0)
+        return;
+    scale = qBound(0.1, scale, 4.0);
+    if (std::abs(scale - m_scale) < 1e-6)
+        return;
+    // 旧版 change_scale 口径：保持角色脚底不动（这里取窗口底边中心，角色居中绘制）。
+    const int oldCenterX = x() + width() / 2;
+    const int oldBottom = y() + height();
+    m_scale = scale;
+    setFixedSize(displayWidth(), displayHeight());
+    if (isVisible())
+        move(oldCenterX - width() / 2, oldBottom - height());
+    update();
+}
+
+bool PetWindow::isAtGround() const {
+    const QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (screen == nullptr)
+        screen = QGuiApplication::primaryScreen();
+    if (screen == nullptr)
+        return true;
+    const QRect avail = screen->availableGeometry();
+    return y() + height() >= avail.bottom() - 1;
+}
 
 PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userDataDir)
     : QWidget(parent),
@@ -125,6 +152,28 @@ void PetWindow::setAudioDuck(bool duck) {
 
 void PetWindow::applyConfig(const Config &cfg) {
     m_cfg = cfg;
+    // 动画播放速率（M4-T23，旧版 playback_speed）：实时作用于解码帧间隔。
+    m_player->setSpeed(cfg.playbackSpeed);
+    // 显示大小（M4-T23，旧版 scale）：脚底锚定重排窗口尺寸。
+    setPetScale(qIsFinite(cfg.scale) && cfg.scale > 0.0
+                    ? qBound(0.1, cfg.scale, 4.0)
+                    : CharacterLibrary::kDefaultScale);
+    // 锁定位置生效时结束进行中的拖动 / 瞄准（旧版 set_lock_position 口径）。
+    if (cfg.lockPosition) {
+        if (m_slingAiming)
+            cancelSlingshot(false);
+        if (m_dragging) {
+            m_dragging = false;
+            m_dragMoved = false;
+            m_physicsTimer->stop();
+            m_dragTrail.clear();
+            if (m_mode == Mode::Drag || m_mode == Mode::Thrown) {
+                m_mode = Mode::Idle;
+                emit positionCommitted(pos());
+                playIdle();
+            }
+        }
+    }
     // 窗口置顶（旧版键 on_top；右键「桌宠控制」切换）。
     const bool currentlyOnTop = (windowFlags() & Qt::WindowStaysOnTopHint) != Qt::WindowFlags{};
     if (currentlyOnTop != cfg.onTop) {
@@ -462,10 +511,10 @@ bool PetWindow::moveSpace(double *cx, double *left, double *right, QRect *availO
     QRect bodyLocal;
     const QRect box = m_library.bodyBox();
     if (box.isValid()) {
-        bodyLocal = QRect(qRound(box.x() * CharacterLibrary::kDefaultScale),
-                          qRound(box.y() * CharacterLibrary::kDefaultScale),
-                          qRound(box.width() * CharacterLibrary::kDefaultScale),
-                          qRound(box.height() * CharacterLibrary::kDefaultScale));
+        bodyLocal = QRect(qRound(box.x() * m_scale),
+                          qRound(box.y() * m_scale),
+                          qRound(box.width() * m_scale),
+                          qRound(box.height() * m_scale));
     } else {
         bodyLocal = QRect(width() / 4, height() / 4, width() / 2, height() / 2);
     }
@@ -537,7 +586,7 @@ bool PetWindow::beginMove(const QString &clipName) {
     if (loopDuration <= 0.0)
         return false;
 
-    const double stride = m_library.moveStride(clip.name) * CharacterLibrary::kDefaultScale;
+    const double stride = m_library.moveStride(clip.name) * m_scale;
     const int maxDistance =
         qMax(static_cast<int>(movement::kMinDistancePx),
              static_cast<int>(qMin(movement::kMaxDistancePx, room)));
@@ -711,7 +760,7 @@ void PetWindow::dismissBubble() {
 
 QPoint PetWindow::bubbleAnchorGlobal() const {
     const int headTop = m_library.headBox().isValid() ? m_library.headBox().top() : kHeadTopY;
-    const int localY = qRound(headTop * CharacterLibrary::kDefaultScale);
+    const int localY = qRound(headTop * m_scale);
     return mapToGlobal(QPoint(width() / 2, qBound(0, localY, height() - 1)));
 }
 
@@ -915,7 +964,8 @@ void PetWindow::startThrow(double vx, double vy) {
 // ---- 弹弓瞄准（M4-T10-4，移植自旧 Python `pet/sprite_slingshot.py` 交互协议）----
 
 bool PetWindow::enterSlingshot(const QPoint &globalCursor) {
-    if (!m_dragging || m_slingAiming || !m_cfg.dragPhysics)
+    // 弹弓开关（M4-T23，旧版 slingshot_enabled，默认开）：关闭时拖拽中右键不进瞄准。
+    if (!m_dragging || m_slingAiming || !m_cfg.dragPhysics || !m_cfg.slingshotEnabled)
         return false;
     m_slingAiming = true;
     m_slingAnchor = pos();
@@ -1105,6 +1155,13 @@ void PetWindow::mousePressEvent(QMouseEvent *event) {
             return;
         }
         interruptAutoBehavior();
+        if (m_cfg.lockPosition) {
+            // 锁定位置（M4-T23，旧版 lock_position）：不进入拖动，按住/松手仍按点击处理。
+            m_clickOnlyPress = true;
+            m_pressGlobal = event->globalPosition().toPoint();
+            event->accept();
+            return;
+        }
         m_dragging = true;
         m_dragMoved = false;
         m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
@@ -1141,6 +1198,20 @@ void PetWindow::mouseMoveEvent(QMouseEvent *event) {
             return;
         }
         if (!m_dragMoved) {
+            if (m_cfg.shiftDrag && !(event->modifiers() & Qt::ShiftModifier)) {
+                // SHIFT+左键才能拖动（M4-T23，旧版 shift_drag）：越过阈值时未按
+                // SHIFT 取消本次拖动尝试，松手不再触发点击回应。
+                m_dragging = false;
+                m_dragMoved = false;
+                if (m_physicsTimer->isActive()) {
+                    m_physicsTimer->stop();
+                    m_dragTrail.clear();
+                }
+                m_mode = Mode::Idle;
+                playIdle();
+                event->accept();
+                return;
+            }
             m_dragMoved = true;
             updateModeForDrag();
         }
@@ -1165,6 +1236,13 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
         event->accept();
         return;
     }
+    if (event->button() == Qt::LeftButton && m_clickOnlyPress) {
+        // 锁定位置（M4-T23）：松手走点击回应。
+        m_clickOnlyPress = false;
+        event->accept();
+        triggerClickReaction();
+        return;
+    }
     if (event->button() == Qt::LeftButton && m_dragging) {
         m_dragging = false;
         event->accept();
@@ -1180,9 +1258,18 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
                     startThrow(velocity.vx, velocity.vy);
                     return;
                 }
+                if (m_cfg.dropGravity && !isAtGround()) {
+                    // 静止放手下落（M4-T23，旧版 drop_gravity）：低速松手零初速受重力落地。
+                    startThrow(0.0, 0.0);
+                    return;
+                }
                 m_mode = Mode::Idle;
                 emit positionCommitted(pos());
                 playIdle();
+                return;
+            }
+            if (m_cfg.dropGravity && !isAtGround()) {
+                startThrow(0.0, 0.0);
                 return;
             }
             m_mode = Mode::Idle;
@@ -1352,6 +1439,41 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             attachSubmenu(act, sub);
             return act;
         }
+        if (id == QLatin1String("playback_speed")) {
+            // 播放速率（M4-T23，旧版 build_speed_menu）：1.0x–2.0x 每 0.1 一档单选。
+            QAction *act =
+                target->addAction(displayText(node, QStringLiteral("播放速率")));
+            QMenu *sub = new QMenu(target);
+            for (int i = 10; i <= 20; ++i) {
+                const double value = i / 10.0;
+                QAction *item =
+                    sub->addAction(QStringLiteral("%1x").arg(value, 0, 'f', 1));
+                item->setCheckable(true);
+                item->setChecked(std::abs(m_cfg.playbackSpeed - value) < 0.01);
+                connect(item, &QAction::triggered, this, [this, value]() {
+                    emit playbackSpeedChangeRequested(value);
+                });
+            }
+            attachSubmenu(act, sub);
+            return act;
+        }
+        if (id == QLatin1String("size")) {
+            // 大小（M4-T23，旧版 build_size_menu）：0.5 / 0.72 / 0.85 / 1.0 四档，
+            // 标签按 640 画布宽换算 px（320 / 461 / 544 / 640 px）。
+            QAction *act = target->addAction(displayText(node, QStringLiteral("大小")));
+            QMenu *sub = new QMenu(target);
+            for (double sc : {0.5, 0.72, 0.85, 1.0}) {
+                const int px = qRound(CharacterLibrary::kCanvasWidth * sc);
+                QAction *item = sub->addAction(QStringLiteral("%1px").arg(px));
+                item->setCheckable(true);
+                item->setChecked(std::abs(m_scale - sc) < 0.02);
+                connect(item, &QAction::triggered, this, [this, sc]() {
+                    emit scaleChangeRequested(sc);
+                });
+            }
+            attachSubmenu(act, sub);
+            return act;
+        }
         if (id == QLatin1String("drag_physics"))
             return addToggle(target, node, QStringLiteral("拖动物理"), m_cfg.dragPhysics,
                              QStringLiteral("drag_physics"));
@@ -1375,6 +1497,12 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         if (id == QLatin1String("hide_pet")) {
             QAction *act = target->addAction(displayText(node, QStringLiteral("隐藏桌宠")));
             connect(act, &QAction::triggered, this, &PetWindow::hideRequested);
+            return act;
+        }
+        if (id == QLatin1String("deepseek_web")) {
+            QAction *act = target->addAction(
+                displayText(node, QStringLiteral("打开网页版 DeepSeek")));
+            connect(act, &QAction::triggered, this, &PetWindow::deepseekWebRequested);
             return act;
         }
         if (id == QLatin1String("check_update")) {

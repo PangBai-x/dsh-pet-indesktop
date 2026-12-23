@@ -73,6 +73,18 @@ struct Config {
     bool dragPhysics = false;
     /// 甩出力度档位（旧版键 throw_strength：gentle / standard / strong / crazy）。
     QString throwStrength = QStringLiteral("standard");
+    /// 动画播放速率（M4-T23，旧版键 playback_speed，0.1–8.0，默认 1.0）。
+    double playbackSpeed = 1.0;
+    /// 桌宠显示大小（M4-T23，旧版键 scale，0.1–4.0，默认 0.72）。
+    double scale = 0.72;
+    /// 锁定位置（旧版键 lock_position，默认 false）：不可拖动，点击回应仍有效。
+    bool lockPosition = false;
+    /// SHIFT+左键才能拖动（旧版键 shift_drag，默认 false）。
+    bool shiftDrag = false;
+    /// 静止放手下落（旧版键 drop_gravity，默认 false）：低速松手零初速受重力落地。
+    bool dropGravity = false;
+    /// 弹弓弹射开关（旧版键 slingshot_enabled，默认 true）。
+    bool slingshotEnabled = true;
     /// 待办提醒（M4-T12c，键名沿用旧 Python 平铺键）：总开关（默认开）/
     /// 提前提醒分钟数（0-60）/ 到点是否语音播报。条目在独立 todo_items.json。
     bool todoReminderEnabled = true;

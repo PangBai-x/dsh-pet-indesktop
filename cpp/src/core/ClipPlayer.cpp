@@ -181,9 +181,22 @@ bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QStrin
         }
     });
 
-    const int intervalMs = qMax(1, static_cast<int>(1000.0 / m_fps + 0.5));
-    m_timer->start(intervalMs);
+    m_timer->start(intervalMs());
     return true;
+}
+
+void ClipPlayer::setSpeed(double speed) {
+    if (!qIsFinite(speed) || speed <= 0.0)
+        speed = 1.0;
+    m_speed = qBound(0.1, speed, 8.0);
+    if (m_timer != nullptr && m_timer->isActive())
+        m_timer->setInterval(intervalMs());
+}
+
+int ClipPlayer::intervalMs() const {
+    // 帧间隔 = 素材基准间隔 / 播放速率；至少 1ms。
+    const double effectiveFps = qMax(0.1, m_fps * qMax(0.1, m_speed));
+    return qMax(1, static_cast<int>(1000.0 / effectiveFps + 0.5));
 }
 
 void ClipPlayer::onTick() {

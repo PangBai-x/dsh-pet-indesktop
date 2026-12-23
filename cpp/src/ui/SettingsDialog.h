@@ -142,6 +142,14 @@ private:
     QCheckBox *m_dragPhysics = nullptr;
     QComboBox *m_throwStrength = nullptr;
     QCheckBox *m_noMove = nullptr;
+    // 动画速率 / 大小 / 拖拽输入开关（M4-T23，旧版键 playback_speed / scale /
+    // lock_position / shift_drag / drop_gravity / slingshot_enabled）
+    QComboBox *m_playbackSpeed = nullptr;
+    QComboBox *m_petScale = nullptr;
+    QCheckBox *m_lockPosition = nullptr;
+    QCheckBox *m_shiftDrag = nullptr;
+    QCheckBox *m_dropGravity = nullptr;
+    QCheckBox *m_slingshot = nullptr;
     // DSH 连接（M2b）：启用 / 地址 / 口令 / 入口
     QCheckBox *m_dshEnabled = nullptr;
     QLineEdit *m_dshBaseUrl = nullptr;

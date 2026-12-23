@@ -45,12 +45,15 @@ const QList<ActionInfo> &registryStorage()
         {QStringLiteral("screen_capture"), QStringLiteral("截图提问"), false},
         {QStringLiteral("animations_hub"), QStringLiteral("播放动画"), false},
         {QStringLiteral("character"), QStringLiteral("切换角色"), false},
+        {QStringLiteral("playback_speed"), QStringLiteral("播放速率"), false},
+        {QStringLiteral("size"), QStringLiteral("大小"), false},
         {QStringLiteral("drag_physics"), QStringLiteral("拖动物理"), true},
         {QStringLiteral("no_move"), QStringLiteral("不移动"), true},
         {QStringLiteral("on_top"), QStringLiteral("窗口置顶"), true},
         {QStringLiteral("autostart"), QStringLiteral("开机自启"), true},
         {QStringLiteral("return_corner"), QStringLiteral("回到右下角"), false},
         {QStringLiteral("hide_pet"), QStringLiteral("隐藏桌宠"), false},
+        {QStringLiteral("deepseek_web"), QStringLiteral("打开网页版 DeepSeek"), false},
         {QStringLiteral("check_update"), QStringLiteral("检查更新"), false},
         {QStringLiteral("github_project"), QStringLiteral("GitHub 项目页"), false},
         {QStringLiteral("voice_chime_now"), QStringLiteral("立即报时"), false},
@@ -271,6 +274,8 @@ QList<Node> defaultNodes()
     nodes.append(makeSeparator(QStringLiteral("default.separator-interaction")));
     nodes.append(makeAction(QStringLiteral("animations_hub")));
     nodes.append(makeAction(QStringLiteral("character")));
+    nodes.append(makeAction(QStringLiteral("playback_speed")));
+    nodes.append(makeAction(QStringLiteral("size")));
     nodes.append(makeSeparator(QStringLiteral("default.separator-playback")));
     nodes.append(makeSubmenu(
         QStringLiteral("pet_controls"), QStringLiteral("桌宠控制"),
@@ -280,7 +285,8 @@ QList<Node> defaultNodes()
     nodes.append(makeSeparator(QStringLiteral("default.separator-pet")));
     nodes.append(makeSubmenu(
         QStringLiteral("tools_help"), QStringLiteral("工具与帮助"),
-        {makeAction(QStringLiteral("check_update")),
+        {makeAction(QStringLiteral("deepseek_web")),
+         makeAction(QStringLiteral("check_update")),
          makeAction(QStringLiteral("github_project"))}));
     nodes.append(makeSeparator(QStringLiteral("default.separator-tools")));
     nodes.append(makeAction(QStringLiteral("voice_chime_now")));

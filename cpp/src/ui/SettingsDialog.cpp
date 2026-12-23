@@ -32,6 +32,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 
 #include "core/Chime.h"
@@ -299,6 +301,36 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_character = new QComboBox(displayHost);
         collectCharacters(assetsDir, current.character);
         displayForm->addRow(QStringLiteral("角色"), m_character);
+        // 桌宠大小（M4-T23，旧版 scale：SCALE_STEPS 四档，标签按 640 画布宽换算 px）。
+        m_petScale = new QComboBox(displayHost);
+        {
+            QList<double> scales = {0.5, 0.72, 0.85, 1.0};
+            const double curScale = qIsFinite(current.scale) && current.scale > 0.0
+                                        ? qBound(0.1, current.scale, 4.0)
+                                        : 0.72;
+            bool listed = false;
+            for (double s : scales) {
+                if (std::abs(s - curScale) < 0.001)
+                    listed = true;
+            }
+            if (!listed) {
+                scales.append(curScale);
+                std::sort(scales.begin(), scales.end());
+            }
+            for (double s : scales) {
+                m_petScale->addItem(
+                    QStringLiteral("%1 px").arg(qRound(CharacterLibrary::kCanvasWidth * s)), s);
+            }
+            int idx = -1;
+            for (int i = 0; i < m_petScale->count(); ++i) {
+                if (std::abs(m_petScale->itemData(i).toDouble() - curScale) < 0.001) {
+                    idx = i;
+                    break;
+                }
+            }
+            m_petScale->setCurrentIndex(idx >= 0 ? idx : 1);
+        }
+        displayForm->addRow(QStringLiteral("桌宠大小"), m_petScale);
         // 导入角色包（M4-T10-7）：选目录 → 校验 videos/manifest.json → 拷到
         // <userDataDir>/characters/<id> → 重载下拉；角色素材重启加载，保存后提示。
         if (!userDataDir.isEmpty()) {
@@ -376,6 +408,36 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_noMove->setChecked(current.noMove);
         animForm->addRow(m_noMove);
 
+        // 播放速率（M4-T23，旧版 playback_speed：0.5/0.75/1.0/1.25/1.5/2.0/3.0/4.0，
+        // 配置里若是列表外的值则追加保当前值）。
+        m_playbackSpeed = new QComboBox(animHost);
+        {
+            QList<double> speeds = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0};
+            const double curSpeed = qIsFinite(current.playbackSpeed) && current.playbackSpeed > 0.0
+                                        ? qBound(0.1, current.playbackSpeed, 8.0)
+                                        : 1.0;
+            bool listed = false;
+            for (double s : speeds) {
+                if (std::abs(s - curSpeed) < 0.001)
+                    listed = true;
+            }
+            if (!listed) {
+                speeds.append(curSpeed);
+                std::sort(speeds.begin(), speeds.end());
+            }
+            for (double s : speeds)
+                m_playbackSpeed->addItem(QStringLiteral("%1x").arg(s), s);
+            int idx = -1;
+            for (int i = 0; i < m_playbackSpeed->count(); ++i) {
+                if (std::abs(m_playbackSpeed->itemData(i).toDouble() - curSpeed) < 0.001) {
+                    idx = i;
+                    break;
+                }
+            }
+            m_playbackSpeed->setCurrentIndex(idx >= 0 ? idx : 2);
+        }
+        animForm->addRow(QStringLiteral("播放速率"), m_playbackSpeed);
+
         QWidget *dragHost = formHost(this);
         auto *dragForm = new QFormLayout(dragHost);
         m_dragPhysics = new QCheckBox(QStringLiteral("拖拽物理（弹簧跟随鼠标，松手按速度甩出）"),
@@ -394,6 +456,25 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         dragForm->addRow(QStringLiteral("甩出力度"), m_throwStrength);
         connect(m_dragPhysics, &QCheckBox::toggled, m_throwStrength, &QWidget::setEnabled);
         m_throwStrength->setEnabled(current.dragPhysics);
+
+        // 拖拽与弹射输入开关（M4-T23，旧版键 drop_gravity / slingshot_enabled /
+        // lock_position / shift_drag）。
+        m_dropGravity = new QCheckBox(
+            QStringLiteral("静止放手下落（低速松手自然落地，默认关）"), dragHost);
+        m_dropGravity->setChecked(current.dropGravity);
+        dragForm->addRow(m_dropGravity);
+        m_slingshot = new QCheckBox(
+            QStringLiteral("弹弓弹射（拖拽中右键进入蓄力瞄准，松开左键弹射）"), dragHost);
+        m_slingshot->setChecked(current.slingshotEnabled);
+        dragForm->addRow(m_slingshot);
+        m_lockPosition = new QCheckBox(
+            QStringLiteral("锁定位置（桌宠固定不动，无法拖动；点击互动仍有效）"), dragHost);
+        m_lockPosition->setChecked(current.lockPosition);
+        dragForm->addRow(m_lockPosition);
+        m_shiftDrag = new QCheckBox(
+            QStringLiteral("SHIFT+左键拖动（开启后必须按住 SHIFT 再左键才能拖动）"), dragHost);
+        m_shiftDrag->setChecked(current.shiftDrag);
+        dragForm->addRow(m_shiftDrag);
 
         m_pages->addWidget(makePage(
             QStringLiteral("桌宠行为"),
@@ -1532,6 +1613,12 @@ void SettingsDialog::accept() {
     out.dragPhysics = m_dragPhysics->isChecked();
     out.throwStrength = m_throwStrength->currentData().toString();
     out.noMove = m_noMove->isChecked();
+    out.playbackSpeed = m_playbackSpeed->currentData().toDouble();
+    out.scale = m_petScale->currentData().toDouble();
+    out.lockPosition = m_lockPosition->isChecked();
+    out.shiftDrag = m_shiftDrag->isChecked();
+    out.dropGravity = m_dropGravity->isChecked();
+    out.slingshotEnabled = m_slingshot->isChecked();
     out.dshEnabled = m_dshEnabled->isChecked();
     out.dshBaseUrl = dsh::normalizeBaseUrl(m_dshBaseUrl->text());
     out.dshToken = m_dshToken->text().trimmed();

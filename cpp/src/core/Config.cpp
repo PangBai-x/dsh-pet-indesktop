@@ -104,6 +104,12 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("no_move"), noMove);
     root.insert(QStringLiteral("drag_physics"), dragPhysics);
     root.insert(QStringLiteral("throw_strength"), throwStrength);
+    root.insert(QStringLiteral("playback_speed"), playbackSpeed);
+    root.insert(QStringLiteral("scale"), scale);
+    root.insert(QStringLiteral("lock_position"), lockPosition);
+    root.insert(QStringLiteral("shift_drag"), shiftDrag);
+    root.insert(QStringLiteral("drop_gravity"), dropGravity);
+    root.insert(QStringLiteral("slingshot_enabled"), slingshotEnabled);
     // 聊天与 DSH 连接面：嵌套形状与旧 Python `config.json` 的 chat.dsh 一致，
     // 便于最后切换时直接导入（无本地 provider 字段）。
     QJsonObject dsh;
@@ -389,6 +395,28 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.noMove = obj.value(QStringLiteral("no_move")).toBool();
     if (obj.value(QStringLiteral("drag_physics")).isBool())
         cfg.dragPhysics = obj.value(QStringLiteral("drag_physics")).toBool();
+    // 动画速率 / 显示大小 / 拖拽输入开关（M4-T23，旧版键同名）。
+    auto finiteDoubleOr = [&obj](const QString &key, double fallback, double lo,
+                                 double hi) {
+        const QJsonValue v = obj.value(key);
+        if (!v.isDouble())
+            return fallback;
+        const double d = v.toDouble();
+        if (qIsNaN(d) || qIsInf(d))
+            return fallback;
+        return qBound(lo, d, hi);
+    };
+    cfg.playbackSpeed =
+        finiteDoubleOr(QStringLiteral("playback_speed"), 1.0, 0.1, 8.0);
+    cfg.scale = finiteDoubleOr(QStringLiteral("scale"), 0.72, 0.1, 4.0);
+    if (obj.value(QStringLiteral("lock_position")).isBool())
+        cfg.lockPosition = obj.value(QStringLiteral("lock_position")).toBool();
+    if (obj.value(QStringLiteral("shift_drag")).isBool())
+        cfg.shiftDrag = obj.value(QStringLiteral("shift_drag")).toBool();
+    if (obj.value(QStringLiteral("drop_gravity")).isBool())
+        cfg.dropGravity = obj.value(QStringLiteral("drop_gravity")).toBool();
+    if (obj.value(QStringLiteral("slingshot_enabled")).isBool())
+        cfg.slingshotEnabled = obj.value(QStringLiteral("slingshot_enabled")).toBool();
 
     const QJsonValue facing = obj.value(QStringLiteral("facing"));
     if (facing.isString() && facing.toString().trimmed().toLower() == QLatin1String("right"))
