@@ -3,6 +3,7 @@
 #include "core/DshProtocol.h"
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
+#include "core/MemoryTrim.h"
 #include "core/QuietMode.h"
 #include "core/Weather.h"
 
@@ -44,6 +45,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("todo_reminder_lead_minutes"), todoReminderLeadMinutes);
     root.insert(QStringLiteral("todo_reminder_speak"), todoReminderSpeak);
     root.insert(QStringLiteral("quiet_minutes_default"), quietMinutesDefault);
+    root.insert(QStringLiteral("mem_skip_foreground"), memSkipForeground);
+    root.insert(QStringLiteral("mem_min_size_mb"), memMinSizeMb);
     root.insert(QStringLiteral("weather_enabled"), weatherEnabled);
     root.insert(QStringLiteral("weather_city"), weatherCity);
     QJsonArray weatherCityArr;
@@ -322,6 +325,9 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.todoReminderSpeak = boolOr(QStringLiteral("todo_reminder_speak"), false);
     cfg.quietMinutesDefault = normalizeQuietMinutes(
         double(intOr(obj.value(QStringLiteral("quiet_minutes_default")), 30)));
+    cfg.memSkipForeground = boolOr(QStringLiteral("mem_skip_foreground"), true);
+    cfg.memMinSizeMb = normalizeMinSizeMb(
+        doubleOr(obj.value(QStringLiteral("mem_min_size_mb")), kMemoryTrimDefaultMinSizeMb));
     cfg.weatherEnabled = boolOr(QStringLiteral("weather_enabled"), true);
     cfg.weatherCity = stringOr(QStringLiteral("weather_city"), QString()).trimmed().left(weather::kMaxCityName);
     {

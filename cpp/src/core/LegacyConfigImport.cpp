@@ -121,6 +121,8 @@ QStringList knownKeys() {
         QStringLiteral("quiet_minutes_default"),
         QStringLiteral("todo_reminder_lead_minutes"),
         QStringLiteral("todo_reminder_speak"),
+        QStringLiteral("mem_skip_foreground"),
+        QStringLiteral("mem_min_size_mb"),
         QStringLiteral("weather_enabled"),
         QStringLiteral("weather_city"),
         QStringLiteral("weather_city_list"),

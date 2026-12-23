@@ -134,6 +134,8 @@ signals:
     /// 右键「免打扰」子菜单（M4-T18）：选档开始（分钟，15/30/60/120）/ 提前结束。
     void quietModeStartRequested(int minutes);
     void quietModeEndRequested();
+    /// 右键菜单「回收内存」（M4-T19，仅 Windows）。
+    void memoryTrimRequested();
     /// 右键「桌宠控制/功能」里的开关切换（M4-T11R 对齐旧版菜单：键名沿用
     /// 旧 config 平铺键，控制器改配置落盘并回放）。
     void configToggled(const QString &key, bool value);

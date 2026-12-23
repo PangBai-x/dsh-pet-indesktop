@@ -68,6 +68,11 @@ struct Config {
     /// 手动免打扰默认档位分钟数（M4-T18，旧版平铺键 `quiet_minutes_default`，
     /// 读入即归一到 15/30/60/120 最近档，非法值回落 30；运行态倒计时本身不落盘）。
     int quietMinutesDefault = 30;
+    /// 回收内存（M4-T19，旧版平铺键 mem_skip_foreground / mem_min_size_mb）：
+    /// 跳过当前前台进程（默认 true，不抖用户正在用的窗口）/ 工作集阈值 MB
+    /// （默认 50，读入归一到 [0, 8192]）。
+    bool memSkipForeground = true;
+    double memMinSizeMb = 50.0;
     /// 天气（M4-T12b，键名沿用旧 Python 平铺键）：总开关 / 当前城市 /
     /// 城市清单（上限 12）/ 城市 → 地区码（同名城市靠它区分，机器维护）。
     bool weatherEnabled = true;

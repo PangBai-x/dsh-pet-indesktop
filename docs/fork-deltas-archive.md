@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 278 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 279 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -291,6 +291,7 @@
 | R32 / 12-24 · C++ 移植剩余缺口复核（4.4.109–4.4.112 八项清单全部完成后盘点；纯文档登记，不改代码、版本号保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 | R32 / 12-24 · 更正上一条「剩余缺口复核」——剔除已退役/已删功能，给出有入口与代码引用佐证的现行缺口（纯文档更正，版本保持 4.4.112） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.112 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T18——手动免打扰（4.4.113） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.113 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T19——系统工具「回收内存」（4.4.114） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.114 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2068,6 +2069,20 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**（test_core **43 passed / 1 skipped**，+1 用例 `quietModePureLogicAndService`）：常量/档位/归一化（含平局与 NaN）/剩余时间与档位文案/汇报文案截断/穿透白名单；`QuietState` 注入时钟验证重选重新计时、暂存截断与上限丢最旧（保留 item-5..24）、`endNow` 不动队列、取快照幂等重试与确认排空、到期空快照、全屏等效与退出结算；`QuietService` 结束立即结算、交付失败保持暂存待重试、空队列结束不调交付器。
 - **验证**：全量 Release 编译零错（仅既有 `QAction::parentWidget` 弃用警告）；十一套测试 **43/9/12/11/13/16/12/15/14/9/11** 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 **99 PASS**（0.15.13）。
 - **版本/文档**：`4.4.112`→`4.4.113`（C++ `0.15.12`→`0.15.13`；未发布 Release）；台账 R32 追加。**已知限制**：C++ 尚无「全屏时自动隐藏」（`auto_hide_fullscreen`）功能，故全屏等效免打扰目前只有接口/状态机与测试，无真实全屏触发源；免打扰期间已入队但未播放的语音（`ProactiveScheduler` 待播槽）未在免打扰生效瞬间掐断（下一拍前已播则照旧，旧版 chime_service 会静音当前播报）；设置页暂无「默认免打扰时长」行（旧版设置页同样已无免打扰行，只在菜单标注「（默认）」）；主动识屏答复被拦时同时跳过朗读（旧版只拦 bubble，朗读侧另有 respect_quiet 语义，C++ 统一按普通提醒压住）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T19——系统工具「回收内存」（4.4.114）**。用户口径：「逐个做吧」「请继续完成未完成的任务」（更正后现行缺口清单第 3 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/memory_trim.py`（issue #210 菜单动作「回收内存」，Windows 专属）+ `context_menus/shared.py` 的 `trigger_memory_trim` 气泡桥。
+
+- **核心 `cpp/src/core/MemoryTrim.*`**（新文件，已加入 `pet_cpp_core`）：
+  - 纯逻辑：`kMemoryTrimDefaultMinSizeMb=50` / `kMemoryTrimMinSizeMbMax=8192`；`memoryTrimSupported()`（Windows true）；`normalizeMinSizeMb`（非有限数/NaN 回落 50，其余夹 [0, 8192]）；`isCriticalProcessName`（trim/casefold/去 `.exe`，名单 14 项：system/idle/registry/memory compression/secure system/smss/csrss/wininit/services/lsass/winlogon/dwm/fontdrvhost/msmpeng/nissrv；`svchost` 刻意不在名单）；`decideTarget` 真值表按旧版优先级：自己 → pid≤4 内核伪进程 → 自己子进程 → 前台（`skipForeground` 开关）→ 关键名单 → 名字为空（`name-failed`）→ 工作集小于阈值 → `trim/ok`；`TrimReport::text()` 逐字对齐旧版（`回收内存只支持 Windows 系统` / `回收内存失败：…` / `已回收：N 个进程，跳过 S，无权限 F`）；`trimReasonKey` 输出旧版 reason 字符串。
+  - 编排 `trimWorkingSets(TrimApi&, ownPid, minSizeMb, skipForeground, queryForeground=true)` 与 `trimWorkingSetsWithForeground`：枚举 → 过滤 → OpenProcess → EmptyWorkingSet → 统计；自己与 pid≤4 连 `OpenProcess` 都不做；句柄用 RAII 守卫保证成功/失败/跳过（含替身异常）路径都关闭一次；`open-failed` / `query-failed`（工作集 -1 不是 0）/ `trim-failed` 计入失败数不抛异常；`foregroundPid` / `ownChildPids` 查询异常降级为无前台/无子进程。
+  - `MemoryTrimService`（QObject）：`trigger(minSizeMb, skipForeground)` 用 `QThread::create` 后台跑一轮，结果经 `Qt::QueuedConnection` 回 GUI 线程发 `reportReady(text)` + `trimFinished()`；异常一律转成 `error` 报告；析构等待在跑线程；`ApiFactory` 可注入供测试。
+- **平台层**：`platform/MemoryTrim.h` 声明 `createPlatformTrimApi()`；`platform/win/MemoryTrim.cpp` 为 Win32 实现（`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_SET_QUOTA)`、`EnumProcesses`、`QueryFullProcessImageNameW` 取 basename、`GetProcessMemoryInfo`、`EmptyWorkingSet`、`GetForegroundWindow`+`GetWindowThreadProcessId`、`CreateToolhelp32Snapshot`/`Process32FirstW` 建父子表 BFS 收后代；句柄按指针语义判无效）；linux/macos 为 `supported()==false` 桩（菜单整条不显示）。CMake 三平台源清单加入 `MemoryTrim.cpp`，win 链接追加 `psapi`。
+- **配置**：`Config.h/.cpp` 加 `memSkipForeground`（默认 true）/ `memMinSizeMb`（默认 50，读入经 `normalizeMinSizeMb`），键名沿用旧平铺键 `mem_skip_foreground` / `mem_min_size_mb`；`LegacyConfigImport` knownKeys 加两键（`Config.cpp` 补 `#include "core/MemoryTrim.h"`）。
+- **菜单与接线**：`PetWindow` 右键菜单在「免打扰」后（`#ifdef Q_OS_WIN`）加「回收内存」项，发 `memoryTrimRequested()`；`AppController` 建 `MemoryTrimService`，点击读配置调 `trigger(memMinSizeMb, memSkipForeground)`，`reportReady` → `showBubbleFor(text, 6000)`（旧版 6000ms 口径）。
+- **测试**（test_core **44 passed / 1 skipped**，+1 用例 `memoryTrimDecisionsAndService`）：阈值归一化（NaN/Inf/负数/超大）；关键名单（含大小写/.exe/`svchost` 不在名单）；reason 键与三种气泡文案；`decideTarget` 真值表逐条（自己/pid≤4/子进程/前台开与关/关键/空名/过小/NaN 阈值回落 50）；替身 API 全量编排（1 回收 / 7 跳过 / 3 无权限，逐条校验 reason；自己与 pid≤4 不 OpenProcess；open 9 次 = close 8 次与成功打开数一致；skipForeground=false 与不查前台两种；不支持平台文案）；`MemoryTrimService` 后台线程经队列信号回传文案与不支持平台文案。
+- **验证**：全量 Release 编译零错；十一套测试 **44/9/12/11/13/16/12/15/14/9/11** 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 **99 PASS**（0.15.14）。
+- **版本/文档**：`4.4.113`→`4.4.114`（C++ `0.15.13`→`0.15.14`；未发布 Release）；台账 R32 追加。**已知限制**：真机对真实进程执行 `EmptyWorkingSet` 的实际回收量与权限分布未在本机自动化验证（单测只走替身，未真的清其它进程工作集）；设置页无这两项的 UI（旧版亦仅配置键，无独立设置行）；未对自身子进程树做跨会话/受保护进程的额外探测（与旧版同口径，靠 OpenProcess 失败计入无权限）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

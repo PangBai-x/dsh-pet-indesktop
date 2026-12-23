@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.13
+    VERSION 0.15.14
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -66,6 +66,7 @@ if(WIN32)
         src/platform/win/ScreenCapture.cpp
         src/platform/win/ForegroundWindow.cpp
         src/platform/win/HdrCapture.cpp
+        src/platform/win/MemoryTrim.cpp
         src/platform/win/AutoStart.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
@@ -76,6 +77,7 @@ elseif(APPLE)
         src/platform/macos/ScreenCapture.cpp
         src/platform/macos/ForegroundWindow.cpp
         src/platform/macos/HdrCapture.cpp
+        src/platform/macos/MemoryTrim.cpp
         src/platform/macos/AutoStart.cpp)
 else()
     set(PET_PLATFORM_SOURCES
@@ -86,6 +88,7 @@ else()
         src/platform/linux/ScreenCapture.cpp
         src/platform/linux/ForegroundWindow.cpp
         src/platform/linux/HdrCapture.cpp
+        src/platform/linux/MemoryTrim.cpp
         src/platform/linux/AutoStart.cpp)
 endif()
 
@@ -147,6 +150,8 @@ add_library(pet_cpp_core STATIC
     src/core/ProactiveScheduler.h
     src/core/QuietMode.cpp
     src/core/QuietMode.h
+    src/core/MemoryTrim.cpp
+    src/core/MemoryTrim.h
     src/core/OcrService.cpp
     src/core/TodoReminder.cpp
     src/core/Weather.cpp
@@ -168,6 +173,7 @@ add_library(pet_cpp_core STATIC
     src/platform/AudioIn.h
     src/platform/RawInputHotkeys.h
     src/platform/ScreenCapture.h
+    src/platform/MemoryTrim.h
     src/platform/AutoStart.h
     ${PET_PLATFORM_SOURCES}
     src/ui/TodoPanelDialog.cpp
@@ -212,6 +218,7 @@ if(WIN32)
         "${PET_ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
         winmm
         user32
+        psapi
         dwmapi
         d3d11
         dxgi)

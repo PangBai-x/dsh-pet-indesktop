@@ -1340,6 +1340,12 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                     : QStringLiteral("提前结束"));
     quietEndAct->setData(QStringLiteral("quiet:end"));
     quietEndAct->setEnabled(quietActive);
+    // 回收内存（M4-T19，旧版 memory_trim，仅 Windows 显示；其它平台整条不建）。
+#ifdef Q_OS_WIN
+    QAction *memTrimAct = menu.addAction(QStringLiteral("回收内存"));
+#else
+    QAction *memTrimAct = nullptr;
+#endif
     QMenu *weatherCityMenu = menu.addMenu(QStringLiteral("天气城市"));
     for (const QString &city : m_cfg.weatherCityList) {
         QAction *cityAct = weatherCityMenu->addAction(city);
@@ -1407,6 +1413,8 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         emit todoPanelRequested();
     } else if (picked == weatherAct) {
         emit weatherNowRequested();
+    } else if (memTrimAct != nullptr && picked == memTrimAct) {
+        emit memoryTrimRequested();
     } else if (picked->parentWidget() == quietMenu) {
         const QString data = picked->data().toString();
         if (data == QLatin1String("quiet:end"))

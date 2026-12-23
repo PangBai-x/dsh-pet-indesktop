@@ -43,6 +43,7 @@
 #include "core/LegacyConfigImport.h"
 #include "core/LiveRelay.h"
 #include "core/Logging.h"
+#include "core/MemoryTrim.h"
 #include "core/OcrService.h"
 #include "core/ProactiveScheduler.h"
 #include "core/ProactiveScreen.h"
@@ -507,6 +508,17 @@ bool AppController::start() {
     connect(m_window, &PetWindow::todoPanelRequested, this, &AppController::openTodoPanel);
     connect(m_window, &PetWindow::quietModeStartRequested, this, &AppController::onQuietStart);
     connect(m_window, &PetWindow::quietModeEndRequested, this, &AppController::onQuietEnd);
+    // 系统工具「回收内存」（M4-T19，旧版 memory_trim.py）：后台线程收拾其它进程
+    // 工作集，完成后气泡汇报 6000ms（点击路径立刻返回，不卡菜单）。
+    m_memTrim = new MemoryTrimService(this);
+    connect(m_memTrim, &MemoryTrimService::reportReady, this,
+            [this](const QString &text) { showBubbleFor(text, 6000); });
+    connect(m_window, &PetWindow::memoryTrimRequested, this, [this]() {
+        if (m_memTrim == nullptr)
+            return;
+        const Config &cfg = m_config.config();
+        m_memTrim->trigger(cfg.memMinSizeMb, cfg.memSkipForeground);
+    });
 
     // live 桌宠半表达侧（M4-T10-6）：三窗轮询 + 仲裁 + 呈现。呈现 = 头顶气泡
     // （来源徽标前缀，分源配色 SpeechBubble 暂不支持，记已知限制）+ 朗读投喂

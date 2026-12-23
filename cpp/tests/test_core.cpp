@@ -30,6 +30,7 @@
 #include "core/Feeding.h"
 #include "core/FileInterpret.h"
 #include "core/LegacyConfigImport.h"
+#include "core/MemoryTrim.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
@@ -162,6 +163,8 @@ private slots:
     void autoStartRoundTrip();
     // M4-T18 手动免打扰（QuietMode 纯逻辑 + QuietService 交付确认制）
     void quietModePureLogicAndService();
+    // M4-T19 回收内存（真值表 + 编排 + 后台服务）
+    void memoryTrimDecisionsAndService();
     void dshRealServerProbe();
 };
 
@@ -1060,7 +1063,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.13"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.14"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -2051,6 +2054,290 @@ void TestCore::quietModePureLogicAndService() {
     service.endNow();
     QCOMPARE(delivered.size(), 3);
     QVERIFY(!service.blocked());
+}
+
+void TestCore::memoryTrimDecisionsAndService() {
+    // 常量与阈值归一化（旧版 DEFAULT_MIN_SIZE_MB / MIN_SIZE_MB_MAX）
+    QCOMPARE(pet::kMemoryTrimDefaultMinSizeMb, 50.0);
+    QCOMPARE(pet::kMemoryTrimMinSizeMbMax, 8192.0);
+    QCOMPARE(pet::normalizeMinSizeMb(std::numeric_limits<double>::quiet_NaN()), 50.0);
+    QCOMPARE(pet::normalizeMinSizeMb(std::numeric_limits<double>::infinity()), 50.0);
+    QCOMPARE(pet::normalizeMinSizeMb(-5.0), 0.0);
+    QCOMPARE(pet::normalizeMinSizeMb(1e9), 8192.0);
+    QCOMPARE(pet::normalizeMinSizeMb(75.0), 75.0);
+    // 关键进程名单（trim / casefold / 去 .exe；svchost 刻意不在名单）
+    QVERIFY(pet::isCriticalProcessName(QStringLiteral("System")));
+    QVERIFY(pet::isCriticalProcessName(QStringLiteral("DWM.EXE")));
+    QVERIFY(pet::isCriticalProcessName(QStringLiteral("  MsMpEng.exe ")));
+    QVERIFY(pet::isCriticalProcessName(QStringLiteral("memory compression")));
+    QVERIFY(pet::isCriticalProcessName(QStringLiteral("fontdrvhost")));
+    QVERIFY(pet::isCriticalProcessName(QStringLiteral("registry")));
+    QVERIFY(!pet::isCriticalProcessName(QStringLiteral("svchost.exe")));
+    QVERIFY(!pet::isCriticalProcessName(QStringLiteral("chrome.exe")));
+    QVERIFY(!pet::isCriticalProcessName(QString()));
+    QVERIFY(!pet::isCriticalProcessName(QStringLiteral("dwm2")));
+    // reason 键与气泡文案
+    QCOMPARE(pet::trimReasonKey(pet::TrimReason::OwnChild), QStringLiteral("own-child"));
+    QCOMPARE(pet::trimReasonKey(pet::TrimReason::SystemCritical),
+             QStringLiteral("system-critical"));
+    QCOMPARE(pet::trimReasonKey(pet::TrimReason::OpenFailed), QStringLiteral("open-failed"));
+    pet::TrimReport unsupported;
+    unsupported.supported = false;
+    QCOMPARE(unsupported.text(), QStringLiteral("回收内存只支持 Windows 系统"));
+    pet::TrimReport errored;
+    errored.error = QStringLiteral("boom");
+    QCOMPARE(errored.text(), QStringLiteral("回收内存失败：boom"));
+    pet::TrimReport counted;
+    counted.trimmed.append(pet::TrimDecision{});
+    counted.skipped.append(pet::TrimDecision{});
+    counted.skipped.append(pet::TrimDecision{});
+    counted.failed.append(pet::TrimDecision{});
+    QCOMPARE(counted.trimmedCount(), 1);
+    QCOMPARE(counted.skippedCount(), 2);
+    QCOMPARE(counted.failedCount(), 1);
+    QCOMPARE(counted.text(), QStringLiteral("已回收：1 个进程，跳过 2，无权限 1"));
+
+    // 真值表（顺序即优先级：安全判定永远先于「够不够大」）
+    constexpr qint64 mb = 1024LL * 1024LL;
+    auto info = [](int pid, const QString &name, qint64 size, bool child = false) {
+        pet::ProcessInfo entry;
+        entry.pid = pid;
+        entry.name = name;
+        entry.workingSetBytes = size;
+        entry.isOwnChild = child;
+        return entry;
+    };
+    {
+        const auto d = pet::decideTarget(info(100, QStringLiteral("pet.exe"), 500 * mb),
+                                         100, 200, 50.0, true);
+        QVERIFY(d.action == pet::TrimAction::Skip);
+        QVERIFY(d.reason == pet::TrimReason::Self);
+    }
+    {
+        const auto d = pet::decideTarget(info(4, QStringLiteral("System"), 500 * mb), 100,
+                                         200, 50.0, true);
+        QVERIFY(d.action == pet::TrimAction::Skip);
+        QVERIFY(d.reason == pet::TrimReason::SystemCritical);
+    }
+    {
+        const auto d = pet::decideTarget(
+            info(101, QStringLiteral("ffmpeg.exe"), 500 * mb, true), 100, 200, 50.0, true);
+        QVERIFY(d.action == pet::TrimAction::Skip);
+        QVERIFY(d.reason == pet::TrimReason::OwnChild);
+    }
+    {
+        const auto d = pet::decideTarget(info(200, QStringLiteral("chrome.exe"), 500 * mb),
+                                         100, 200, 50.0, true);
+        QVERIFY(d.action == pet::TrimAction::Skip);
+        QVERIFY(d.reason == pet::TrimReason::Foreground);
+    }
+    {
+        // skipForeground=false：前台进程照常可回收
+        const auto d = pet::decideTarget(info(200, QStringLiteral("chrome.exe"), 500 * mb),
+                                         100, 200, 50.0, false);
+        QVERIFY(d.action == pet::TrimAction::Trim);
+        QVERIFY(d.reason == pet::TrimReason::Ok);
+    }
+    {
+        const auto d = pet::decideTarget(info(300, QStringLiteral("dwm.exe"), 500 * mb), 100,
+                                         200, 50.0, true);
+        QVERIFY(d.action == pet::TrimAction::Skip);
+        QVERIFY(d.reason == pet::TrimReason::SystemCritical);
+    }
+    {
+        const auto d = pet::decideTarget(info(301, QStringLiteral("   "), 500 * mb), 100,
+                                         200, 50.0, true);
+        QVERIFY(d.action == pet::TrimAction::Skip);
+        QVERIFY(d.reason == pet::TrimReason::NameFailed);
+    }
+    {
+        const auto d = pet::decideTarget(info(302, QStringLiteral("tiny.exe"), 49 * mb), 100,
+                                         200, 50.0, true);
+        QVERIFY(d.action == pet::TrimAction::Skip);
+        QVERIFY(d.reason == pet::TrimReason::TooSmall);
+    }
+    {
+        // 阈值 NaN 回落 50：50MB 整可回收
+        const auto d = pet::decideTarget(info(303, QStringLiteral("big.exe"), 50 * mb), 100,
+                                         200, std::numeric_limits<double>::quiet_NaN(),
+                                         true);
+        QVERIFY(d.action == pet::TrimAction::Trim);
+        QVERIFY(d.reason == pet::TrimReason::Ok);
+    }
+
+    // 编排：枚举 → 过滤 → OpenProcess → EmptyWorkingSet → 统计（替身 API）
+    struct FakeProc {
+        int pid;
+        QString name;
+        qint64 size;
+        bool openOk = true;
+        bool emptyOk = true;
+    };
+    class FakeTrimApi : public pet::TrimApi {
+    public:
+        QList<FakeProc> procs;
+        QSet<int> children;
+        std::optional<int> fg;
+        bool supportedFlag = true;
+        int openCalls = 0;
+        int closeCalls = 0;
+        QSet<int> openedPids;
+        bool supported() const override { return supportedFlag; }
+        QList<int> listPids() override {
+            QList<int> out;
+            for (const FakeProc &p : procs)
+                out.append(p.pid);
+            return out;
+        }
+        quintptr openProcess(int pid) override {
+            ++openCalls;
+            for (const FakeProc &p : procs) {
+                if (p.pid == pid) {
+                    if (!p.openOk)
+                        return 0;
+                    openedPids.insert(pid);
+                    return quintptr(pid) * 10;
+                }
+            }
+            return 0;
+        }
+        void closeHandle(quintptr) override { ++closeCalls; }
+        QString imageName(quintptr handle) override {
+            const int pid = int(handle / 10);
+            for (const FakeProc &p : procs)
+                if (p.pid == pid)
+                    return p.name;
+            return {};
+        }
+        qint64 workingSetBytes(quintptr handle) override {
+            const int pid = int(handle / 10);
+            for (const FakeProc &p : procs)
+                if (p.pid == pid)
+                    return p.size;
+            return -1;
+        }
+        bool emptyWorkingSet(quintptr handle) override {
+            const int pid = int(handle / 10);
+            for (const FakeProc &p : procs)
+                if (p.pid == pid)
+                    return p.emptyOk;
+            return false;
+        }
+        std::optional<int> foregroundPid() override { return fg; }
+        QSet<int> ownChildPids(int) override { return children; }
+    };
+    FakeTrimApi api;
+    api.fg = 200;
+    api.children = {101};
+    api.procs = {
+        {100, QStringLiteral("pet.exe"), 500 * mb},        // 自己
+        {4, QStringLiteral("System"), 1 * mb},             // pid<=4
+        {101, QStringLiteral("ffmpeg.exe"), 100 * mb},     // 自己子进程
+        {200, QStringLiteral("chrome.exe"), 100 * mb},     // 前台
+        {300, QStringLiteral("dwm.exe"), 200 * mb},        // 关键名单
+        {301, QString(), 100 * mb},                        // 名字读不出
+        {302, QStringLiteral("tiny.exe"), 10 * mb},        // 小于阈值
+        {303, QStringLiteral("big.exe"), 200 * mb},        // 可回收
+        {304, QStringLiteral("bigfail.exe"), 200 * mb, true, false},  // 清失败
+        {305, QStringLiteral("noperm.exe"), 200 * mb, false, true},   // 打不开
+        {306, QStringLiteral("noquery.exe"), -1, true, true},         // 读不到大小
+    };
+    const pet::TrimReport report = pet::trimWorkingSets(api, 100, 50.0, true);
+    QVERIFY(report.supported);
+    QCOMPARE(report.trimmedCount(), 1);
+    QCOMPARE(report.skippedCount(), 7);
+    QCOMPARE(report.failedCount(), 3);
+    QCOMPARE(report.trimmed.first().pid, 303);
+    QCOMPARE(report.text(), QStringLiteral("已回收：1 个进程，跳过 7，无权限 3"));
+    auto findDecision = [](const QList<pet::TrimDecision> &list, int pid,
+                           pet::TrimReason *reason) {
+        for (const pet::TrimDecision &d : list) {
+            if (d.pid == pid) {
+                *reason = d.reason;
+                return true;
+            }
+        }
+        return false;
+    };
+    pet::TrimReason reason = pet::TrimReason::Ok;
+    QVERIFY(findDecision(report.skipped, 100, &reason));
+    QVERIFY(reason == pet::TrimReason::Self);
+    QVERIFY(findDecision(report.skipped, 4, &reason));
+    QVERIFY(reason == pet::TrimReason::SystemCritical);
+    QVERIFY(findDecision(report.skipped, 101, &reason));
+    QVERIFY(reason == pet::TrimReason::OwnChild);
+    QVERIFY(findDecision(report.skipped, 200, &reason));
+    QVERIFY(reason == pet::TrimReason::Foreground);
+    QVERIFY(findDecision(report.skipped, 300, &reason));
+    QVERIFY(reason == pet::TrimReason::SystemCritical);
+    QVERIFY(findDecision(report.skipped, 301, &reason));
+    QVERIFY(reason == pet::TrimReason::NameFailed);
+    QVERIFY(findDecision(report.skipped, 302, &reason));
+    QVERIFY(reason == pet::TrimReason::TooSmall);
+    QVERIFY(findDecision(report.failed, 304, &reason));
+    QVERIFY(reason == pet::TrimReason::TrimFailed);
+    QVERIFY(findDecision(report.failed, 305, &reason));
+    QVERIFY(reason == pet::TrimReason::OpenFailed);
+    QVERIFY(findDecision(report.failed, 306, &reason));
+    QVERIFY(reason == pet::TrimReason::QueryFailed);
+    // 自己与 pid<=4 连 OpenProcess 都不做；打开 N 次 = 关闭 N 次（失败打开不计关闭）
+    QVERIFY(!api.openedPids.contains(100));
+    QVERIFY(!api.openedPids.contains(4));
+    QVERIFY(!api.openedPids.contains(305));
+    QCOMPARE(api.openCalls, 9);
+    QCOMPARE(api.closeCalls, api.openedPids.size());
+    QCOMPARE(api.closeCalls, 8);
+    // skipForeground=false：前台进程也回收
+    api.openCalls = 0;
+    api.closeCalls = 0;
+    api.openedPids.clear();
+    const pet::TrimReport withFg = pet::trimWorkingSets(api, 100, 50.0, false);
+    QCOMPARE(withFg.trimmedCount(), 2);
+    QCOMPARE(withFg.skippedCount(), 6);
+    QCOMPARE(withFg.failedCount(), 3);
+    // 不查询前台（无前台窗口）：skipForeground 无对象可跳
+    api.openCalls = 0;
+    api.closeCalls = 0;
+    const pet::TrimReport noQuery = pet::trimWorkingSets(api, 100, 50.0, true, false);
+    QCOMPARE(noQuery.trimmedCount(), 2);
+    QCOMPARE(noQuery.skippedCount(), 6);
+    // 不支持的平台：显式文案
+    api.supportedFlag = false;
+    const pet::TrimReport unsupportedApi = pet::trimWorkingSets(api, 100, 50.0, true);
+    QVERIFY(!unsupportedApi.supported);
+    QCOMPARE(unsupportedApi.text(), QStringLiteral("回收内存只支持 Windows 系统"));
+
+    // 后台服务：worker 线程跑完经队列信号送回 GUI 线程
+    pet::MemoryTrimService service([&api]() {
+        auto copy = std::make_unique<FakeTrimApi>();
+        copy->fg = api.fg;
+        copy->children = api.children;
+        copy->procs = api.procs;
+        // 服务用真实进程 pid 当 ownPid：把替身里的「自己」换成当前测试进程。
+        const int selfPid = int(QCoreApplication::applicationPid());
+        for (FakeProc &p : copy->procs) {
+            if (p.pid == 100)
+                p.pid = selfPid;
+        }
+        return copy;
+    });
+    QSignalSpy ready(&service, &pet::MemoryTrimService::reportReady);
+    QSignalSpy finished(&service, &pet::MemoryTrimService::trimFinished);
+    service.trigger(50.0, true);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 5000);
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(ready.at(0).at(0).toString().startsWith(QStringLiteral("已回收：1 个进程")));
+    pet::MemoryTrimService unsupportedService([]() {
+        auto fake = std::make_unique<FakeTrimApi>();
+        fake->supportedFlag = false;
+        return fake;
+    });
+    QSignalSpy unsupportedReady(&unsupportedService,
+                                &pet::MemoryTrimService::reportReady);
+    unsupportedService.trigger(50.0, true);
+    QTRY_COMPARE_WITH_TIMEOUT(unsupportedReady.count(), 1, 5000);
+    QCOMPARE(unsupportedReady.at(0).at(0).toString(),
+             QStringLiteral("回收内存只支持 Windows 系统"));
 }
 
 QTEST_MAIN(TestCore)

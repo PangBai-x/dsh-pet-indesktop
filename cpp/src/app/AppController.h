@@ -35,6 +35,7 @@ class LiveRelay;
 class NotificationPopup;
 class PetWindow;
 class QuietService;
+class MemoryTrimService;
 class SelectionOverlay;class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
@@ -161,6 +162,7 @@ private:
     EdgeTts *m_edgeTts = nullptr;
     ProactiveScheduler *m_proactive = nullptr;
     QuietService *m_quiet = nullptr;  ///< 手动免打扰（M4-T18，进程级运行态）
+    MemoryTrimService *m_memTrim = nullptr;  ///< 回收内存（M4-T19，仅 Windows）
     std::function<void(bool, const QString &, const QString &)> m_voiceFallbackDone;
     ReplySpeechReader *m_replyReader = nullptr;
     RawInputHotkeys *m_hotkeys = nullptr;
