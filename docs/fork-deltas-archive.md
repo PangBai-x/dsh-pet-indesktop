@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 272 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 273 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -285,6 +285,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12c——待办提醒移植（4.4.107） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.107 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12d——主动识屏移植（4.4.108） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.108 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12e——Agent 联动核心移植（4.4.109） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.109 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T15——HDR 显示器 DXGI 抓帧（M4-T7 截屏平台层收尾，4.4.110） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.110 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1988,6 +1989,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：新 `pet_cpp_agent_link_tests` **14 passed**（状态映射、turn/end 分流、真人白名单、候选端口排序、写者折叠、回合追踪器身份/镜像去重、收敛器忙跳待机、审批锁存跨写者隔离、问题锁存并存、中止与失败收尾零产出、离线基线）。
 - **验证**：全量 Release 编译零警告错误；十套测试 41/12/9/16/12/11/13/11/15/14 全绿；ruff 净；`cpp/build/deploy` 重新组装并 `--self-test` 99 PASS（0.15.9）。
 - **版本/文档**：`4.4.108`→`4.4.109`（C++ `0.15.8`→`0.15.9`；未发布 Release）；台账 R32 追加。**已知限制**：本轮只移植 A 层纯逻辑——JSONL tail 监视器（ByteOffsetTailer/DirGlobTailer）、hooks/CLI/pnpm 安装集成不移植（旧版独立进程模型，C++ 单进程下随接线轮另行落地）；呈现面接线（状态→气泡/动作、识屏 G2.5 `busyAgentOwnsProcess`、DSH 桌面端口探测）待 AppController 接线轮补挂。
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T15——HDR 显示器 DXGI 抓帧（M4-T7 截屏平台层收尾，4.4.110）**。用户口径：「都挨个做吧。昨晚再看还有没有比旧版缺的」（缺失清单第 6 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/screen_capture/hdr_capture.py` + `pixels.py::_grab_hdr_screen`：HDR 屏上 GDI BitBLT 拿到的是按 SDR 折叠过的 8-bit 图（高光削掉、发白雾），本通道 DXGI Desktop Duplication 直读 FP16 scRGB 桌面，按本机 SDR 白点归一→钳制→sRGB 编码（参考实现 flameshot PR #4974 同口径）。
+
+- **纯逻辑 `cpp/src/core/HdrConvert.*`**（全平台编译）：`halfToFloat`（IEEE binary16 位模式换算，含 subnormal 归一与 NaN/Inf 分类）；`buildSrgbLut` 65536 项查表（除以 SDR 白点、钳 [0,1]、sRGB 编码、四舍五入量化；NaN/负数落 0、+Inf 落 255）；`fp16ScrgbToSrgb8`（按 rowPitch 切行 → Format_RGB888 QImage，dpr=1.0、标 sRGB 色彩空间；非法参数显式报错——旧版 ValueError 场景折成 error 字符串）；`hdrCaptureDisabled` 逃生门（`DSH_PET_DISABLE_HDR_CAPTURE`，空/0/false/no/off 视为没开）；`physicalRectCandidates`（QScreen 几何 → 物理矩形两条候选：A=原点也乘 dpr、B=原点原生只乘宽高——旧版盲审 M5 的混合 DPI 防抓错屏约定）。
+- **平台层 `cpp/src/platform/win/HdrCapture.cpp`**：DisplayConfig 只读判定（activePaths/advancedColorEnabled/SDRWhiteLevel/1000）；QScreen→GDI 设备名定位（物理矩形 ±2px 匹配两条候选 → 友好名/GDI 名匹配，同名多个输出宁可返回空也不猜屏）；DXGI 会话（IDXGIOutput6 GetDesc1 判 HDR10/PQ+未旋转才建；D3D11CreateDevice BGRA_SUPPORT 回退 0；DuplicateOutput1 FP16 优先格式表优先、失败退经典 DuplicateOutput）；抓帧判据看资源指针不看 LastPresentTime（刚开的会话第一帧报 0 但带桌面图）+ 全零 FP16 面再等一帧；帧格式分流退避（协商过还给 BGRA8=桌面模式判定 900s、未协商拿不到 FP16=协商通道反复无常 60s、其余失败 60s）；复制会话用完即放（DXGI 每屏复制客户端上限 4），缓存只留设备/上下文/输出，元数据（色彩空间/旋转/尺寸±1）变了整套重建；闲置 30s 回收（旧版 threading.Timer 武装收拢成每次抓帧惰性 GC——少一条计时线程）。原生 COM + ComPtr（旧版 ctypes 手写虚表的槽位错位风险由编译器接管）；C++ 单进程下互斥串行化整条抓帧（旧版模块级锁同口径）。
+- **接线 `cpp/src/platform/win/ScreenCapture.cpp`**：`capturePrimaryScreen` 先试 `HdrCapture::grabScreenSdr(primaryScreen)`（一次调用包完整判据：逃生门→HDR 未启用→非 PQ/旋转→会话失败/退避 → 全部返回空图静默回退，真失败才 qWarning），HDR 拿不到落回 `grabWindow(0)`——与旧版 `pixels.grab_screen_image` 同口径；`captureScreenRect`（主动识屏矩形）在旧版走 PIL ImageGrab 从不 HDR，保持 grabWindow 不变。linux/macOS 桩返回空图（旧版 `_platform_ok` 口径）。win 链接库 +d3d11 +dxgi。
+- **测试**：新 `pet_cpp_hdr_tests` **9 passed**（halfToFloat 位模式含 subnormal/NaN/Inf、LUT 与逐像素参考算法全部 65536 位模式逐位等价——旧版同款守门断言、已知亮度值（线性 0.5→188 等）、2x2 像素 + 行距填充成图断言、非法参数显式报错、逃生门环境变量逐值、物理矩形候选两条约定）。DXGI 会话与 DisplayConfig 判定为平台侧不进单测（真机验收走部署自检 + HDR 实机观感确认）。
+- **验证**：全量 Release 编译零警告错误；十一套测试 41/12/9/16/12/11/13/11/15/14/9 全绿；ruff 净；`cpp/build/deploy` 更新 exe 并自检 99 PASS（0.15.10）。
+- **版本/文档**：`4.4.109`→`4.4.110`（C++ `0.15.9`→`0.15.10`；未发布 Release）；台账 R32 追加。**已知限制**：HDR 通道真机观感（HDR 屏截图不发白雾）待实机验收；`grabScreenSdr` 惰性 GC 与旧版 Timer 武装的差异已在本段说明（语义近似：30s 无活动后下次抓帧先回收重建）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

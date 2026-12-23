@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.9
+    VERSION 0.15.10
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -65,6 +65,7 @@ if(WIN32)
         src/platform/win/RawInputHotkeys.cpp
         src/platform/win/ScreenCapture.cpp
         src/platform/win/ForegroundWindow.cpp
+        src/platform/win/HdrCapture.cpp
         src/platform/win/AutoStart.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
@@ -74,6 +75,7 @@ elseif(APPLE)
         src/platform/macos/RawInputHotkeys.cpp
         src/platform/macos/ScreenCapture.cpp
         src/platform/macos/ForegroundWindow.cpp
+        src/platform/macos/HdrCapture.cpp
         src/platform/macos/AutoStart.cpp)
 else()
     set(PET_PLATFORM_SOURCES
@@ -83,6 +85,7 @@ else()
         src/platform/linux/RawInputHotkeys.cpp
         src/platform/linux/ScreenCapture.cpp
         src/platform/linux/ForegroundWindow.cpp
+        src/platform/linux/HdrCapture.cpp
         src/platform/linux/AutoStart.cpp)
 endif()
 
@@ -123,6 +126,8 @@ add_library(pet_cpp_core STATIC
     src/core/ReplySpeechReader.h
     src/core/ProactiveData.cpp
     src/core/ProactiveData.h
+    src/core/HdrConvert.cpp
+    src/core/HdrConvert.h
     src/core/AgentLinkDshState.cpp
     src/core/AgentLinkDshState.h
     src/core/ProactiveScreen.cpp
@@ -203,7 +208,9 @@ if(WIN32)
         "${PET_ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
         winmm
         user32
-        dwmapi)
+        dwmapi
+        d3d11
+        dxgi)
 else()
     target_link_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/lib ${PET_ONNXRUNTIME_ROOT}/lib)
     target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale swresample onnxruntime)
@@ -384,6 +391,20 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_agent_link_tests COMMAND pet_cpp_agent_link_tests)
     set_tests_properties(pet_cpp_agent_link_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # HDR 抓帧纯逻辑单测（M4-T15：halfToFloat 位模式、LUT 与逐像素参考算法全
+    # 65536 位模式等价、已知亮度值、非法参数显式报错、逃生门环境变量、QScreen
+    # 物理矩形候选两条约定）。
+    qt_add_executable(pet_cpp_hdr_tests tests/test_hdr.cpp)
+    set_target_properties(pet_cpp_hdr_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_hdr_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_hdr_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_hdr_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_hdr_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_hdr_tests COMMAND pet_cpp_hdr_tests)
+    set_tests_properties(pet_cpp_hdr_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # M3c-2 单测（本地 OCR：阅读顺序 / 模型目录 / 真实模型识别 / 识屏提示词与 DSH 附件链路）。
     qt_add_executable(pet_cpp_m3c2_tests tests/test_m3c2.cpp)

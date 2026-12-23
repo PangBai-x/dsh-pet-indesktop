@@ -1,9 +1,13 @@
-// Windows 屏幕截图（M4-T7 / M4-T12d）：capturePrimaryScreen 走 Qt
-// `QScreen::grabWindow(0)`，与 M3c-2 行为完全一致。captureScreenRect 抓
-// 物理像素矩形区域的当前显示内容（旧版 vision.capture_window_rect 口径：
-// 抓屏幕区域而非窗口内容，被遮挡部分照实截入）；多屏时选与目标矩形相交
-// 最大的屏。后续如需 DXGI Desktop Duplication，只改本文件。
+// Windows 屏幕截图（M4-T7 / M4-T12d / M4-T15）：capturePrimaryScreen 先试 HDR
+// 通道（platform/win/HdrCapture——HDR 显示器上 GDI BitBLT 会拿到按 SDR 折叠过的
+// 8-bit 图，高光削掉、发白雾；DXGI Desktop Duplication 直读 FP16 scRGB 按本机
+// SDR 白点归一，旧版 pixels.grab_screen_image 口径），HDR 通道不适用/失败一律
+// 回退 Qt `QScreen::grabWindow(0)`。captureScreenRect（主动识屏的窗口矩形）在
+// 旧版走 PIL ImageGrab（GDI），从不走 HDR，这里保持 grabWindow。多屏时选与
+// 目标矩形相交最大的屏。
 #include "platform/ScreenCapture.h"
+
+#include "platform/HdrCapture.h"
 
 #include <QGuiApplication>
 #include <QPixmap>
@@ -24,6 +28,11 @@ QRect screenPhysicalGeometry(const QScreen *screen) {
 }  // namespace
 
 QImage ScreenCapture::capturePrimaryScreen(QString *error) {
+    // HDR 显示器优先走 DXGI Desktop Duplication（旧版 pixels 层口径）；
+    // HDR 没开/逃生门/任何失败都返回空图 → 落回 grabWindow（GDI）。
+    const QImage hdr = HdrCapture::grabScreenSdr(QGuiApplication::primaryScreen());
+    if (!hdr.isNull())
+        return hdr;
     QScreen *screen = QGuiApplication::primaryScreen();
     if (screen == nullptr) {
         if (error != nullptr)
