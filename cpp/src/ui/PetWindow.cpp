@@ -13,6 +13,7 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QHideEvent>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -23,9 +24,13 @@
 #include <QStyleOption>
 #include <QTimer>
 
+#include <cmath>
+
 #include "core/ClipPlayer.h"
+#include "core/Feeding.h"
 #include "core/Logging.h"
 #include "core/Movement.h"
+#include "core/Physics.h"
 #include "platform/SoundPlayer.h"
 #include "ui/SpeechBubble.h"
 
@@ -46,9 +51,10 @@ int displayHeight() {
 }
 }  // namespace
 
-PetWindow::PetWindow(QString assetsDir, QWidget *parent)
+PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userDataDir)
     : QWidget(parent),
       m_assetsDir(std::move(assetsDir)),
+      m_userDataDir(userDataDir),
       m_player(new ClipPlayer(this)),
       m_idleTimer(new QTimer(this)),
       m_selfTalkTimer(new QTimer(this)),
@@ -176,12 +182,27 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
             painter.translate(width(), 0);
             painter.scale(-1.0, 1.0);
         }
+        // 扔蛋彩蛋（M4-T10-4）：飞行中整帧围绕中心旋转头随速度方向。
+        if (m_throwEggActive && m_throwEggAngle != 0.0) {
+            painter.translate(width() / 2.0, height() / 2.0);
+            painter.rotate(m_throwEggAngle);
+            painter.translate(-width() / 2.0, -height() / 2.0);
+        }
+        // 弹弓瞄准各向异性形变（旧 slingshot_deformation 口径：拉伸/压缩轴
+        // 投影到 widget 轴，任意拉拽角度连续无分支）。
+        if (m_slingAiming) {
+            const QPointF pull(m_slingCursor - m_slingAnchorCursor);
+            const double len = std::hypot(pull.x(), pull.y());
+            const double progress =
+                qBound(0.0, len / physics::kSlingshotMaxDistance, 1.0);
+            const physics::SlingshotDeformation def =
+                physics::slingshotDeformation(pull.x(), pull.y(), progress);
+            painter.translate(width() / 2.0, height() / 2.0);
+            painter.scale(def.sx, def.sy);
+            painter.translate(-width() / 2.0, -height() / 2.0);
+        }
         painter.drawImage(rect(), m_frame);
-        return;
-    }
-
-    // 动画未就绪/素材缺失时的显式占位（不假装有角色）。
-    if (!m_icon.isNull()) {
+    } else if (!m_icon.isNull()) {
         const int size = qMin(width(), height()) - 40;
         const QPixmap scaled =
             m_icon.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -190,13 +211,69 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(90, 160, 220, 200));
         painter.drawEllipse(rect().center() - QPoint(50, 40), 50, 50);
+        painter.setPen(QColor(70, 90, 110, 180));
+        QFont caption = font();
+        caption.setPointSizeF(qMax(8.0, caption.pointSizeF() - 1.0));
+        painter.setFont(caption);
+        painter.drawText(QRect(0, height() - 28, width(), 22), Qt::AlignCenter,
+                         QStringLiteral("C++ 重构版 · 动画未加载"));
     }
-    painter.setPen(QColor(70, 90, 110, 180));
-    QFont caption = font();
-    caption.setPointSizeF(qMax(8.0, caption.pointSizeF() - 1.0));
-    painter.setFont(caption);
-    painter.drawText(QRect(0, height() - 28, width(), 22), Qt::AlignCenter,
-                     QStringLiteral("C++ 重构版 · 动画未加载"));
+
+    // 弹弓瞄准 UI（M4-T10-4）：橡皮带（105 alpha）+ 轨迹预览（150 alpha 渐变、
+    // 半径 2.8→1.45，旧 paintEvent:2388/2411-2412 同一组观感取值）。
+    if (m_slingAiming) {
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QPointF center(width() / 2.0, height() / 2.0);
+        const QPointF topLeft(frameGeometry().topLeft());
+        const QPointF cursorLocal = QPointF(m_slingCursor) - topLeft;
+        QPointF dir = cursorLocal - center;
+        double dirLen = std::hypot(dir.x(), dir.y());
+        if (dirLen < 1e-6) {
+            dir = QPointF(1.0, 0.0);
+            dirLen = 1.0;
+        }
+        // 橡皮带起点 = 中心沿「中心→光标」方向射出可见矩形的交点（旧
+        // _slingshot_band_points 同式）；终点 = 真实光标（拉到头不回缩）。
+        const double tx = dir.x() != 0.0
+                              ? (dir.x() > 0 ? (width() - center.x()) : -center.x()) / dir.x()
+                              : 1e9;
+        const double ty = dir.y() != 0.0
+                              ? (dir.y() > 0 ? (height() - center.y()) : -center.y()) / dir.y()
+                              : 1e9;
+        const double tEdge = qMin(tx, ty);
+        const QPointF bandStart = center + dir * tEdge;
+
+        QPen bandPen(QColor(255, 255, 255, 105), 2.0);
+        bandPen.setCapStyle(Qt::RoundCap);
+        painter.setPen(bandPen);
+        painter.drawLine(bandStart, cursorLocal);
+
+        // 轨迹预览：与 fire 同口径的初速 × 0.8s 抛物线采样。
+        const QPointF pull(m_slingCursor - m_slingAnchorCursor);
+        const double length = std::hypot(pull.x(), pull.y());
+        if (length >= physics::kSlingshotMinDistance) {
+            const double distance = qMin(length, physics::kSlingshotMaxDistance);
+            const double speed =
+                physics::slingshotSpeed(distance, physics::kSlingshotMinDistance,
+                                        physics::kSlingshotMaxDistance,
+                                        physics::throwSpeedCap(m_cfg.throwStrength));
+            const QPointF velocity(pull.x() / length * speed, pull.y() / length * speed);
+            const QList<physics::SlingshotPoint> trajectory =
+                physics::slingshotTrajectory(velocity.x(), velocity.y(), 0.8, 12);
+            const QPointF anchorLocal = QPointF(m_slingAnchor) - topLeft;
+            for (int i = 0; i < trajectory.size(); ++i) {
+                const double fade =
+                    1.0 - static_cast<double>(i) / qMax(1, trajectory.size() - 1);
+                const double radius = 2.8 - (2.8 - 1.45) * i / qMax(1, trajectory.size() - 1);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(255, 255, 255,
+                                        qRound(150.0 * fade)));
+                painter.drawEllipse(
+                    anchorLocal + QPointF(trajectory.at(i).x, trajectory.at(i).y),
+                    radius, radius);
+            }
+        }
+    }
 }
 
 QIcon PetWindow::trayIcon() const {
@@ -341,6 +418,21 @@ bool PetWindow::beginRandomAction() {
         return false;
     m_lastAnim = clip.name;
     return true;
+}
+
+bool PetWindow::playEatingAnimation() {
+    const QList<CharacterClip> &acts = m_library.randomClips();
+    if (acts.isEmpty() || m_dragging || m_mode == Mode::Drag || m_mode == Mode::Thrown)
+        return false;
+    QStringList names;
+    for (const CharacterClip &clip : acts)
+        names.append(clip.name);
+    const QString picked = feeding::pickEatingAnimation(names);
+    for (const CharacterClip &clip : acts) {
+        if (clip.name == picked)
+            return playClip(clip.path, false, Mode::Action);
+    }
+    return false;
 }
 
 bool PetWindow::moveSpace(double *cx, double *left, double *right, QRect *availOut,
@@ -747,6 +839,102 @@ void PetWindow::startThrow(double vx, double vy) {
     qInfo().noquote() << QStringLiteral("甩出：v=(%1,%2) px/s").arg(qRound(vx)).arg(qRound(vy));
 }
 
+// ---- 弹弓瞄准（M4-T10-4，移植自旧 Python `pet/sprite_slingshot.py` 交互协议）----
+
+bool PetWindow::enterSlingshot(const QPoint &globalCursor) {
+    if (!m_dragging || m_slingAiming || !m_cfg.dragPhysics)
+        return false;
+    m_slingAiming = true;
+    m_slingAnchor = pos();
+    m_slingAnchorCursor = globalCursor;
+    m_slingCursor = globalCursor;
+    // 角色定锚不动：弹簧目标定在当前位置、速度清零（drag 无限质量语义，
+    // 等价旧版「瞄准免疫态四项豁免」在 C++ 单窗架构下的口径）。
+    m_dragTarget = m_slingAnchor;
+    m_springX = static_cast<double>(x());
+    m_springY = static_cast<double>(y());
+    m_springVx = 0.0;
+    m_springVy = 0.0;
+    grabKeyboard();  // 保证 Esc 能收到（瞄准是短时会话）
+    update();
+    return true;
+}
+
+void PetWindow::updateSlingshotPull(const QPoint &globalCursor) {
+    if (!m_slingAiming)
+        return;
+    m_slingCursor = globalCursor;
+    update();
+}
+
+void PetWindow::cancelSlingshot(bool resumeDrag) {
+    if (!m_slingAiming)
+        return;
+    m_slingAiming = false;
+    releaseKeyboard();
+    if (resumeDrag) {
+        // 就地恢复拖拽（旧 _cancel_slingshot_to_drag 语义：位置不变、
+        // grab 偏移按当前光标重建，不跳位）。
+        m_dragOffset = m_slingCursor - frameGeometry().topLeft();
+        m_pressGlobal = m_slingCursor;
+        m_dragTarget = pos();
+        m_springX = static_cast<double>(x());
+        m_springY = static_cast<double>(y());
+        m_springVx = 0.0;
+        m_springVy = 0.0;
+    } else {
+        // Esc：回锚点 + 回普通态（旧 _cancel_slingshot_to_anchor 语义）。
+        m_dragging = false;
+        m_dragMoved = false;
+        m_physicsTimer->stop();
+        m_dragTrail.clear();
+        move(m_slingAnchor);
+        m_mode = Mode::Idle;
+        m_suggestedPos = pos();
+        emit positionCommitted(pos());
+        playIdle();
+    }
+    update();
+}
+
+bool PetWindow::fireSlingshot() {
+    if (!m_slingAiming)
+        return false;
+    const QPointF pull(m_slingCursor - m_slingAnchorCursor);
+    const double length = std::hypot(pull.x(), pull.y());
+    if (length < physics::kSlingshotMinDistance) {
+        cancelSlingshot(false);  // 拉拽不足最小距离视为取消（旧 fire 口径）
+        return false;
+    }
+    const double distance = qMin(length, physics::kSlingshotMaxDistance);
+    const double speed =
+        physics::slingshotSpeed(distance, physics::kSlingshotMinDistance,
+                                physics::kSlingshotMaxDistance,
+                                physics::throwSpeedCap(m_cfg.throwStrength));
+    m_slingAiming = false;
+    releaseKeyboard();
+    m_dragging = false;
+    m_dragMoved = false;
+    m_physicsTimer->stop();
+    m_dragTrail.clear();
+    move(m_slingAnchor);  // 位置钉回锚点（旧 fire 口径）
+    startThrow(pull.x() / length * speed, pull.y() / length * speed);
+    // 扔蛋彩蛋：弹弓发射即「被击飞」，飞行中整帧旋转头随速度方向
+    // （旧 throw_egg.arm；普通手动甩出不触发）。
+    m_throwEggActive = true;
+    m_throwEggAngle = 0.0;
+    qInfo().noquote() << QStringLiteral("弹弓发射：拉拽 %1px，v=%2 px/s")
+                             .arg(qRound(length))
+                             .arg(qRound(speed));
+    return true;
+}
+
+void PetWindow::endThrowEgg() {
+    m_throwEggActive = false;
+    m_throwEggAngle = 0.0;
+    update();
+}
+
 void PetWindow::onPhysicsTick() {
     const qint64 nowNs = m_clock.nsecsElapsed();
     double dt = static_cast<double>(nowNs - m_lastPhysicsNs) / 1e9;
@@ -789,10 +977,25 @@ void PetWindow::onPhysicsTick() {
         const QPoint p(qRound(m_throwPx), qRound(m_throwPy));
         if (p != pos())
             move(p);
+        // 扔蛋彩蛋（M4-T10-4）：飞行中整帧旋转头随速度方向；低速触界回正。
+        if (m_throwEggActive) {
+            const double speed = std::hypot(state.vx, state.vy);
+            const bool touching = state.px <= m_throwBounds.left + 1.0 ||
+                                  state.px >= m_throwBounds.right - 1.0 ||
+                                  state.py <= m_throwBounds.top + 1.0 ||
+                                  state.py >= m_throwBounds.bottom - 1.0;
+            const double follow = touching ? physics::kThrowEggRecoverSpeed
+                                           : physics::kThrowEggAirFollowSpeed;
+            if (speed >= follow)
+                m_throwEggAngle = physics::throwEggAngle(state.vx, state.vy);
+            if (speed < physics::kThrowEggRecoverSpeed && touching)
+                m_throwEggActive = false;
+        }
         if (physics::isAtRest(state, m_throwBounds.bottom)) {
             m_physicsTimer->stop();
             m_mode = Mode::Idle;
             m_suggestedPos = pos();
+            m_throwEggActive = false;  // 落地停稳兜底回正（旧 _stop_physics 口径）
             emit positionCommitted(pos());
             qInfo().noquote() << QStringLiteral("抛掷落地：%1,%2").arg(pos().x()).arg(pos().y());
             playIdle();
@@ -804,6 +1007,22 @@ void PetWindow::onPhysicsTick() {
 }
 
 void PetWindow::mousePressEvent(QMouseEvent *event) {
+    if (event->button() == Qt::RightButton) {
+        // 弹弓瞄准（M4-T10-4）：瞄准中再点右键=取消并就地恢复拖拽；拖拽中
+        // 右键=进瞄准（角色定锚不动）。两种情况都不弹菜单。
+        if (m_slingAiming) {
+            cancelSlingshot(true);
+            event->accept();
+            return;
+        }
+        if (m_dragging) {
+            enterSlingshot(event->globalPosition().toPoint());
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+        return;
+    }
     if (event->button() == Qt::LeftButton) {
         if (!alphaHit(event->position().toPoint())) {
             event->ignore();  // 透明区域不响应点击（右键菜单仍可用）
@@ -833,6 +1052,12 @@ void PetWindow::mousePressEvent(QMouseEvent *event) {
 }
 
 void PetWindow::mouseMoveEvent(QMouseEvent *event) {
+    if (m_slingAiming) {
+        // 瞄准中：只更新拉拽，角色定锚不动（drag 无限质量语义）。
+        updateSlingshotPull(event->globalPosition().toPoint());
+        event->accept();
+        return;
+    }
     if (m_dragging && (event->buttons() & Qt::LeftButton)) {
         const QPoint global = event->globalPosition().toPoint();
         if (!m_dragMoved && (global - m_pressGlobal).manhattanLength() < kDragThreshold) {
@@ -858,6 +1083,12 @@ void PetWindow::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() == Qt::LeftButton && m_slingAiming) {
+        // 瞄准中松左键=发射（拉拽不足最小距离时 fireSlingshot 内部按取消处理）。
+        fireSlingshot();
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && m_dragging) {
         m_dragging = false;
         event->accept();
@@ -894,8 +1125,22 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void PetWindow::contextMenuEvent(QContextMenuEvent *event) {
+    // 瞄准/拖拽中右键由 mousePressEvent 消费（进瞄准/取消瞄准），不弹菜单。
+    if (m_slingAiming || m_dragging) {
+        event->accept();
+        return;
+    }
     showContextMenu(event->globalPos());
     event->accept();
+}
+
+void PetWindow::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_Escape && m_slingAiming) {
+        cancelSlingshot(false);  // Esc：取消回锚点（旧 _cancel_slingshot_to_anchor 语义）
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
 }
 
 void PetWindow::dragEnterEvent(QDragEnterEvent *event) {
@@ -928,6 +1173,9 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     QAction *chimeAct = menu.addAction(QStringLiteral("报时一下"));
     QAction *festivalAct = menu.addAction(QStringLiteral("今日节日"));
     QAction *divinationAct = menu.addAction(QStringLiteral("抽支签"));
+    QAction *funAct = nullptr;
+    if (m_cfg.menuEasterEggEnabled)
+        funAct = menu.addAction(QStringLiteral("来点趣图"));
     menu.addSeparator();
     QAction *toggleAct = menu.addAction(QStringLiteral("隐藏到托盘"));
     QAction *cornerAct = menu.addAction(QStringLiteral("回到右下角"));
@@ -948,6 +1196,8 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         emit festivalNowRequested();
     } else if (picked == divinationAct) {
         emit divinationDrawRequested();
+    } else if (picked == funAct) {
+        emit funImagesRequested();
     } else if (picked == toggleAct) {
         emit hideRequested();
     } else if (picked == cornerAct) {
@@ -960,12 +1210,12 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
 
 void PetWindow::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
-    if (!m_started) {
-        m_started = true;
-        if (!m_library.isValid()) {
-            QString error;
-            m_library.load(m_assetsDir, m_cfg.character, &error);
-        }
+        if (!m_started) {
+            m_started = true;
+            if (!m_library.isValid()) {
+                QString error;
+                m_library.load(m_assetsDir, m_cfg.character, &error, m_userDataDir);
+            }
         if (m_library.isValid())
             playIdle();
         else

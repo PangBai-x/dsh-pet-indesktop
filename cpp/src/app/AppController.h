@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <QImage>
+#include <QPointer>
 #include <QPoint>
 
 #include "core/Config.h"
@@ -23,13 +24,19 @@ class AudioIn;
 class ChatWindow;
 class DshClient;
 class EdgeTts;
+class FunImageWindows;
+class LiveRelay;
+class NotificationPopup;
 class PetWindow;
 class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
 class SettingsDialog;
+class Updater;
 class VoiceChannel;
 class VoicePlayer;
+
+struct ReleaseInfo;
 
 /// 应用控制器：配置读写 + 主窗 + 托盘 + 设置页 + 对话窗 + DSH 客户端 + 位置/朝向保存。
 class AppController : public QObject {
@@ -97,6 +104,12 @@ private:
     QString characterDisplayName() const;
     // 主动播报与唤醒（M3c-1）：主动唤醒取件呈现（气泡 + 按「念出回复」投喂朗读）。
     void onProactiveItems(const QList<pet::ProactiveItem> &items);
+    // 桌面通知（M4-T10-2）：右下角自绘气泡（自启失效清理 / 更新提示等）。
+    void systemNotify(const QString &title, const QString &message,
+                      const std::function<void()> &onClick = {},
+                      int durationMs = 5000);
+    // 趣图彩蛋（M4-T10-3）：「来点趣图」→ 厉害了我的鲸弹窗（配置目录回退内置池）。
+    void openFunImages();
 
     LaunchPaths m_paths;
     ConfigStore m_config;
@@ -133,6 +146,15 @@ private:
     QString m_visionEntry;  ///< "pet-screen" / "pet-shot"
     QByteArray m_visionPng;
     qint64 m_lastLookAtMs = 0;
+    // 趣图彩蛋（M4-T10-3）：趣图窗管理器（由本对象持有、deleteLater 生命周期）。
+    FunImageWindows *m_funWindows = nullptr;
+    // live 桌宠半表达侧（M4-T10-6）：三窗轮询 + 仲裁 + 呈现（气泡 + 朗读投喂）。
+    LiveRelay *m_liveRelay = nullptr;
+    // 自动更新（M4-T10-8）：托盘手动检查 + 启动延迟自动检查（开关开时）。
+    Updater *m_updater = nullptr;
+    ReleaseInfo *m_pendingRelease = nullptr;
+    // 桌面通知（M4-T10-2）：存活通知列表（右下角向上堆叠，随关闭摘除）。
+    QList<QPointer<NotificationPopup>> m_toasts;
 };
 
 }  // namespace pet

@@ -27,21 +27,27 @@
 
 #include "core/DshClient.h"
 #include "core/EdgeTts.h"
+#include "core/Feeding.h"
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
+#include "core/LiveRelay.h"
 #include "core/Logging.h"
 #include "core/OcrService.h"
 #include "core/ProactiveScheduler.h"
 #include "core/ReplySpeechReader.h"
+#include "core/Updater.h"
 #include "core/VoiceChannel.h"
 #include "core/VoicePlayer.h"
 #include "platform/AudioIn.h"
 #include "platform/AudioOut.h"
+#include "platform/AutoStart.h"
 #include "platform/RawInputHotkeys.h"
 #include "platform/ScreenCapture.h"
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
+#include "ui/FunImageWindow.h"
+#include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
 
@@ -53,6 +59,10 @@ AppController::AppController(LaunchPaths paths, QObject *parent)
 AppController::~AppController() {
     delete m_window;  // 析构里先停解码线程、收气泡（shutdown）
     m_window = nullptr;
+    if (m_liveRelay != nullptr)
+        m_liveRelay->stop();
+    delete m_pendingRelease;
+    m_pendingRelease = nullptr;
     SoundPlayer::shutdown();
 }
 
@@ -97,7 +107,16 @@ bool AppController::start() {
                           << "| DSH=" << (m_config.config().dshEnabled ? "启用" : "未启用");
     }
 
-    m_window = new PetWindow(m_paths.assetsDir, nullptr);
+    // 开机自启失效项清理（M4-T10-1）：用户「更新后直接删除旧目录但忘了关自启」
+    // 时，HKCU Run 残留的命令会让每次开机弹终端报「找不到文件夹」。
+    if (const int removed = AutoStart::cleanupStaleEntries(); removed > 0) {
+        qInfo().noquote() << "开机自启：已清理失效项" << removed << "条";
+        systemNotify(QStringLiteral("鲸鱼娘"),
+                     QStringLiteral("已清理 %1 条失效的开机自启项（指向的目录已不存在）。")
+                         .arg(removed));
+    }
+
+    m_window = new PetWindow(m_paths.assetsDir, nullptr, m_paths.dataDir);
     m_window->applyConfig(m_config.config());
     connect(m_window, &PetWindow::positionCommitted, this, &AppController::savePosition);
     connect(m_window, &PetWindow::facingChanged, this, &AppController::saveFacing);
@@ -331,6 +350,57 @@ bool AppController::start() {
             &ProactiveScheduler::remindFestivalNow);
     connect(m_window, &PetWindow::divinationDrawRequested, m_proactive,
             &ProactiveScheduler::drawDivinationNow);
+    // 趣图彩蛋（M4-T10-3）：右键「来点趣图」→「厉害了我的鲸」弹窗。
+    connect(m_window, &PetWindow::funImagesRequested, this, &AppController::openFunImages);
+
+    // live 桌宠半表达侧（M4-T10-6）：三窗轮询 + 仲裁 + 呈现。呈现 = 头顶气泡
+    // （来源徽标前缀，分源配色 SpeechBubble 暂不支持，记已知限制）+ 朗读投喂
+    // （speak 门）；聊天窗不动（红线 6），轮询即在线心跳。
+    m_liveRelay = new LiveRelay(m_dsh, this);
+    m_liveRelay->onReply = [this](const LiveReplyEvent &event) {
+        if (m_window != nullptr)
+            m_window->showBubbleNotice(
+                QStringLiteral("【%1】%2").arg(event.sourceLabel, event.text), false, 8000);
+        if (event.speak && m_replyReader != nullptr)
+            m_replyReader->feed(event.text, event.sessionId, event.entry);
+        qInfo().noquote() << QStringLiteral("live 回复（%1）：%2")
+                                 .arg(event.sourceLabel, event.text.left(60));
+    };
+    m_liveRelay->start();
+
+    // 自动更新（M4-T10-8）：托盘手动检查入口已接；启动 15s 后开关开着才自动查
+    // （默认关）。发现新版本 = 通知点击打开下载页（Release 未建立时不自动装）。
+    m_updater = new Updater(this);
+    connect(m_updater, &Updater::updateChecked, this,
+            [this](bool ok, bool newer, const QString &message, const ReleaseInfo &info) {
+                if (!ok) {
+                    systemNotify(QStringLiteral("鲸鱼娘 · 检查更新"), message);
+                    return;
+                }
+                if (newer) {
+                    if (m_pendingRelease != nullptr)
+                        delete m_pendingRelease;
+                    m_pendingRelease = new ReleaseInfo(info);
+                    systemNotify(QStringLiteral("鲸鱼娘 · 检查更新"),
+                                 QStringLiteral("发现新版本 %1，点击这里打开下载页。")
+                                     .arg(info.tag),
+                                 [this]() {
+                                     if (m_updater != nullptr)
+                                         m_updater->openDownloadPage();
+                                 },
+                                 10000);
+                } else {
+                    showBubble(message);
+                }
+            });
+    connect(m_updater, &Updater::installReady, this, [](const QString &path) {
+        qInfo().noquote() << "更新安装包已启动：" << path << "；桌宠即将退出";
+        QCoreApplication::quit();
+    });
+    QTimer::singleShot(15000, this, [this]() {
+        if (m_updater != nullptr && m_config.config().autoUpdateEnabled)
+            m_updater->checkForUpdate();
+    });
     // 识屏（M3c-2）：本地 OCR 服务 + 右键「看看屏幕 / 截图提问」入口。
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
@@ -403,6 +473,7 @@ void AppController::setupTray() {
     QAction *divinationAct = menu->addAction(QStringLiteral("抽支签"));
     menu->addSeparator();
     QAction *settingsAct = menu->addAction(QStringLiteral("设置…"));
+    QAction *updateAct = menu->addAction(QStringLiteral("检查更新…"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
     QAction *quitAct = menu->addAction(QStringLiteral("退出"));
@@ -424,6 +495,10 @@ void AppController::setupTray() {
             m_proactive->drawDivinationNow();
     });
     connect(settingsAct, &QAction::triggered, this, &AppController::openSettings);
+    connect(updateAct, &QAction::triggered, this, [this]() {
+        if (m_updater != nullptr)
+            m_updater->checkForUpdate();
+    });
     connect(cornerAct, &QAction::triggered, this, [this]() {
         if (m_window == nullptr)
             return;
@@ -482,7 +557,8 @@ void AppController::openSettings() {
         m_settings->activateWindow();
         return;
     }
-    m_settings = new SettingsDialog(m_paths.assetsDir, m_config.config());
+    m_settings =
+        new SettingsDialog(m_paths.assetsDir, m_config.config(), m_paths.dataDir);
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
     connect(m_settings, &SettingsDialog::settingsApplied, this, &AppController::applySettings);
     connect(m_settings, &QObject::destroyed, this, [this]() { m_settings = nullptr; });
@@ -555,6 +631,16 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
 }
 
 void AppController::onFilesDropped(const QStringList &paths) {
+    // 文件投喂（M4-T10-5，旧 file_eater 口径）：统计 + 吃动画 + 气泡反馈，
+    // 文件保持不动（只是做个样子）；随后走既有解读询问链（旧 interpret_offer 接缝）。
+    const feeding::MeasureResult result = feeding::measurePaths(paths);
+    feeding::recordStats(m_paths.dataDir, result);
+    const feeding::FeedStats stats = feeding::loadStats(m_paths.dataDir);
+    if (m_window != nullptr)
+        m_window->playEatingAnimation();
+    showBubble(QStringLiteral("%1\n%2")
+                   .arg(feeding::feedingBubbleText(result, stats),
+                        feeding::feedingBubbleSubtitle()));
     if (m_chat == nullptr)
         return;
     openChat();
@@ -670,6 +756,49 @@ void AppController::onProactiveItems(const QList<ProactiveItem> &items) {
         if (m_replyReader != nullptr)
             m_replyReader->feed(item.text, QString(), item.entry);
         qInfo().noquote() << QStringLiteral("主动唤醒消息（入口 %1）：%2").arg(item.entry, item.text);
+    }
+}
+
+// ── 桌面通知（M4-T10-2）─────────────────────────────────────────────────
+
+void AppController::systemNotify(const QString &title, const QString &message,
+                                 const std::function<void()> &onClick, int durationMs) {
+    // 摘除已关闭的旧通知（旧版 _prune_toasts 口径），再按序堆叠定位。
+    m_toasts.removeAll(QPointer<NotificationPopup>());
+    auto *toast = new NotificationPopup(title, message, durationMs);
+    QPointer<NotificationPopup> guard(toast);
+    m_toasts.append(guard);
+    if (onClick) {
+        connect(toast, &NotificationPopup::clicked, this, [onClick]() { onClick(); });
+    }
+    // 关闭/销毁后从列表摘除（含点击关闭与定时消失）。
+    connect(toast, &QObject::destroyed, this, [this, guard]() {
+        m_toasts.removeAll(guard);
+        m_toasts.removeAll(QPointer<NotificationPopup>());
+        // 剩余通知重新堆叠（旧版 position_stack 口径）。
+        for (int i = 0; i < m_toasts.size(); ++i)
+            if (NotificationPopup *popup = m_toasts.at(i).data())
+                popup->positionBottomRight(i);
+    });
+    toast->positionBottomRight(m_toasts.size() - 1);
+    toast->show();
+    toast->raise();
+}
+
+// ── 趣图彩蛋（M4-T10-3）─────────────────────────────────────────────────
+
+void AppController::openFunImages() {
+    if (m_funWindows == nullptr)
+        m_funWindows = new FunImageWindows(this);
+    const Config &cfg = m_config.config();
+    // 先试配置目录（旧版 menu_easter_egg.image_dir 默认为内置池，C++ 版当前固定内置），
+    // 失败回退内置彩蛋池 big_blue_fat_fish（旧版 popup_image_paths 口径）。
+    const QString assetsRoot = m_paths.assetsDir;
+    const QString configured =
+        QDir(assetsRoot).filePath(QStringLiteral("big_blue_fat_fish"));
+    if (!m_funWindows->open(configured, QStringLiteral("厉害了我的鲸"))) {
+        showBubble(QStringLiteral("没有可读取的彩蛋图片。"));
+        qWarning().noquote() << "趣图彩蛋：没有可读取的图片，目录" << configured;
     }
 }
 

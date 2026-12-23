@@ -23,6 +23,10 @@ struct Config {
     int clickSoundVolume = 70;
     /// 点击回应时是否弹自言自语气泡（旧版键 click_show_self_talk，默认关）。
     bool clickShowSelfTalk = false;
+    /// 右键菜单「来点趣图」彩蛋开关（M4-T10-3，旧版键 menu_easter_egg.enabled，默认开）。
+    bool menuEasterEggEnabled = true;
+    /// 自动检查更新（M4-T10-8，键 auto_update_enabled；默认关——手动「检查更新」不受它影响）。
+    bool autoUpdateEnabled = false;
     /// 闲置自动自言自语开关（M1 只持久化，自动节奏在后续接入）。
     bool selfTalkEnabled = false;
     /// 自言自语候选台词（旧版键 self_talk_texts，默认五句）。

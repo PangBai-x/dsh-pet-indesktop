@@ -47,7 +47,8 @@ class PetWindow : public QWidget {
 public:
     enum class Mode { Idle, Click, Drag, Turn, Move, Action, Thrown };
 
-    explicit PetWindow(QString assetsDir, QWidget *parent = nullptr);
+    explicit PetWindow(QString assetsDir, QWidget *parent = nullptr,
+                       const QString &userDataDir = QString());
     ~PetWindow() override;
 
     /// 收口：停动画解码线程、收起气泡、停全部定时器（退出/关闭时调用，幂等）。
@@ -73,6 +74,7 @@ public:
     QIcon trayIcon() const;
     QPoint suggestedPosition() const { return m_suggestedPos; }
     QString assetsDir() const { return m_assetsDir; }
+    QString userDataDir() const { return m_userDataDir; }
     const CharacterLibrary &library() const { return m_library; }
     bool animationReady() const { return !m_frame.isNull(); }
 
@@ -84,6 +86,8 @@ public:
     /// 自动行为入口（待机掷骰内部调用；也供测试/后续菜单直接触发）。
     bool beginTurn();
     bool beginRandomAction();
+    /// 文件投喂吃动画（M4-T10-5）：优先吃相关名（吃Token 等）→ 关键词 → 随机兜底。
+    bool playEatingAnimation();
     /// 计划一次走动；`clipName` 空 = 从 move/ 池随机。空间不足/无素材/物理中返回 false。
     bool beginMove(const QString &clipName = QString());
 
@@ -105,6 +109,8 @@ signals:
     void quitRequested();
     void settingsRequested();
     void chatRequested();
+    /// 右键菜单「来点趣图」（M4-T10-3，「厉害了我的鲸」彩蛋窗）。
+    void funImagesRequested();
     /// 右键菜单「看看屏幕 / 截图提问」（M3c-2）。
     void lookScreenRequested();
     void screenCaptureRequested();
@@ -124,6 +130,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -180,7 +187,20 @@ private:
     double nowSeconds() const;
     void startThrow(double vx, double vy);
 
+    // 弹弓瞄准（M4-T10-4，移植自旧 Python `pet/sprite_slingshot.py` 交互协议）：
+    // 拖拽中右键进瞄准（角色定锚不动）；瞄准中左键松开=发射（拉拽方向），
+    // Esc=取消回锚点，再点右键=取消并就地恢复拖拽。发射走既有 Thrown 通道。
+    bool enterSlingshot(const QPoint &globalCursor);
+    void updateSlingshotPull(const QPoint &globalCursor);
+    void cancelSlingshot(bool resumeDrag);
+    bool fireSlingshot();
+    // 扔蛋彩蛋（M4-T10-4，旧 `pet/throw_egg.py`）：弹弓发射后飞行中整帧旋转
+    // 使头部跟随速度方向；低速触碰边界回正。普通手动甩出不触发（旧版口径：
+    // 非击飞来源维持现状）。
+    void endThrowEgg();
+
     QString m_assetsDir;
+    QString m_userDataDir;  ///< 用户角色包根（M4-T10-7；CharacterLibrary 搜索顺序第一位）
     QPixmap m_icon;
     Config m_cfg;
     CharacterLibrary m_library;
@@ -226,6 +246,15 @@ private:
     bool m_throwBounced = false;
     physics::ThrowBounds m_throwBounds;
     qint64 m_lastPhysicsNs = 0;
+
+    // 弹弓瞄准会话（M4-T10-4）
+    bool m_slingAiming = false;
+    QPoint m_slingAnchor;        ///< 进瞄准时的窗口位置（取消回锚点 / 发射起点）
+    QPoint m_slingAnchorCursor;  ///< 进瞄准时光标全局位置（拉拽矢量原点）
+    QPoint m_slingCursor;        ///< 当前光标全局位置（橡皮带末端，不回缩）
+    // 扔蛋彩蛋会话（M4-T10-4）
+    bool m_throwEggActive = false;
+    double m_throwEggAngle = 0.0;
 };
 
 }  // namespace pet

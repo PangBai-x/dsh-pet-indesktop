@@ -16,6 +16,8 @@
 #include <QtEndian>
 #include <QtMath>
 
+#include "platform/AutoStart.h"
+
 #include <functional>
 #include <memory>
 
@@ -24,11 +26,13 @@
 #include "core/Config.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
+#include "core/Feeding.h"
 #include "core/FileInterpret.h"
 #include "core/LegacyConfigImport.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
+#include "core/Updater.h"
 #include "ui/ChatWindow.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
@@ -146,6 +150,11 @@ private slots:
     void fileInterpretBuildRequest();
     void legacyConfigImportCandidatesAndParse();
     void legacyConfigImportFirstRunEndToEnd();
+    // M4-T10（7 项周边功能移植）
+    void feedingMeasureStatsBubble();
+    void physicsSlingshotMath();
+    void updaterVersionAndTrust();
+    void autoStartRoundTrip();
     void dshRealServerProbe();
 };
 
@@ -1014,7 +1023,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.13.0"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.14.0"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1573,6 +1582,122 @@ void TestCore::legacyConfigImportFirstRunEndToEnd() {
     QCOMPARE(reloaded.config().dshBaseUrl, QStringLiteral("http://192.168.1.170:3001"));
     QCOMPARE(reloaded.config().edgeTtsVoice, QStringLiteral("zh-CN-YunxiNeural"));
     QVERIFY(reloaded.config().noMove);
+}
+
+void TestCore::feedingMeasureStatsBubble() {
+    // 造文件树：a.txt(11B) + b/c.bin(222B) + 空目录 d/（10.9 测量的「项」口径）
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString root = dir.path();
+    QDir(root).mkpath(QStringLiteral("b"));
+    QDir(root).mkpath(QStringLiteral("d"));
+    {
+        QFile a(root + "/a.txt");
+        QVERIFY(a.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        a.write(QByteArray(11, 'x'));
+        a.close();
+    }
+    QFile b(root + "/b/c.bin");
+    QVERIFY(b.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    b.write(QByteArray(222, 'y'));
+    b.close();
+
+    const pet::feeding::MeasureResult result = pet::feeding::measurePaths({root});
+    QCOMPARE(result.files, 2);
+    QCOMPARE(result.folders, 3);  // root + b + d（root 自身算目录，与 Python rglob 口径一致）
+    QVERIFY(result.bytes >= 233);
+    QVERIFY(!result.truncated);
+
+    // 统计往返 + 气泡文案
+    pet::feeding::recordStats(root, result);
+    const pet::feeding::FeedStats stats = pet::feeding::loadStats(root);
+    QCOMPARE(stats.feedCount, qint64(1));
+    QCOMPARE(stats.fileCount, qint64(2));
+    QCOMPARE(stats.totalBytes, result.bytes);
+    const QString text = pet::feeding::feedingBubbleText(result, stats);
+    QVERIFY(text.contains(QStringLiteral("2 个文件")));
+    QVERIFY(text.contains(QStringLiteral("累计吃掉")));
+    QVERIFY(pet::feeding::feedingBubbleSubtitle().contains(QStringLiteral("没有删除或移动")));
+
+    // 吃动画选择：优先名 → 关键词 → 兜底
+    const QString picked = pet::feeding::pickEatingAnimation(
+        {QStringLiteral("捣蛋"), QStringLiteral("吃Token"), QStringLiteral("奔跑")});
+    QCOMPARE(picked, QStringLiteral("吃Token"));
+    const QString keyword = pet::feeding::pickEatingAnimation(
+        {QStringLiteral("捣蛋"), QStringLiteral("大口吃零食慢动作"), QStringLiteral("奔跑")});
+    QVERIFY(keyword.contains(QStringLiteral("吃")));
+
+    // formatBytes
+    QCOMPARE(pet::feeding::formatBytes(999), QStringLiteral("999 B"));
+    QVERIFY(pet::feeding::formatBytes(1024 * 1024 * 3).contains(QStringLiteral("MB")));
+}
+
+void TestCore::physicsSlingshotMath() {
+    // 发射速度：低于最小距离 0；ease-out 单调；不超力度档 cap
+    const double cap = pet::physics::throwSpeedCap(QStringLiteral("standard"));
+    QCOMPARE(pet::physics::slingshotSpeed(0.0, pet::physics::kSlingshotMinDistance,
+                                          pet::physics::kSlingshotMaxDistance, cap),
+             0.0);
+    const double weak = pet::physics::slingshotSpeed(40.0, pet::physics::kSlingshotMinDistance,
+                                                     pet::physics::kSlingshotMaxDistance, cap);
+    const double strong = pet::physics::slingshotSpeed(160.0, pet::physics::kSlingshotMinDistance,
+                                                       pet::physics::kSlingshotMaxDistance, cap);
+    QVERIFY(weak > 0.0);
+    QVERIFY(strong > weak);
+    QVERIFY(strong <= cap * 3.0);
+
+    // 形变：零拉拽 = (1,1)；沿 x 拉拽只拉 x 轴
+    const auto rest = pet::physics::slingshotDeformation(0.0, 0.0, 0.0);
+    QCOMPARE(rest.sx, 1.0);
+    QCOMPARE(rest.sy, 1.0);
+    const auto stretchX =
+        pet::physics::slingshotDeformation(10.0, 0.0, 1.0, pet::physics::kSlingshotMaxDeformation);
+    QVERIFY(stretchX.sx > 1.0);
+    QVERIFY(stretchX.sy < 1.0);
+
+    // 轨迹：12 点、y 单调下坠
+    const QList<pet::physics::SlingshotPoint> trajectory =
+        pet::physics::slingshotTrajectory(100.0, -50.0, 0.8, 12);
+    QCOMPARE(trajectory.size(), 12);
+    QVERIFY(trajectory.last().y > trajectory.first().y);
+
+    // 扔蛋角度：向右飞 90°、向上 0°（屏幕坐标 y 向下）
+    QVERIFY(qFuzzyCompare(pet::physics::throwEggAngle(1000.0, 0.0), 90.0));
+    QVERIFY(qFuzzyCompare(pet::physics::throwEggAngle(0.0, -1000.0), 0.0));
+}
+
+void TestCore::updaterVersionAndTrust() {
+    // 版本比较：v 前缀剥离、逐段数字
+    QVERIFY(pet::Updater::isNewer(QStringLiteral("v0.13.1"), QStringLiteral("0.13.0")));
+    QVERIFY(pet::Updater::isNewer(QStringLiteral("0.14"), QStringLiteral("0.13.9")));
+    QVERIFY(!pet::Updater::isNewer(QStringLiteral("v0.13.0"), QStringLiteral("0.13.0")));
+    QVERIFY(!pet::Updater::isNewer(QStringLiteral("0.12.9"), QStringLiteral("0.13.0")));
+
+    // 资产 URL 信任：本仓库 https 直链放行；上游仓库/非 https/CDN 直链拒绝
+    QVERIFY(pet::Updater::isTrustedAssetUrl(QStringLiteral(
+        "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v0.13.1/x.exe")));
+    QVERIFY(!pet::Updater::isTrustedAssetUrl(QStringLiteral(
+        "https://github.com/MerZlin/dsh-pet-indesktop/releases/download/v0.13.1/x.exe")));
+    QVERIFY(!pet::Updater::isTrustedAssetUrl(QStringLiteral(
+        "http://github.com/PangBai-x/dsh-pet-indesktop/x.exe")));
+    QVERIFY(!pet::Updater::isTrustedAssetUrl(QStringLiteral(
+        "https://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/x.exe")));
+}
+
+void TestCore::autoStartRoundTrip() {
+    // 真实 HKCU 往返（值名 whale-pet-cpp 是本变体自己的，测完清除不影响旧变体）。
+    const bool wasEnabled = pet::AutoStart::isEnabled();
+    if (wasEnabled)
+        QVERIFY(pet::AutoStart::disable());
+    QVERIFY(!pet::AutoStart::isEnabled());
+    QVERIFY(pet::AutoStart::enable());  // 写入 + 回读验证
+    QVERIFY(pet::AutoStart::isEnabled());
+    QVERIFY(pet::AutoStart::disable());
+    QVERIFY(!pet::AutoStart::isEnabled());
+    // 失效清理不误删有效项（返回值 ≥ 0 即可，真实清理在启动时跑）
+    QVERIFY(pet::AutoStart::cleanupStaleEntries() >= 0);
+    if (wasEnabled)
+        QVERIFY(pet::AutoStart::enable());  // 恢复原状态
 }
 
 void TestCore::dshRealServerProbe() {

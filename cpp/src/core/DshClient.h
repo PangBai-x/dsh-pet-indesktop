@@ -87,6 +87,14 @@ public:
     /// 主动唤醒取件（M3c-1）：POST /pet/v1/proactive/claim；未启用 / 正忙返回 false（不产生信号）。
     bool claimProactive();
 
+    /// live 轮询三件套（M4-T10-6，live 桌宠半表达侧）：独立 reply 槽，与对话链互不占用。
+    /// `GET /pet/v1/live/status`（speak/presentation 快照；读不到不发信号 = fail-soft 保持上次值）。
+    void fetchLiveStatus();
+    /// `GET /pet/v1/sessions` 总览 → `liveOverviewLoaded`（仅 live: 前缀入口行）。
+    void fetchLiveOverview();
+    /// 按会话 id 拉历史（live 窗增量；无会话自愈，404 走 liveRequestFailed）。
+    void fetchHistoryById(const QString &sessionId, int limit);
+
 signals:
     void healthChecked(bool ok, const QString &detail);
     void sessionResolved(const QString &entry, const QString &sessionId, const QString &title,
@@ -103,6 +111,17 @@ signals:
     /// 主动唤醒取件结果：`ok=false` 时 `error` 为显式原因；`enabled` = 插件侧是否有桌宠对话开着主动唤醒。
     void proactiveClaimed(bool ok, bool enabled, const QList<pet::ProactiveItem> &items,
                           const QString &error);
+    /// live 轮询（M4-T10-6）：状态快照（speak / presentation.bubbleMerge /
+    /// bubbleMergeWindowMs / accents；插件侧 fail-soft 保持上次值，读不到不发本信号）。
+    void liveStatusLoaded(bool speak, bool bubbleMerge, int mergeWindowMs,
+                          const QMap<QString, QString> &accents);
+    /// live 总览：live: 前缀入口行列表（entry, sessionId）。
+    void liveOverviewLoaded(const QList<QPair<QString, QString>> &rows);
+    /// live 窗历史（按会话 id；LiveRelay 做游标增量）。
+    void liveHistoryLoaded(const QString &sessionId, const QList<pet::dsh::HistoryRow> &rows);
+    /// live 轮询单请求失败（operation = live-status / live-overview / live-history；
+    /// 单窗失败不拖垮别的窗，顶层退避由 LiveRelay 负责）。
+    void liveRequestFailed(const QString &operation, const QString &message);
 
 private slots:
     void onStreamReadyRead();
@@ -115,6 +134,9 @@ private slots:
     void onOverviewFinished();
     void onSttFinished();
     void onClaimFinished();
+    void onLiveStatusFinished();
+    void onLiveOverviewFinished();
+    void onLiveHistoryFinished();
 
 private:
     enum class ResolvePurpose { None, Send, History, ResolveOnly };
@@ -173,6 +195,13 @@ private:
     QString m_streamPath;
     QString m_streamEntry;
     QString m_streamSessionId;
+
+    // live 轮询（M4-T10-6）：独立 reply 槽，与对话链互不占用
+    QPointer<QNetworkReply> m_liveStatusReply;
+    QPointer<QNetworkReply> m_liveOverviewReply;
+    QPointer<QNetworkReply> m_liveHistoryReply;
+    QString m_liveHistorySession;
+    int m_liveHistoryLimit = 50;
     bool m_cancelRequested = false;
     bool m_doneSeen = false;
     bool m_streamJson = false;

@@ -2,10 +2,12 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -17,6 +19,8 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSet>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -29,10 +33,30 @@
 #include "core/Festival.h"
 #include "core/HotkeySpec.h"
 #include "core/Physics.h"
+#include "platform/AutoStart.h"
 
 namespace pet {
 
 namespace {
+
+/// 递归拷贝目录（角色包导入；返回 false 时调用方清理半成品）。
+bool copyDir(const QString &src, const QString &dst) {
+    const QDir sourceDir(src);
+    if (!QDir().mkpath(dst))
+        return false;
+    for (const QFileInfo &entry :
+         sourceDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString target = QDir(dst).filePath(entry.fileName());
+        if (entry.isDir()) {
+            if (!copyDir(entry.absoluteFilePath(), target))
+                return false;
+        } else {
+            if (!QFile::copy(entry.absoluteFilePath(), target))
+                return false;
+        }
+    }
+    return true;
+}
 
 /// 热键录制输入框：只读显示当前规范组合键；点「录制」后按下一个组合键即捕获。
 class HotkeyEdit : public QLineEdit {
@@ -100,12 +124,25 @@ private:
 }  // namespace
 
 SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
-                               QWidget *parent)
-    : QDialog(parent), m_base(current) {
+                               const QString &userDataDir, QWidget *parent)
+    : QDialog(parent), m_base(current), m_assetsDir(assetsDir),
+      m_userDataDir(userDataDir) {
     setWindowTitle(QStringLiteral("鲸鱼娘 · 设置"));
     setMinimumWidth(480);
 
     auto *root = new QVBoxLayout(this);
+
+    // ---- 通用（M4-T10-1）：开机自启。系统自启配置是唯一真相（不进 config.json），
+    // 勾选状态直接查注册表；保存时即时生效并回读验证。
+    auto *generalBox = new QGroupBox(QStringLiteral("通用"), this);
+    auto *generalForm = new QFormLayout(generalBox);
+    m_autostart = new QCheckBox(QStringLiteral("开机自动启动鲸鱼娘"), generalBox);
+    m_autostart->setChecked(AutoStart::isEnabled());
+    generalForm->addRow(m_autostart);
+    m_autoUpdate = new QCheckBox(QStringLiteral("启动后自动检查更新（手动「检查更新」不受影响）"), generalBox);
+    m_autoUpdate->setChecked(current.autoUpdateEnabled);
+    generalForm->addRow(m_autoUpdate);
+    root->addWidget(generalBox);
 
     // ---- 角色 ----
     auto *characterBox = new QGroupBox(QStringLiteral("角色"), this);
@@ -113,6 +150,75 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
     m_character = new QComboBox(characterBox);
     collectCharacters(assetsDir, current.character);
     characterForm->addRow(QStringLiteral("角色"), m_character);
+    // 导入角色包（M4-T10-7）：选目录 → 校验 videos/manifest.json → 拷到
+    // <userDataDir>/characters/<id> → 重载下拉；角色素材重启加载，保存后提示。
+    if (!userDataDir.isEmpty()) {
+        auto *importRow = new QHBoxLayout();
+        auto *importBtn = new QPushButton(QStringLiteral("导入角色包…"), characterBox);
+        m_importStatus = new QLabel(characterBox);
+        m_importStatus->setWordWrap(true);
+        m_importStatus->setStyleSheet(QStringLiteral("color: #6b7280;"));
+        importRow->addWidget(importBtn);
+        importRow->addWidget(m_importStatus, 1);
+        characterForm->addRow(importRow);
+        connect(importBtn, &QPushButton::clicked, this, [this]() {
+            const QString source = QFileDialog::getExistingDirectory(
+                this, QStringLiteral("选择角色包目录（含 videos/manifest.json）"),
+                m_userDataDir);
+            if (source.isEmpty())
+                return;
+            const QString manifest =
+                QDir(source).filePath(QStringLiteral("videos/manifest.json"));
+            if (!QFileInfo::exists(manifest)) {
+                m_importStatus->setText(QStringLiteral("所选目录没有 videos/manifest.json，不是角色包。"));
+                return;
+            }
+            // 包名：根 character.json 的 name → manifest.json 的 name → 目录名。
+            QString packName = QFileInfo(source).fileName();
+            const QString packIndex = QDir(source).filePath(QStringLiteral("character.json"));
+            for (const QString &probe : {packIndex, manifest}) {
+                QFile file(probe);
+                if (!file.open(QIODevice::ReadOnly))
+                    continue;
+                const QJsonObject obj =
+                    QJsonDocument::fromJson(file.readAll()).object();
+                const QString name = obj.value(QStringLiteral("name")).toString().trimmed();
+                if (!name.isEmpty()) {
+                    packName = name;
+                    break;
+                }
+            }
+            QString dirId = packName;
+            dirId.remove(QRegularExpression(QStringLiteral("[^A-Za-z0-9\\u4e00-\\u9fa5_-]")));
+            if (dirId.isEmpty())
+                dirId = QStringLiteral("pack_%1").arg(QDateTime::currentSecsSinceEpoch());
+            const QString target =
+                QDir(m_userDataDir).filePath(QStringLiteral("characters/%1").arg(dirId));
+            if (QDir(target).exists()) {
+                m_importStatus->setText(
+                    QStringLiteral("已存在同名角色包：%1（请先移除 %2 再导入）。")
+                        .arg(dirId, target));
+                return;
+            }
+            if (!QDir().mkpath(QFileInfo(target).absolutePath())) {
+                m_importStatus->setText(QStringLiteral("创建目标目录失败。"));
+                return;
+            }
+            if (!copyDir(source, target)) {
+                QDir(target).removeRecursively();
+                m_importStatus->setText(QStringLiteral("拷贝角色包失败，已清理半成品。"));
+                return;
+            }
+            qInfo().noquote() << "角色包已导入：" << source << "→" << target;
+            m_character->clear();
+            collectCharacters(m_assetsDir, m_base.character);
+            int index = m_character->findData(dirId);
+            if (index >= 0)
+                m_character->setCurrentIndex(index);
+            m_importStatus->setText(
+                QStringLiteral("已导入角色包「%1」。选中后点「保存」，重启鲸鱼娘生效。").arg(packName));
+        });
+    }
     root->addWidget(characterBox);
 
     // ---- 点击与音效 ----
@@ -517,23 +623,39 @@ SettingsDialog::SettingsDialog(const QString &assetsDir, const Config &current,
 }
 
 void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &currentId) {
-    const QDir charsDir(QDir(assetsDir).filePath(QStringLiteral("characters")));
-    const QFileInfoList dirs =
-        charsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QFileInfo &dirInfo : dirs) {
-        const QString id = dirInfo.fileName();
-        QString display = id;
-        QFile manifest(
-            QDir(dirInfo.absoluteFilePath()).filePath(QStringLiteral("videos/manifest.json")));
-        if (manifest.open(QIODevice::ReadOnly)) {
-            const QJsonDocument doc = QJsonDocument::fromJson(manifest.readAll());
-            if (doc.isObject()) {
-                const QString name = doc.object().value(QStringLiteral("name")).toString().trimmed();
-                if (!name.isEmpty())
-                    display = name;
+    // 内置素材库在前（同 id 内置优先）；用户导入的角色包根在后（M4-T10-7）。
+    QStringList roots;
+    if (!assetsDir.isEmpty())
+        roots.append(QDir(assetsDir).filePath(QStringLiteral("characters")));
+    if (!m_userDataDir.isEmpty())
+        roots.append(QDir(m_userDataDir).filePath(QStringLiteral("characters")));
+    QSet<QString> seen;
+    for (const QString &rootPath : roots) {
+        const QDir charsDir(rootPath);
+        const QFileInfoList dirs =
+            charsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo &dirInfo : dirs) {
+            const QString id = dirInfo.fileName();
+            if (seen.contains(id))
+                continue;
+            seen.insert(id);
+            QString display = id;
+            QFile manifest(
+                QDir(dirInfo.absoluteFilePath()).filePath(QStringLiteral("videos/manifest.json")));
+            if (manifest.open(QIODevice::ReadOnly)) {
+                const QJsonDocument doc = QJsonDocument::fromJson(manifest.readAll());
+                if (doc.isObject()) {
+                    const QString name = doc.object().value(QStringLiteral("name")).toString().trimmed();
+                    if (!name.isEmpty())
+                        display = name;
+                }
             }
+            const bool imported = rootPath == roots.last() && roots.size() > 1;
+            m_character->addItem(QStringLiteral("%1（%2）%3")
+                                     .arg(display, id,
+                                          imported ? QStringLiteral("[导入]") : QString()),
+                                 id);
         }
-        m_character->addItem(QStringLiteral("%1（%2）").arg(display, id), id);
     }
     const QString canonical = CharacterLibrary::canonicalId(currentId);
     int index = m_character->findData(canonical);
@@ -555,6 +677,7 @@ void SettingsDialog::accept() {
     }
 
     Config out = m_base;
+    out.autoUpdateEnabled = m_autoUpdate->isChecked();
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
     out.clickSoundVolume = m_clickSoundVolume->value();
@@ -613,6 +736,19 @@ void SettingsDialog::accept() {
     out.divinationEnabled = m_divinationEnabled->isChecked();
     out.divinationHint = m_divinationHint->isChecked();
     out.divinationSpeak = m_divinationSpeak->isChecked();
+
+    // 开机自启（M4-T10-1）：即时写系统（注册表），不走 Config。失败显式提示。
+    const bool wantAutostart = m_autostart->isChecked();
+    if (wantAutostart != AutoStart::isEnabled()) {
+        const bool ok = wantAutostart ? AutoStart::enable() : AutoStart::disable();
+        if (!ok) {
+            QMessageBox::warning(this, QStringLiteral("鲸鱼娘 · 设置"),
+                                 QStringLiteral("开机自启设置未生效（可能被安全软件或组策略拦截），"
+                                                "请检查权限后重试。"));
+            m_autostart->setChecked(AutoStart::isEnabled());
+            return;
+        }
+    }
 
     emit settingsApplied(out);
     QDialog::accept();

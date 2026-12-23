@@ -59,18 +59,33 @@ int CharacterLibrary::totalClipCount() const {
 }
 
 bool CharacterLibrary::load(const QString &assetsDir, const QString &characterId,
-                            QString *error) {
+                            QString *error, const QString &userDataDir) {
     *this = CharacterLibrary();
     m_characterId = canonicalId(characterId);
     if (m_characterId.isEmpty())
         m_characterId = QStringLiteral("dafeiyu");
-    if (assetsDir.isEmpty()) {
+    if (assetsDir.isEmpty() && userDataDir.isEmpty()) {
         if (error != nullptr)
             *error = QStringLiteral("素材目录为空");
         return false;
     }
-    const QString charDir = QDir(assetsDir)
-                                .filePath(QStringLiteral("characters/%1").arg(m_characterId));
+    // 角色目录搜索顺序：用户导入包（M4-T10-7）优先，回退内置素材库。
+    QString charDir;
+    if (!userDataDir.isEmpty()) {
+        const QString userCharDir = QDir(userDataDir)
+                                        .filePath(QStringLiteral("characters/%1")
+                                                      .arg(m_characterId));
+        if (QDir(QDir(userCharDir).filePath(QStringLiteral("videos"))).exists())
+            charDir = userCharDir;
+    }
+    if (charDir.isEmpty() && !assetsDir.isEmpty())
+        charDir = QDir(assetsDir)
+                      .filePath(QStringLiteral("characters/%1").arg(m_characterId));
+    if (charDir.isEmpty()) {
+        if (error != nullptr)
+            *error = QStringLiteral("角色 %1 的素材目录不存在").arg(m_characterId);
+        return false;
+    }
     m_videosDir = QDir(charDir).filePath(QStringLiteral("videos"));
     if (!QDir(m_videosDir).exists()) {
         if (error != nullptr)

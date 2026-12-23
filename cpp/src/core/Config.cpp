@@ -36,6 +36,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("window"), window);
     root.insert(QStringLiteral("click_through"), clickThrough);
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
+    root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
+    root.insert(QStringLiteral("auto_update_enabled"), autoUpdateEnabled);
     root.insert(QStringLiteral("click_sound_volume"), clickSoundVolume);
     root.insert(QStringLiteral("click_show_self_talk"), clickShowSelfTalk);
     root.insert(QStringLiteral("self_talk_enabled"), selfTalkEnabled);
@@ -128,6 +130,9 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.clickThrough = obj.value(QStringLiteral("click_through")).toBool();
     if (obj.value(QStringLiteral("click_sound_enabled")).isBool())
         cfg.clickSoundEnabled = obj.value(QStringLiteral("click_sound_enabled")).toBool();
+        cfg.menuEasterEggEnabled =
+            obj.value(QStringLiteral("menu_easter_egg_enabled")).toBool(true);
+        cfg.autoUpdateEnabled = obj.value(QStringLiteral("auto_update_enabled")).toBool(false);
     cfg.clickSoundVolume = qBound(0, intOr(obj.value(QStringLiteral("click_sound_volume")), 70), 100);
     if (obj.value(QStringLiteral("click_show_self_talk")).isBool())
         cfg.clickShowSelfTalk = obj.value(QStringLiteral("click_show_self_talk")).toBool();

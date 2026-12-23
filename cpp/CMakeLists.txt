@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.13.0
+    VERSION 0.14.0
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -63,21 +63,24 @@ if(WIN32)
         src/platform/win/AudioIn.cpp
         src/platform/win/SoundPlayer.cpp
         src/platform/win/RawInputHotkeys.cpp
-        src/platform/win/ScreenCapture.cpp)
+        src/platform/win/ScreenCapture.cpp
+        src/platform/win/AutoStart.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
         src/platform/macos/AudioOut.cpp
         src/platform/macos/AudioIn.cpp
         src/platform/macos/SoundPlayer.cpp
         src/platform/macos/RawInputHotkeys.cpp
-        src/platform/macos/ScreenCapture.cpp)
+        src/platform/macos/ScreenCapture.cpp
+        src/platform/macos/AutoStart.cpp)
 else()
     set(PET_PLATFORM_SOURCES
         src/platform/linux/AudioOut.cpp
         src/platform/linux/AudioIn.cpp
         src/platform/linux/SoundPlayer.cpp
         src/platform/linux/RawInputHotkeys.cpp
-        src/platform/linux/ScreenCapture.cpp)
+        src/platform/linux/ScreenCapture.cpp
+        src/platform/linux/AutoStart.cpp)
 endif()
 
 # 可复用的核心库（窗口/配置/日志/动画/后续的语音、DSH、OCR 等都挂这里，便于单测）
@@ -143,11 +146,22 @@ add_library(pet_cpp_core STATIC
     src/platform/AudioIn.h
     src/platform/RawInputHotkeys.h
     src/platform/ScreenCapture.h
+    src/platform/AutoStart.h
     ${PET_PLATFORM_SOURCES}
     src/ui/SpeechBubble.cpp
     src/ui/SpeechBubble.h
     src/ui/SettingsDialog.cpp
     src/ui/SettingsDialog.h
+    src/ui/NotificationPopup.cpp
+    src/ui/NotificationPopup.h
+    src/ui/FunImageWindow.cpp
+    src/ui/FunImageWindow.h
+    src/core/Feeding.cpp
+    src/core/Feeding.h
+    src/core/LiveRelay.cpp
+    src/core/LiveRelay.h
+    src/core/Updater.cpp
+    src/core/Updater.h
     src/ui/ChatWindow.cpp
     src/ui/ChatWindow.h
     src/ui/PetWindow.cpp

@@ -951,4 +951,158 @@ void DshClient::onClaimFinished() {
     emit proactiveClaimed(false, false, {}, message);
 }
 
+// ── live 轮询三件套（M4-T10-6，live 桌宠半表达侧）─────────────────────────
+// 独立 reply 槽与对话链互不占用；状态读不到不发信号（fail-soft 保持上次值）。
+
+void DshClient::fetchLiveStatus() {
+    if (!m_liveStatusReply.isNull())
+        return;
+    QNetworkReply *reply = m_nam.get(makeRequest(QStringLiteral("/pet/v1/live/status"),
+                                                 "application/json", false, QByteArray(),
+                                                 kDefaultTimeoutMs));
+    m_liveStatusReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onLiveStatusFinished);
+}
+
+void DshClient::onLiveStatusFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_liveStatusReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_liveStatusReply = nullptr;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    reply->deleteLater();
+    if (status != 200)
+        return;  // 读不到 = fail-soft 保持上次值（偏好不是数据）
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject())
+        return;
+    const QJsonObject obj = doc.object();
+    const bool speak = obj.value(QStringLiteral("speak")).toBool(true);
+    const QJsonObject presentation =
+        obj.value(QStringLiteral("presentation")).toObject();
+    const bool merge = presentation.value(QStringLiteral("bubbleMerge")).toBool(false);
+    int windowMs = 2000;
+    const QJsonValue windowValue =
+        presentation.value(QStringLiteral("bubbleMergeWindowMs"));
+    if (windowValue.isDouble() && windowValue.toDouble() >= 0.0)
+        windowMs = qMin(static_cast<int>(windowValue.toDouble()), 10000);
+    static const QMap<QString, QString> kFactoryAccents = {
+        {QStringLiteral("p0"), QStringLiteral("#e8a33d")},
+        {QStringLiteral("p1"), QStringLiteral("#6fb7ff")},
+        {QStringLiteral("p2"), QStringLiteral("#8fd07a")},
+    };
+    QMap<QString, QString> accents = kFactoryAccents;
+    const QJsonObject accentObj = presentation.value(QStringLiteral("accents")).toObject();
+    const QRegularExpression hexColor(QStringLiteral("#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\\Z"));
+    for (auto it = accentObj.constBegin(); it != accentObj.constEnd(); ++it) {
+        if (!kFactoryAccents.contains(it.key()))
+            continue;
+        const QString value = it.value().toString();
+        if (!value.isEmpty() && hexColor.match(value).hasMatch())
+            accents.insert(it.key(), value);  // 逐键校验，非法回退出厂色
+    }
+    emit liveStatusLoaded(speak, merge, windowMs, accents);
+}
+
+void DshClient::fetchLiveOverview() {
+    if (!m_liveOverviewReply.isNull())
+        return;
+    QNetworkReply *reply = m_nam.get(makeRequest(QStringLiteral("/pet/v1/sessions"),
+                                                 "application/json", false, QByteArray(),
+                                                 kDefaultTimeoutMs));
+    m_liveOverviewReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onLiveOverviewFinished);
+}
+
+void DshClient::onLiveOverviewFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_liveOverviewReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_liveOverviewReply = nullptr;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    reply->deleteLater();
+    if (status != 200) {
+        emit liveRequestFailed(QStringLiteral("live-overview"),
+                               QStringLiteral("DSH live 总览失败（HTTP %1）").arg(status));
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) {
+        emit liveRequestFailed(QStringLiteral("live-overview"),
+                               QStringLiteral("DSH live 总览不是合法 JSON"));
+        return;
+    }
+    QList<QPair<QString, QString>> rows;
+    const QJsonArray sessions = doc.object().value(QStringLiteral("sessions")).toArray();
+    for (const QJsonValue &value : sessions) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject row = value.toObject();
+        const QString entry = row.value(QStringLiteral("entry")).toString();
+        if (!entry.startsWith(QStringLiteral("live:")))
+            continue;
+        const QString sessionId = row.value(QStringLiteral("sessionId")).toString();
+        if (!sessionId.isEmpty())
+            rows.append({entry, sessionId});
+    }
+    emit liveOverviewLoaded(rows);
+}
+
+void DshClient::fetchHistoryById(const QString &sessionId, int limit) {
+    if (!m_liveHistoryReply.isNull())
+        return;  // 上一个窗还在拉：串行由 LiveRelay 保证，这里防御
+    m_liveHistorySession = sessionId;
+    m_liveHistoryLimit = limit;
+    const QString path =
+        QStringLiteral("/pet/v1/sessions/%1/messages?limit=%2").arg(sessionId).arg(limit);
+    QNetworkReply *reply = m_nam.get(makeRequest(path, "application/json", false,
+                                                 QByteArray(), kDefaultTimeoutMs));
+    m_liveHistoryReply = reply;
+    connect(reply, &QNetworkReply::finished, this, &DshClient::onLiveHistoryFinished);
+}
+
+void DshClient::onLiveHistoryFinished() {
+    auto *reply = qobject_cast<QNetworkReply *>(sender());
+    if (reply == nullptr)
+        return;
+    if (reply != m_liveHistoryReply) {
+        reply->deleteLater();
+        return;
+    }
+    m_liveHistoryReply = nullptr;
+    const QString sessionId = m_liveHistorySession;
+    m_liveHistorySession.clear();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray raw = reply->readAll();
+    const QString errorString = reply->errorString();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString path = reply->url().path();
+    reply->deleteLater();
+    if (status != 200 || networkError != QNetworkReply::NoError) {
+        const QString message =
+            status > 0
+                ? dsh::errorMessageFromHttp(status, path, QString::fromUtf8(raw), errorString)
+                : networkErrorText(path, 0, errorString);
+        emit liveRequestFailed(QStringLiteral("live-history:%1").arg(sessionId), message);
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) {
+        emit liveRequestFailed(QStringLiteral("live-history:%1").arg(sessionId),
+                               QStringLiteral("DSH live 历史不是合法 JSON"));
+        return;
+    }
+    emit liveHistoryLoaded(sessionId, dsh::parseHistoryMessages(doc.object()));
+}
+
 }  // namespace pet

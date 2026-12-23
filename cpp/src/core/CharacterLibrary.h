@@ -43,8 +43,10 @@ public:
     static QString canonicalId(const QString &id);
 
     /// 扫描素材。失败返回 false 并把原因写 error；目录缺失不崩（各列表为空）。
+    /// ``userDataDir`` 非空时优先用 `<userDataDir>/characters/<id>`（用户导入的
+    /// 角色包，M4-T10-7），目录不存在回退内置 `<assetsDir>/characters/<id>`。
     bool load(const QString &assetsDir, const QString &characterId,
-              QString *error = nullptr);
+              QString *error = nullptr, const QString &userDataDir = QString());
 
     bool isValid() const { return !m_videosDir.isEmpty(); }
     QString videosDir() const { return m_videosDir; }

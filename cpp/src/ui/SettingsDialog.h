@@ -22,7 +22,9 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    SettingsDialog(const QString &assetsDir, const Config &current, QWidget *parent = nullptr);
+    /// ``userDataDir`` = 用户角色包根（M4-T10-7：「导入角色包…」拷贝目标 + 角色下拉额外来源）。
+    SettingsDialog(const QString &assetsDir, const Config &current,
+                   const QString &userDataDir = QString(), QWidget *parent = nullptr);
 
 signals:
     void settingsApplied(const Config &cfg);
@@ -34,6 +36,13 @@ private:
     void collectCharacters(const QString &assetsDir, const QString &currentId);
 
     Config m_base;
+    QString m_assetsDir;
+    QString m_userDataDir;
+    // 通用（M4-T10-1/T10-8）：开机自启（系统注册表是唯一真相，不走 Config）+ 自动检查更新
+    QCheckBox *m_autostart = nullptr;
+    QCheckBox *m_autoUpdate = nullptr;
+    // 角色包导入（M4-T10-7）
+    QLabel *m_importStatus = nullptr;
     QComboBox *m_character = nullptr;
     QCheckBox *m_clickSoundEnabled = nullptr;
     QSpinBox *m_clickSoundVolume = nullptr;

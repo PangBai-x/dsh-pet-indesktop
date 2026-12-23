@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 261 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 262 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -274,6 +274,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T8——旧版 config.json 一次性导入（4.4.96） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.96 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T9-1——Windows 打包链：部署一条龙 + 模型随包 + Inno 安装包（4.4.97） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.97 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T9-2——FFmpeg 自编译裁剪瘦身（4.4.98） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.98 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T10——7 项周边功能移植（4.4.99） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.99 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1875,6 +1876,20 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **安装生命周期复测（裁剪版）**：静默安装 5.4s → 装位自检 99 PASS → 卸载清空。
 - **版本/文档**：`4.4.97`→`4.4.98`（C++ `0.12.0`→`0.13.0`；未发布 Release）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T9-2-4.4.98-2026-12-23.md`（登记 INDEX）、cpp/README FFmpeg 裁剪构建一节与路线图 T9-2 ✅、AGENTS 快照 4.4.98。
 - **遗留**：白名单扩展需重建（build.sh 在仓外 trimmed-src，3 分钟级）；T9-3 Linux/macOS 打包与 CI；M3b/M3c 真机人感确认项不变。
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T10——7 项周边功能移植（4.4.99）**。用户口径：「上面7点都做」（旧 Python 版有而 C++ 版未移植的 7 项全部补齐；只重构桌宠，旧 Python 版与插件未动）。
+
+- **T10-1 开机自启**：`platform/AutoStart.*`（win 实现用 QSettings NativeFormat 读写 HKCU Run；值名 whale-pet-cpp 变体隔离，与旧 Python 变体互不覆盖；自启命令按「先切 exe 目录再启动」新格式；启动清理 10 个历史变体的失效项；注册表是唯一真相不进 config.json；设置页「通用」开关，enable 回读验证失败显式提示；Linux/macOS 显式失败桩）。
+- **T10-2 桌面通知**：`ui/NotificationPopup.*`（frameless 置顶自绘气泡，68px 高/右下角 16px 边距/堆叠 10px，同 Python 口径）+ `AppController::systemNotify`（存活列表堆叠重排、关闭摘除）。
+- **T10-3 趣图弹窗**：`ui/FunImageWindow.*`（frameless 置顶白卡片/可拖拽/级联堆叠 (n%%7)%%24/开新窗唤回旧窗/目录失效回退内置池）+ 右键「来点趣图」入口 + Config `menu_easter_egg_enabled`（默认 true）。
+- **T10-4 弹弓 + 扔蛋**：Physics 5 函数（slingshotSpeed ease-out / slingshotDeformation 各向异性形变 / slingshotTrajectory 轨迹采样 / flightAnimSpeed / throwEggAngle + 扔蛋阈值常量 空中 150 / 贴界 780）；PetWindow 瞄准会话（拖拽右键进瞄准定锚不动 / 再右键就地恢复拖拽 / Esc 回锚点 / 松左键发射拉拽方向 ease-out，不足最小距离按取消；橡皮带 105 alpha + 0.8s 轨迹预览 + 形变绘制）；发射进既有 Thrown 通道并 arm 扔蛋旋转（飞行中整帧头随速度方向，落地停稳兜底回正）；普通手动甩出不触发（旧版口径）。
+- **T10-5 文件投喂**：`core/Feeding.*`（预算扫描 20000 文件/2s 墙钟逐目录查钟截断如实标记；file_eaten_stats.json 同格式同路径 history 上限 50；吃动画 优先名→关键词 吃/eat/啃→随机兜底；气泡文案+副标题「只是做个样子」）；onFilesDropped 吃反馈 → 既有解读链（interpret_offer 接缝位置一致）；文件保持不动。
+- **T10-6 live 半表达**：DshClient live 三接口（fetchLiveStatus/fetchLiveOverview/fetchHistoryById，独立 reply 槽与对话链互不占用）+ `core/LiveRelay.*`（3s 轮询=在线心跳自带 client-id；seq 游标首轮只定位尾部不回放；P0 礼物>P1 主人>P2 弹幕同级 FIFO；D69 合并窗 3 条/2s 插件 presentation 可覆盖；speak 门；呈现=气泡来源徽标前缀+朗读投喂；聊天窗不动红线 6 本地零回写；presentation fail-soft 保持上次值）。
+- **T10-7 角色包**：CharacterLibrary::load 优先 `<userDataDir>/characters/<id>` 回退内置；SettingsDialog「导入角色包…」（校验 videos/manifest.json → 包名 character.json→manifest→目录名 → 拷 dataDir/characters/<id> 重名显式拒绝 → 重载下拉重启生效）；角色下拉双目录扫描（内置 + [导入] 标记）。
+- **T10-8 更新器**：`core/Updater.*`（GitHub API releases/latest + update.json CDN 三源兜底；isNewer 按段数字；trusted URL 只认 https://github.com/PangBai-x/dsh-pet-indesktop/，上游仓库/CDN 直链拒绝；html_url 归属校验防 CDN 旧清单把 fork 换回上游；下载 SHA-256 校验 → Inno 静默 /DIR=exe 目录 → 桌宠退出；缺 size/SHA-256 显式停机不静默）；托盘「检查更新…」+ 启动 15s 自动检查（`auto_update_enabled` 默认 false）+ 设置页开关。
+- **T10-9 overlay 拓扑：评估后推迟**——全屏合成窗 + PetSprite 状态机是替代窗架构（10+ 文件数千行），弹弓/投喂已按单窗口径落地覆盖其用户可见价值；多宠物合成建议单独立项（预估 2-3 里程碑）。
+- **验证**：六套 Qt Test 41/9/12/11/13/11（+4 用例：投喂测量统计文案/弹弓数学/更新器版本与 URL 信任/自启真实 HKCU 往返）；自检 99 PASS（源码离屏 + 部署真实平台 0.14.0）；打包链端到端（安装包 whale-pet-cpp-0.14.0-setup.exe **92.1 MB** / 部署 **141.1 MB**）；ruff 净；Python 全量并行全绿；Config +2 键、knownKeys 52、测试版本断言 0.14.0。
+- **版本/文档**：`4.4.98`→`4.4.99`（C++ `0.13.0`→`0.14.0`；未发布 Release）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T10-4.4.99-2026-12-23.md`（登记 INDEX）、cpp/README 同步、AGENTS 快照 4.4.99。
+- **遗留**：live 配色气泡化 / before 翻页（触达时做）；弹弓/趣图/投喂/live/自启/检查更新真机人感确认（检查更新需发 Release 后才有意义）；T9-3 Linux/macOS 打包与 CI（前置平台层真实实现 + 自启桩）；overlay 多宠物单独立项。
 ## ▌语音与视觉（桌宠 + 插件）
 
 

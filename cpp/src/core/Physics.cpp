@@ -149,4 +149,52 @@ bool isAtRest(const ThrowState &state, double bottom) {
     return state.bounced && speed < kRestVy && std::abs(state.vy) < 1.0;
 }
 
+// ---- 弹弓（M4-T10-4，自旧 Python `pet/physics.py` 弹弓段移植，口径一致）----
+
+SlingshotDeformation slingshotDeformation(double pullX, double pullY, double progress,
+                                          double maximum) {
+    progress = qBound(0.0, progress, 1.0);
+    maximum = qMax(1.0, maximum);
+    const double distance = std::hypot(pullX, pullY);
+    if (distance <= 1e-6 || progress <= 0.0)
+        return {1.0, 1.0};
+    const double ux = pullX / distance;
+    const double uy = pullY / distance;
+    const double stretch = 1.0 + (maximum - 1.0) * progress;
+    const double squeeze = 1.0 - (1.0 - 1.0 / maximum) * progress;
+    return {std::hypot(stretch * ux, squeeze * uy),
+            std::hypot(stretch * uy, squeeze * ux)};
+}
+
+double slingshotSpeed(double distance, double minimum, double maximum, double cap) {
+    if (distance < minimum || maximum <= minimum || cap <= 0.0)
+        return 0.0;
+    const double u = qBound(0.0, (distance - minimum) / (maximum - minimum), 1.0);
+    const double eased = 1.0 - (1.0 - u) * (1.0 - u);
+    const double raw = kSlingshotBaseSpeed + (3.0 * cap - kSlingshotBaseSpeed) * eased;
+    return softClampSpeed(raw, cap);
+}
+
+QList<SlingshotPoint> slingshotTrajectory(double vx, double vy, double duration,
+                                          int points, double gravity) {
+    QList<SlingshotPoint> out;
+    if (duration <= 0.0 || points <= 0)
+        return out;
+    if (points == 1) {
+        out.append({0.0, 0.0});
+        return out;
+    }
+    const double step = duration / (points - 1);
+    for (int i = 0; i < points; ++i) {
+        const double t = i * step;
+        out.append({vx * t, vy * t + 0.5 * gravity * t * t});
+    }
+    return out;
+}
+
+double flightAnimSpeed(double speedPxS) {
+    const double s = qMax(0.0, speedPxS);
+    return 1.0 + qMin(s / 1400.0, 1.0) * 0.75;
+}
+
 }  // namespace pet::physics

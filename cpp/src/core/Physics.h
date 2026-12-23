@@ -3,6 +3,8 @@
 #include <QList>
 #include <QString>
 
+#include <cmath>
+
 namespace pet::physics {
 
 /// 拖拽物理纯函数（从旧 Python `pet/physics.py` 移植，常量口径保持一致）。
@@ -34,6 +36,18 @@ inline constexpr double kRestVy = 40.0;
 inline constexpr double kGroundBounceStopVy = 120.0;
 inline constexpr double kRestVx = 15.0;
 inline constexpr double kWallBounceStopVx = 60.0;
+
+// ---- 弹弓（不可配置常量，M4-T10-4 自旧 Python `pet/physics.py` 弹弓段移植）----
+inline constexpr double kSlingshotMinDistance = 24.0;
+inline constexpr double kSlingshotMaxDistance = 160.0;
+inline constexpr double kSlingshotBaseSpeed = 900.0;
+inline constexpr double kSlingshotMaxDeformation = 1.3;
+
+// ---- 扔蛋彩蛋（M4-T10-4，自旧 Python `pet/throw_egg.py` 移植）----
+// 速度低于该阈值且触碰边界时结束旋转（贴地防抖；不设飞行时间上限）。
+inline constexpr double kThrowEggRecoverSpeed = 780.0;
+// 空中继续跟随速度方向的最低速度（空中无连续碰撞，阈值低得多）。
+inline constexpr double kThrowEggAirFollowSpeed = 150.0;
 
 /// 拖拽轨迹采样点（时间秒 / 窗口左上角物理坐标）。
 struct TrailSample {
@@ -79,5 +93,30 @@ Velocity estimateReleaseVelocity(const QList<TrailSample> &trail, double now,
 ThrowState throwStep(const ThrowState &state, double dt, const ThrowBounds &bounds);
 /// 抛掷终止判定：贴地且双轴低速，或碰边后整体低速。
 bool isAtRest(const ThrowState &state, double bottom);
+
+// ---- 弹弓（M4-T10-4）----
+
+/// 弹弓瞄准各向异性形变：拉伸/压缩轴投影到 widget 轴，任意拉拽角度连续无分支。
+struct SlingshotDeformation {
+    double sx = 1.0;
+    double sy = 1.0;
+};
+SlingshotDeformation slingshotDeformation(double pullX, double pullY, double progress,
+                                          double maximum = kSlingshotMaxDeformation);
+/// 拉拽距离 → ease-out 发射速度（低于最小距离返回 0；上限由调用方力度档决定）。
+double slingshotSpeed(double distance, double minimum, double maximum, double cap);
+struct SlingshotPoint {
+    double x = 0.0;
+    double y = 0.0;
+};
+/// 首飞抛物线采样（相对发射起点的偏移列表；轨迹预览用）。
+QList<SlingshotPoint> slingshotTrajectory(double vx, double vy, double duration = 0.8,
+                                          int points = 12, double gravity = kGravity);
+/// 抛掷飞行期动画播放倍率：1.0 + min(speed/1400, 1) * 0.75（高速频闪修法）。
+double flightAnimSpeed(double speedPxS);
+/// 扔蛋旋转角：屏幕坐标 y 朝下——向右飞=90°、向下=180°、向上=0°、向左=270°。
+inline double throwEggAngle(double vx, double vy) {
+    return 90.0 + std::atan2(vy, vx) * 57.295779513082320877;
+}
 
 }  // namespace pet::physics
