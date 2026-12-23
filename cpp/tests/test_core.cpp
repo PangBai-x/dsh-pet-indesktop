@@ -707,6 +707,7 @@ void TestCore::petWindowSelfTalkOnTimeout() {
     cfg.clickSoundEnabled = false;
     cfg.selfTalkEnabled = true;
     cfg.selfTalkTexts = {QStringLiteral("自动一句")};
+    cfg.selfTalkImageChance = 0;  // 本测试锁文本链路（配图默认 30% 掷骰会随机走图分支）
     cfg.selfTalkMinInterval = 5.0;
     cfg.selfTalkMaxInterval = 5.0;
     cfg.selfTalkDurationSeconds = 30.0;
@@ -1024,7 +1025,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.1"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.2"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。

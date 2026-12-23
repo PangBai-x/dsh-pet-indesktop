@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
@@ -143,14 +144,18 @@ bool AppController::start() {
                 m_chat->setSessionContext(slotName, cardName, title);
             });
     connect(m_dsh, &DshClient::tokenReceived, m_chat, [this](const QString &text) {
-        if (!m_replyFromVision)
-            m_chat->appendAssistantDelta(text);
+        if (m_replyFromVision)
+            return;
+        m_chat->switchSession(m_replyEntry);  // 回复写进回合所属会话（AI/文件识别等）
+        m_chat->appendAssistantDelta(text);
     });
     connect(m_dsh, &DshClient::tokenReceived, this,
             [this](const QString &text) { m_replyText += text; });
     connect(m_dsh, &DshClient::activityReceived, m_chat, [this](const QString &label) {
-        if (!m_replyFromVision)
-            m_chat->appendActivity(label);
+        if (m_replyFromVision)
+            return;
+        m_chat->switchSession(m_replyEntry);
+        m_chat->appendActivity(label);
     });
     connect(m_dsh, &DshClient::streamFinished, this, [this](const QString &reason) {
         if (m_replyFromVision) {
@@ -168,6 +173,12 @@ bool AppController::start() {
                 } else {
                     const int duration = std::max(4000, std::min(12000, int(text.size()) * 150));
                     showBubbleFor(text, duration);
+                    // 会话记录（M4-T11R）：看看屏幕/截图提问的回合进左侧对应会话。
+                    m_chat->switchSession(entry);
+                    m_chat->appendUserMessage(
+                        kind == QLatin1String("look") ? QStringLiteral("【看看屏幕】看一眼当前屏幕")
+                                                      : QStringLiteral("【截图提问】看一眼当前屏幕截图"));
+                    m_chat->appendAssistantMessage(text);
                     if (m_replyReader != nullptr) {
                         const QString sessionId =
                             m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
@@ -404,6 +415,18 @@ bool AppController::start() {
     // 识屏（M3c-2）：本地 OCR 服务 + 右键「看看屏幕 / 截图提问」入口。
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
+    // 右键菜单直连开关/入口（M4-T11R：菜单树对齐旧版 modern-default-v1）。
+    connect(m_window, &PetWindow::configToggled, this, &AppController::onConfigToggled);
+    connect(m_window, &PetWindow::characterSwitchRequested, this,
+            &AppController::onCharacterSwitch);
+    connect(m_window, &PetWindow::checkUpdateRequested, this, [this]() {
+        if (m_updater != nullptr)
+            m_updater->checkForUpdate();
+    });
+    connect(m_window, &PetWindow::githubProjectRequested, this, []() {
+        QDesktopServices::openUrl(
+            QUrl(QStringLiteral("https://github.com/PangBai-x/dsh-pet-indesktop")));
+    });
     connect(m_window, &PetWindow::lookScreenRequested, this, &AppController::lookAtScreen);
     connect(m_window, &PetWindow::screenCaptureRequested, this,
             &AppController::screenCaptureAsk);
@@ -467,17 +490,17 @@ void AppController::setupTray() {
     menu->setAttribute(Qt::WA_TranslucentBackground, true);
     menu->setWindowFlags(menu->windowFlags() | Qt::NoDropShadowWindowHint);
     menu->setStyleSheet(uitheme::menuStyleSheet(currentTheme()));
-    QAction *chatAct = menu->addAction(QStringLiteral("打开对话…"));
+    QAction *chatAct = menu->addAction(QStringLiteral("AI 对话"));
     QAction *toggleAct = menu->addAction(QStringLiteral("显示 / 隐藏"));
     menu->addSeparator();
     QAction *lookAct = menu->addAction(QStringLiteral("看看屏幕"));
     QAction *shotAct = menu->addAction(QStringLiteral("截图提问"));
-    QAction *chimeAct = menu->addAction(QStringLiteral("报时一下"));
+    QAction *chimeAct = menu->addAction(QStringLiteral("立即报时"));
     QAction *festivalAct = menu->addAction(QStringLiteral("今日节日"));
     QAction *divinationAct = menu->addAction(QStringLiteral("抽支签"));
     menu->addSeparator();
-    QAction *settingsAct = menu->addAction(QStringLiteral("设置…"));
-    QAction *updateAct = menu->addAction(QStringLiteral("检查更新…"));
+    QAction *settingsAct = menu->addAction(QStringLiteral("桌宠设置"));
+    QAction *updateAct = menu->addAction(QStringLiteral("检查更新"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
     QAction *quitAct = menu->addAction(QStringLiteral("退出"));
@@ -620,6 +643,7 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
     }
     m_chat->clearInput();
     m_chat->setBusy(true);
+    m_chat->switchSession(cfg.dshEntry);  // 发送回合写进「AI 对话」会话
     m_chat->appendUserMessage(images.isEmpty()
                                   ? content
                                   : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()));
@@ -677,6 +701,7 @@ void AppController::onInterpretFiles(const QStringList &paths) {
                                  .arg(bundle.skipped.join(QStringLiteral("、"))));
     }
     m_chat->setBusy(true);
+    m_chat->switchSession(QStringLiteral("pet-files"));  // 写进「文件识别」会话
     m_chat->appendUserMessage(QStringLiteral("【文件解读】%1（%2 字）")
                                   .arg(bundle.files.join(QStringLiteral("、"))).arg(bundle.chars));
     m_chat->beginAssistantReply();
@@ -688,6 +713,49 @@ void AppController::onInterpretFiles(const QStringList &paths) {
         m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
         m_chat->setBusy(false);
     }
+}
+
+void AppController::onConfigToggled(const QString &key, bool value) {
+    // 右键「桌宠控制/功能」开关（M4-T11R）：改配置 → 落盘 → 全链回放；
+    // 开机自启例外（系统注册表是唯一真相，不走 Config）。
+    if (key == QLatin1String("autostart")) {
+        const bool ok = value ? AutoStart::enable() : AutoStart::disable();
+        showBubbleFor(ok ? (value ? QStringLiteral("开机自启已打开")
+                                  : QStringLiteral("开机自启已关闭"))
+                         : QStringLiteral("开机自启设置未生效（可能被安全软件拦截）"), 3000);
+        return;
+    }
+    Config next = m_config.config();
+    if (key == QLatin1String("drag_physics"))
+        next.dragPhysics = value;
+    else if (key == QLatin1String("no_move"))
+        next.noMove = value;
+    else if (key == QLatin1String("on_top"))
+        next.onTop = value;
+    else if (key == QLatin1String("chime_enabled"))
+        next.chimeEnabled = value;
+    else if (key == QLatin1String("festival_reminder_enabled"))
+        next.festivalReminderEnabled = value;
+    else
+        return;
+    m_config.config() = next;
+    if (!m_config.save())
+        qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+    applySettings(next);
+}
+
+void AppController::onCharacterSwitch(const QString &characterId) {
+    // 右键「切换角色」（旧版同款入口）：走 applySettings 全链（素材重载/主题刷新/落盘）。
+    if (characterId.isEmpty() ||
+        characterId == CharacterLibrary::canonicalId(m_config.config().character))
+        return;
+    Config next = m_config.config();
+    next.character = characterId;
+    m_config.config() = next;
+    if (!m_config.save())
+        qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+    applySettings(next);
+    showBubbleFor(QStringLiteral("已切换到「%1」").arg(characterId), 2600);
 }
 
 void AppController::applySettings(const Config &cfg) {

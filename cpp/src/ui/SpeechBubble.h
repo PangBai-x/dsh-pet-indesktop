@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QPixmap>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -15,6 +16,9 @@ namespace pet {
 /// ``holdAutoHide()`` 停表并记住剩余毫秒，``releaseAutoHide()`` 接着走完剩余
 /// 时间；剩余 ≤0 时恢复即收起。新内容覆盖 / dismiss / 窗口隐藏都会清暂停态，
 /// 旧暂停态不会作用到新气泡上。
+///
+/// M4-T11R：补齐旧版「气泡配图」（``showImage``）——自言自语/点击回应掷骰
+/// 出图（旧 pick_self_talk_choice 二选一口径：出图就不出文本）。
 class SpeechBubble : public QWidget {
     Q_OBJECT
 
@@ -24,6 +28,10 @@ public:
     /// 在 ``anchorBottomCenter``（全局坐标，气泡尾巴尖）上方显示文本并开始
     /// 自动隐藏倒计时；空文本等价于 dismiss。
     void showText(const QString &text, const QPoint &anchorBottomCenter, int durationMs);
+    /// 配图气泡（M4-T11R）：按 ``scalePercent``（50-300，100 = 默认基准宽）
+    /// 等比缩放 ``image`` 显示；空图等价 dismiss。
+    void showImage(const QPixmap &image, const QPoint &anchorBottomCenter, int durationMs,
+                   int scalePercent = 100);
     /// 仅移动锚点（桌宠拖动/换位时跟随），不重置已走的倒计时。
     void moveAnchor(const QPoint &anchorBottomCenter);
     void dismiss();
@@ -48,9 +56,13 @@ protected:
 
 private:
     void layoutForText();
+    void layoutForImage();
 
     QString m_text;
     QRect m_textRect;
+    QPixmap m_image;      ///< 非空 = 配图气泡
+    QRect m_imageRect;
+    int m_imageScale = 100;
     QTimer m_hideTimer;
     QElapsedTimer m_elapsed;
     int m_totalMs = 3200;

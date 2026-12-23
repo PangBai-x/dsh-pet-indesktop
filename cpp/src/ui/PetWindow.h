@@ -121,6 +121,14 @@ signals:
     void chimeNowRequested();
     void festivalNowRequested();
     void divinationDrawRequested();
+    /// 右键「桌宠控制/功能」里的开关切换（M4-T11R 对齐旧版菜单：键名沿用
+    /// 旧 config 平铺键，控制器改配置落盘并回放）。
+    void configToggled(const QString &key, bool value);
+    /// 右键「切换角色」子菜单选中（旧版同款入口）。
+    void characterSwitchRequested(const QString &characterId);
+    /// 右键「工具与帮助」：检查更新 / GitHub 项目页（旧版同款入口）。
+    void checkUpdateRequested();
+    void githubProjectRequested();
     /// 文件拖到桌宠窗口上（M2b-2）：由控制器打开对话窗并按文本/图片分流。
     void filesDropped(const QStringList &paths);
     void clickReactionStarted(const QString &clipName);
@@ -181,6 +189,10 @@ private:
     void dismissBubble();
     void scheduleSelfTalk(bool afterDisplay = false);
     void cancelMovePlan();
+    /// 气泡配图（M4-T11R，旧 pick_self_talk_choice 口径）：掷骰 < 配图概率时
+    /// 弹纯图气泡（内置池/自定义目录随机一张），返回 true 表示已出图。
+    bool maybeShowSelfTalkImage(int durationMs);
+    void refreshSelfTalkImages();
 
     /// 当前窗口所在屏的可用区 + 身体框局部矩形（已按 0.72 缩放）+ 身体中心可达界。
     bool moveSpace(double *cx, double *left, double *right, QRect *availOut,
@@ -255,9 +267,16 @@ private:
     QPoint m_slingAnchor;        ///< 进瞄准时的窗口位置（取消回锚点 / 发射起点）
     QPoint m_slingAnchorCursor;  ///< 进瞄准时光标全局位置（拉拽矢量原点）
     QPoint m_slingCursor;        ///< 当前光标全局位置（橡皮带末端，不回缩）
+    /// 弹射保护窗（m_clock 纳秒）：发射/取消后短暂屏蔽右键菜单——瞄准中按住的
+    /// 右键在松开（发射后）会走 Windows 的 WM_CONTEXTMENU（4.4.101 用户实测误触）。
+    qint64 m_contextMenuSuppressUntilNs = 0;
     // 扔蛋彩蛋会话（M4-T10-4）
     bool m_throwEggActive = false;
     double m_throwEggAngle = 0.0;
+
+    // 气泡配图（M4-T11R）：图片池缓存（目录内容不变不重扫）。
+    QStringList m_selfTalkImages;
+    QString m_selfTalkImageDirCache;
 };
 
 }  // namespace pet

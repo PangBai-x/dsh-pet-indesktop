@@ -45,6 +45,15 @@ void SpeechBubble::layoutForText() {
     setFixedSize(textW + 2 * kPadX, textH + 2 * kPadY + kTailHeight);
 }
 
+void SpeechBubble::layoutForImage() {
+    // 基准宽与文本气泡上限一致（240）；scale 100% = 基准宽，等比缩放。
+    constexpr int kBaseImageWidth = 240;
+    const int targetW = qBound(60, kBaseImageWidth * qBound(50, m_imageScale, 300) / 100, 720);
+    const int imgH = qMax(1, qRound(double(targetW) * m_image.height() / qMax(1, m_image.width())));
+    m_imageRect = QRect(kPadX, kPadY, targetW, imgH);
+    setFixedSize(targetW + 2 * kPadX, imgH + 2 * kPadY + kTailHeight);
+}
+
 void SpeechBubble::moveAnchor(const QPoint &anchorBottomCenter) {
     QPoint topLeft(anchorBottomCenter.x() - width() / 2, anchorBottomCenter.y() - height());
     if (const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter)) {
@@ -63,10 +72,32 @@ void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCente
         return;
     }
     m_text = trimmed;
+    m_image = QPixmap();
     m_totalMs = qMax(200, durationMs);
     m_remainingMs = m_totalMs;
     m_held = false;
     layoutForText();
+
+    moveAnchor(anchorBottomCenter);
+    show();
+    raise();
+    m_elapsed.restart();
+    m_hideTimer.start(m_totalMs);
+}
+
+void SpeechBubble::showImage(const QPixmap &image, const QPoint &anchorBottomCenter,
+                             int durationMs, int scalePercent) {
+    if (image.isNull()) {
+        dismiss();
+        return;
+    }
+    m_text.clear();
+    m_image = image;
+    m_imageScale = scalePercent;
+    m_totalMs = qMax(200, durationMs);
+    m_remainingMs = m_totalMs;
+    m_held = false;
+    layoutForImage();
 
     moveAnchor(anchorBottomCenter);
     show();
@@ -136,6 +167,17 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
     painter.setPen(QPen(QColor(110, 132, 158, 200), 1.4));
     painter.setBrush(QColor(255, 255, 255, 244));
     painter.drawPath(path);
+
+    if (!m_image.isNull()) {
+        // 配图气泡：圆角裁剪绘制，白底衬边（彩蛋图片多为深底，白衬边统一观感）。
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(m_imageRect), 8, 8);
+        painter.setClipPath(clip);
+        painter.drawPixmap(m_imageRect, m_image);
+        painter.setClipping(false);
+        return;
+    }
 
     painter.setPen(QColor(42, 54, 70));
     painter.setFont(font());

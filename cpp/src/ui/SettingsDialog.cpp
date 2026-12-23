@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -25,6 +26,7 @@
 #include <QSet>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -136,7 +138,7 @@ QWidget *formHost(QWidget *parent) {
 
 }  // namespace
 
-// ── 分类分页骨架（M4-T11 修订）────────────────────────────────────────────
+// ── 分类分页骨架（M4-T11R：域对齐旧版）────────────────────────────────────
 
 QWidget *SettingsDialog::makePage(const QString &title, const QList<QWidget *> &cards) {
     auto *page = new QWidget(m_pages);
@@ -190,7 +192,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     setWindowTitle(QStringLiteral("鲸鱼娘 · 设置"));
     resize(760, 640);
     setMinimumSize(680, 540);
-    // 二次元样式（M4-T11 修订）：底座 + 侧栏导航/白卡片（对齐重构前的分类视觉）
+    // 二次元样式（M4-T11R）：底座 + 侧栏导航/白卡片（分类对齐旧版一级域）
     setStyleSheet(uitheme::dialogStyleSheet(theme) + uitheme::settingsStyleSheet(theme));
 
     auto *root = new QVBoxLayout(this);
@@ -200,7 +202,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     body->setSpacing(10);
     root->addLayout(body, 1);
 
-    // ---- 左侧分类导航（像重构前：灰白侧栏 + 圆角选中行 + 品牌位）----
+    // ---- 左侧分类导航 ----
     auto *sidebarPane = new QWidget(this);
     sidebarPane->setObjectName(QStringLiteral("sidebarPane"));
     sidebarPane->setFixedWidth(172);
@@ -216,17 +218,16 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     m_sidebar = new QListWidget(sidebarPane);
     m_sidebar->setObjectName(QStringLiteral("settingsSidebar"));
     for (const QString &label : {QStringLiteral("常规"), QStringLiteral("桌宠行为"),
-                                 QStringLiteral("自言自语"), QStringLiteral("DSH 连接"),
-                                 QStringLiteral("语音"), QStringLiteral("快捷键"),
-                                 QStringLiteral("主动播报")})
+                                 QStringLiteral("互动"), QStringLiteral("DSH 连接"),
+                                 QStringLiteral("功能"), QStringLiteral("更新与关于")})
         m_sidebar->addItem(label);
-    sideLayout->addWidget(m_sidebar, 1);  // 列表吃满剩余高度（7 个分类全部可见）
+    sideLayout->addWidget(m_sidebar, 1);  // 列表吃满剩余高度（全部分类可见）
     body->addWidget(sidebarPane);
 
     m_pages = new QStackedWidget(this);
     body->addWidget(m_pages, 1);
 
-    // ════ 常规：应用（自启/更新）+ 角色 ════
+    // ════ 常规：应用启动 ════
     {
         QWidget *appHost = formHost(this);
         auto *appForm = new QFormLayout(appHost);
@@ -238,23 +239,29 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_autoUpdate = new QCheckBox(QStringLiteral("启动后自动检查更新（手动「检查更新」不受影响）"), appHost);
         m_autoUpdate->setChecked(current.autoUpdateEnabled);
         appForm->addRow(m_autoUpdate);
+        m_pages->addWidget(makePage(
+            QStringLiteral("常规"),
+            {makeCard(QStringLiteral("应用启动"), appHost)}));
+    }
 
-        QWidget *characterHost = formHost(this);
-        auto *characterForm = new QFormLayout(characterHost);
-        m_character = new QComboBox(characterHost);
+    // ════ 桌宠行为：显示 + 动画与移动 + 拖拽与弹射（旧版域内标签口径）════
+    {
+        QWidget *displayHost = formHost(this);
+        auto *displayForm = new QFormLayout(displayHost);
+        m_character = new QComboBox(displayHost);
         collectCharacters(assetsDir, current.character);
-        characterForm->addRow(QStringLiteral("角色"), m_character);
+        displayForm->addRow(QStringLiteral("角色"), m_character);
         // 导入角色包（M4-T10-7）：选目录 → 校验 videos/manifest.json → 拷到
         // <userDataDir>/characters/<id> → 重载下拉；角色素材重启加载，保存后提示。
         if (!userDataDir.isEmpty()) {
             auto *importRow = new QHBoxLayout();
-            auto *importBtn = new QPushButton(QStringLiteral("导入角色包…"), characterHost);
-            m_importStatus = new QLabel(characterHost);
+            auto *importBtn = new QPushButton(QStringLiteral("导入角色包…"), displayHost);
+            m_importStatus = new QLabel(displayHost);
             m_importStatus->setWordWrap(true);
             m_importStatus->setObjectName(QStringLiteral("settingHint"));
             importRow->addWidget(importBtn);
             importRow->addWidget(m_importStatus, 1);
-            characterForm->addRow(importRow);
+            displayForm->addRow(importRow);
             connect(importBtn, &QPushButton::clicked, this, [this]() {
                 const QString source = QFileDialog::getExistingDirectory(
                     this, QStringLiteral("选择角色包目录（含 videos/manifest.json）"),
@@ -313,22 +320,22 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
                     QStringLiteral("已导入角色包「%1」。选中后点「保存」，重启鲸鱼娘生效。").arg(packName));
             });
         }
-        m_pages->addWidget(makePage(
-            QStringLiteral("常规"),
-            {makeCard(QStringLiteral("应用"), appHost),
-             makeCard(QStringLiteral("角色"), characterHost)}));
-    }
 
-    // ════ 桌宠行为：互动 + 点击与音效 ════
-    {
-        QWidget *interactHost = formHost(this);
-        auto *interactForm = new QFormLayout(interactHost);
+        QWidget *animHost = formHost(this);
+        auto *animForm = new QFormLayout(animHost);
+        m_noMove = new QCheckBox(QStringLiteral("禁止自动走动（转向与随机动作仍会播放）"),
+                                 animHost);
+        m_noMove->setChecked(current.noMove);
+        animForm->addRow(m_noMove);
+
+        QWidget *dragHost = formHost(this);
+        auto *dragForm = new QFormLayout(dragHost);
         m_dragPhysics = new QCheckBox(QStringLiteral("拖拽物理（弹簧跟随鼠标，松手按速度甩出）"),
-                                      interactHost);
+                                      dragHost);
         m_dragPhysics->setChecked(current.dragPhysics);
-        interactForm->addRow(m_dragPhysics);
+        dragForm->addRow(m_dragPhysics);
 
-        m_throwStrength = new QComboBox(interactHost);
+        m_throwStrength = new QComboBox(dragHost);
         m_throwStrength->addItem(QStringLiteral("轻"), QStringLiteral("gentle"));
         m_throwStrength->addItem(QStringLiteral("标准"), QStringLiteral("standard"));
         m_throwStrength->addItem(QStringLiteral("强"), QStringLiteral("strong"));
@@ -336,15 +343,19 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         const int strengthIndex =
             m_throwStrength->findData(physics::normalizeThrowStrength(current.throwStrength));
         m_throwStrength->setCurrentIndex(strengthIndex >= 0 ? strengthIndex : 1);
-        interactForm->addRow(QStringLiteral("甩出力度"), m_throwStrength);
+        dragForm->addRow(QStringLiteral("甩出力度"), m_throwStrength);
         connect(m_dragPhysics, &QCheckBox::toggled, m_throwStrength, &QWidget::setEnabled);
         m_throwStrength->setEnabled(current.dragPhysics);
 
-        m_noMove = new QCheckBox(QStringLiteral("禁止自动走动（转向与随机动作仍会播放）"),
-                                 interactHost);
-        m_noMove->setChecked(current.noMove);
-        interactForm->addRow(m_noMove);
+        m_pages->addWidget(makePage(
+            QStringLiteral("桌宠行为"),
+            {makeCard(QStringLiteral("显示"), displayHost),
+             makeCard(QStringLiteral("动画与移动"), animHost),
+             makeCard(QStringLiteral("拖拽与弹射"), dragHost)}));
+    }
 
+    // ════ 互动：点击与音效 + 自言自语（含配图）+ 全局快捷键 ════
+    {
         QWidget *clickHost = formHost(this);
         auto *clickForm = new QFormLayout(clickHost);
         auto *soundRow = new QWidget(clickHost);
@@ -371,14 +382,6 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_clickShowSelfTalk->setChecked(current.clickShowSelfTalk);
         clickForm->addRow(m_clickShowSelfTalk);
 
-        m_pages->addWidget(makePage(
-            QStringLiteral("桌宠行为"),
-            {makeCard(QStringLiteral("互动"), interactHost),
-             makeCard(QStringLiteral("点击与音效"), clickHost)}));
-    }
-
-    // ════ 自言自语 ════
-    {
         QWidget *talkHost = formHost(this);
         auto *talkForm = new QFormLayout(talkHost);
         m_selfTalkEnabled = new QCheckBox(QStringLiteral("启用自动自言自语"), talkHost);
@@ -423,122 +426,36 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_selfTalkTexts->setMinimumHeight(96);
         talkForm->addRow(QStringLiteral("台词"), m_selfTalkTexts);
 
-        m_pages->addWidget(makePage(
-            QStringLiteral("自言自语"),
-            {makeCard(QStringLiteral("自动自言自语"), talkHost)}));
-    }
+        // 气泡配图（M4-T11R，旧版自言自语/点击回应共读同三项）
+        m_selfTalkImageDir = new QLineEdit(talkHost);
+        m_selfTalkImageDir->setPlaceholderText(
+            QStringLiteral("留空 = 内置彩蛋图片池（big_blue_fat_fish）"));
+        m_selfTalkImageDir->setText(current.selfTalkImageDir);
+        talkForm->addRow(QStringLiteral("图片目录"), m_selfTalkImageDir);
+        auto *imageParamsRow = new QWidget(talkHost);
+        auto *imageParamsLayout = new QHBoxLayout(imageParamsRow);
+        imageParamsLayout->setContentsMargins(0, 0, 0, 0);
+        m_selfTalkImageChance = new QSpinBox(imageParamsRow);
+        m_selfTalkImageChance->setRange(0, 100);
+        m_selfTalkImageChance->setSingleStep(5);
+        m_selfTalkImageChance->setSuffix(QStringLiteral(" %"));
+        m_selfTalkImageChance->setValue(qBound(0, current.selfTalkImageChance, 100));
+        m_selfTalkImageScale = new QSpinBox(imageParamsRow);
+        m_selfTalkImageScale->setRange(50, 300);
+        m_selfTalkImageScale->setSingleStep(10);
+        m_selfTalkImageScale->setSuffix(QStringLiteral(" %"));
+        m_selfTalkImageScale->setValue(qBound(50, current.selfTalkImageScale, 300));
+        imageParamsLayout->addWidget(new QLabel(QStringLiteral("配图概率"), imageParamsRow));
+        imageParamsLayout->addWidget(m_selfTalkImageChance);
+        imageParamsLayout->addSpacing(12);
+        imageParamsLayout->addWidget(new QLabel(QStringLiteral("配图大小"), imageParamsRow));
+        imageParamsLayout->addWidget(m_selfTalkImageScale);
+        imageParamsLayout->addStretch(1);
+        talkForm->addRow(imageParamsRow);
+        talkForm->addRow(makeHint(QStringLiteral(
+            "配图概率：点击/定时自言自语时显示配图的概率（其余显示文本）；"
+            "配图大小 100% 为默认基准宽。")));
 
-    // ════ DSH 连接 ════
-    {
-        QWidget *dshHost = formHost(this);
-        auto *dshForm = new QFormLayout(dshHost);
-        dshForm->addRow(makeHint(
-            QStringLiteral("所有 AI 能力由 DSH 提供（无本地模型回退）；未启用时对话等入口会显式提示未连接。")));
-
-        m_dshEnabled = new QCheckBox(QStringLiteral("启用 DSH 原生后端"), dshHost);
-        m_dshEnabled->setChecked(current.dshEnabled);
-        dshForm->addRow(m_dshEnabled);
-
-        m_dshBaseUrl = new QLineEdit(dshHost);
-        m_dshBaseUrl->setPlaceholderText(QStringLiteral("http://127.0.0.1:3001"));
-        m_dshBaseUrl->setText(current.dshBaseUrl);
-        dshForm->addRow(QStringLiteral("DSH 地址"), m_dshBaseUrl);
-
-        m_dshToken = new QLineEdit(dshHost);
-        m_dshToken->setEchoMode(QLineEdit::Password);
-        m_dshToken->setPlaceholderText(QStringLiteral("连接口令（可留空）"));
-        m_dshToken->setText(current.dshToken);
-        dshForm->addRow(QStringLiteral("口令"), m_dshToken);
-
-        m_dshEntry = new QLineEdit(dshHost);
-        m_dshEntry->setPlaceholderText(QStringLiteral("pet-ai"));
-        m_dshEntry->setText(current.dshEntry);
-        dshForm->addRow(QStringLiteral("对话入口"), m_dshEntry);
-
-        m_fileInterpret = new QCheckBox(QStringLiteral("拖入文本文件时自动解读（pet-files 入口）"), dshHost);
-        m_fileInterpret->setChecked(current.fileInterpretEnabled);
-        dshForm->addRow(m_fileInterpret);
-        connect(m_dshEnabled, &QCheckBox::toggled, m_fileInterpret, &QWidget::setEnabled);
-        m_fileInterpret->setEnabled(current.dshEnabled);
-
-        connect(m_dshEnabled, &QCheckBox::toggled, m_dshBaseUrl, &QWidget::setEnabled);
-        connect(m_dshEnabled, &QCheckBox::toggled, m_dshToken, &QWidget::setEnabled);
-        connect(m_dshEnabled, &QCheckBox::toggled, m_dshEntry, &QWidget::setEnabled);
-        m_dshBaseUrl->setEnabled(current.dshEnabled);
-        m_dshToken->setEnabled(current.dshEnabled);
-        m_dshEntry->setEnabled(current.dshEnabled);
-        m_pages->addWidget(makePage(
-            QStringLiteral("DSH 连接"),
-            {makeCard(QStringLiteral("AI 能力（对话 / 文件解读）"), dshHost)}));
-    }
-
-    // ════ 语音 ════
-    {
-        QWidget *readHost = formHost(this);
-        auto *readForm = new QFormLayout(readHost);
-        readForm->addRow(makeHint(
-            QStringLiteral("朗读优先走 DSH 插件语音合成（供应商 / 音色在 DSH 设置里配）；"
-                           "DSH 未启用或合成失败时自动改用本地 edge 语音兜底（免 Key，需联网）；"
-                           "语音期间点击音效自动压低。")));
-        auto *voiceRow = new QWidget(readHost);
-        auto *voiceLayout = new QHBoxLayout(voiceRow);
-        voiceLayout->setContentsMargins(0, 0, 0, 0);
-        m_replyRead = new QCheckBox(QStringLiteral("念出回复（自动朗读 AI 回复）"), voiceRow);
-        m_replyRead->setChecked(current.chatReplyVoiceEnabled);
-        m_voiceVolume = new QSpinBox(voiceRow);
-        m_voiceVolume->setRange(0, 100);
-        m_voiceVolume->setSingleStep(5);
-        m_voiceVolume->setSuffix(QStringLiteral(" %"));
-        m_voiceVolume->setValue(qBound(0, current.chatReplyVoiceVolume, 100));
-        voiceLayout->addWidget(m_replyRead);
-        voiceLayout->addSpacing(16);
-        voiceLayout->addWidget(new QLabel(QStringLiteral("朗读音量"), voiceRow));
-        voiceLayout->addWidget(m_voiceVolume);
-        voiceLayout->addStretch(1);
-        readForm->addRow(voiceRow);
-
-        QWidget *edgeHost = formHost(this);
-        auto *edgeForm = new QFormLayout(edgeHost);
-        m_edgeVoice = new QComboBox(edgeHost);
-        for (const auto &option : EdgeTts::voiceOptions())
-            m_edgeVoice->addItem(option.second, option.first);
-        const QString edgeVoice = EdgeTts::normalizeVoice(current.edgeTtsVoice);
-        int edgeVoiceIndex = m_edgeVoice->findData(edgeVoice);
-        if (edgeVoiceIndex < 0) {
-            m_edgeVoice->addItem(edgeVoice, edgeVoice);
-            edgeVoiceIndex = m_edgeVoice->count() - 1;
-        }
-        m_edgeVoice->setCurrentIndex(edgeVoiceIndex);
-        edgeForm->addRow(QStringLiteral("本地兜底音色"), m_edgeVoice);
-        auto *edgeParamsRow = new QWidget(edgeHost);
-        auto *edgeParamsLayout = new QHBoxLayout(edgeParamsRow);
-        edgeParamsLayout->setContentsMargins(0, 0, 0, 0);
-        m_edgeRate = new QSpinBox(edgeParamsRow);
-        m_edgeRate->setRange(-100, 100);
-        m_edgeRate->setSingleStep(5);
-        m_edgeRate->setSuffix(QStringLiteral(" %"));
-        m_edgeRate->setValue(qBound(-100, current.edgeTtsRate, 100));
-        m_edgePitch = new QSpinBox(edgeParamsRow);
-        m_edgePitch->setRange(-50, 50);
-        m_edgePitch->setSingleStep(5);
-        m_edgePitch->setSuffix(QStringLiteral(" Hz"));
-        m_edgePitch->setValue(qBound(-50, current.edgeTtsPitch, 50));
-        edgeParamsLayout->addWidget(new QLabel(QStringLiteral("语速"), edgeParamsRow));
-        edgeParamsLayout->addWidget(m_edgeRate);
-        edgeParamsLayout->addSpacing(12);
-        edgeParamsLayout->addWidget(new QLabel(QStringLiteral("音调"), edgeParamsRow));
-        edgeParamsLayout->addWidget(m_edgePitch);
-        edgeParamsLayout->addStretch(1);
-        edgeForm->addRow(QStringLiteral("兜底语速 / 音调"), edgeParamsRow);
-
-        m_pages->addWidget(makePage(
-            QStringLiteral("语音"),
-            {makeCard(QStringLiteral("回复朗读（TTS）"), readHost),
-             makeCard(QStringLiteral("本地兜底音色"), edgeHost)}));
-    }
-
-    // ════ 快捷键 ════
-    {
         QWidget *hotkeyHost = formHost(this);
         auto *hotkeyForm = new QFormLayout(hotkeyHost);
         hotkeyForm->addRow(makeHint(
@@ -576,17 +493,126 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_hotkeyVoiceSend = addHotkeyRow(QStringLiteral("voice_send"), current.hotkeyVoiceSend);
         m_hotkeyVoiceCapture =
             addHotkeyRow(QStringLiteral("voice_capture_send"), current.hotkeyVoiceCapture);
+
         m_pages->addWidget(makePage(
-            QStringLiteral("快捷键"),
-            {makeCard(QStringLiteral("全局快捷键"), hotkeyHost)}));
+            QStringLiteral("互动"),
+            {makeCard(QStringLiteral("点击与音效"), clickHost),
+             makeCard(QStringLiteral("自言自语"), talkHost),
+             makeCard(QStringLiteral("全局快捷键"), hotkeyHost)}));
     }
 
-    // ════ 主动播报：报时 / 节日 / 每日一签 ════
+    // ════ DSH 连接：AI 对话 + 回复朗读（旧版朗读行在 DSH 域）════
     {
+        QWidget *dshHost = formHost(this);
+        auto *dshForm = new QFormLayout(dshHost);
+        dshForm->addRow(makeHint(
+            QStringLiteral("所有 AI 能力由 DSH 提供（无本地模型回退）；未启用时对话等入口会显式提示未连接。")));
+
+        m_dshEnabled = new QCheckBox(QStringLiteral("启用 DSH 原生后端"), dshHost);
+        m_dshEnabled->setChecked(current.dshEnabled);
+        dshForm->addRow(m_dshEnabled);
+
+        m_dshBaseUrl = new QLineEdit(dshHost);
+        m_dshBaseUrl->setPlaceholderText(QStringLiteral("http://127.0.0.1:3001"));
+        m_dshBaseUrl->setText(current.dshBaseUrl);
+        dshForm->addRow(QStringLiteral("DSH 地址"), m_dshBaseUrl);
+
+        m_dshToken = new QLineEdit(dshHost);
+        m_dshToken->setEchoMode(QLineEdit::Password);
+        m_dshToken->setPlaceholderText(QStringLiteral("连接口令（可留空）"));
+        m_dshToken->setText(current.dshToken);
+        dshForm->addRow(QStringLiteral("口令"), m_dshToken);
+
+        m_dshEntry = new QLineEdit(dshHost);
+        m_dshEntry->setPlaceholderText(QStringLiteral("pet-ai"));
+        m_dshEntry->setText(current.dshEntry);
+        dshForm->addRow(QStringLiteral("对话入口"), m_dshEntry);
+
+        connect(m_dshEnabled, &QCheckBox::toggled, m_dshBaseUrl, &QWidget::setEnabled);
+        connect(m_dshEnabled, &QCheckBox::toggled, m_dshToken, &QWidget::setEnabled);
+        connect(m_dshEnabled, &QCheckBox::toggled, m_dshEntry, &QWidget::setEnabled);
+        m_dshBaseUrl->setEnabled(current.dshEnabled);
+        m_dshToken->setEnabled(current.dshEnabled);
+        m_dshEntry->setEnabled(current.dshEnabled);
+
+        QWidget *readHost = formHost(this);
+        auto *readForm = new QFormLayout(readHost);
+        readForm->addRow(makeHint(
+            QStringLiteral("朗读优先走 DSH 插件语音合成（供应商 / 音色在 DSH 设置里配）；"
+                           "DSH 未启用或合成失败时自动改用本地 edge 语音兜底（免 Key，需联网）；"
+                           "语音期间点击音效自动压低。")));
+        auto *voiceRow = new QWidget(readHost);
+        auto *voiceLayout = new QHBoxLayout(voiceRow);
+        voiceLayout->setContentsMargins(0, 0, 0, 0);
+        m_replyRead = new QCheckBox(QStringLiteral("念出回复（自动朗读 AI 回复）"), voiceRow);
+        m_replyRead->setChecked(current.chatReplyVoiceEnabled);
+        m_voiceVolume = new QSpinBox(voiceRow);
+        m_voiceVolume->setRange(0, 100);
+        m_voiceVolume->setSingleStep(5);
+        m_voiceVolume->setSuffix(QStringLiteral(" %"));
+        m_voiceVolume->setValue(qBound(0, current.chatReplyVoiceVolume, 100));
+        voiceLayout->addWidget(m_replyRead);
+        voiceLayout->addSpacing(16);
+        voiceLayout->addWidget(new QLabel(QStringLiteral("朗读音量"), voiceRow));
+        voiceLayout->addWidget(m_voiceVolume);
+        voiceLayout->addStretch(1);
+        readForm->addRow(voiceRow);
+
+        m_edgeVoice = new QComboBox(readHost);
+        for (const auto &option : EdgeTts::voiceOptions())
+            m_edgeVoice->addItem(option.second, option.first);
+        const QString edgeVoice = EdgeTts::normalizeVoice(current.edgeTtsVoice);
+        int edgeVoiceIndex = m_edgeVoice->findData(edgeVoice);
+        if (edgeVoiceIndex < 0) {
+            m_edgeVoice->addItem(edgeVoice, edgeVoice);
+            edgeVoiceIndex = m_edgeVoice->count() - 1;
+        }
+        m_edgeVoice->setCurrentIndex(edgeVoiceIndex);
+        readForm->addRow(QStringLiteral("本地兜底音色"), m_edgeVoice);
+        auto *edgeParamsRow = new QWidget(readHost);
+        auto *edgeParamsLayout = new QHBoxLayout(edgeParamsRow);
+        edgeParamsLayout->setContentsMargins(0, 0, 0, 0);
+        m_edgeRate = new QSpinBox(edgeParamsRow);
+        m_edgeRate->setRange(-100, 100);
+        m_edgeRate->setSingleStep(5);
+        m_edgeRate->setSuffix(QStringLiteral(" %"));
+        m_edgeRate->setValue(qBound(-100, current.edgeTtsRate, 100));
+        m_edgePitch = new QSpinBox(edgeParamsRow);
+        m_edgePitch->setRange(-50, 50);
+        m_edgePitch->setSingleStep(5);
+        m_edgePitch->setSuffix(QStringLiteral(" Hz"));
+        m_edgePitch->setValue(qBound(-50, current.edgeTtsPitch, 50));
+        edgeParamsLayout->addWidget(new QLabel(QStringLiteral("语速"), edgeParamsRow));
+        edgeParamsLayout->addWidget(m_edgeRate);
+        edgeParamsLayout->addSpacing(12);
+        edgeParamsLayout->addWidget(new QLabel(QStringLiteral("音调"), edgeParamsRow));
+        edgeParamsLayout->addWidget(m_edgePitch);
+        edgeParamsLayout->addStretch(1);
+        readForm->addRow(QStringLiteral("兜底语速 / 音调"), edgeParamsRow);
+
+        m_pages->addWidget(makePage(
+            QStringLiteral("DSH 连接"),
+            {makeCard(QStringLiteral("AI 对话"), dshHost),
+             makeCard(QStringLiteral("回复朗读（TTS）"), readHost)}));
+    }
+
+    // ════ 功能：文件识别 + 语音报时 + 节日提醒 + 每日一签（旧版 features 域口径）════
+    {
+        QWidget *fileHost = formHost(this);
+        auto *fileForm = new QFormLayout(fileHost);
+        fileForm->addRow(makeHint(
+            QStringLiteral("拖入文本文件到桌宠 → 自动汇总后交 DSH「pet-files」入口解读；"
+                           "对话窗左侧「文件识别」会话可查看记录。")));
+        m_fileInterpret = new QCheckBox(QStringLiteral("拖入文本文件时自动解读（pet-files 入口）"), fileHost);
+        m_fileInterpret->setChecked(current.fileInterpretEnabled);
+        fileForm->addRow(m_fileInterpret);
+        connect(m_dshEnabled, &QCheckBox::toggled, m_fileInterpret, &QWidget::setEnabled);
+        m_fileInterpret->setEnabled(current.dshEnabled);
+
         QWidget *chimeHost = formHost(this);
         auto *chimeForm = new QFormLayout(chimeHost);
         chimeForm->addRow(makeHint(
-            QStringLiteral("报时、节日提醒与每日一签共用语音通道（音色/语速/音调同「语音」页）；"
+            QStringLiteral("报时、节日提醒与每日一签共用语音通道（音色/语速/音调同「DSH 连接 → 回复朗读」）；"
                            "报时与节日到点自动播报，抽签与「今日节日」可从托盘/右键菜单手动触发。")));
 
         // 语音报时
@@ -724,10 +750,31 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_divinationSpeak->setEnabled(current.divinationEnabled);
 
         m_pages->addWidget(makePage(
-            QStringLiteral("主动播报"),
-            {makeCard(QStringLiteral("语音报时"), chimeHost),
+            QStringLiteral("功能"),
+            {makeCard(QStringLiteral("文件识别"), fileHost),
+             makeCard(QStringLiteral("语音报时"), chimeHost),
              makeCard(QStringLiteral("节日提醒"), festivalHost),
              makeCard(QStringLiteral("每日一签"), divinationHost)}));
+    }
+
+    // ════ 更新与关于 ════
+    {
+        QWidget *aboutHost = formHost(this);
+        auto *aboutForm = new QFormLayout(aboutHost);
+        auto *versionLabel = new QLabel(QStringLiteral("C++ 桌宠 v" PET_CPP_VERSION), aboutHost);
+        aboutForm->addRow(QStringLiteral("当前版本"), versionLabel);
+        auto *updateHint = makeHint(QStringLiteral(
+            "手动「检查更新」在托盘菜单与右键「工具与帮助」里；"
+            "启动后自动检查可在「常规」页打开。"));
+        aboutForm->addRow(updateHint);
+        auto *githubBtn = new QPushButton(QStringLiteral("GitHub 项目页"), aboutHost);
+        connect(githubBtn, &QPushButton::clicked, this, []() {
+            QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/PangBai-x/dsh-pet-indesktop")));
+        });
+        aboutForm->addRow(githubBtn);
+        m_pages->addWidget(makePage(
+            QStringLiteral("更新与关于"),
+            {makeCard(QStringLiteral("关于鲸鱼娘 C++ 桌宠"), aboutHost)}));
     }
 
     // ---- 侧栏切换分页 + 底部按钮 ----
@@ -824,6 +871,9 @@ void SettingsDialog::accept() {
     if (texts.isEmpty())
         texts = Config::defaultSelfTalkTexts();  // 留空回退默认台词（与旧版口径一致）
     out.selfTalkTexts = texts;
+    out.selfTalkImageDir = m_selfTalkImageDir->text().trimmed().left(500);
+    out.selfTalkImageChance = qBound(0, m_selfTalkImageChance->value(), 100);
+    out.selfTalkImageScale = qBound(50, m_selfTalkImageScale->value(), 300);
     out.dragPhysics = m_dragPhysics->isChecked();
     out.throwStrength = m_throwStrength->currentData().toString();
     out.noMove = m_noMove->isChecked();

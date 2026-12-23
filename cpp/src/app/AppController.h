@@ -75,6 +75,9 @@ private:
     void refreshChatConnection();
     void applySettings(const Config &cfg);
     DshConnection dshConnection() const;
+    // 右键菜单直连开关/入口（M4-T11R，键名沿用旧 config 平铺键）。
+    void onConfigToggled(const QString &key, bool value);
+    void onCharacterSwitch(const QString &characterId);
 
     // 全局热键（M3b）：Raw Input 主通道 + 旧通道回退；动作先分派接口。
     void applyHotkeys();

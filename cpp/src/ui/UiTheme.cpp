@@ -104,7 +104,8 @@ QString dialogStyleSheet(const Theme &theme) {
                "QPushButton { background: #ffffff; border: 1px solid #d9dfeb;"
                "              border-radius: 8px; padding: 5px 14px; color: #3d4350;"
                "              font-size: 13px; }"
-               "QPushButton:hover { border: 1px solid %1; color: %2; }"
+               "QPushButton:hover { background: #eef2f9; border: 1px solid %1;"
+               "                    color: %2; }"
                "QPushButton:pressed { background: %3; }"
                "QCheckBox { color: #3d4350; spacing: 6px; }"
                "QCheckBox::indicator { width: 16px; height: 16px; }"
@@ -119,12 +120,14 @@ QString dialogStyleSheet(const Theme &theme) {
 QString settingsStyleSheet(const Theme &theme) {
     return QStringLiteral(
                // 分类导航（对齐重构前：灰白侧栏 + 圆角行 + 选中浅主题底）
+               // 悬停对比度修订（M4-T11R 用户反馈）：hover 与选中拉开灰度档，
+               // 文字同步压深，不再贴着侧栏底色。
                "QListWidget#settingsSidebar { background: transparent; border: none;"
                "    outline: none; font-size: 13px; font-weight: 500; padding: 4px 0; }"
                "QListWidget#settingsSidebar::item { min-height: 30px; padding: 4px 12px;"
                "    margin: 2px 8px; border-radius: 9px; color: #4e5560; }"
-               "QListWidget#settingsSidebar::item:hover { background: #eef1f6;"
-               "    color: #2c313a; }"
+               "QListWidget#settingsSidebar::item:hover { background: #e2e6ee;"
+               "    color: #22252b; }"
                "QListWidget#settingsSidebar::item:selected { background: %3;"
                "    color: %2; font-weight: 600; border-left: 3px solid %1; }"
                "QWidget#sidebarPane { background: #f7f8fb; border: none;"
@@ -164,6 +167,18 @@ QString chatStyleSheet(const Theme &theme) {
                "QLabel#chatStatusDot[state=\"off\"] { color: #dc8a24; }"
                "QLabel#chatSessionLabel { color: #8a8f99; font-size: 11px;"
                "    background: transparent; }"
+               // 左侧会话列表（M4-T11R，对齐重构前 chat 侧栏）
+               "QFrame#chatSidebar { background: #f5f7fb; border: none;"
+               "    border-right: 1px solid #e7eaf0; }"
+               "QLabel#chatSessionTitle { color: #9299a5; font-size: 11px;"
+               "    font-weight: 600; background: transparent; padding: 2px 6px; }"
+               "QListWidget#chatSessionList { background: transparent; border: none;"
+               "    outline: none; font-size: 13px; }"
+               "QListWidget#chatSessionList::item { min-height: 30px; padding: 4px 10px;"
+               "    margin: 2px 4px; border-radius: 9px; color: #343a44; }"
+               "QListWidget#chatSessionList::item:hover { background: #e7ebf2; }"
+               "QListWidget#chatSessionList::item:selected { background: %3;"
+               "    color: %2; font-weight: 600; }"
                // 消息区与气泡（widget 真圆角，对齐重构前）
                "QScrollArea#chatScroll, QScrollArea#chatScroll > QWidget > QWidget"
                " { background: transparent; border: none; }"

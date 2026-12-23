@@ -27,6 +27,8 @@ struct Config {
     bool menuEasterEggEnabled = true;
     /// 自动检查更新（M4-T10-8，键 auto_update_enabled；默认关——手动「检查更新」不受它影响）。
     bool autoUpdateEnabled = false;
+    /// 窗口置顶（旧版键 on_top，默认开；右键「桌宠控制」子菜单切换）。
+    bool onTop = true;
     /// 闲置自动自言自语开关（M1 只持久化，自动节奏在后续接入）。
     bool selfTalkEnabled = false;
     /// 自言自语候选台词（旧版键 self_talk_texts，默认五句）。
@@ -37,6 +39,11 @@ struct Config {
     /// self_talk_max_interval，默认 20 / 60，夹 5–3600，max ≥ min）。
     double selfTalkMinInterval = 20.0;
     double selfTalkMaxInterval = 60.0;
+    /// 气泡配图（旧版键同名；M4-T11R）：自言自语/点击回应掷骰出图（纯图气泡），
+    /// 否则出文本。dir 空 = 内置彩蛋池（assets/big_blue_fat_fish）。
+    QString selfTalkImageDir;
+    int selfTalkImageChance = 30;   ///< 配图概率 0-100（旧版默认 30）
+    int selfTalkImageScale = 100;   ///< 配图显示尺寸 50-300（100 = 默认基准宽）
     /// 朝向（"left" / "right"，旧版键 facing，默认 "left" 即不镜像；right 水平镜像）。
     QString facing = QStringLiteral("left");
     /// 自动走动禁止（旧版键 no_move，默认 false）。

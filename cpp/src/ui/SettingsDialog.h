@@ -21,12 +21,10 @@ namespace pet {
 /// 设置窗（M2a）：角色、点击音效（开关/音量）、点击自言自语、自动自言自语
 /// （开关/间隔/气泡时长/台词）、行为（拖拽物理/甩出力度/禁止自动走动）。
 ///
-/// M4-T11 修订（用户反馈「设置页分类好，像重构前那样」）：左侧分类导航 +
-/// 右侧分页——常规 / 桌宠行为 / 自言自语 / DSH 连接 / 语音 / 快捷键 / 主动播报，
-/// 每页白卡片 + 分节标题（样式对齐重构前 modern_settings_dialog 的视觉骨架）。
-///
+/// M4-T11R：分类对齐旧版一级域——常规 / 桌宠行为 / 互动 / DSH 连接 / 功能 /
+/// 更新与关于（快捷键归互动、文件识别归功能、朗读归 DSH 连接，均为旧版口径）；
+/// 补齐气泡配图（图片目录 / 配图概率 / 配图大小，旧版键同名）。
 /// 弹窗编辑一份配置副本，保存时发 `settingsApplied`；调用方落盘并应用到主窗。
-/// 朝向/窗口位置由主窗实时持有，调用方保存时以主窗为准（避免旧快照覆盖）。
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
@@ -71,6 +69,10 @@ private:
     QDoubleSpinBox *m_selfTalkMax = nullptr;
     QDoubleSpinBox *m_selfTalkDuration = nullptr;
     QPlainTextEdit *m_selfTalkTexts = nullptr;
+    // 气泡配图（M4-T11R，旧版键 self_talk_image_dir/chance/scale）
+    QLineEdit *m_selfTalkImageDir = nullptr;
+    QSpinBox *m_selfTalkImageChance = nullptr;
+    QSpinBox *m_selfTalkImageScale = nullptr;
     QCheckBox *m_dragPhysics = nullptr;
     QComboBox *m_throwStrength = nullptr;
     QCheckBox *m_noMove = nullptr;

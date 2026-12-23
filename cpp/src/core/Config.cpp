@@ -38,6 +38,10 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
     root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
     root.insert(QStringLiteral("auto_update_enabled"), autoUpdateEnabled);
+    root.insert(QStringLiteral("on_top"), onTop);
+    root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
+    root.insert(QStringLiteral("self_talk_image_chance"), selfTalkImageChance);
+    root.insert(QStringLiteral("self_talk_image_scale"), selfTalkImageScale);
     root.insert(QStringLiteral("click_sound_volume"), clickSoundVolume);
     root.insert(QStringLiteral("click_show_self_talk"), clickShowSelfTalk);
     root.insert(QStringLiteral("self_talk_enabled"), selfTalkEnabled);
@@ -133,6 +137,13 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.menuEasterEggEnabled =
             obj.value(QStringLiteral("menu_easter_egg_enabled")).toBool(true);
         cfg.autoUpdateEnabled = obj.value(QStringLiteral("auto_update_enabled")).toBool(false);
+        cfg.onTop = obj.value(QStringLiteral("on_top")).toBool(true);
+        cfg.selfTalkImageDir =
+            obj.value(QStringLiteral("self_talk_image_dir")).toString().trimmed().left(500);
+        cfg.selfTalkImageChance =
+            qBound(0, obj.value(QStringLiteral("self_talk_image_chance")).toInt(30), 100);
+        cfg.selfTalkImageScale =
+            qBound(50, obj.value(QStringLiteral("self_talk_image_scale")).toInt(100), 300);
     cfg.clickSoundVolume = qBound(0, intOr(obj.value(QStringLiteral("click_sound_volume")), 70), 100);
     if (obj.value(QStringLiteral("click_show_self_talk")).isBool())
         cfg.clickShowSelfTalk = obj.value(QStringLiteral("click_show_self_talk")).toBool();

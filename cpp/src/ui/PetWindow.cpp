@@ -31,6 +31,7 @@
 #include "core/Logging.h"
 #include "core/Movement.h"
 #include "core/Physics.h"
+#include "platform/AutoStart.h"
 #include "platform/SoundPlayer.h"
 #include "ui/SpeechBubble.h"
 #include "ui/UiTheme.h"
@@ -120,6 +121,13 @@ void PetWindow::setAudioDuck(bool duck) {
 
 void PetWindow::applyConfig(const Config &cfg) {
     m_cfg = cfg;
+    // 窗口置顶（旧版键 on_top；右键「桌宠控制」切换）。
+    const bool currentlyOnTop = (windowFlags() & Qt::WindowStaysOnTopHint) != Qt::WindowFlags{};
+    if (currentlyOnTop != cfg.onTop) {
+        setWindowFlag(Qt::WindowStaysOnTopHint, cfg.onTop);
+        if (isVisible())
+            show();  // setWindowFlag 会隐窗，恢复显示
+    }
     if (!m_started)
         m_facing = cfg.facing == QLatin1String("right") ? QStringLiteral("right")
                                                         : QStringLiteral("left");
@@ -250,7 +258,9 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
         painter.drawLine(bandStart, cursorLocal);
 
         // 轨迹预览：与 fire 同口径的初速 × 0.8s 抛物线采样。
-        const QPointF pull(m_slingCursor - m_slingAnchorCursor);
+        // 弹射方向 = 拉拽的反方向（旧 sprite_slingshot.update_pull：
+        // pull = anchor_cursor - cursor，往后拉、往前飞）。
+        const QPointF pull(QPointF(m_slingAnchorCursor) - QPointF(m_slingCursor));
         const double length = std::hypot(pull.x(), pull.y());
         if (length >= physics::kSlingshotMinDistance) {
             const double distance = qMin(length, physics::kSlingshotMaxDistance);
@@ -721,19 +731,70 @@ void PetWindow::scheduleSelfTalk(bool afterDisplay) {
     m_selfTalkTimer->start(qMax(1000, static_cast<int>(qRound(delay * 1000.0))));
 }
 
+// ---- 气泡配图（M4-T11R，旧 pick_self_talk_choice / self_talk_image_* 口径）----
+
+void PetWindow::refreshSelfTalkImages() {
+    QString dir = m_cfg.selfTalkImageDir.trimmed();
+    if (dir.isEmpty() || !QFileInfo::exists(dir)) {
+        // 空/失效路径回落内置彩蛋池：优先按目录基名在 assets 下找（兼容旧
+        // 配置里的 "assets/big_blue_fat_fish" 相对写法），否则 assets/big_blue_fat_fish。
+        const QString builtin = QDir(m_assetsDir).filePath(QStringLiteral("big_blue_fat_fish"));
+        if (!dir.isEmpty()) {
+            const QString byBase = QDir(m_assetsDir).filePath(QFileInfo(dir).fileName());
+            dir = QFileInfo::exists(byBase) ? byBase : builtin;
+        } else {
+            dir = builtin;
+        }
+    }
+    if (dir == m_selfTalkImageDirCache)
+        return;
+    m_selfTalkImageDirCache = dir;
+    m_selfTalkImages.clear();
+    const QFileInfoList entries = QDir(dir).entryInfoList(
+        {QStringLiteral("*.png"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"),
+         QStringLiteral("*.webp"), QStringLiteral("*.gif"), QStringLiteral("*.bmp")},
+        QDir::Files, QDir::Name);
+    for (const QFileInfo &entry : entries)
+        m_selfTalkImages.append(entry.absoluteFilePath());
+}
+
+bool PetWindow::maybeShowSelfTalkImage(int durationMs) {
+    const int chance = qBound(0, m_cfg.selfTalkImageChance, 100);
+    if (chance <= 0)
+        return false;
+    if (QRandomGenerator::global()->bounded(100) >= chance)
+        return false;
+    refreshSelfTalkImages();
+    if (m_selfTalkImages.isEmpty())
+        return false;
+    const QString path = m_selfTalkImages.at(
+        QRandomGenerator::global()->bounded(static_cast<int>(m_selfTalkImages.size())));
+    const QPixmap image(path);
+    if (image.isNull())
+        return false;
+    ensureBubble()->showImage(image, bubbleAnchorGlobal(), durationMs,
+                              m_cfg.selfTalkImageScale);
+    return true;
+}
+
 void PetWindow::onSelfTalkTimeout() {
     bool displayed = false;
     const bool blocked = m_dragging || m_mode == Mode::Click || m_mode == Mode::Drag ||
                          m_mode == Mode::Thrown || m_clickReactionActive;
-    if (m_cfg.selfTalkEnabled && !m_cfg.selfTalkTexts.isEmpty() && isVisible() && !blocked) {
-        const QString text = m_cfg.selfTalkTexts.at(
-            QRandomGenerator::global()->bounded(static_cast<int>(m_cfg.selfTalkTexts.size())));
+    if (m_cfg.selfTalkEnabled && isVisible() && !blocked) {
         const int durationMs = qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
-        SpeechBubble *speech = ensureBubble();
-        speech->showText(text, bubbleAnchorGlobal(), durationMs);
-        displayed = true;
-        emit selfTalkShown(text);
-        qInfo().noquote() << "自动自言自语：" << text;
+        // 掷骰配图（二选一）：出图就不出文本（旧 pick_self_talk_choice 口径）。
+        if (maybeShowSelfTalkImage(durationMs)) {
+            displayed = true;
+        } else if (!m_cfg.selfTalkTexts.isEmpty()) {
+            const QString text = m_cfg.selfTalkTexts.at(
+                QRandomGenerator::global()->bounded(static_cast<int>(m_cfg.selfTalkTexts.size())));
+            SpeechBubble *speech = ensureBubble();
+            speech->showText(text, bubbleAnchorGlobal(), durationMs);
+            displayed = true;
+            emit selfTalkShown(text);
+            qInfo().noquote() << "自动自言自语：" << text;
+        }
     }
     scheduleSelfTalk(displayed);
 }
@@ -769,14 +830,20 @@ bool PetWindow::triggerClickReaction() {
     }
 
     bool bubbleShown = false;
-    if (m_cfg.clickShowSelfTalk && !m_cfg.selfTalkTexts.isEmpty()) {
-        const QString text = m_cfg.selfTalkTexts.at(
-            QRandomGenerator::global()->bounded(static_cast<int>(m_cfg.selfTalkTexts.size())));
+    if (m_cfg.clickShowSelfTalk) {
         const int durationMs = qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
-        SpeechBubble *speech = ensureBubble();
-        m_clickBubbleActive = true;
-        speech->showText(text, bubbleAnchorGlobal(), durationMs);
-        bubbleShown = true;
+        // 点击回应同一条配图链路（旧版两条链路共读 chance/dir/scale）。
+        if (maybeShowSelfTalkImage(durationMs)) {
+            m_clickBubbleActive = true;
+            bubbleShown = true;
+        } else if (!m_cfg.selfTalkTexts.isEmpty()) {
+            const QString text = m_cfg.selfTalkTexts.at(
+                QRandomGenerator::global()->bounded(static_cast<int>(m_cfg.selfTalkTexts.size())));
+            SpeechBubble *speech = ensureBubble();
+            m_clickBubbleActive = true;
+            speech->showText(text, bubbleAnchorGlobal(), durationMs);
+            bubbleShown = true;
+        }
     }
 
     if (!clipStarted && !bubbleShown) {
@@ -873,6 +940,8 @@ void PetWindow::cancelSlingshot(bool resumeDrag) {
         return;
     m_slingAiming = false;
     releaseKeyboard();
+    // 取消保护窗：就地恢复拖拽时按住的右键随后松开同样会走 WM_CONTEXTMENU。
+    m_contextMenuSuppressUntilNs = m_clock.nsecsElapsed() + 600000000LL;
     if (resumeDrag) {
         // 就地恢复拖拽（旧 _cancel_slingshot_to_drag 语义：位置不变、
         // grab 偏移按当前光标重建，不跳位）。
@@ -901,7 +970,9 @@ void PetWindow::cancelSlingshot(bool resumeDrag) {
 bool PetWindow::fireSlingshot() {
     if (!m_slingAiming)
         return false;
-    const QPointF pull(m_slingCursor - m_slingAnchorCursor);
+    // 弹射方向 = 拉拽的反方向（旧 sprite_slingshot.update_pull:295
+    // pull = anchor_cursor - cursor：往后拉、往前飞）。
+    const QPointF pull(QPointF(m_slingAnchorCursor) - QPointF(m_slingCursor));
     const double length = std::hypot(pull.x(), pull.y());
     if (length < physics::kSlingshotMinDistance) {
         cancelSlingshot(false);  // 拉拽不足最小距离视为取消（旧 fire 口径）
@@ -924,6 +995,8 @@ bool PetWindow::fireSlingshot() {
     // （旧 throw_egg.arm；普通手动甩出不触发）。
     m_throwEggActive = true;
     m_throwEggAngle = 0.0;
+    // 发射保护窗：瞄准中按住的右键在发射后松开会走 Windows WM_CONTEXTMENU。
+    m_contextMenuSuppressUntilNs = m_clock.nsecsElapsed() + 600000000LL;
     qInfo().noquote() << QStringLiteral("弹弓发射：拉拽 %1px，v=%2 px/s")
                              .arg(qRound(length))
                              .arg(qRound(speed));
@@ -1126,8 +1199,10 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void PetWindow::contextMenuEvent(QContextMenuEvent *event) {
-    // 瞄准/拖拽中右键由 mousePressEvent 消费（进瞄准/取消瞄准），不弹菜单。
-    if (m_slingAiming || m_dragging) {
+    // 瞄准/拖拽中右键由 mousePressEvent 消费（进瞄准/取消瞄准），不弹菜单；
+    // 发射/取消后的保护窗内也屏蔽（右键松开触发的 WM_CONTEXTMENU）。
+    if (m_slingAiming || m_dragging ||
+        m_clock.nsecsElapsed() < m_contextMenuSuppressUntilNs) {
         event->accept();
         return;
     }
@@ -1170,50 +1245,124 @@ uitheme::Theme PetWindow::theme() const {
 
 void PetWindow::showContextMenu(const QPoint &globalPos) {
     // 二次元菜单样式（M4-T11）：白底大圆角 + 悬停浅主题底；圆角需半透明窗体。
+    // 菜单树与文案对齐旧版 modern-default-v1（M4-T11R 用户裁定：名字保持旧版），
+    // 只保留 C++ 已有能力：旧版「播放动画 / 切换角色 / 桌宠控制 / 工具与帮助 /
+    // 报时 / 节日 / 抽签」的开关都接真配置。
     const uitheme::Theme theme = this->theme();
     QMenu menu(this);
     menu.setAttribute(Qt::WA_TranslucentBackground, true);
     menu.setWindowFlags(menu.windowFlags() | Qt::NoDropShadowWindowHint);
     menu.setStyleSheet(uitheme::menuStyleSheet(theme));
-    QAction *chatAct = menu.addAction(QStringLiteral("打开对话…"));
+
+    QAction *funAct = nullptr;
+    if (m_cfg.menuEasterEggEnabled)
+        funAct = menu.addAction(QStringLiteral("厉害了我的鲸"));
+    menu.addSeparator();
+    QAction *chatAct = menu.addAction(QStringLiteral("AI 对话"));
     QAction *lookAct = menu.addAction(QStringLiteral("看看屏幕"));
     QAction *shotAct = menu.addAction(QStringLiteral("截图提问"));
     menu.addSeparator();
-    QAction *settingsAct = menu.addAction(QStringLiteral("设置…"));
+    QAction *animAct = menu.addAction(QStringLiteral("播放动画"));
+    // 切换角色（旧版子菜单）：assets 与用户目录下全部角色包。
+    QStringList characterIds;
+    for (const QString &root : {QDir(m_assetsDir).filePath(QStringLiteral("characters")),
+                                QDir(m_userDataDir).filePath(QStringLiteral("characters"))}) {
+        if (root.isEmpty() || !QDir(root).exists())
+            continue;
+        for (const QString &id : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+            if (!characterIds.contains(id))
+                characterIds.append(id);
+    }
+    QMenu *characterMenu = nullptr;
+    if (characterIds.size() > 1) {
+        characterMenu = menu.addMenu(QStringLiteral("切换角色"));
+        for (const QString &id : characterIds) {
+            QAction *act = characterMenu->addAction(id);
+            act->setData(id);
+        }
+    }
     menu.addSeparator();
-    QAction *chimeAct = menu.addAction(QStringLiteral("报时一下"));
+
+    QMenu *controlsMenu = menu.addMenu(QStringLiteral("桌宠控制"));
+    QAction *dragAct = controlsMenu->addAction(QStringLiteral("拖动物理"));
+    dragAct->setCheckable(true);
+    dragAct->setChecked(m_cfg.dragPhysics);
+    QAction *noMoveAct = controlsMenu->addAction(QStringLiteral("不移动"));
+    noMoveAct->setCheckable(true);
+    noMoveAct->setChecked(m_cfg.noMove);
+    QAction *onTopAct = controlsMenu->addAction(QStringLiteral("窗口置顶"));
+    onTopAct->setCheckable(true);
+    onTopAct->setChecked(m_cfg.onTop);
+    QAction *autostartAct = controlsMenu->addAction(QStringLiteral("开机自启"));
+    autostartAct->setCheckable(true);
+    autostartAct->setChecked(AutoStart::isEnabled());
+    QAction *cornerAct = controlsMenu->addAction(QStringLiteral("回到右下角"));
+    QAction *hideAct = controlsMenu->addAction(QStringLiteral("隐藏桌宠"));
+
+    QMenu *toolsMenu = menu.addMenu(QStringLiteral("工具与帮助"));
+    QAction *updateAct = toolsMenu->addAction(QStringLiteral("检查更新"));
+    QAction *githubAct = toolsMenu->addAction(QStringLiteral("GitHub 项目页"));
+
+    menu.addSeparator();
+    QAction *chimeAct = menu.addAction(QStringLiteral("立即报时"));
+    QAction *chimeToggleAct = menu.addAction(QStringLiteral("语音报时"));
+    chimeToggleAct->setCheckable(true);
+    chimeToggleAct->setChecked(m_cfg.chimeEnabled);
     QAction *festivalAct = menu.addAction(QStringLiteral("今日节日"));
+    QAction *festivalToggleAct = menu.addAction(QStringLiteral("节日提醒"));
+    festivalToggleAct->setCheckable(true);
+    festivalToggleAct->setChecked(m_cfg.festivalReminderEnabled);
     QAction *divinationAct = menu.addAction(QStringLiteral("抽支签"));
-    QAction *funAct = nullptr;
-    if (m_cfg.menuEasterEggEnabled)
-        funAct = menu.addAction(QStringLiteral("来点趣图"));
     menu.addSeparator();
-    QAction *toggleAct = menu.addAction(QStringLiteral("隐藏到托盘"));
-    QAction *cornerAct = menu.addAction(QStringLiteral("回到右下角"));
-    menu.addSeparator();
+    QAction *settingsAct = menu.addAction(QStringLiteral("桌宠设置"));
     QAction *quitAct = menu.addAction(QStringLiteral("退出"));
+
     QAction *picked = menu.exec(globalPos);
+    if (picked == nullptr)
+        return;
     if (picked == chatAct) {
         emit chatRequested();
     } else if (picked == lookAct) {
         emit lookScreenRequested();
     } else if (picked == shotAct) {
         emit screenCaptureRequested();
-    } else if (picked == settingsAct) {
-        emit settingsRequested();
-    } else if (picked == chimeAct) {
-        emit chimeNowRequested();
-    } else if (picked == festivalAct) {
-        emit festivalNowRequested();
-    } else if (picked == divinationAct) {
-        emit divinationDrawRequested();
     } else if (picked == funAct) {
         emit funImagesRequested();
-    } else if (picked == toggleAct) {
-        emit hideRequested();
+    } else if (picked == animAct) {
+        beginRandomAction();
+    } else if (characterMenu != nullptr && picked->parentWidget() == characterMenu &&
+               !picked->data().toString().isEmpty()) {
+        emit characterSwitchRequested(picked->data().toString());
+    } else if (picked == dragAct) {
+        emit configToggled(QStringLiteral("drag_physics"), dragAct->isChecked());
+    } else if (picked == noMoveAct) {
+        emit configToggled(QStringLiteral("no_move"), noMoveAct->isChecked());
+    } else if (picked == onTopAct) {
+        emit configToggled(QStringLiteral("on_top"), onTopAct->isChecked());
+    } else if (picked == autostartAct) {
+        emit configToggled(QStringLiteral("autostart"), autostartAct->isChecked());
     } else if (picked == cornerAct) {
         resetToDefaultCorner();
         emit positionCommitted(pos());
+    } else if (picked == hideAct) {
+        emit hideRequested();
+    } else if (picked == updateAct) {
+        emit checkUpdateRequested();
+    } else if (picked == githubAct) {
+        emit githubProjectRequested();
+    } else if (picked == chimeAct) {
+        emit chimeNowRequested();
+    } else if (picked == chimeToggleAct) {
+        emit configToggled(QStringLiteral("chime_enabled"), chimeToggleAct->isChecked());
+    } else if (picked == festivalAct) {
+        emit festivalNowRequested();
+    } else if (picked == festivalToggleAct) {
+        emit configToggled(QStringLiteral("festival_reminder_enabled"),
+                           festivalToggleAct->isChecked());
+    } else if (picked == divinationAct) {
+        emit divinationDrawRequested();
+    } else if (picked == settingsAct) {
+        emit settingsRequested();
     } else if (picked == quitAct) {
         emit quitRequested();
     }

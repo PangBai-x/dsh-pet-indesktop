@@ -2,14 +2,17 @@
 
 #include <QDialog>
 #include <QList>
+#include <QMap>
 
 #include "core/DshProtocol.h"
 #include "ui/UiTheme.h"
 
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QPushButton;
 class QScrollArea;
+class QStackedWidget;
 class QVBoxLayout;
 
 namespace pet {
@@ -20,9 +23,10 @@ namespace pet {
 /// M2b-2：拖入图片文件 / 从剪贴板粘贴图片 → 作为待发送附件随下一条消息发出；
 /// 拖入文本文件 → 通过 `interpretFilesRequested` 交给控制器走 pet-files 文件解读。
 ///
-/// M4-T11 修订（用户反馈「AI 对话不美观，和重构前没法比」）：消息区改为
-/// widget 气泡列表（QLabel + border-radius，真圆角，对齐重构前 phone-shell 视觉），
-/// 头部加角色徽标 + 连接状态点，composer 圆角输入区 + 主题色圆形发送按钮。
+/// M4-T11R：对齐重构前 chat 的左侧会话列表——按 DSH 入口分会话
+/// （pet-ai「AI 对话」/ pet-files「文件识别」/ pet-screen「看看屏幕」/
+/// pet-shot「截图提问」），各会话独立气泡区，左侧切换；控制器在发送/回复
+/// 前后用 `switchSession(entry)` 把回合写进对应会话。
 /// 本窗只做界面：不联网、不持有配置；连接状态与结果由 AppController 驱动。
 class ChatWindow : public QDialog {
     Q_OBJECT
@@ -32,6 +36,10 @@ public:
 
     /// 角色切换后刷新主题（保存设置时由控制器调用）。
     void applyTheme(const uitheme::Theme &theme);
+
+    /// 切换当前会话（未知入口 = 空会话占位）；列表选中同步。
+    void switchSession(const QString &entry);
+    QString activeSession() const { return m_activeEntry; }
 
     /// 头部连接信息：未启用显示提示；启用显示「入口 @ 地址」。
     void setConnectionState(bool enabled, const QString &baseUrl, const QString &entry);
@@ -98,10 +106,18 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    /// 会话视图：气泡宿主 + 行布局 + 空态标签。
+    struct SessionView {
+        QWidget *host = nullptr;
+        QVBoxLayout *layout = nullptr;
+        QLabel *empty = nullptr;
+        QWidget *scrollHost = nullptr;
+    };
+    SessionView &sessionView(const QString &entry);
     /// 消息区加一行 widget（空态提示随之隐藏，并滚到底部）。
-    void addRow(QWidget *row);
+    void addRow(SessionView &view, QWidget *row);
     /// 气泡行：署名（可空）+ 圆角气泡文本；transcriptRow 存「署名：正文」行。
-    void addBubble(const QString &metaText, const QString &escapedBody,
+    void addBubble(SessionView &view, const QString &metaText, const QString &escapedBody,
                    const QString &transcriptRow, bool userSide);
     void appendNoticeWithColor(const QString &text, const QString &color);
     void updateAttachLabel();
@@ -112,10 +128,10 @@ private:
     QLabel *m_statusDot = nullptr;
     QLabel *m_titleLabel = nullptr;
     QLabel *m_sessionLabel = nullptr;
-    QScrollArea *m_scroll = nullptr;
-    QWidget *m_bubbleHost = nullptr;
-    QVBoxLayout *m_bubbleLayout = nullptr;
-    QLabel *m_emptyLabel = nullptr;
+    QListWidget *m_sessionList = nullptr;
+    QStackedWidget *m_sessionStack = nullptr;
+    QString m_activeEntry;
+    QMap<QString, SessionView> m_views;
     QLabel *m_streamingMeta = nullptr;
     QLabel *m_streamingBubble = nullptr;
     QString m_streamingText;
