@@ -843,6 +843,7 @@ bool PetWindow::triggerClickReaction() {
             m_clickBubbleActive = true;
             speech->showText(text, bubbleAnchorGlobal(), durationMs);
             bubbleShown = true;
+            emit selfTalkShown(text);  // 点击台词朗读（M4-T11R3：与自动链路同信号）
         }
     }
 
@@ -991,10 +992,7 @@ bool PetWindow::fireSlingshot() {
     m_dragTrail.clear();
     move(m_slingAnchor);  // 位置钉回锚点（旧 fire 口径）
     startThrow(pull.x() / length * speed, pull.y() / length * speed);
-    // 扔蛋彩蛋：弹弓发射即「被击飞」，飞行中整帧旋转头随速度方向
-    // （旧 throw_egg.arm；普通手动甩出不触发）。
-    m_throwEggActive = true;
-    m_throwEggAngle = 0.0;
+    // 4.4.103 用户裁定：弹射保持桌宠站立，不再触发扔蛋旋转（旧 throw_egg 链路保留代码不触发）。
     // 发射保护窗：瞄准中按住的右键在发射后松开会走 Windows WM_CONTEXTMENU。
     m_contextMenuSuppressUntilNs = m_clock.nsecsElapsed() + 600000000LL;
     qInfo().noquote() << QStringLiteral("弹弓发射：拉拽 %1px，v=%2 px/s")

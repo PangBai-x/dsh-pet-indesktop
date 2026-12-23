@@ -72,6 +72,7 @@ QStringList knownKeys() {
         QStringLiteral("self_talk_image_dir"),
         QStringLiteral("self_talk_image_chance"),
         QStringLiteral("self_talk_image_scale"),
+        QStringLiteral("self_talk_speak_enabled"),
         QStringLiteral("self_talk_enabled"),
         QStringLiteral("self_talk_texts"),
         QStringLiteral("self_talk_duration_seconds"),

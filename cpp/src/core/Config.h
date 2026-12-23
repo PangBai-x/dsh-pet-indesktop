@@ -44,6 +44,9 @@ struct Config {
     QString selfTalkImageDir;
     int selfTalkImageChance = 30;   ///< 配图概率 0-100（旧版默认 30）
     int selfTalkImageScale = 100;   ///< 配图显示尺寸 50-300（100 = 默认基准宽）
+    /// 台词朗读（旧版键 self_talk_speak_enabled，默认关）：点击/自动自言自语
+    /// 弹台词时同步朗读（旧版「点击台词朗读」，送报时同一音频通道口径）。
+    bool selfTalkSpeakEnabled = false;
     /// 朝向（"left" / "right"，旧版键 facing，默认 "left" 即不镜像；right 水平镜像）。
     QString facing = QStringLiteral("left");
     /// 自动走动禁止（旧版键 no_move，默认 false）。

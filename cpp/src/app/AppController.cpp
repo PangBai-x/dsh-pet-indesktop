@@ -416,6 +416,14 @@ bool AppController::start() {
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
     // 右键菜单直连开关/入口（M4-T11R：菜单树对齐旧版 modern-default-v1）。
+    // 台词朗读（M4-T11R3，旧 self_talk_speak_enabled 口径）：点击/自动自言自语
+    // 弹台词时同步朗读（复用回复朗读通道，respect_quiet 语义由该通道自持）。
+    connect(m_window, &PetWindow::selfTalkShown, this, [this](const QString &text) {
+        if (!m_config.config().selfTalkSpeakEnabled || m_replyReader == nullptr ||
+            text.trimmed().isEmpty())
+            return;
+        m_replyReader->speakNow(text, QString(), QStringLiteral("pet-ai"));
+    });
     connect(m_window, &PetWindow::configToggled, this, &AppController::onConfigToggled);
     connect(m_window, &PetWindow::characterSwitchRequested, this,
             &AppController::onCharacterSwitch);

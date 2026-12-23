@@ -42,6 +42,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
     root.insert(QStringLiteral("self_talk_image_chance"), selfTalkImageChance);
     root.insert(QStringLiteral("self_talk_image_scale"), selfTalkImageScale);
+    root.insert(QStringLiteral("self_talk_speak_enabled"), selfTalkSpeakEnabled);
     root.insert(QStringLiteral("click_sound_volume"), clickSoundVolume);
     root.insert(QStringLiteral("click_show_self_talk"), clickShowSelfTalk);
     root.insert(QStringLiteral("self_talk_enabled"), selfTalkEnabled);
@@ -144,6 +145,8 @@ Config Config::fromJson(const QJsonObject &obj) {
             qBound(0, obj.value(QStringLiteral("self_talk_image_chance")).toInt(30), 100);
         cfg.selfTalkImageScale =
             qBound(50, obj.value(QStringLiteral("self_talk_image_scale")).toInt(100), 300);
+        cfg.selfTalkSpeakEnabled =
+            obj.value(QStringLiteral("self_talk_speak_enabled")).toBool(false);
     cfg.clickSoundVolume = qBound(0, intOr(obj.value(QStringLiteral("click_sound_volume")), 70), 100);
     if (obj.value(QStringLiteral("click_show_self_talk")).isBool())
         cfg.clickShowSelfTalk = obj.value(QStringLiteral("click_show_self_talk")).toBool();

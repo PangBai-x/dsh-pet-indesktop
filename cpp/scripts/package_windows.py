@@ -172,6 +172,15 @@ def step_assets() -> None:
     sounds = REPO_ROOT / "assets" / "sounds"
     if sounds.is_dir():
         shutil.copytree(sounds, assets_root / "sounds")
+    # 彩蛋图片池（4.4.103）：「厉害了我的鲸」与自言自语/点击配图共用
+    # assets/big_blue_fat_fish（旧版 popup_image_paths / self_talk_image_dir 默认池）。
+    easter = REPO_ROOT / "assets" / "big_blue_fat_fish"
+    if easter.is_dir():
+        shutil.copytree(easter, assets_root / "big_blue_fat_fish")
+        got = sum(f.stat().st_size for f in (assets_root / "big_blue_fat_fish").rglob("*") if f.is_file())
+        print(f"[package] 彩蛋图片池随包：big_blue_fat_fish（{got / (1 << 20):.1f} MB）")
+    else:
+        die("彩蛋图片池缺失：assets/big_blue_fat_fish（趣图/配图功能依赖）")
     for fname in ("icon.ico",):
         icon = REPO_ROOT / "assets" / fname
         if icon.exists():

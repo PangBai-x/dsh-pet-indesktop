@@ -73,6 +73,7 @@ private:
     QLineEdit *m_selfTalkImageDir = nullptr;
     QSpinBox *m_selfTalkImageChance = nullptr;
     QSpinBox *m_selfTalkImageScale = nullptr;
+    QCheckBox *m_selfTalkSpeak = nullptr;
     QCheckBox *m_dragPhysics = nullptr;
     QComboBox *m_throwStrength = nullptr;
     QCheckBox *m_noMove = nullptr;

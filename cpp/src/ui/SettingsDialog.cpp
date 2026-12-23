@@ -387,6 +387,9 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_selfTalkEnabled = new QCheckBox(QStringLiteral("启用自动自言自语"), talkHost);
         m_selfTalkEnabled->setChecked(current.selfTalkEnabled);
         talkForm->addRow(m_selfTalkEnabled);
+        m_selfTalkSpeak = new QCheckBox(QStringLiteral("朗读台词（点击/自动自言自语弹台词时同步朗读）"), talkHost);
+        m_selfTalkSpeak->setChecked(current.selfTalkSpeakEnabled);
+        talkForm->addRow(m_selfTalkSpeak);
 
         auto *intervalRow = new QWidget(talkHost);
         auto *intervalLayout = new QHBoxLayout(intervalRow);
@@ -874,6 +877,7 @@ void SettingsDialog::accept() {
     out.selfTalkImageDir = m_selfTalkImageDir->text().trimmed().left(500);
     out.selfTalkImageChance = qBound(0, m_selfTalkImageChance->value(), 100);
     out.selfTalkImageScale = qBound(50, m_selfTalkImageScale->value(), 300);
+    out.selfTalkSpeakEnabled = m_selfTalkSpeak->isChecked();
     out.dragPhysics = m_dragPhysics->isChecked();
     out.throwStrength = m_throwStrength->currentData().toString();
     out.noMove = m_noMove->isChecked();
