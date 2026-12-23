@@ -71,6 +71,24 @@ struct Config {
     QString weatherCity;
     QStringList weatherCityList;
     QMap<QString, QString> weatherCityCodes;
+    /// 主动识屏（M4-T12d，键名沿用旧 Python `proactive_screen` 平铺前缀）：
+    /// 总开关 / 试运行（只记日志不请求）/ 预设（quiet/balanced/active/custom）/
+    /// 鼠穿时允许 / 白名单（进程名 glob，`title:` 前缀才匹配标题）/
+    /// 停留秒数 / 闲置门限开关与秒数 / 冷却分钟 / 每日上限 / 最小请求间隔 /
+    /// dHash 变化阈值 / 先兆提示。有效配置经 proactive::effectiveProactiveConfig。
+    bool proactiveScreenEnabled = false;
+    bool proactiveScreenDryRun = false;
+    QString proactiveScreenPreset = QStringLiteral("balanced");
+    bool proactiveScreenAllowMouseThrough = true;
+    QStringList proactiveScreenWhitelist;
+    int proactiveScreenDwellSeconds = 45;
+    bool proactiveScreenRequireIdle = false;
+    int proactiveScreenMinIdleSeconds = 30;
+    double proactiveScreenCooldownMinutes = 5.0;
+    int proactiveScreenDailyCap = 15;
+    int proactiveScreenMinRequestIntervalSeconds = 60;
+    int proactiveScreenChangeThreshold = 8;
+    bool proactiveScreenPreCue = true;
     /// 聊天总开关（旧版 config.json `chat.enabled`，默认 true）。
     bool chatEnabled = true;
     /// DSH 原生后端连接面（旧版 config.json `chat.dsh`）：未启用时所有 AI 入口显式报错，
@@ -128,6 +146,9 @@ struct Config {
     QJsonObject toJson() const;
     /// 容错解析：字段缺失/类型不对一律取默认值（不因为一条脏字段崩掉整份配置）。
     static Config fromJson(const QJsonObject &obj);
+    /// 主动识屏的原始配置（旧版 `proactive_screen` 嵌套 dict 语义的平铺键集合
+    /// 组装成同名 JSON dict；喂给 proactive::effectiveProactiveConfig）。
+    QJsonObject proactiveScreenRaw() const;
 };
 
 /// 配置读写（`<dataDir>/cpp-config.json`，原子替换写盘）。

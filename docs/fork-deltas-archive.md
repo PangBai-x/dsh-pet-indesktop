@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 270 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 271 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -283,6 +283,7 @@
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12a——趣图 image_dir 配置项移植（4.4.105） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.105 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12b——天气模块移植（4.4.106） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.106 |
 | R32 / 12-23 · C++（Qt 6.12）重构 M4-T12c——待办提醒移植（4.4.107） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.107 |
+| R32 / 12-23 · C++（Qt 6.12）重构 M4-T12d——主动识屏移植（4.4.108） | 2026-12-23 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.108 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -1968,6 +1969,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **配置**：`todo_reminder_enabled`(true)/`todo_reminder_lead_minutes`(5，0–60 夹取)/`todo_reminder_speak`(false) 三键；LegacyConfigImport knownKeys 62→65。
 - **测试**：新 `pet_cpp_todo_tests` **12 passed**（归一化/清洗钳取、once lead→盖戳防重发→due→归档、daily 当天触发/提前窗/**跨午夜宽限补发 + 出窗静默盖戳 + 不重发**、总开关关原样返回、fireText/summarizeNext 文案表、存储往返、配置往返越界夹 60）；其余七套 41/9/12/11/13/11/16 全绿；部署自检 99 PASS（0.15.7 exe）；ruff 净（顺手修掉 `package_windows.py` 历史 F821：`typing.NoReturn` 显式导入）。测试期望两处按旧版语义校正：00:15 出窗时 `_daily_due` 判今天那次（未到不盖戳），出窗静默盖戳改用 daily 00:10 @ 00:25 场景验证；`summarizeNext` daily 当天已过顺延次日（「明天 09:00 晨会」早于「明天 18:00 取快递」）。
 - **版本/文档**：`4.4.106`→`4.4.107`（C++ `0.15.6`→`0.15.7`；未发布 Release）；台账 R32 追加。
+
+
+**R32 / 2026-12-23 追加：C++（Qt 6.12）重构 M4-T12d——主动识屏移植（4.4.108）**。用户口径：「都挨个做吧。昨晚再看还有没有比旧版缺的」（缺失清单第 4 项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/proactive/__init__.py` + `pet/proactive_limiter.py` + `pet/proactive/memory.py`（1153 + 447 行）。
+
+- **纯逻辑 `cpp/src/core/ProactiveScreen.*`**：白名单匹配（fnmatch 语义 `* ? [seq]` 自实现 → 大小写不敏感正则；**无前缀规则仅匹配进程名**（隐私边界），`title:` 前缀才碰标题）；64 位 dHash（灰度 9×8 NEAREST 逐行左>右）+ Hamming 距离（`std::popcount`）；本地关键词活动分类（写代码/看视频/办公或看文档/打游戏/上网/桌面上/在电脑前，零网络零模型）；`buildMemoryContext`（活动变化一句话上下文）/`buildSyncMarker`（不含窗口标题，隐私约定）；`dwellSatisfied`/`idleSatisfied`/`shouldWatch` 谓词；**有效配置计算**（预设 quiet/balanced/active 三档 + custom 不覆盖 + 各项 clamp：停留 15–600 / 冷却 0.5–120 允许 0.5 分钟粒度 / 每日上限 1–9999 / 最小间隔 30–3600 / dHash 阈值 0–32；require_idle=false 时生效闲置门限归零）；**ProactiveLimiter**（状态文件跨实例共享、每日上限按真实请求计费、冷却/最小间隔、连续 3 失败当日熔断、dry-run 独立状态文件不污染真实额度、QSaveFile 原子落盘、可注入时钟/日期；逐字段类型契约——「合法 JSON + 错字段类型」整份回退默认（缺陷 17）；跨天重置 count 与熔断；C++ 单进程无独立设置页 → 旧版三层锁收拢为轻量递归互斥）；**ProactiveMemory**（短期陪伴记忆 `proactive_screen_memory.json`：只存时间戳+进程名+活动分类、上限 20、新在头部；**「读失败」与「没有条目」严格区分**——读改写链拿不到当前条目就放弃修改，绝不照写覆盖旧记忆）。
+- **平台层 `cpp/src/platform/ForegroundWindow.*`**：前台窗口信息（GetForegroundWindow + 进程映像名 + DWMWA_CLOAKED 隐身窗剔除 + GetWindowRect 物理像素矩形）+ GetLastInputInfo 系统键鼠闲置秒数；Linux/macOS 桩（主动识屏 v1 仅限 Windows，旧版口径——返回 nullopt 让守卫自然短路）。`ScreenCapture::captureScreenRect` 新增：抓物理像素矩形区域的**屏幕内容**（旧版 `capture_window_rect` 口径——非窗口内容，被遮挡部分照实截入；多屏选相交最大屏，DPI 按 devicePixelRatio 换算）。
+- **观察器 `cpp/src/core/ProactiveWatcher.*`**：单一 QTimer 8s 心跳；主线程 G0–G4 微秒级守卫（G0 未连 DSH 不抓图不占冷却 + 同轮留痕一次（红线 7）/ G1 桌宠可见·非交互·鼠穿开关 / G2 白名单 / G3 停留时长窗口切换重计 / G4 闲置门限）→ 快速频控前置检查 → 后台线程 G5（TOCTOU 双重复核——抓图前后前台 hwnd 必须未变，否则按旧矩形会截到别的应用内容（隐私红线）→ dHash **先算后降采样** MAX_EDGE 768 保持阈值语义）→ 主线程 G6（代次复核丢弃迟到帧 + dHash 阈值过滤无变化画面 + tryAcquire 原子盖章）→ dry-run 只记日志 / 真实模式发 preCueRequested + lookTriggered；`finishRequest(success)`（成功 recordSuccess + 陪伴记忆 / 失败 recordFailure）与 `abortRequest`（资源/配置态中止不计熔断）；代次令牌作废在飞任务；宿主回调注入（core 不依赖 ui/DshClient）。
+- **接线 AppController**：主动识屏复用手动识屏管线（kind="proactive"，entry=pet-screen，`startVisionPipeline` 从 `startVisionAsk` 拆出）；OCR 成功后 `consumeBudget`（fail-closed，超额=额度用完记熔断，旧版语义）；prompt 走 `buildLookUserText` 新增 `memoryContext` 位（「（陪伴记忆：…）」行，旧版口径）；先兆「让我看看……」hold 气泡位防自言自语顶掉（回复/中止时释放）；回复气泡时长按内容缩放（6s 起步每字 +150ms 封顶 20s）+ `buildSyncMarker` 同步进对话窗 pet-screen 会话 + 投喂朗读；streamFinished/streamFailed 各分支回填 finishRequest；applySettings 重读配置启停。
+- **配置**：`proactive_screen_*` 平铺 13 键（enabled/dry_run/preset/allow_when_mouse_through/whitelist/dwell_seconds/require_idle/min_idle_seconds/cooldown_minutes/daily_cap/min_request_interval_seconds/change_threshold/pre_cue，Config 读写 + clamp + `proactiveScreenRaw()` 组装）；LegacyConfigImport knownKeys 65→78（嵌套 `proactive_screen` dict 逐键展平，缺省不覆盖显式值；dict 名不进清单——同 menu_easter_egg 惯例）。**设置页「功能」新增「主动识屏」卡**：开关（DSH 未启用联动置灰）/ 节奏预设下拉 / 白名单多行编辑 / 自定义预设频控参数（停留/冷却/每日上限）。
+- **测试**：新 `pet_cpp_proactive_tests` **15 passed**（白名单 fnmatch、有效配置 clamp、dHash 渐变固定模式 + Hamming、活动分类、上下文与标记、守卫谓词、频控预算/最小间隔/冷却/跨实例共享、熔断 3 次、跨天重置、损坏回退、陪伴记忆往返与截断、配置往返 + raw 组装、legacy 嵌套展平）；其余八套 41/9/12/11/13/11/16/12 全绿；部署自检 99 PASS（0.15.8 exe）；ruff 净。测试自检修正四处：`*player*` 本不该匹配 vlc.exe、竖条纹 dHash 全 0（改水平渐变）、FakeClock 起点 0 触发最小间隔拒绝（改大偏移对齐真实 time.time()）、单次失败不熔断。
+- **版本/文档**：`4.4.107`→`4.4.108`（C++ `0.15.7`→`0.15.8`；未发布 Release）；台账 R32 追加。**已知差异**：C++ 版单进程 → 旧版记忆三层锁收拢为进程内互斥；Agent 联动去重守卫（G2.5）随 Agent 联动模块（待移植）补挂；免打扰（quiet_blocked）拦截与暂存队列属通知层，随桌面通知体系接线时补。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

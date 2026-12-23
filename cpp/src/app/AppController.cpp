@@ -38,6 +38,8 @@
 #include "core/Logging.h"
 #include "core/OcrService.h"
 #include "core/ProactiveScheduler.h"
+#include "core/ProactiveScreen.h"
+#include "core/ProactiveWatcher.h"
 #include "core/TodoReminder.h"
 #include "core/ReplySpeechReader.h"
 #include "core/Updater.h"
@@ -64,6 +66,8 @@ AppController::AppController(LaunchPaths paths, QObject *parent)
     : QObject(parent), m_paths(std::move(paths)), m_config(m_paths.dataDir) {}
 
 AppController::~AppController() {
+    if (m_screenWatcher != nullptr)
+        m_screenWatcher->pause();  // 停表 + 作废在飞任务
     delete m_window;  // 析构里先停解码线程、收气泡（shutdown）
     m_window = nullptr;
     if (m_liveRelay != nullptr)
@@ -176,6 +180,33 @@ bool AppController::start() {
             if (reason == QLatin1String("completed")) {
                 if (text.isEmpty()) {
                     showBubbleFor(QStringLiteral("看不清啊…DSH 视觉模型没说话（空回复）"), 5000);
+                    if (kind == QLatin1String("proactive")) {
+                        releaseBubbleHold();
+                        m_screenWatcher->finishRequest(false, m_visionProcess,
+                                                       m_visionActivity);
+                    }
+                } else if (kind == QLatin1String("proactive")) {
+                    // 主动识屏（M4-T12d）：气泡时长按内容长度缩放（太短读不完；
+                    // 旧版 6s 起步、每字 +150ms、封顶 20s）；回复全文同步进
+                    // pet-screen 会话（标记不含窗口标题，隐私约定与陪伴记忆一致）。
+                    releaseBubbleHold();
+                    const int duration =
+                        std::max(6000, std::min(20000, 4000 + int(text.size()) * 150));
+                    showBubbleFor(text, duration);
+                    m_chat->switchSession(entry);
+                    m_chat->appendUserMessage(proactive::buildSyncMarker(
+                        m_visionProcess, m_visionActivity));
+                    m_chat->appendAssistantMessage(text);
+                    if (m_replyReader != nullptr) {
+                        const QString sessionId =
+                            m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
+                        m_replyReader->feed(text, sessionId, entry);
+                    }
+                    m_screenWatcher->finishRequest(true, m_visionProcess,
+                                                   m_visionActivity);
+                    qInfo().noquote() << "主动识屏：回复（" << text.size()
+                                      << "字，前台=" << m_visionProcess
+                                      << "，活动=" << m_visionActivity << "）";
                 } else {
                     const int duration = std::max(4000, std::min(12000, int(text.size()) * 150));
                     showBubbleFor(text, duration);
@@ -193,6 +224,11 @@ bool AppController::start() {
                 }
             } else {
                 showBubbleFor(QStringLiteral("看不清啊…本次识屏已结束（%1）").arg(reason), 5000);
+                if (kind == QLatin1String("proactive")) {
+                    releaseBubbleHold();
+                    m_screenWatcher->finishRequest(false, m_visionProcess,
+                                                   m_visionActivity);
+                }
             }
             qInfo().noquote() << "识屏：回合结束 reason=" << reason << "kind=" << kind;
             return;
@@ -221,6 +257,10 @@ bool AppController::start() {
             showBubbleFor(QStringLiteral("看不清啊…%1")
                               .arg(pet::ocr::truncateForBubble(message, 60)),
                           5000);
+            if (m_visionKind == QLatin1String("proactive")) {
+                releaseBubbleHold();
+                m_screenWatcher->finishRequest(false, m_visionProcess, m_visionActivity);
+            }
             qWarning().noquote() << "识屏失败：" << message;
             return;
         }
@@ -472,6 +512,29 @@ bool AppController::start() {
     onTodoTick();
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
+    // 主动识屏（M4-T12d）：8s 心跳观察器（守卫回调现场查询；core 层不依赖 ui）。
+    m_screenWatcher = new ProactiveWatcher(
+        ProactiveWatcher::Callbacks{
+            [this]() { return m_window != nullptr && m_window->isVisible(); },
+            [this]() { return m_window != nullptr && m_window->mode() != PetWindow::Mode::Idle; },
+            [this]() { return m_config.config().clickThrough; },
+            [this]() { return m_config.config().dshEnabled && m_config.config().chatEnabled; },
+        },
+        m_paths.dataDir, this);
+    connect(m_screenWatcher, &ProactiveWatcher::preCueRequested, this, [this]() {
+        // 先兆提示：占住气泡位防自言自语顶掉（旧版 hold_bubble(30s) 口径，
+        // 回复/中止时 releaseBubbleHold）；先兆是桌宠自身动作的即时反馈，
+        // 刻意不被免打扰拦（旧版口径）。
+        if (m_window != nullptr)
+            m_window->showBubbleNotice(QStringLiteral("让我看看……"), true);
+        qInfo().noquote() << "主动识屏：触发先兆";
+    });
+    connect(m_screenWatcher, &ProactiveWatcher::lookTriggered, this,
+            &AppController::onProactiveLook);
+    connect(m_screenWatcher, &ProactiveWatcher::dshMissingNotice, this,
+            &AppController::onProactiveDshMissing);
+    m_screenWatcher->applyConfig(
+        proactive::effectiveProactiveConfig(m_config.config().proactiveScreenRaw()));
     // 右键菜单直连开关/入口（M4-T11R：菜单树对齐旧版 modern-default-v1）。
     // 台词朗读（M4-T11R3，旧 self_talk_speak_enabled 口径）：点击/自动自言自语
     // 弹台词时同步朗读（复用回复朗读通道，respect_quiet 语义由该通道自持）。
@@ -898,6 +961,9 @@ void AppController::applySettings(const Config &cfg) {
         m_proactive->setConfig(m_config.config());
         m_proactive->setClaimEnabled(next.dshEnabled && next.chatEnabled);
     }
+    if (m_screenWatcher != nullptr)
+        m_screenWatcher->applyConfig(
+            proactive::effectiveProactiveConfig(next.proactiveScreenRaw()));
     applyHotkeys();
     refreshChatConnection();
 }
@@ -1567,23 +1633,44 @@ void AppController::startVisionAsk(const QString &kind) {
                       5000);
         return;
     }
+    startVisionPipeline(kind, screen, QString(), QString(), QString());
+}
+
+void AppController::startVisionPipeline(const QString &kind, const QImage &screen,
+                                        const QString &memoryContext,
+                                        const QString &process, const QString &activity) {
+    if (m_ocr == nullptr) {
+        showBubbleFor(QStringLiteral("看不清啊…本地 OCR 服务未初始化"), 5000);
+        if (kind == QLatin1String("proactive"))
+            m_screenWatcher->abortRequest();
+        return;
+    }
     QByteArray png;
     {
         QBuffer buffer(&png);
         if (!buffer.open(QIODevice::WriteOnly) || !screen.save(&buffer, "PNG")) {
             showBubbleFor(QStringLiteral("看不清啊…截图编码 PNG 失败"), 5000);
+            if (kind == QLatin1String("proactive")) {
+                releaseBubbleHold();
+                m_screenWatcher->abortRequest();
+            }
             return;
         }
     }
     m_visionBusy = true;
     m_visionWaitingOcr = true;
     m_visionKind = kind;
-    m_visionEntry = kind == QLatin1String("look") ? QStringLiteral("pet-screen")
-                                                   : QStringLiteral("pet-shot");
+    m_visionEntry = kind == QLatin1String("shot") ? QStringLiteral("pet-shot")
+                                                  : QStringLiteral("pet-screen");
     m_visionPng = png;
-    showBubbleFor(kind == QLatin1String("look") ? QStringLiteral("让我看看…")
-                                                : QStringLiteral("让我看看这张图…"),
-                  6000);
+    m_visionMemoryContext = memoryContext;
+    m_visionProcess = process;
+    m_visionActivity = activity;
+    if (kind != QLatin1String("proactive")) {
+        showBubbleFor(kind == QLatin1String("look") ? QStringLiteral("让我看看…")
+                                                    : QStringLiteral("让我看看这张图…"),
+                      6000);
+    }
     qInfo().noquote() << QStringLiteral("识屏：开始本地 OCR（%1，%2×%3，%4 KB）")
                              .arg(kind)
                              .arg(screen.width())
@@ -1594,6 +1681,10 @@ void AppController::startVisionAsk(const QString &kind) {
         m_visionWaitingOcr = false;
         m_visionPng.clear();
         showBubbleFor(QStringLiteral("看不清啊…本地 OCR 正忙，请稍后再试"), 5000);
+        if (kind == QLatin1String("proactive")) {
+            releaseBubbleHold();
+            m_screenWatcher->abortRequest();
+        }
     }
 }
 
@@ -1601,6 +1692,7 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
     if (!m_visionWaitingOcr)
         return;
     m_visionWaitingOcr = false;
+    const bool proactive = m_visionKind == QLatin1String("proactive");
     if (!result.ok) {
         m_visionBusy = false;
         m_visionPng.clear();
@@ -1608,27 +1700,59 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
                           .arg(pet::ocr::truncateForBubble(result.error, 60)),
                       5000);
         qWarning().noquote() << "识屏：本地 OCR 失败：" << result.error;
+        if (proactive) {
+            // OCR 失败发生在真实请求前（额度未消耗）：中止不计熔断（资源状态）
+            releaseBubbleHold();
+            m_screenWatcher->abortRequest();
+        }
         return;
     }
     const Config &cfg = m_config.config();
     if (m_dsh == nullptr || m_chat == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
         m_visionBusy = false;
         m_visionPng.clear();
-        showBubbleFor(dshNotEnabledMessage(), 6000);
+        if (proactive) {
+            releaseBubbleHold();
+            m_screenWatcher->abortRequest();
+        } else {
+            showBubbleFor(dshNotEnabledMessage(), 6000);
+        }
         return;
     }
     if (m_dsh->isBusy()) {
         m_visionBusy = false;
         m_visionPng.clear();
-        showBubbleFor(QStringLiteral("DSH 还在处理上一条消息，稍后再试"), 5000);
+        if (proactive) {
+            releaseBubbleHold();
+            m_screenWatcher->abortRequest();
+        } else {
+            showBubbleFor(QStringLiteral("DSH 还在处理上一条消息，稍后再试"), 5000);
+        }
         return;
+    }
+    if (proactive) {
+        // 真实请求前的额度消耗（旧版 consume_budget：按真实请求计费；落盘失败
+        // fail-closed；超额 = 当日额度用完，按旧版语义记熔断计数）
+        if (m_screenWatcher->limiter()->consumeBudget() == false) {
+            m_visionBusy = false;
+            m_visionPng.clear();
+            releaseBubbleHold();
+            m_screenWatcher->finishRequest(false, m_visionProcess, m_visionActivity);
+            qWarning().noquote() << "主动识屏：今日额度已用完，本次中止";
+            return;
+        }
     }
     const QString appInfo = foregroundAppInfo();
     const QString petName = characterDisplayName();
-    const QString prompt =
-        m_visionKind == QLatin1String("look")
-            ? pet::ocr::buildLookUserText(appInfo, petName, result.text)
-            : pet::ocr::buildScreenCaptureUserText(appInfo, result.text, petName);
+    QString prompt;
+    if (m_visionKind == QLatin1String("shot")) {
+        prompt = pet::ocr::buildScreenCaptureUserText(appInfo, result.text, petName);
+    } else if (proactive) {
+        prompt = pet::ocr::buildLookUserText(appInfo, petName, result.text,
+                                             m_visionMemoryContext);
+    } else {
+        prompt = pet::ocr::buildLookUserText(appInfo, petName, result.text);
+    }
 
     dsh::ImageAttachment image;
     image.name = QStringLiteral("screenshot.png");
@@ -1645,6 +1769,11 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
         m_visionBusy = false;
         m_visionPng.clear();
         showBubbleFor(QStringLiteral("看不清啊…DSH 客户端正忙"), 5000);
+        if (proactive) {
+            // 额度已消耗但请求没发出（DSH 忙）：按旧版语义记失败（熔断计数）
+            releaseBubbleHold();
+            m_screenWatcher->finishRequest(false, m_visionProcess, m_visionActivity);
+        }
         return;
     }
     m_visionPng.clear();
@@ -1652,6 +1781,31 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
                              .arg(result.text.size())
                              .arg(m_visionEntry)
                              .arg(images.size());
+}
+
+void AppController::onProactiveLook(const QImage &image, const QString &appInfo,
+                                    const QString &process, const QString &activity,
+                                    const QString &memoryContext) {
+    Q_UNUSED(appInfo);
+    // 宿主侧守卫（观察器 G0-G6 之后）：DSH 未启用 / 上一轮未完 → 中止不计熔断
+    //（配置/资源状态；观察器的在飞标志同步复位）
+    const Config &cfg = m_config.config();
+    if (!cfg.dshEnabled || !cfg.chatEnabled || m_visionBusy ||
+        (m_dsh != nullptr && m_dsh->isBusy())) {
+        releaseBubbleHold();
+        m_screenWatcher->abortRequest();
+        qInfo().noquote() << "主动识屏：宿主侧守卫拦截，本次跳过";
+        return;
+    }
+    startVisionPipeline(QStringLiteral("proactive"), image, memoryContext, process,
+                        activity);
+}
+
+void AppController::onProactiveDshMissing() {
+    // 未连接 DSH 的留痕（红线 7：不静默）——后台功能没有用户在等，只记日志
+    // 不冒泡；连上后由观察器复位留痕标志。
+    qWarning().noquote() << QStringLiteral(
+        "主动识屏：还没连接 DSH，已跳过（到「设置 → DSH 连接」打开后自动恢复）");
 }
 
 // ── 手动朗读 / 停止朗读（M3b T4）────────────────────────────────────────

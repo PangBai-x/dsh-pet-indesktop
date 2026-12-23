@@ -52,6 +52,28 @@ QJsonObject Config::toJson() const {
     for (auto it = weatherCityCodes.constBegin(); it != weatherCityCodes.constEnd(); ++it)
         weatherCodes.insert(it.key(), it.value());
     root.insert(QStringLiteral("weather_city_codes"), weatherCodes);
+    // 主动识屏（M4-T12d）：键名沿用旧 Python `proactive_screen` 平铺前缀。
+    root.insert(QStringLiteral("proactive_screen_enabled"), proactiveScreenEnabled);
+    root.insert(QStringLiteral("proactive_screen_dry_run"), proactiveScreenDryRun);
+    root.insert(QStringLiteral("proactive_screen_preset"), proactiveScreenPreset);
+    root.insert(QStringLiteral("proactive_screen_allow_when_mouse_through"),
+                proactiveScreenAllowMouseThrough);
+    QJsonArray proactiveWhitelist;
+    for (const QString &rule : proactiveScreenWhitelist)
+        proactiveWhitelist.append(rule);
+    root.insert(QStringLiteral("proactive_screen_whitelist"), proactiveWhitelist);
+    root.insert(QStringLiteral("proactive_screen_dwell_seconds"), proactiveScreenDwellSeconds);
+    root.insert(QStringLiteral("proactive_screen_require_idle"), proactiveScreenRequireIdle);
+    root.insert(QStringLiteral("proactive_screen_min_idle_seconds"),
+                proactiveScreenMinIdleSeconds);
+    root.insert(QStringLiteral("proactive_screen_cooldown_minutes"),
+                proactiveScreenCooldownMinutes);
+    root.insert(QStringLiteral("proactive_screen_daily_cap"), proactiveScreenDailyCap);
+    root.insert(QStringLiteral("proactive_screen_min_request_interval_seconds"),
+                proactiveScreenMinRequestIntervalSeconds);
+    root.insert(QStringLiteral("proactive_screen_change_threshold"),
+                proactiveScreenChangeThreshold);
+    root.insert(QStringLiteral("proactive_screen_pre_cue"), proactiveScreenPreCue);
     root.insert(QStringLiteral("auto_update_enabled"), autoUpdateEnabled);
     root.insert(QStringLiteral("on_top"), onTop);
     root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
@@ -129,6 +151,10 @@ static int intOr(const QJsonValue &value, int fallback) {
             return static_cast<int>(d);
     }
     return fallback;
+}
+
+static double doubleOr(const QJsonValue &value, double fallback) {
+    return value.isDouble() ? value.toDouble() : fallback;
 }
 
 Config Config::fromJson(const QJsonObject &obj) {
@@ -336,7 +362,65 @@ Config Config::fromJson(const QJsonObject &obj) {
     const QJsonValue divState = obj.value(QStringLiteral("divination_state"));
     if (divState.isObject())
         cfg.divinationState = divState.toObject();
+    // 主动识屏（M4-T12d）：平铺键；白名单逐条 trim 去空。
+    cfg.proactiveScreenEnabled = boolOr(QStringLiteral("proactive_screen_enabled"), false);
+    cfg.proactiveScreenDryRun = boolOr(QStringLiteral("proactive_screen_dry_run"), false);
+    cfg.proactiveScreenPreset =
+        stringOr(QStringLiteral("proactive_screen_preset"), QStringLiteral("balanced"))
+            .trimmed()
+            .toLower();
+    cfg.proactiveScreenAllowMouseThrough =
+        boolOr(QStringLiteral("proactive_screen_allow_when_mouse_through"), true);
+    const QJsonArray proactiveArr =
+        obj.value(QStringLiteral("proactive_screen_whitelist")).toArray();
+    for (const QJsonValue &rule : proactiveArr) {
+        const QString trimmed = rule.toString().trimmed();
+        if (!trimmed.isEmpty())
+            cfg.proactiveScreenWhitelist.append(trimmed);
+    }
+    cfg.proactiveScreenDwellSeconds =
+        qBound(15, intOr(obj.value(QStringLiteral("proactive_screen_dwell_seconds")), 45), 600);
+    cfg.proactiveScreenRequireIdle =
+        boolOr(QStringLiteral("proactive_screen_require_idle"), false);
+    cfg.proactiveScreenMinIdleSeconds =
+        qBound(0, intOr(obj.value(QStringLiteral("proactive_screen_min_idle_seconds")), 30), 3600);
+    cfg.proactiveScreenCooldownMinutes =
+        qBound(0.5, doubleOr(obj.value(QStringLiteral("proactive_screen_cooldown_minutes")), 5.0),
+               120.0);
+    cfg.proactiveScreenDailyCap =
+        qBound(1, intOr(obj.value(QStringLiteral("proactive_screen_daily_cap")), 15), 9999);
+    cfg.proactiveScreenMinRequestIntervalSeconds =
+        qBound(30,
+               intOr(obj.value(QStringLiteral("proactive_screen_min_request_interval_seconds")),
+                     60),
+               3600);
+    cfg.proactiveScreenChangeThreshold =
+        qBound(0, intOr(obj.value(QStringLiteral("proactive_screen_change_threshold")), 8), 32);
+    cfg.proactiveScreenPreCue = boolOr(QStringLiteral("proactive_screen_pre_cue"), true);
     return cfg;
+}
+
+QJsonObject Config::proactiveScreenRaw() const {
+    // 旧版 `proactive_screen` 嵌套 dict 语义的平铺键集合 → 同名 JSON dict
+    QJsonObject raw;
+    raw.insert(QStringLiteral("enabled"), proactiveScreenEnabled);
+    raw.insert(QStringLiteral("dry_run"), proactiveScreenDryRun);
+    raw.insert(QStringLiteral("preset"), proactiveScreenPreset);
+    raw.insert(QStringLiteral("allow_when_mouse_through"), proactiveScreenAllowMouseThrough);
+    QJsonArray whitelist;
+    for (const QString &rule : proactiveScreenWhitelist)
+        whitelist.append(rule);
+    raw.insert(QStringLiteral("whitelist"), whitelist);
+    raw.insert(QStringLiteral("dwell_seconds"), proactiveScreenDwellSeconds);
+    raw.insert(QStringLiteral("require_idle"), proactiveScreenRequireIdle);
+    raw.insert(QStringLiteral("min_idle_seconds"), proactiveScreenMinIdleSeconds);
+    raw.insert(QStringLiteral("cooldown_minutes"), proactiveScreenCooldownMinutes);
+    raw.insert(QStringLiteral("daily_cap"), proactiveScreenDailyCap);
+    raw.insert(QStringLiteral("min_request_interval_seconds"),
+               proactiveScreenMinRequestIntervalSeconds);
+    raw.insert(QStringLiteral("change_threshold"), proactiveScreenChangeThreshold);
+    raw.insert(QStringLiteral("pre_cue"), proactiveScreenPreCue);
+    return raw;
 }
 
 ConfigStore::ConfigStore(QString dataDir)

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.7
+    VERSION 0.15.8
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -64,6 +64,7 @@ if(WIN32)
         src/platform/win/SoundPlayer.cpp
         src/platform/win/RawInputHotkeys.cpp
         src/platform/win/ScreenCapture.cpp
+        src/platform/win/ForegroundWindow.cpp
         src/platform/win/AutoStart.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
@@ -72,6 +73,7 @@ elseif(APPLE)
         src/platform/macos/SoundPlayer.cpp
         src/platform/macos/RawInputHotkeys.cpp
         src/platform/macos/ScreenCapture.cpp
+        src/platform/macos/ForegroundWindow.cpp
         src/platform/macos/AutoStart.cpp)
 else()
     set(PET_PLATFORM_SOURCES
@@ -80,6 +82,7 @@ else()
         src/platform/linux/SoundPlayer.cpp
         src/platform/linux/RawInputHotkeys.cpp
         src/platform/linux/ScreenCapture.cpp
+        src/platform/linux/ForegroundWindow.cpp
         src/platform/linux/AutoStart.cpp)
 endif()
 
@@ -120,6 +123,10 @@ add_library(pet_cpp_core STATIC
     src/core/ReplySpeechReader.h
     src/core/ProactiveData.cpp
     src/core/ProactiveData.h
+    src/core/ProactiveScreen.cpp
+    src/core/ProactiveScreen.h
+    src/core/ProactiveWatcher.cpp
+    src/core/ProactiveWatcher.h
     src/core/FestivalTables.h
     src/core/FestivalCalendar.cpp
     src/core/FestivalCalendar.h
@@ -193,7 +200,8 @@ if(WIN32)
         "${PET_FFMPEG_ROOT}/lib/swresample.lib"
         "${PET_ONNXRUNTIME_ROOT}/lib/onnxruntime.lib"
         winmm
-        user32)
+        user32
+        dwmapi)
 else()
     target_link_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/lib ${PET_ONNXRUNTIME_ROOT}/lib)
     target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale swresample onnxruntime)
@@ -346,6 +354,20 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_todo_tests COMMAND pet_cpp_todo_tests)
     set_tests_properties(pet_cpp_todo_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 主动识屏单测（M4-T12d：白名单 fnmatch、有效配置 clamp、dHash、活动分类、
+    # 守卫谓词、频控预算/冷却/熔断/跨天重置/损坏回退、陪伴记忆往返、配置往返、
+    # legacy 嵌套 dict 展平）。
+    qt_add_executable(pet_cpp_proactive_tests tests/test_proactive.cpp)
+    set_target_properties(pet_cpp_proactive_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_proactive_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_proactive_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_proactive_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_proactive_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_proactive_tests COMMAND pet_cpp_proactive_tests)
+    set_tests_properties(pet_cpp_proactive_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # M3c-2 单测（本地 OCR：阅读顺序 / 模型目录 / 真实模型识别 / 识屏提示词与 DSH 附件链路）。
     qt_add_executable(pet_cpp_m3c2_tests tests/test_m3c2.cpp)

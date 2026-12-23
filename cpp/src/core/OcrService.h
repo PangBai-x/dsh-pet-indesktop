@@ -68,9 +68,11 @@ QString joinInline(const QList<OcrTextBlock> &blocks);
 QString renderText(const QList<QList<OcrTextBlock>> &lines);
 
 /// 「看看屏幕」默认用户文本（对齐旧 Python `vision.build_look_user_text`；有 OCR
-/// 文本时在元数据与身份提示之间附一段仅供参考的文字）。
+/// 文本时在元数据与身份提示之间附一段仅供参考的文字；``memoryContext`` = 主动
+/// 识屏的短期陪伴记忆上下文（旧版同名参数，「（陪伴记忆：…）」行））。
 QString buildLookUserText(const QString &appInfo, const QString &petName = QString(),
-                          const QString &ocrText = QString());
+                          const QString &ocrText = QString(),
+                          const QString &memoryContext = QString());
 /// 「截图提问」用户文本（同口径，面向截屏问答）。
 QString buildScreenCaptureUserText(const QString &appInfo, const QString &ocrText,
                                    const QString &petName = QString());

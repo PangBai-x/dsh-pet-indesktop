@@ -13,6 +13,7 @@
 #include "core/DshProtocol.h"
 #include "core/OcrService.h"
 #include "core/Paths.h"
+#include "core/ProactiveWatcher.h"
 #include "core/VoiceInput.h"
 #include "core/TodoReminder.h"
 #include "core/WeatherService.h"
@@ -102,11 +103,20 @@ private:
     void showBubbleFor(const QString &text, int durationMs);
     void releaseBubbleHold();
     // 识屏（M3c-2）：看看屏幕（pet-screen）/ 截图提问（pet-shot）= 截屏 → 本地 OCR →
-    // 附 OCR 文本与截图发 DSH → 气泡回复 + 投喂朗读。
+    // 附 OCR 文本与截图发 DSH → 气泡回复 + 投喂朗读。主动识屏（M4-T12d）复用
+    // 同一条管线（kind = "proactive"，图像来自窗口矩形抓图）。
     void lookAtScreen();
     void screenCaptureAsk();
     void startVisionAsk(const QString &kind);
+    void startVisionPipeline(const QString &kind, const QImage &screen,
+                             const QString &memoryContext, const QString &process,
+                             const QString &activity);
     void onOcrRecognized(const pet::OcrResult &result);
+    // 主动识屏（M4-T12d）：观察器触发后的视觉请求入口与留痕。
+    void onProactiveLook(const QImage &image, const QString &appInfo,
+                         const QString &process, const QString &activity,
+                         const QString &memoryContext);
+    void onProactiveDshMissing();
     QString foregroundAppInfo() const;
     QString characterDisplayName() const;
     // 天气（M4-T12b）：查看天气 / 天气城市管理（添加城市走源 A 检索 + 选择）。
@@ -166,9 +176,13 @@ private:
     QTimer *m_todoTimer = nullptr;
     bool m_visionBusy = false;
     bool m_visionWaitingOcr = false;
-    QString m_visionKind;   ///< "look"（看看屏幕）/ "shot"（截图提问）
+    QString m_visionKind;   ///< "look"（看看屏幕）/ "shot"（截图提问）/ "proactive"（主动识屏）
     QString m_visionEntry;  ///< "pet-screen" / "pet-shot"
     QByteArray m_visionPng;
+    QString m_visionMemoryContext;  ///< 主动识屏：陪伴记忆上下文（进 prompt）
+    QString m_visionProcess;        ///< 主动识屏：前台进程名（成功后写陪伴记忆）
+    QString m_visionActivity;       ///< 主动识屏：活动分类（成功后写陪伴记忆）
+    ProactiveWatcher *m_screenWatcher = nullptr;
     qint64 m_lastLookAtMs = 0;
     // 趣图彩蛋（M4-T10-3）：趣图窗管理器（由本对象持有、deleteLater 生命周期）。
     FunImageWindows *m_funWindows = nullptr;

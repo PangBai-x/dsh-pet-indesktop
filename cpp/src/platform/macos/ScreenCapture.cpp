@@ -1,6 +1,6 @@
-// macOS 主屏截图（M4-T7）：暂走 Qt `QScreen::grabWindow(0)`。首次使用需系统
-// 偏好设置授予屏幕录制权限，未授权时返回空图，调用方按显式报错处理。
-// 后续如需原生实现（ScreenCaptureKit），只改本文件。
+// macOS 屏幕截图（M4-T7 / M4-T12d）：暂走 Qt `QScreen::grabWindow(0)`。首次
+// 使用需系统偏好设置授予屏幕录制权限，未授权时返回空图，调用方按显式报错
+// 处理。后续如需原生实现（ScreenCaptureKit），只改本文件。
 #include "platform/ScreenCapture.h"
 
 #include <QGuiApplication>
@@ -29,6 +29,53 @@ QImage ScreenCapture::capturePrimaryScreen(QString *error) {
         return QImage();
     }
     return image;
+}
+
+QImage ScreenCapture::captureScreenRect(const QRect &rect, QString *error) {
+    // macOS：与 Linux 同口径——选与目标矩形相交最大的屏，抓屏后裁剪。
+    if (rect.isEmpty() || rect.width() > 8192 || rect.height() > 8192) {
+        if (error != nullptr)
+            *error = QStringLiteral("目标窗口矩形异常（%1×%2）")
+                         .arg(rect.width())
+                         .arg(rect.height());
+        return QImage();
+    }
+    QScreen *best = nullptr;
+    qint64 bestArea = 0;
+    for (QScreen *screen : QGuiApplication::screens()) {
+        const QRect intersection = screen->geometry().intersected(rect);
+        if (intersection.isEmpty())
+            continue;
+        const qint64 area = static_cast<qint64>(intersection.width()) * intersection.height();
+        if (area > bestArea) {
+            bestArea = area;
+            best = screen;
+        }
+    }
+    if (best == nullptr) {
+        if (error != nullptr)
+            *error = QStringLiteral("目标窗口不在任何屏幕上");
+        return QImage();
+    }
+    const QPixmap shot = best->grabWindow(0);
+    if (shot.isNull()) {
+        if (error != nullptr)
+            *error = QStringLiteral("截屏返回空图像");
+        return QImage();
+    }
+    const QImage full = shot.toImage();
+    if (full.isNull()) {
+        if (error != nullptr)
+            *error = QStringLiteral("截图转换图像失败");
+        return QImage();
+    }
+    const QRect local = rect.translated(-best->geometry().topLeft()).intersected(full.rect());
+    if (local.isEmpty()) {
+        if (error != nullptr)
+            *error = QStringLiteral("目标窗口矩形不在截图范围内");
+        return QImage();
+    }
+    return full.copy(local);
 }
 
 }  // namespace pet

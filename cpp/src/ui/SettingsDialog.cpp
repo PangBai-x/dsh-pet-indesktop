@@ -760,12 +760,85 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_divinationHint->setEnabled(current.divinationEnabled);
         m_divinationSpeak->setEnabled(current.divinationEnabled);
 
+        // 主动识屏（M4-T12d）：白名单 + 预设 + 频控参数（旧版 proactive 分组口径）
+        QWidget *proHost = formHost(this);
+        auto *proForm = new QFormLayout(proHost);
+        proForm->addRow(makeHint(
+            QStringLiteral("桌宠在白名单窗口停留够久且画面明显变化时，主动看一眼并冒泡回应"
+                           "（走 DSH「pet-screen」入口；未连接 DSH 时自动跳过）。"
+                           "白名单每行一条：进程名支持 * ? 通配（如 code.exe、*notes*）；"
+                           "想按窗口标题匹配必须写 title: 前缀（隐私边界：标题可能含敏感信息）。")));
+        m_proScreenEnabled = new QCheckBox(QStringLiteral("启用主动识屏"), proHost);
+        m_proScreenEnabled->setChecked(current.proactiveScreenEnabled);
+        proForm->addRow(m_proScreenEnabled);
+        connect(m_dshEnabled, &QCheckBox::toggled, m_proScreenEnabled, &QWidget::setEnabled);
+        m_proScreenEnabled->setEnabled(current.dshEnabled);
+
+        m_proScreenPreset = new QComboBox(proHost);
+        m_proScreenPreset->addItem(QStringLiteral("安静（停留 90s · 冷却 10 分钟 · 每日 8 次）"),
+                                   QStringLiteral("quiet"));
+        m_proScreenPreset->addItem(QStringLiteral("均衡（停留 45s · 冷却 5 分钟 · 每日 15 次）"),
+                                   QStringLiteral("balanced"));
+        m_proScreenPreset->addItem(QStringLiteral("活跃（停留 20s · 冷却 3 分钟 · 每日 25 次）"),
+                                   QStringLiteral("active"));
+        m_proScreenPreset->addItem(QStringLiteral("自定义"), QStringLiteral("custom"));
+        const int presetIndex = m_proScreenPreset->findData(current.proactiveScreenPreset);
+        m_proScreenPreset->setCurrentIndex(presetIndex >= 0 ? presetIndex : 1);
+        proForm->addRow(QStringLiteral("节奏预设"), m_proScreenPreset);
+
+        m_proScreenWhitelist = new QPlainTextEdit(proHost);
+        m_proScreenWhitelist->setPlaceholderText(
+            QStringLiteral("每行一条规则，如：\ncode.exe\n*player*\ntitle:哔哩哔哩"));
+        m_proScreenWhitelist->setPlainText(current.proactiveScreenWhitelist.join(QLatin1Char('\n')));
+        m_proScreenWhitelist->setMaximumHeight(96);
+        proForm->addRow(QStringLiteral("进程白名单"), m_proScreenWhitelist);
+
+        auto *proParamsRow = new QWidget(proHost);
+        auto *proParamsLayout = new QHBoxLayout(proParamsRow);
+        proParamsLayout->setContentsMargins(0, 0, 0, 0);
+        m_proScreenDwell = new QSpinBox(proParamsRow);
+        m_proScreenDwell->setRange(15, 600);
+        m_proScreenDwell->setValue(current.proactiveScreenDwellSeconds);
+        m_proScreenDwell->setSuffix(QStringLiteral(" 秒"));
+        m_proScreenCooldown = new QDoubleSpinBox(proParamsRow);
+        m_proScreenCooldown->setRange(0.5, 120.0);
+        m_proScreenCooldown->setDecimals(1);
+        m_proScreenCooldown->setSingleStep(0.5);
+        m_proScreenCooldown->setValue(current.proactiveScreenCooldownMinutes);
+        m_proScreenCooldown->setSuffix(QStringLiteral(" 分钟"));
+        m_proScreenCap = new QSpinBox(proParamsRow);
+        m_proScreenCap->setRange(1, 9999);
+        m_proScreenCap->setValue(current.proactiveScreenDailyCap);
+        m_proScreenCap->setSuffix(QStringLiteral(" 次/天"));
+        proParamsLayout->addWidget(new QLabel(QStringLiteral("停留"), proParamsRow));
+        proParamsLayout->addWidget(m_proScreenDwell);
+        proParamsLayout->addSpacing(8);
+        proParamsLayout->addWidget(new QLabel(QStringLiteral("冷却"), proParamsRow));
+        proParamsLayout->addWidget(m_proScreenCooldown);
+        proParamsLayout->addSpacing(8);
+        proParamsLayout->addWidget(m_proScreenCap);
+        proParamsLayout->addStretch(1);
+        proForm->addRow(QStringLiteral("频控参数（自定义预设生效）"), proParamsRow);
+        auto syncProEnabled = [this](bool enabled) {
+            m_proScreenPreset->setEnabled(enabled);
+            m_proScreenWhitelist->setEnabled(enabled);
+            const bool custom = m_proScreenPreset->currentData().toString() == QLatin1String("custom");
+            m_proScreenDwell->setEnabled(enabled && custom);
+            m_proScreenCooldown->setEnabled(enabled && custom);
+            m_proScreenCap->setEnabled(enabled && custom);
+        };
+        connect(m_proScreenEnabled, &QCheckBox::toggled, this, syncProEnabled);
+        connect(m_proScreenPreset, &QComboBox::currentIndexChanged, this,
+                [this, syncProEnabled](int) { syncProEnabled(m_proScreenEnabled->isChecked()); });
+        syncProEnabled(current.proactiveScreenEnabled);
+
         m_pages->addWidget(makePage(
             QStringLiteral("功能"),
             {makeCard(QStringLiteral("文件识别"), fileHost),
              makeCard(QStringLiteral("语音报时"), chimeHost),
              makeCard(QStringLiteral("节日提醒"), festivalHost),
-             makeCard(QStringLiteral("每日一签"), divinationHost)}));
+             makeCard(QStringLiteral("每日一签"), divinationHost),
+             makeCard(QStringLiteral("主动识屏"), proHost)}));
     }
 
     // ════ 更新与关于 ════
@@ -922,6 +995,24 @@ void SettingsDialog::accept() {
     out.divinationEnabled = m_divinationEnabled->isChecked();
     out.divinationHint = m_divinationHint->isChecked();
     out.divinationSpeak = m_divinationSpeak->isChecked();
+    // 主动识屏（M4-T12d）：白名单逐行 trim 去重；频控参数仅自定义预设时取编辑值，
+    // 预设档交给 effectiveProactiveConfig 覆盖。
+    out.proactiveScreenEnabled = m_proScreenEnabled->isChecked();
+    out.proactiveScreenPreset = m_proScreenPreset->currentData().toString();
+    QStringList proWhitelist;
+    const QStringList proLines =
+        m_proScreenWhitelist->toPlainText().split(QLatin1Char('\n'));
+    for (const QString &raw : proLines) {
+        const QString line = raw.trimmed();
+        if (!line.isEmpty() && !proWhitelist.contains(line))
+            proWhitelist.append(line);
+    }
+    out.proactiveScreenWhitelist = proWhitelist;
+    if (out.proactiveScreenPreset == QLatin1String("custom")) {
+        out.proactiveScreenDwellSeconds = m_proScreenDwell->value();
+        out.proactiveScreenCooldownMinutes = m_proScreenCooldown->value();
+        out.proactiveScreenDailyCap = m_proScreenCap->value();
+    }
 
     // 开机自启（M4-T10-1）：即时写系统（注册表），不走 Config。失败显式提示。
     const bool wantAutostart = m_autostart->isChecked();

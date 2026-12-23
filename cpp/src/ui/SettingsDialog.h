@@ -114,6 +114,13 @@ private:
     QCheckBox *m_divinationEnabled = nullptr;
     QCheckBox *m_divinationSpeak = nullptr;
     QCheckBox *m_divinationHint = nullptr;
+    // 主动识屏（M4-T12d）：开关 / 预设 / 白名单 / 停留 / 冷却 / 每日上限
+    QCheckBox *m_proScreenEnabled = nullptr;
+    QComboBox *m_proScreenPreset = nullptr;
+    QPlainTextEdit *m_proScreenWhitelist = nullptr;
+    QSpinBox *m_proScreenDwell = nullptr;
+    QDoubleSpinBox *m_proScreenCooldown = nullptr;
+    QSpinBox *m_proScreenCap = nullptr;
 };
 
 }  // namespace pet

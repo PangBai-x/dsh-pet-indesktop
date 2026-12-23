@@ -124,6 +124,21 @@ QStringList knownKeys() {
         QStringLiteral("weather_city"),
         QStringLiteral("weather_city_list"),
         QStringLiteral("weather_city_codes"),
+        // 旧版嵌套 dict `proactive_screen` 不进键清单（同 menu_easter_egg 惯例：
+        // 嵌套 dict 由下方展平逻辑单独处理，清单只列写出的键）。
+        QStringLiteral("proactive_screen_enabled"),
+        QStringLiteral("proactive_screen_dry_run"),
+        QStringLiteral("proactive_screen_preset"),
+        QStringLiteral("proactive_screen_allow_when_mouse_through"),
+        QStringLiteral("proactive_screen_whitelist"),
+        QStringLiteral("proactive_screen_dwell_seconds"),
+        QStringLiteral("proactive_screen_require_idle"),
+        QStringLiteral("proactive_screen_min_idle_seconds"),
+        QStringLiteral("proactive_screen_cooldown_minutes"),
+        QStringLiteral("proactive_screen_daily_cap"),
+        QStringLiteral("proactive_screen_min_request_interval_seconds"),
+        QStringLiteral("proactive_screen_change_threshold"),
+        QStringLiteral("proactive_screen_pre_cue"),
         QStringLiteral("divination_state"),
     };
 }
@@ -153,6 +168,28 @@ Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignor
         if (!imageDir.isEmpty() &&
             !root.contains(QStringLiteral("menu_easter_egg_image_dir")))
             root.insert(QStringLiteral("menu_easter_egg_image_dir"), imageDir);
+    }
+    // 旧版 proactive_screen 是嵌套 dict（DEFAULT_PROACTIVE_CONFIG 键集）：逐键
+    // 展平成 C++ 平铺前缀键（缺省不覆盖显式值；与平铺键同名的旧键优先）。
+    const QJsonObject proactive =
+        legacyRoot.value(QStringLiteral("proactive_screen")).toObject();
+    if (!proactive.isEmpty()) {
+        // dict 键名 → 平铺后缀（同名映射，无改名）
+        static const QStringList flatSuffixes = {
+            QStringLiteral("enabled"),          QStringLiteral("dry_run"),
+            QStringLiteral("preset"),           QStringLiteral("allow_when_mouse_through"),
+            QStringLiteral("whitelist"),        QStringLiteral("dwell_seconds"),
+            QStringLiteral("require_idle"),     QStringLiteral("min_idle_seconds"),
+            QStringLiteral("cooldown_minutes"), QStringLiteral("daily_cap"),
+            QStringLiteral("min_request_interval_seconds"),
+            QStringLiteral("change_threshold"), QStringLiteral("pre_cue")};
+        for (const QString &suffix : flatSuffixes) {
+            const QString flat =
+                QStringLiteral("proactive_screen_") + suffix;
+            if (!proactive.contains(suffix) || root.contains(flat))
+                continue;
+            root.insert(flat, proactive.value(suffix));
+        }
     }
     // 同一套容错解析：键名同形（M0 起约定），缺键保默认、脏值夹取、未知键忽略。
     return Config::fromJson(root);
