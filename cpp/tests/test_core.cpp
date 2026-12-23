@@ -32,6 +32,8 @@
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
 #include "core/Config.h"
+#include "core/FullscreenPolicy.h"
+#include "platform/ForegroundWindow.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/Feeding.h"
@@ -204,6 +206,8 @@ private slots:
     void quickChatBubbleAndBubbleClick();
     // M4-T26 点击音效包（内置默认/小黄鸭/自定义单文件/文件夹）+ 试听
     void clickSoundPackAndPreview();
+    // M4-T27 窗口行为（全屏隐藏/全屏穿透/录屏隐藏/跨屏）+ 桌面通知开关
+    void windowBehaviorAndNotifications();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1101,7 +1105,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.21"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.22"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3883,6 +3887,185 @@ void TestCore::clickSoundPackAndPreview() {
         QCOMPARE(captured.clickSoundPack.id, QStringLiteral("custom"));
         QCOMPARE(captured.clickSoundPack.path, folder.path());
         QCOMPARE(captured.clickSoundVolume, initial.clickSoundVolume);
+    }
+}
+
+void TestCore::windowBehaviorAndNotifications() {
+    // ── 1) Config：五键默认 / 往返 / 旧配置导入键 ──
+    pet::Config cfg = pet::Config::defaults();
+    QVERIFY(cfg.autoHideFullscreen);
+    QVERIFY(!cfg.fullscreenPassthrough);
+    QVERIFY(!cfg.hideFromCapture);
+    QVERIFY(!cfg.allowCrossScreen);
+    QVERIFY(cfg.systemNotificationsEnabled);
+
+    pet::Config custom = pet::Config::defaults();
+    custom.autoHideFullscreen = false;
+    custom.fullscreenPassthrough = true;
+    custom.hideFromCapture = true;
+    custom.allowCrossScreen = true;
+    custom.systemNotificationsEnabled = false;
+    const pet::Config back = pet::Config::fromJson(custom.toJson());
+    QVERIFY(!back.autoHideFullscreen);
+    QVERIFY(back.fullscreenPassthrough);
+    QVERIFY(back.hideFromCapture);
+    QVERIFY(back.allowCrossScreen);
+    QVERIFY(!back.systemNotificationsEnabled);
+
+    const QStringList keys = pet::legacy::knownKeys();
+    for (const QString &key : {QStringLiteral("auto_hide_fullscreen"),
+                               QStringLiteral("fullscreen_passthrough"),
+                               QStringLiteral("hide_from_capture"),
+                               QStringLiteral("allow_cross_screen"),
+                               QStringLiteral("system_notifications_enabled")})
+        QVERIFY2(keys.contains(key), qPrintable(key));
+
+    // 旧配置导入：同名键识别 + 值带入
+    const QJsonObject legacy = QJsonDocument::fromJson(R"({
+        "auto_hide_fullscreen": false,
+        "fullscreen_passthrough": true,
+        "hide_from_capture": true,
+        "allow_cross_screen": true,
+        "system_notifications_enabled": false
+    })").object();
+    const pet::Config imported = pet::legacy::importConfig(legacy);
+    QVERIFY(!imported.autoHideFullscreen);
+    QVERIFY(imported.fullscreenPassthrough);
+    QVERIFY(imported.hideFromCapture);
+    QVERIFY(imported.allowCrossScreen);
+    QVERIFY(!imported.systemNotificationsEnabled);
+
+    // ── 2) FullscreenPolicy 状态机 ──
+    {
+        pet::FullscreenPolicy p;  // 默认：自动隐藏开、穿透关
+        QVERIFY(p.autoHide());
+        QVERIFY(!p.passthroughEnabled());
+        QVERIFY(p.onProbe(true, true));
+        QVERIFY(p.fullscreen());
+        QVERIFY(p.hidden());
+        QVERIFY(!p.passthrough());
+        QVERIFY(!p.onProbe(true, true));  // 同态不重复触发
+        QVERIFY(p.onProbe(false, false));
+        QVERIFY(!p.hidden());
+        QVERIFY(!p.passthrough());
+        QVERIFY(!p.fullscreen());
+    }
+    {
+        // 全屏到来时窗口不可见（用户自己藏的）→ 不记"我藏的"，退出全屏不擅自显示
+        pet::FullscreenPolicy p;
+        QVERIFY(!p.onProbe(true, false));
+        QVERIFY(!p.hidden());
+        QVERIFY(!p.onProbe(false, false));
+        QVERIFY(!p.hidden());
+    }
+    {
+        // 自动隐藏关 + 穿透开：全屏 → 穿透不隐藏；退出 → 清穿透
+        pet::FullscreenPolicy p(false, true);
+        QVERIFY(p.onProbe(true, true));
+        QVERIFY(!p.hidden());
+        QVERIFY(p.passthrough());
+        QVERIFY(p.onProbe(false, true));
+        QVERIFY(!p.passthrough());
+        QVERIFY(!p.hidden());
+    }
+    {
+        // 隐藏优先：两项都开 → 隐藏、不穿透
+        pet::FullscreenPolicy p(true, true);
+        QVERIFY(p.onProbe(true, true));
+        QVERIFY(p.hidden());
+        QVERIFY(!p.passthrough());
+    }
+    {
+        // 全屏中改配置：隐藏 ↔ 穿透 ↔ 不处理 即时收敛
+        pet::FullscreenPolicy p(true, false);
+        QVERIFY(p.onProbe(true, true));
+        QVERIFY(p.hidden());
+        QVERIFY(p.configure(false, true, false));  // 隐藏中关自动隐藏开穿透 → 恢复显示+穿透
+        QVERIFY(!p.hidden());
+        QVERIFY(p.passthrough());
+        QVERIFY(p.configure(true, false, true));  // 再切回自动隐藏（窗口此刻可见）
+        QVERIFY(p.hidden());
+        QVERIFY(!p.passthrough());
+        QVERIFY(p.configure(false, false, false));  // 两开关都关 → 清自动态（恢复显示）
+        QVERIFY(!p.hidden());
+        QVERIFY(!p.passthrough());
+        QVERIFY(!p.configure(false, false, false));  // 同配置不触发
+    }
+
+    // ── 3) 平台探测可调用（不假设真实桌面是否全屏，只保证不崩）──
+    Q_UNUSED(pet::ForegroundWindow::foregroundFullscreen());
+
+    // ── 4) PetWindow：捕获排除 / 穿透窗口旗标 / 跨屏配置应用 ──
+    {
+        const QString assets =
+            QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        pet::PetWindow window(assets);
+        pet::Config wcfg = pet::Config::defaults();
+        wcfg.clickSoundEnabled = false;
+        wcfg.selfTalkEnabled = false;
+        wcfg.hideFromCapture = true;
+        wcfg.allowCrossScreen = true;
+        window.applyConfig(wcfg);  // 不崩即可（离屏下捕获排除系统调用失败也安全）
+
+        QVERIFY(!window.fullscreenPassthrough());
+        QVERIFY(!window.windowFlags().testFlag(Qt::WindowTransparentForInput));
+        window.show();
+        window.setFullscreenPassthrough(true);
+        QVERIFY(window.fullscreenPassthrough());
+        QVERIFY(window.windowFlags().testFlag(Qt::WindowTransparentForInput));
+        QVERIFY(window.isVisible());  // setWindowFlag 隐窗后应恢复显示
+        window.setFullscreenPassthrough(false);
+        QVERIFY(!window.fullscreenPassthrough());
+        QVERIFY(!window.windowFlags().testFlag(Qt::WindowTransparentForInput));
+        QVERIFY(window.isVisible());
+        QTest::qWait(20);
+        window.close();
+    }
+
+    // ── 5) 设置页「常规 · 窗口与系统」勾选与保存 ──
+    {
+        const QString assets =
+            QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+        pet::Config initial = pet::Config::defaults();
+        pet::SettingsDialog dialog(
+            pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, initial);
+        auto *cross = dialog.findChild<QCheckBox *>(QStringLiteral("windowAllowCrossScreen"));
+        auto *notify = dialog.findChild<QCheckBox *>(QStringLiteral("systemNotificationsEnabled"));
+        QVERIFY(cross != nullptr && notify != nullptr);
+        QVERIFY(!cross->isChecked());
+        QVERIFY(notify->isChecked());
+#ifdef Q_OS_WIN
+        auto *autoHide = dialog.findChild<QCheckBox *>(QStringLiteral("windowAutoHideFullscreen"));
+        auto *passThrough =
+            dialog.findChild<QCheckBox *>(QStringLiteral("windowFullscreenPassthrough"));
+        auto *capture = dialog.findChild<QCheckBox *>(QStringLiteral("windowHideFromCapture"));
+        QVERIFY(autoHide != nullptr && passThrough != nullptr && capture != nullptr);
+        QVERIFY(autoHide->isChecked());
+        QVERIFY(!passThrough->isChecked());
+        QVERIFY(!capture->isChecked());
+        autoHide->setChecked(false);
+        passThrough->setChecked(true);
+        capture->setChecked(true);
+#endif
+        cross->setChecked(true);
+        notify->setChecked(false);
+
+        pet::Config captured;
+        bool called = false;
+        QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                         [&](const pet::Config &out) {
+                             captured = out;
+                             called = true;
+                         });
+        dialog.accept();
+        QVERIFY(called);
+#ifdef Q_OS_WIN
+        QVERIFY(!captured.autoHideFullscreen);
+        QVERIFY(captured.fullscreenPassthrough);
+        QVERIFY(captured.hideFromCapture);
+#endif
+        QVERIFY(captured.allowCrossScreen);
+        QVERIFY(!captured.systemNotificationsEnabled);
     }
 }
 

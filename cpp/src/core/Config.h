@@ -50,6 +50,18 @@ struct Config {
     bool autoUpdateEnabled = false;
     /// 窗口置顶（旧版键 on_top，默认开；右键「桌宠控制」子菜单切换）。
     bool onTop = true;
+    /// 全屏应用出现时自动隐藏桌宠（M4-T27，旧版键 auto_hide_fullscreen，默认开；
+    /// 仅 Windows 生效；同时进入免打扰等效）。
+    bool autoHideFullscreen = true;
+    /// 全屏时整窗鼠标穿透（旧版键 fullscreen_passthrough，默认关；隐藏优先，
+    /// 需关闭 autoHideFullscreen 才生效）。
+    bool fullscreenPassthrough = false;
+    /// 不出现在截屏/录屏中（旧版键 hide_from_capture，默认关；仅 Windows 生效）。
+    bool hideFromCapture = false;
+    /// 允许桌宠跨到其他显示器（旧版键 allow_cross_screen，默认关）。
+    bool allowCrossScreen = false;
+    /// 桌面右下角通知开关（旧版键 system_notifications_enabled，默认开）。
+    bool systemNotificationsEnabled = true;
     /// 闲置自动自言自语开关（M1 只持久化，自动节奏在后续接入）。
     bool selfTalkEnabled = false;
     /// 自言自语候选台词（旧版键 self_talk_texts，默认五句）。

@@ -10,12 +10,101 @@
 
 #include <QFileInfo>
 #include <QRect>
+#include <QSet>
 #include <QString>
 
 #include <windows.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 
 namespace pet::ForegroundWindow {
+
+namespace {
+
+QString processNameForPid(DWORD pid) {
+    if (pid == 0)
+        return QString();
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (handle == nullptr)
+        return QString();
+    wchar_t path[MAX_PATH] = {0};
+    DWORD size = MAX_PATH;
+    QString name;
+    if (QueryFullProcessImageNameW(handle, 0, path, &size))
+        name = QFileInfo(QString::fromWCharArray(path)).fileName();
+    CloseHandle(handle);
+    return name;
+}
+
+/// 窗口是否"真全屏"（旧版 `_fg_fullscreen_probe` 判定链，逐条对齐）：
+/// 1) 排除本进程 / 桌宠变体进程 / 覆盖层工具进程（pixpin、snipaste）/ shell 类 /
+///    WS_EX_TOOLWINDOW 工具窗（截图覆盖层、输入法候选框、悬浮面板）；
+/// 2) 几何判定：覆盖所在显示器完整矩形（含任务栏）且（无标题栏或置顶）；
+/// 3) 兜底：SHQueryUserNotificationState 只认 D3D 全屏 / 演示模式（QUNS_BUSY
+///    不收——Win11 下置顶的桌宠窗会让它自报 BUSY，旧版实机抓到 1Hz 自激频闪）。
+bool fullscreenWindowHit(HWND hwnd) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId())
+        return false;
+    const QString lower = processNameForPid(pid).toLower();
+    if (lower.startsWith(QStringLiteral("dsh-pet-")) ||
+        lower.startsWith(QStringLiteral("whale-pet-")))
+        return false;
+    if (lower == QStringLiteral("pixpin.exe") || lower == QStringLiteral("snipaste.exe"))
+        return false;
+
+    wchar_t cls[256] = {0};
+    GetClassNameW(hwnd, cls, 256);
+    const QString className = QString::fromWCharArray(cls);
+    static const QSet<QString> skipClasses = {
+        QStringLiteral("Progman"), QStringLiteral("WorkerW"),
+        QStringLiteral("Shell_TrayWnd"), QStringLiteral("Shell_SecondaryTrayWnd"),
+        QStringLiteral("Windows.UI.Core.CoreWindow")};
+    if (skipClasses.contains(className))
+        return false;
+
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & WS_EX_TOOLWINDOW) != 0)
+        return false;
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const bool hasCaption = (style & WS_CAPTION) == WS_CAPTION;
+    const bool topmost = (exStyle & WS_EX_TOPMOST) != 0;
+    if (hasCaption && !topmost)
+        return false;
+
+    RECT rect{};
+    if (!GetWindowRect(hwnd, &rect))
+        return false;
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(monitor, &mi)) {
+        const RECT &m = mi.rcMonitor;
+        if (rect.left <= m.left && rect.top <= m.top && rect.right >= m.right &&
+            rect.bottom >= m.bottom)
+            return true;
+    }
+
+    QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
+    if (SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+        (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE))
+        return true;
+    return false;
+}
+
+}  // namespace
+
+bool foregroundFullscreen() {
+    const HWND hwnd = GetForegroundWindow();
+    if (hwnd == nullptr || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+        return false;
+    BOOL cloaked = FALSE;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) &&
+        cloaked)
+        return false;
+    return fullscreenWindowHit(hwnd);
+}
 
 std::optional<Info> foregroundInfo() {
     const HWND hwnd = GetForegroundWindow();

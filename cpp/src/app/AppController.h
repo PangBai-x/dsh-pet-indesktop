@@ -12,6 +12,7 @@
 #include "core/Config.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
+#include "core/FullscreenPolicy.h"
 #include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/PersonaPhrases.h"
@@ -161,6 +162,11 @@ private:
     void systemNotify(const QString &title, const QString &message,
                       const std::function<void()> &onClick = {},
                       int durationMs = 5000);
+    // 全屏行为（M4-T27，旧版 window_screen.on_fullscreen_changed / overlay_peripherals）：
+    // 1Hz 探测前台全屏 → 自动隐藏 / 全屏穿透（隐藏优先）；同时把全屏态喂给免打扰。
+    void onFullscreenTick();
+    void applyFullscreenConfig();
+    void applyFullscreenBehavior();
     /// 当前角色主题（M4-T11）：主窗素材库已加载时用 manifest 主题色，
     /// 否则按 config 角色 id 映射（大肥鱼蓝白 / 小克橙白）。
     uitheme::Theme currentTheme() const;
@@ -232,6 +238,10 @@ private:
     ReleaseInfo *m_pendingRelease = nullptr;
     // 桌面通知（M4-T10-2）：存活通知列表（右下角向上堆叠，随关闭摘除）。
     QList<QPointer<NotificationPopup>> m_toasts;
+    // 全屏行为（M4-T27）：策略状态机 + 1Hz 探测表 + 是否曾因全屏隐藏过主窗。
+    FullscreenPolicy m_fsPolicy;
+    QTimer *m_fsTimer = nullptr;
+    bool m_fsHiddenApplied = false;
     // 截图提问框选（M4-T17）：覆盖层与冻结帧（QPointer 随 WA_DeleteOnClose 失效）。
     QPointer<SelectionOverlay> m_selectionOverlay;
     QImage m_overlayFrame;

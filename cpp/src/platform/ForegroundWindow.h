@@ -25,5 +25,12 @@ std::optional<Info> foregroundInfo();
 /// 系统键鼠闲置秒数（自最后一次键盘/鼠标输入起）；平台无实现时返回 -1。
 double systemIdleSeconds();
 
+/// 前台是否处于"真全屏"（M4-T27 auto_hide_fullscreen，移植旧版
+/// `platform_win._fg_fullscreen_probe`）：前台窗口几何覆盖所在显示器完整矩形
+/// 且（无标题栏或置顶），或 Windows 自报 D3D 全屏 / 演示模式；排除本进程、
+/// 桌宠变体进程、覆盖层工具进程（pixpin/snipaste）、shell 类与 WS_EX_TOOLWINDOW
+/// 工具窗口。非 Windows 恒 false。
+bool foregroundFullscreen();
+
 }  // namespace ForegroundWindow
 }  // namespace pet

@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T26：点击音效包 + 试听（4.4.121）——core/ClickSound（内置默认/小黄鸭/自定义单文件/文件夹随机，旧版键 click_sound_pack）+ SoundPlayer::playPcm（waveOut 直放解码 PCM，格式变重开）+ 设置「音效音源」下拉/路径/试听；M4 余 T9-3 与缺口余项，2026-12-24）
+## 现状（M4-T27：窗口行为 + 桌面通知开关（4.4.122）——全屏自动隐藏/全屏穿透（隐藏优先）/录屏隐藏/跨屏 + system_notifications_enabled，core/FullscreenPolicy + ForegroundWindow::foregroundFullscreen + CaptureExclusion + 设置「常规 · 窗口与系统」；M4 余 T9-3 与缺口余项，2026-12-24）
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -464,6 +464,7 @@ cpp/
 | M4-T24 | 菜单快捷开关与显示小项：右键「主动识屏」子菜单（5 开关 + 打开设置…，仅 Windows；走 `configToggled` → Config 字段 → watcher 热生效）+ 右键「Agent 联动」子菜单（DSH/Claude/Cursor/OpenCode + 自定义联动 Agent 三级子菜单；`agentLinkToggleRequested` → cleanAgentLink → applyAgentLinkConfig + 开启冒泡）+ `MenuLayout` 注册两动作与默认模板 tools 区位置 + `SpeechBubble::setTextScalePercent`（`bubble_text_scale` 50–300%，字号/列宽等比 + 显示中重排保锚点）+ `pet_opacity`（`setWindowOpacity` 10–100%）+ 设置页两行；test_core 58 passed | ✅ 4.4.119 |
 | M4-T25 | 点击气泡「快速对话」：`ui/QuickChatBubble`（360px 圆角浮窗：标题/提示/关闭 + 回复预览 QLabel + 去聊天窗 + 输入框/发送；回车发送、生成中按钮变停止、150 字截断「…（全文见聊天窗）」、`showNear` 桌宠上方/下方夹屏）+ `SpeechBubble::clicked`（左键且非常驻 hold 才发，手型光标）+ `PetWindow::quickChatRequested` + AppController `openQuickChat/onQuickChatSend`（chat.enabled 门、懒建单例、复用 onChatSend/tokenReceived/streamFinished/streamFailed/cancelStream、`UiTheme::quickChatStyleSheet`）；test_core 59 passed | ✅ 4.4.120 |
 | M4-T26 | 点击音效包 + 试听：`core/ClickSound`（`ClickSoundPack` clean/JSON、`resolveCandidates` 默认/小黄鸭/单文件/文件夹、`pickCandidate`、`play` 解码缓存 + `SoundPlayer::playPcm`）+ winmm `playPcm16Win`（采样格式变重开、音量 100 免拷贝）+ PetWindow 走音源包 + Config `click_sound_pack` 与 `click_sound_path` 迁移 + 设置「音效音源」下拉/路径/试听（试听不保存）；test_core 60 passed | ✅ 4.4.121 |
+| M4-T27 | 窗口行为 + 桌面通知：`ForegroundWindow::foregroundFullscreen`（对齐旧 `_fg_fullscreen_probe`：排除自身/变体/覆盖层工具/shell/Tool 窗 + 几何覆盖整屏且无标题栏或置顶 + SHQueryUserNotificationState 只认 D3D 全屏/演示）+ `core/FullscreenPolicy`（隐藏优先，onProbe/configure 状态机）+ AppController 1Hz `m_fsTimer`（两开关关停表）+ 隐藏/穿透应用与 `m_quiet->setFullscreen` + `systemNotify` 门控 + PetWindow `setFullscreenPassthrough`（WindowTransparentForInput）/`applyCaptureExclusion`（WDA_EXCLUDEFROMCAPTURE，showEvent 重放）/`playBounds`+`clampDragTarget`（allow_cross_screen）+ Config 5 键 + 设置「常规 · 窗口与系统」 | ✅ 4.4.122 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

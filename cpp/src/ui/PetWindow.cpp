@@ -38,6 +38,7 @@
 #include "core/MenuLayout.h"
 #include "core/QuietMode.h"
 #include "platform/AutoStart.h"
+#include "platform/CaptureExclusion.h"
 #include "platform/SoundPlayer.h"
 #include "ui/SpeechBubble.h"
 #include "ui/UiTheme.h"
@@ -77,13 +78,63 @@ void PetWindow::setPetScale(double scale) {
 }
 
 bool PetWindow::isAtGround() const {
+    const QRect avail = playBounds();
+    if (avail.isNull())
+        return true;
+    return y() + height() >= avail.bottom() - 1;
+}
+
+QRect PetWindow::playBounds() const {
+    // 允许跨屏（M4-T27，旧键 allow_cross_screen）：所有屏可用区的外接矩形；
+    // 关闭时只看当前所在一屏（旧版默认：桌宠留在启动那块屏）。
+    if (m_allowCrossScreen) {
+        QRect united;
+        for (const QScreen *s : QGuiApplication::screens()) {
+            const QRect r = s->availableGeometry();
+            united = united.isNull() ? r : united.united(r);
+        }
+        if (!united.isNull())
+            return united;
+    }
     const QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
     if (screen == nullptr)
         screen = QGuiApplication::primaryScreen();
-    if (screen == nullptr)
-        return true;
-    const QRect avail = screen->availableGeometry();
-    return y() + height() >= avail.bottom() - 1;
+    return screen != nullptr ? screen->availableGeometry() : QRect();
+}
+
+QPoint PetWindow::clampDragTarget(const QPoint &topLeft) const {
+    if (m_allowCrossScreen)
+        return topLeft;
+    const QRect avail = playBounds();
+    if (avail.isNull())
+        return topLeft;
+    const int maxX = qMax(avail.left(), avail.right() - width() + 1);
+    const int maxY = qMax(avail.top(), avail.bottom() - height() + 1);
+    return QPoint(qBound(avail.left(), topLeft.x(), maxX),
+                  qBound(avail.top(), topLeft.y(), maxY));
+}
+
+void PetWindow::applyCaptureExclusion() {
+    if (!m_cfg.hideFromCapture) {
+        if (m_captureApplied) {
+            setWindowCaptureExclusion(reinterpret_cast<quintptr>(winId()), false);
+            m_captureApplied = false;
+        }
+        return;
+    }
+    m_captureApplied = setWindowCaptureExclusion(reinterpret_cast<quintptr>(winId()), true);
+}
+
+void PetWindow::setFullscreenPassthrough(bool on) {
+    if (m_fsPassthrough == on)
+        return;
+    m_fsPassthrough = on;
+    const bool wasVisible = isVisible();
+    setWindowFlag(Qt::WindowTransparentForInput, on);
+    if (wasVisible)
+        show();  // setWindowFlag 会隐窗：恢复显示（showEvent 里重放捕获排除）
+    applyCaptureExclusion();
+    qInfo().noquote() << "全屏鼠标穿透：" << (on ? QStringLiteral("开") : QStringLiteral("关"));
 }
 
 PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userDataDir)
@@ -187,6 +238,9 @@ void PetWindow::applyConfig(const Config &cfg) {
         if (isVisible())
             show();  // setWindowFlag 会隐窗，恢复显示
     }
+    // 跨屏边界（M4-T27）与捕获排除（旧键 hide_from_capture）随配置即时生效。
+    m_allowCrossScreen = cfg.allowCrossScreen;
+    applyCaptureExclusion();
     if (!m_started)
         m_facing = cfg.facing == QLatin1String("right") ? QStringLiteral("right")
                                                         : QStringLiteral("left");
@@ -507,12 +561,9 @@ bool PetWindow::playEatingAnimation() {
 
 bool PetWindow::moveSpace(double *cx, double *left, double *right, QRect *availOut,
                           QRect *bodyLocalOut) const {
-    const QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
-    if (screen == nullptr)
-        screen = QGuiApplication::primaryScreen();
-    if (screen == nullptr)
+    const QRect avail = playBounds();
+    if (avail.isEmpty())
         return false;
-    const QRect avail = screen->availableGeometry();
 
     QRect bodyLocal;
     const QRect box = m_library.bodyBox();
@@ -950,13 +1001,9 @@ double PetWindow::nowSeconds() const {
 }
 
 void PetWindow::startThrow(double vx, double vy) {
-    const QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
-    if (screen == nullptr)
-        screen = QGuiApplication::primaryScreen();
-    const QRect avail = screen != nullptr
-                            ? screen->availableGeometry()
-                            : QRect(pos().x() - 2000, pos().y() - 2000, width() + 4000,
-                                    height() + 4000);
+    QRect avail = playBounds();
+    if (avail.isNull())
+        avail = QRect(pos().x() - 2000, pos().y() - 2000, width() + 4000, height() + 4000);
     m_throwBounds.left = avail.left();
     m_throwBounds.top = avail.top();
     m_throwBounds.right = qMax(avail.left(), avail.right() - width() + 1);
@@ -1227,11 +1274,11 @@ void PetWindow::mouseMoveEvent(QMouseEvent *event) {
             updateModeForDrag();
         }
         if (m_cfg.dragPhysics) {
-            m_dragTarget = global - m_dragOffset;
+            m_dragTarget = clampDragTarget(global - m_dragOffset);
             event->accept();
             return;
         }
-        const QPoint target = global - m_dragOffset;
+        const QPoint target = clampDragTarget(global - m_dragOffset);
         if (target != pos())
             move(target);
         event->accept();
@@ -1763,6 +1810,8 @@ void PetWindow::showEvent(QShowEvent *event) {
     }
     if (m_bubble != nullptr && m_bubble->isVisible())
         m_bubble->moveAnchor(bubbleAnchorGlobal());
+    if (m_cfg.hideFromCapture)
+        applyCaptureExclusion();  // 原生句柄重建后重放（M4-T27）
     scheduleSelfTalk(false);
 }
 

@@ -13,4 +13,8 @@ double systemIdleSeconds() {
     return -1.0;
 }
 
+bool foregroundFullscreen() {
+    return false;
+}
+
 }  // namespace pet::ForegroundWindow

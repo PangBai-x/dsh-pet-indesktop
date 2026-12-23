@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 286 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 287 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -299,6 +299,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T24——右键「主动识屏」「Agent 联动」子菜单 + 气泡文字缩放 / 桌宠不透明度（4.4.119） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.119 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T25——点击气泡「快速对话」（4.4.120） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.120 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T26——点击音效包 + 试听（4.4.121） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.121 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T27——窗口行为（全屏隐藏 / 全屏穿透 / 录屏隐藏 / 跨屏）+ 桌面通知开关（4.4.122） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.122 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2181,6 +2182,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（59→60 passed）：`clickSoundPackAndPreview`（清洗规则/非法 kind/未知 builtin id/超长 path 截 500；候选解析——默认包用户覆盖优先、内置 click.wav、小黄鸭按名排序排除 txt、单文件存在/缺失/非音频、文件夹按名排序与目录不存在、真实仓库素材默认 1 条与鸭包 2 条；pickCandidate 空/单条/固定索引/取模/随机；无候选 play false；Config 往返、`click_sound_path` 旧键迁移、脏 pack 归默认、knownKeys 含键；设置页下拉初值 builtin:duck 隐藏路径行、切 folder 显示路径行且浏览按钮文案变「文件夹」、accept 回写 folder/custom/path 且音量不变）。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **60/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.21 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.21-setup.exe` 108.1 MB；部署 157.8 MB。
 - **版本/文档**：`4.4.120`→`4.4.121`（C++ `0.15.20`→`0.15.21`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.121。**已知限制**：仅「点击音效」走音源包，碰撞音效（旧版 collision_sound_*）C++ 侧尚无碰撞事件故未接；mp3/ogg/m4a 首次点击会同步解码（短音效数毫秒，随后内存缓存）；文件夹超过 128 个音频只取前 128；试听不保存配置（需点保存才落盘，同旧版）；真机出声未自动化断言（离屏测试只验证解析/选择/配置/设置页，未触发 waveOut）。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T27——窗口行为（全屏隐藏 / 全屏穿透 / 录屏隐藏 / 跨屏）+ 桌面通知开关（4.4.122）**。用户口径：「继续」（缺口清单「窗口行为」核心四项 + 零散设置「系统通知开关」；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `platform_win._fg_fullscreen_probe`、`window_screen.on_fullscreen_changed` / `overlay_peripherals.FullscreenWatcher`、`apply_capture_exclusion` 与 `allow_cross_screen` 口径。
+
+- **`platform/ForegroundWindow`**：新增 `foregroundFullscreen()`（Windows 逐条对齐旧判定链：排除本进程/`dsh-pet-*`/`whale-pet-*` 变体/pixpin·snipaste 覆盖层工具/shell 类 Progman·WorkerW·Shell_TrayWnd·Shell_SecondaryTrayWnd·Windows.UI.Core.CoreWindow/WS_EX_TOOLWINDOW 工具窗；几何覆盖 `MonitorFromWindow` 完整显示器矩形且（无标题栏或置顶）；兜底 `SHQueryUserNotificationState` 只认 QUNS_RUNNING_D3D_FULL_SCREEN/PRESENTATION_MODE（不收 BUSY，避免旧版 1Hz 自激频闪）；另排最小化/不可见/DWM cloaked；linux/macos 桩恒 false）；`platform/CaptureExclusion.*` 新增 `setWindowCaptureExclusion(hwnd, on)`（Win `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` 失败退 `WDA_MONITOR`，关写 `WDA_NONE`；非 Win false）；CMake 平台源 +3、链接 +shell32。
+- **`core/FullscreenPolicy.*`**（新文件，纯状态机）：`autoHide`（旧键 auto_hide_fullscreen）/`passthrough`（旧键 fullscreen_passthrough），**隐藏优先**（两者同开按隐藏；只有关自动隐藏时穿透才生效）；`onProbe(hit, visible)`（同态不重复触发；窗口不可见时不记"我藏的"）、`configure(autoHide, passthrough, visible)`（全屏中改配置即时收敛：隐藏↔穿透↔恢复）；退出全屏/两开关都关清自动态。
+- **`AppController`**：`m_fsTimer` 1Hz 轮询（两开关都关停表省电；启动即探一次收敛）；`applyFullscreenConfig()` / `onFullscreenTick()` / `applyFullscreenBehavior()`——隐藏档 `bubble()->dismiss()` + `hide()`（记住 `m_fsHiddenApplied`，退出全屏只恢复自己藏的），穿透档 `setFullscreenPassthrough(true)`，并 `m_quiet->setFullscreen(fullscreen())`（免打扰全屏等效；`QuietService` 的 `alsoOnFullscreen` 改读 `auto_hide_fullscreen`，对齐旧 D88）；`applySettings()` 末尾调用即时生效；`systemNotify()` 开头按 `system_notifications_enabled` 门控（关闭记日志不出通知）。
+- **`PetWindow`**：`setFullscreenPassthrough(on)`（`Qt::WindowTransparentForInput` 旗标，setWindowFlag 后恢复显示，重放捕获排除）；`applyCaptureExclusion()`（`hide_from_capture` 立即生效，`showEvent` 重放防止原生句柄重建丢属性）；`playBounds()`（allow_cross_screen 开=所有屏可用区并集，关=当前屏可用区）驱动 `isAtGround/moveSpace/startThrow`；`clampDragTarget()`（关跨屏时拖动目标夹在当前屏可用区，开时不钳制）。
+- **Config**：+5 键（autoHideFullscreen 默认 true、fullscreenPassthrough false、hideFromCapture false、allowCrossScreen false、systemNotificationsEnabled true；toJson/fromJson/knownKeys +5、旧配置同名键自动导入）。
+- **设置「常规」页**：新增「窗口与系统」卡片——全屏时自动隐藏、全屏时鼠标穿透（隐藏优先，带旧版 tooltip）、不出现在截屏/录屏（以上 Windows 专属项 `#ifdef Q_OS_WIN`）、允许桌宠跨屏、弹右下角桌面通知（objectName：windowAutoHideFullscreen / windowFullscreenPassthrough / windowHideFromCapture / windowAllowCrossScreen / systemNotificationsEnabled）；`accept()` 写回 5 键。
+- **测试**：test_core +1（60→61 passed）：`windowBehaviorAndNotifications`（五键默认/往返/knownKeys/旧配置导入；FullscreenPolicy 全状态机——默认隐藏、隐藏优先、不可见不记藏、仅穿透、全屏中 configure 隐藏↔穿透↔清空与同态不触发；ForegroundWindow::foregroundFullscreen 可调用；PetWindow 穿透旗标置/清并保持可见+跨屏/捕获排除配置应用不崩；设置页五勾选初值、修改后 accept 回写）。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture/MenuLayoutEditor 警告）；十一套测试 **61/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.22 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）；安装包 `whale-pet-cpp-0.15.22-setup.exe` 108.1 MB；部署 157.8 MB。
+- **版本/文档**：`4.4.121`→`4.4.122`（C++ `0.15.21`→`0.15.22`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.122。**已知限制**：全屏探测仅 Windows（linux/macos 桩恒 false）；全屏穿透用 `Qt::WindowTransparentForInput`（非 Win32 自写 WS_EX_TRANSPARENT），进入/退出会隐窗再显示一次；跨屏开时活动边界取所有屏并集（纵向错落的多屏布局含无效间隙；"贴地"按并集底边判），关闭时只按当前屏可用区钳制——旧版"只留启动那块屏"的多屏归属记忆未移植；录屏隐藏仅 Windows（WDA_EXCLUDEFROMCAPTURE，老系统退 WDA_MONITOR 截黑）；系统通知开关只门控右下角自绘通知（更新检查/运行提示/自启清理），未新增对话完成桌面通知；全屏隐藏/穿透/录屏隐藏真机行为未自动化（离屏只验策略/旗标/设置/配置）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

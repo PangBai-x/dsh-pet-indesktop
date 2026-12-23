@@ -62,6 +62,11 @@ public:
     /// 语音播放期间压低声效（duck）：点击音效音量降到 30%，语音念完恢复。
     void setAudioDuck(bool duck);
 
+    /// 全屏时整窗鼠标穿透（M4-T27，旧版 fullscreen_passthrough）：可见但点不到；
+    /// 关闭即恢复。隐藏优先由控制器的 FullscreenPolicy 决定，这里只落窗口态。
+    void setFullscreenPassthrough(bool on);
+    bool fullscreenPassthrough() const { return m_fsPassthrough; }
+
     /// 在头顶气泡显示一条提示（语音输入/热键反馈用）；`hold=true` 暂停自动隐藏
     /// （录音/识别期间常驻，调用 `releaseBubbleHold()` 或新内容替换收尾）。
     void showBubbleNotice(const QString &text, bool hold = false, int durationMs = 0);
@@ -208,6 +213,12 @@ private:
 
     QPoint defaultCornerPos() const;
     bool isOnSomeScreen(const QPoint &topLeft) const;
+    /// 活动边界（M4-T27）：默认当前屏可用区；allow_cross_screen 时为所有屏并集。
+    QRect playBounds() const;
+    /// 拖动目标钳制（allow_cross_screen 关：留在当前屏可用区内；开：不钳制）。
+    QPoint clampDragTarget(const QPoint &topLeft) const;
+    /// 把 hide_from_capture 落到原生窗口（幂等；窗口重建后在 showEvent 重放）。
+    void applyCaptureExclusion();
     void showContextMenu(const QPoint &globalPos);
     bool alphaHit(const QPoint &widgetPos) const;
     bool playClip(const QString &path, bool loop, Mode mode);
@@ -279,6 +290,9 @@ private:
     bool m_clickReactionActive = false;
     bool m_clickBubbleActive = false;
     int m_lastClickIndex = -1;
+    bool m_fsPassthrough = false;   ///< 全屏穿透态（M4-T27）
+    bool m_captureApplied = false;  ///< 捕获排除当前是否已写进原生窗口
+    bool m_allowCrossScreen = false;  ///< 允许跨屏（M4-T27，旧键 allow_cross_screen）
 
     // 动作池与朝向 / 计划
     QString m_lastAnim;

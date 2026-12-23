@@ -62,6 +62,7 @@
 #include "platform/AudioIn.h"
 #include "platform/AudioOut.h"
 #include "platform/AutoStart.h"
+#include "platform/ForegroundWindow.h"
 #include "platform/SecretStore.h"
 #include "platform/RawInputHotkeys.h"
 #include "platform/ScreenCapture.h"
@@ -466,7 +467,8 @@ bool AppController::start() {
     // 配置是默认档位 quiet_minutes_default（右键菜单只读标注「（默认）」）。
     // 普通提醒在免打扰期间进暂存队列（上限 20、单条截 60 字），结束（到期/提前）
     // 后由 1Hz 轮询表汇报；交付确认制：气泡真的交付出去了才排空，失败保持重试。
-    m_quiet = new QuietService({}, {}, this);
+    m_quiet = new QuietService([this]() { return m_config.config().autoHideFullscreen; },
+                               {}, this);
     m_quiet->setDeliverer([this](const QString &text) {
         if (m_window == nullptr)
             return false;
@@ -475,6 +477,12 @@ bool AppController::start() {
     });
     if (m_window != nullptr)
         m_window->setQuietService(m_quiet);
+
+    // 全屏行为（M4-T27）：1Hz 探测前台全屏；自动隐藏 / 全屏穿透两开关都关时停表。
+    m_fsTimer = new QTimer(this);
+    m_fsTimer->setInterval(1000);
+    connect(m_fsTimer, &QTimer::timeout, this, &AppController::onFullscreenTick);
+    applyFullscreenConfig();
 
     // 主动播报与唤醒（M3c-1）：报时 / 节日提醒 / 每日一签 / 主动唤醒取件。
     m_proactive = new ProactiveScheduler(this);
@@ -1246,6 +1254,7 @@ void AppController::applySettings(const Config &cfg) {
             qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
     }
     applyAgentLinkConfig();  // Agent 联动（M4-T22）：开关/自定义列表即时生效
+    applyFullscreenConfig();  // 全屏行为（M4-T27）：相关开关即时生效并立即收敛一次
     if (m_dsh != nullptr) {
         const bool nowEnabled = next.dshEnabled && next.chatEnabled;
         if (wasDshEnabled && !nowEnabled && m_dsh->isStreaming())
@@ -1303,8 +1312,66 @@ uitheme::Theme AppController::currentTheme() const {
                                       m_config.config().character);
 }
 
+// ── 全屏行为（M4-T27，移植旧版 window_screen.on_fullscreen_changed / overlay_peripherals）──
+
+void AppController::onFullscreenTick() {
+    if (m_window == nullptr)
+        return;
+    const bool hit = ForegroundWindow::foregroundFullscreen();
+    if (m_fsPolicy.onProbe(hit, m_window->isVisible()))
+        applyFullscreenBehavior();
+}
+
+void AppController::applyFullscreenConfig() {
+    const Config &cfg = m_config.config();
+    const bool needWatch = cfg.autoHideFullscreen || cfg.fullscreenPassthrough;
+    const bool visible = m_window != nullptr && m_window->isVisible();
+    if (!needWatch) {
+        // 两开关都关：停表并清掉全屏态（旧版"关门即恢复"，不滞留隐藏 / 穿透）。
+        m_fsPolicy.configure(cfg.autoHideFullscreen, cfg.fullscreenPassthrough, visible);
+        m_fsPolicy.onProbe(false, visible);
+        if (m_fsTimer != nullptr && m_fsTimer->isActive())
+            m_fsTimer->stop();
+    } else {
+        m_fsPolicy.configure(cfg.autoHideFullscreen, cfg.fullscreenPassthrough, visible);
+        if (m_fsTimer != nullptr) {
+            if (!m_fsTimer->isActive())
+                m_fsTimer->start();
+            onFullscreenTick();  // 启动 / 开关变化时立即探测收敛一次
+        }
+    }
+    applyFullscreenBehavior();
+}
+
+void AppController::applyFullscreenBehavior() {
+    if (m_window == nullptr)
+        return;
+    const bool hidden = m_fsPolicy.hidden();
+    if (hidden) {
+        if (m_window->isVisible()) {
+            if (m_window->bubble() != nullptr)
+                m_window->bubble()->dismiss();
+            m_window->hide();
+            qInfo().noquote() << "全屏应用出现：自动隐藏桌宠";
+        }
+        m_fsHiddenApplied = true;
+    } else if (m_fsHiddenApplied) {
+        m_fsHiddenApplied = false;
+        m_window->show();
+        qInfo().noquote() << "退出全屏：恢复显示桌宠";
+    }
+    m_window->setFullscreenPassthrough(m_fsPolicy.passthrough());
+    if (m_quiet != nullptr)
+        m_quiet->setFullscreen(m_fsPolicy.fullscreen());
+}
+
 void AppController::systemNotify(const QString &title, const QString &message,
                                  const std::function<void()> &onClick, int durationMs) {
+    // 桌面通知开关（M4-T27，旧键 system_notifications_enabled，默认开）。
+    if (!m_config.config().systemNotificationsEnabled) {
+        qInfo().noquote() << "桌面通知已关闭，忽略：" << title << "|" << message;
+        return;
+    }
     // 摘除已关闭的旧通知（旧版 _prune_toasts 口径），再按序堆叠定位。
     m_toasts.removeAll(QPointer<NotificationPopup>());
     auto *toast = new NotificationPopup(title, message, durationMs);

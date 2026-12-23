@@ -87,6 +87,12 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("proactive_screen_pre_cue"), proactiveScreenPreCue);
     root.insert(QStringLiteral("auto_update_enabled"), autoUpdateEnabled);
     root.insert(QStringLiteral("on_top"), onTop);
+    root.insert(QStringLiteral("auto_hide_fullscreen"), autoHideFullscreen);
+    root.insert(QStringLiteral("fullscreen_passthrough"), fullscreenPassthrough);
+    root.insert(QStringLiteral("hide_from_capture"), hideFromCapture);
+    root.insert(QStringLiteral("allow_cross_screen"), allowCrossScreen);
+    root.insert(QStringLiteral("system_notifications_enabled"),
+                systemNotificationsEnabled);
     root.insert(QStringLiteral("self_talk_image_dir"), selfTalkImageDir);
     root.insert(QStringLiteral("self_talk_image_chance"), selfTalkImageChance);
     root.insert(QStringLiteral("self_talk_image_scale"), selfTalkImageScale);
@@ -356,6 +362,16 @@ Config Config::fromJson(const QJsonObject &obj) {
             cfg.menuEasterEggImageDir = QStringLiteral("assets/big_blue_fat_fish");
         cfg.autoUpdateEnabled = obj.value(QStringLiteral("auto_update_enabled")).toBool(false);
         cfg.onTop = obj.value(QStringLiteral("on_top")).toBool(true);
+        cfg.autoHideFullscreen =
+            obj.value(QStringLiteral("auto_hide_fullscreen")).toBool(true);
+        cfg.fullscreenPassthrough =
+            obj.value(QStringLiteral("fullscreen_passthrough")).toBool(false);
+        cfg.hideFromCapture =
+            obj.value(QStringLiteral("hide_from_capture")).toBool(false);
+        cfg.allowCrossScreen =
+            obj.value(QStringLiteral("allow_cross_screen")).toBool(false);
+        cfg.systemNotificationsEnabled =
+            obj.value(QStringLiteral("system_notifications_enabled")).toBool(true);
         cfg.selfTalkImageDir =
             obj.value(QStringLiteral("self_talk_image_dir")).toString().trimmed().left(500);
         cfg.selfTalkImageChance =

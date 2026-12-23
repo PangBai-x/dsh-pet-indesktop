@@ -290,9 +290,54 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_autoUpdate = new QCheckBox(QStringLiteral("启动后自动检查更新（手动「检查更新」不受影响）"), appHost);
         m_autoUpdate->setChecked(current.autoUpdateEnabled);
         appForm->addRow(m_autoUpdate);
+
+        // 窗口与系统（M4-T27，旧版「常规 · 窗口与系统」分组）：全屏隐藏 / 全屏穿透 /
+        // 录屏隐藏（仅 Windows 生效项标 Windows 口径）/ 跨屏 / 桌面通知。
+        QWidget *windowHost = formHost(this);
+        auto *windowForm = new QFormLayout(windowHost);
+#ifdef Q_OS_WIN
+        m_autoHideFullscreen = new QCheckBox(
+            QStringLiteral("全屏时自动隐藏（全屏游戏/视频期间自动隐藏，并同时进入免打扰等效）"),
+            windowHost);
+        m_autoHideFullscreen->setObjectName(QStringLiteral("windowAutoHideFullscreen"));
+        m_autoHideFullscreen->setChecked(current.autoHideFullscreen);
+        windowForm->addRow(m_autoHideFullscreen);
+
+        m_fullscreenPassthrough = new QCheckBox(
+            QStringLiteral("全屏时鼠标穿透（隐藏优先：需关闭上一项才生效）"), windowHost);
+        m_fullscreenPassthrough->setObjectName(QStringLiteral("windowFullscreenPassthrough"));
+        m_fullscreenPassthrough->setChecked(current.fullscreenPassthrough);
+        m_fullscreenPassthrough->setToolTip(QStringLiteral(
+            "全屏游戏或视频期间桌宠不隐藏，而是整窗鼠标穿透：看得见、点不到，"
+            "不会挡住游戏里的点击。隐藏优先：同时开着「全屏时自动隐藏」时先按隐藏处理，"
+            "要用穿透请关闭那一项。"));
+        windowForm->addRow(m_fullscreenPassthrough);
+
+        m_hideFromCapture = new QCheckBox(QStringLiteral("不出现在截屏/录屏中（Windows 捕获排除）"),
+                                          windowHost);
+        m_hideFromCapture->setObjectName(QStringLiteral("windowHideFromCapture"));
+        m_hideFromCapture->setChecked(current.hideFromCapture);
+        m_hideFromCapture->setToolTip(
+            QStringLiteral("让桌宠不出现在截屏、录屏和直播画面里（Windows 捕获排除）。"));
+        windowForm->addRow(m_hideFromCapture);
+#endif
+        m_allowCrossScreen = new QCheckBox(
+            QStringLiteral("允许桌宠跨屏（开启后可拖到其他显示器，关闭时留在当前屏）"),
+            windowHost);
+        m_allowCrossScreen->setObjectName(QStringLiteral("windowAllowCrossScreen"));
+        m_allowCrossScreen->setChecked(current.allowCrossScreen);
+        windowForm->addRow(m_allowCrossScreen);
+
+        m_systemNotifications = new QCheckBox(
+            QStringLiteral("弹右下角桌面通知（更新检查、运行提示等）"), windowHost);
+        m_systemNotifications->setObjectName(QStringLiteral("systemNotificationsEnabled"));
+        m_systemNotifications->setChecked(current.systemNotificationsEnabled);
+        windowForm->addRow(m_systemNotifications);
+
         m_pages->addWidget(makePage(
             QStringLiteral("常规"),
-            {makeCard(QStringLiteral("应用启动"), appHost)}));
+            {makeCard(QStringLiteral("应用启动"), appHost),
+             makeCard(QStringLiteral("窗口与系统"), windowHost)}));
     }
 
     // ════ 桌宠行为：显示 + 动画与移动 + 拖拽与弹射（旧版域内标签口径）════
@@ -1698,6 +1743,13 @@ void SettingsDialog::accept() {
 
     Config out = m_base;
     out.autoUpdateEnabled = m_autoUpdate->isChecked();
+#ifdef Q_OS_WIN
+    out.autoHideFullscreen = m_autoHideFullscreen->isChecked();
+    out.fullscreenPassthrough = m_fullscreenPassthrough->isChecked();
+    out.hideFromCapture = m_hideFromCapture->isChecked();
+#endif
+    out.allowCrossScreen = m_allowCrossScreen->isChecked();
+    out.systemNotificationsEnabled = m_systemNotifications->isChecked();
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
     out.clickSoundVolume = m_clickSoundVolume->value();

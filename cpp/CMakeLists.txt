@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.21
+    VERSION 0.15.22
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -65,6 +65,7 @@ if(WIN32)
         src/platform/win/RawInputHotkeys.cpp
         src/platform/win/ScreenCapture.cpp
         src/platform/win/ForegroundWindow.cpp
+        src/platform/win/CaptureExclusion.cpp
         src/platform/win/HdrCapture.cpp
         src/platform/win/MemoryTrim.cpp
         src/platform/win/AutoStart.cpp
@@ -77,6 +78,7 @@ elseif(APPLE)
         src/platform/macos/RawInputHotkeys.cpp
         src/platform/macos/ScreenCapture.cpp
         src/platform/macos/ForegroundWindow.cpp
+        src/platform/macos/CaptureExclusion.cpp
         src/platform/macos/HdrCapture.cpp
         src/platform/macos/MemoryTrim.cpp
         src/platform/macos/AutoStart.cpp
@@ -89,6 +91,7 @@ else()
         src/platform/linux/RawInputHotkeys.cpp
         src/platform/linux/ScreenCapture.cpp
         src/platform/linux/ForegroundWindow.cpp
+        src/platform/linux/CaptureExclusion.cpp
         src/platform/linux/HdrCapture.cpp
         src/platform/linux/MemoryTrim.cpp
         src/platform/linux/AutoStart.cpp
@@ -101,6 +104,8 @@ add_library(pet_cpp_core STATIC
     src/core/Paths.h
     src/core/Config.cpp
     src/core/Config.h
+    src/core/FullscreenPolicy.cpp
+    src/core/FullscreenPolicy.h
     src/core/ClickSound.cpp
     src/core/ClickSound.h
     src/core/LegacyConfigImport.cpp
@@ -192,6 +197,7 @@ add_library(pet_cpp_core STATIC
     src/platform/MemoryTrim.h
     src/platform/AutoStart.h
     src/platform/SecretStore.h
+    src/platform/CaptureExclusion.h
     ${PET_PLATFORM_SOURCES}
     src/ui/TodoPanelDialog.cpp
     src/ui/SpeechBubble.cpp
@@ -242,6 +248,7 @@ if(WIN32)
         winmm
         advapi32
         user32
+        shell32
         psapi
         dwmapi
         d3d11
