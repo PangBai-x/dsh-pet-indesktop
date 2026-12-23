@@ -1,7 +1,15 @@
 #include <QtTest>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 
+#include "core/AgentLink.h"
 #include "core/AgentLinkDshState.h"
+#include "core/PersonaPhrases.h"
 
 using namespace pet::agentlink;
 
@@ -31,6 +39,10 @@ private slots:
     void convergerQuestionLatch();
     void convergerAbortAndErrorEnd();
     void convergerOfflineBaseline();
+    void agentLinkConfigClean();
+    void normalizeEventStateMap();
+    void eventMonitorTailsDshAndCustom();
+    void personaPhrasesBasics();
 };
 
 void TestAgentLink::stateMapping() {
@@ -319,6 +331,283 @@ void TestAgentLink::convergerOfflineBaseline() {
     QCOMPARE(converger2.currentState().value_or(DshState::Offline), DshState::Idle);
     QVERIFY(!out4.isEmpty());
     QVERIFY(out4.first().to != QStringLiteral("success"));
+}
+
+void TestAgentLink::agentLinkConfigClean() {
+    // 四内置开关缺省 false；保留未知附加键；退役键读入即丢
+    const QJsonObject cleaned = cleanAgentLink(QJsonObject{
+        {QStringLiteral("dsh"), true},
+        {QStringLiteral("claude"), false},
+        {QStringLiteral("extra_keep"), QStringLiteral("x")},
+        {QStringLiteral("sound_enabled"), true},
+        {QStringLiteral("stuck_detect"), true},
+        {QStringLiteral("report_gates"), QJsonObject{{QStringLiteral("a"), 1}}},
+        {QStringLiteral("custom_agents"), QJsonArray{
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("gemini")},
+                        {QStringLiteral("name"), QStringLiteral("Gemini CLI")},
+                        {QStringLiteral("path"), QStringLiteral("~/.gemini/events.jsonl")}},
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("Gemini")},  // 大小写→小写后撞键
+                        {QStringLiteral("path"), QStringLiteral("/tmp/dup.jsonl")}},
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("dsh")},  // 内置键不可用
+                        {QStringLiteral("path"), QStringLiteral("/tmp/dsh.jsonl")}},
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("bad key!")},
+                        {QStringLiteral("path"), QStringLiteral("/tmp/x.jsonl")}},
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("nopath")}},
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("noname")},
+                        {QStringLiteral("path"), QStringLiteral("/tmp/noname.jsonl")}},
+        }},
+    });
+    QVERIFY(agentLinkFlag(cleaned, QStringLiteral("dsh")));
+    QVERIFY(!agentLinkFlag(cleaned, QStringLiteral("claude")));
+    QVERIFY(!agentLinkFlag(cleaned, QStringLiteral("cursor")));
+    QVERIFY(!agentLinkFlag(cleaned, QStringLiteral("opencode")));
+    QCOMPARE(cleaned.value(QStringLiteral("extra_keep")).toString(), QStringLiteral("x"));
+    QVERIFY(!cleaned.contains(QStringLiteral("sound_enabled")));
+    QVERIFY(!cleaned.contains(QStringLiteral("stuck_detect")));
+    QVERIFY(!cleaned.contains(QStringLiteral("report_gates")));
+    const QList<CustomAgent> agents = customAgents(cleaned);
+    QCOMPARE(agents.size(), 2);
+    QCOMPARE(agents.at(0).key, QStringLiteral("gemini"));
+    QCOMPARE(agents.at(0).name, QStringLiteral("Gemini CLI"));
+    QCOMPARE(agents.at(0).path, QStringLiteral("~/.gemini/events.jsonl"));
+    QCOMPARE(agents.at(1).key, QStringLiteral("noname"));
+    QCOMPARE(agents.at(1).name, QStringLiteral("noname"));  // 缺省名 = key
+
+    // 非对象输入 → 全默认
+    const QJsonObject empty = cleanAgentLink(QJsonValue(42));
+    QVERIFY(!agentLinkFlag(empty, QStringLiteral("dsh")));
+    QVERIFY(empty.value(QStringLiteral("custom_agents")).toArray().isEmpty());
+
+    // 桥目录：dataDir 的父目录下 dsh-pet-bridge
+    const QString bridge = bridgeDirFor(QStringLiteral("C:/Users/x/AppData/Roaming/dsh-pet-cpp"));
+    QVERIFY(bridge.endsWith(QStringLiteral("dsh-pet-bridge")));
+    QVERIFY(bridge.contains(QStringLiteral("Roaming")));
+}
+
+void TestAgentLink::normalizeEventStateMap() {
+    QCOMPARE(normalizeEventState(QStringLiteral("PreToolUse")), QStringLiteral("working"));
+    QCOMPARE(normalizeEventState(QStringLiteral("PostToolUse")), QStringLiteral("working"));
+    QCOMPARE(normalizeEventState(QStringLiteral("PostToolUseFailure")), QStringLiteral("error"));
+    QCOMPARE(normalizeEventState(QStringLiteral("UserPromptSubmit")), QStringLiteral("thinking"));
+    QCOMPARE(normalizeEventState(QStringLiteral("Stop")), QStringLiteral("attention"));
+    QCOMPARE(normalizeEventState(QStringLiteral("StopFailure")), QStringLiteral("error"));
+    QCOMPARE(normalizeEventState(QStringLiteral("SubagentStop")), QStringLiteral("attention"));
+    QCOMPARE(normalizeEventState(QStringLiteral("SessionStart")), QStringLiteral("idle"));
+    // 显式 state 优先（valid 词汇才收）
+    QCOMPARE(normalizeEventState(QStringLiteral("Whatever"), QStringLiteral("sleeping")),
+             QStringLiteral("sleeping"));
+    QCOMPARE(normalizeEventState(QStringLiteral("PreToolUse"), QStringLiteral("bogus")),
+             QStringLiteral("working"));
+    // 不认识的事件返回空串（绝不默认 working）
+    QCOMPARE(normalizeEventState(QStringLiteral("SomeUnknownEvent")), QString());
+    QCOMPARE(normalizeEventState(QString()), QString());
+}
+
+void TestAgentLink::eventMonitorTailsDshAndCustom() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString dataDir = temp.path() + QStringLiteral("/data");
+    QVERIFY(QDir().mkpath(dataDir));
+    const QString bridge = bridgeDirFor(dataDir);
+    QVERIFY(QDir().mkpath(bridge));
+    const QString dshFile = QDir(bridge).filePath(QStringLiteral("dsh-4242.jsonl"));
+    const QString customFile = temp.path() + QStringLiteral("/myai.jsonl");
+
+    auto appendLine = [](const QString &path, const QString &line) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::Append));
+        file.write(line.toUtf8());
+        file.write("\n");
+        file.close();
+    };
+    // 历史内容（监视启动前已存在）：不应回放
+    {
+        QFile file(dshFile);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"event\":\"AgentStatus\",\"state\":\"working\"}\n");
+    }
+    {
+        QFile file(customFile);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"state\":\"error\"}\n");
+    }
+
+    AgentEventMonitor monitor(dataDir);
+    monitor.applyConfig(QJsonObject{
+        {QStringLiteral("dsh"), true},
+        {QStringLiteral("custom_agents"), QJsonArray{QJsonObject{
+            {QStringLiteral("key"), QStringLiteral("myai")},
+            {QStringLiteral("name"), QStringLiteral("My AI")},
+            {QStringLiteral("path"), customFile}}}}});
+    QSignalSpy spy(&monitor, &AgentEventMonitor::stateChanged);
+    monitor.start();
+    QVERIFY(monitor.active());
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 0);  // 历史不回放
+
+    // DSH：AgentStatus working → 统一状态 working
+    appendLine(dshFile, QStringLiteral("{\"event\":\"AgentStatus\",\"state\":\"working\"}"));
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("dsh"));
+    QCOMPARE(spy.at(0).at(1).toString(), QStringLiteral("DSH"));
+    QCOMPARE(spy.at(0).at(2).toString(), QStringLiteral("working"));
+
+    // 自定义 Agent：显式 state thinking（带工具名）
+    appendLine(customFile,
+               QStringLiteral("{\"state\":\"thinking\",\"tool\":\"bash\"}"));
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 2);
+    QCOMPARE(spy.at(1).at(0).toString(), QStringLiteral("myai"));
+    QCOMPARE(spy.at(1).at(1).toString(), QStringLiteral("My AI"));
+    QCOMPARE(spy.at(1).at(2).toString(), QStringLiteral("thinking"));
+    QCOMPARE(spy.at(1).at(3).toString(), QStringLiteral("bash"));
+
+    // 自定义 Agent：事件名映射 Stop → attention；显式 event 保留在 eventName
+    appendLine(customFile, QStringLiteral("{\"event\":\"Stop\"}"));
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 3);
+    QCOMPARE(spy.at(2).at(2).toString(), QStringLiteral("attention"));
+    QCOMPARE(spy.at(2).at(4).toString(), QStringLiteral("Stop"));
+
+    // 半行缓冲：不带换行的半行先不触发，补齐换行后才发
+    {
+        QFile file(customFile);
+        QVERIFY(file.open(QIODevice::Append));
+        file.write("{\"state\":\"idle\"");
+    }
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 3);
+    appendLine(customFile, QStringLiteral("}"));
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 4);
+    QCOMPARE(spy.at(3).at(2).toString(), QStringLiteral("idle"));
+
+    // 不认识的事件名：忽略
+    appendLine(customFile, QStringLiteral("{\"event\":\"TotallyUnknown\"}"));
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 4);
+
+    // DSH 回到 idle（working → idle 边沿）→ 统一状态 idle
+    appendLine(dshFile, QStringLiteral("{\"event\":\"AgentStatus\",\"state\":\"idle\"}"));
+    monitor.pollNow();
+    QCOMPARE(spy.count(), 5);
+    QCOMPARE(spy.at(4).at(2).toString(), QStringLiteral("idle"));
+    monitor.stop();
+    QVERIFY(!monitor.active());
+}
+
+void TestAgentLink::personaPhrasesBasics() {
+    using namespace pet::persona;
+    // 内置两套预设：28 个事件、每事件 3 条变体
+    QCOMPARE(builtinModes(), (QStringList{QStringLiteral("legacy"), QStringLiteral("whale_maid")}));
+    const QStringList keys = phraseKeys();
+    QCOMPARE(keys.size(), 28);
+    QVERIFY(keys.contains(QStringLiteral("thinking")));
+    QVERIFY(keys.contains(QStringLiteral("done.success")));
+    QVERIFY(keys.contains(QStringLiteral("model_access.one")));
+    QVERIFY(keys.contains(QStringLiteral("activity.default")));
+    const QJsonObject legacy = builtinPreset(QStringLiteral("legacy"));
+    QCOMPARE(legacy.value(QStringLiteral("thinking")).toArray().size(), 3);
+    QCOMPARE(legacy.value(QStringLiteral("thinking")).toArray().at(0).toString(),
+             QStringLiteral("{name} 正在思考。"));
+    const QJsonObject maid = builtinPreset(QStringLiteral("whale_maid"));
+    QVERIFY(maid.value(QStringLiteral("thinking")).toArray().at(0).toString()
+                 != legacy.value(QStringLiteral("thinking")).toArray().at(0).toString());
+    QVERIFY(builtinPreset(QStringLiteral("unknown")).isEmpty());
+    QCOMPARE(publicDialogueEvents().size(), 5);
+    QVERIFY(defaultPhrases().value(QStringLiteral("start")).toString().contains(QStringLiteral("{name}")));
+    QCOMPARE(cleanMode(QStringLiteral("WHALE_MAID")), QStringLiteral("whale_maid"));
+    QCOMPARE(cleanMode(QStringLiteral("bogus")), QStringLiteral("legacy"));
+
+    // 模板渲染：替换 / 未知占位符原样保留 / 转义花括号 / autohide 清理
+    QHash<QString, QString> values;
+    values.insert(QStringLiteral("name"), QStringLiteral("大肥鱼"));
+    QCOMPARE(renderTemplate(QStringLiteral("{name} 正在思考。"), values),
+             QStringLiteral("大肥鱼 正在思考。"));
+    QCOMPARE(renderTemplate(QStringLiteral("{name} 用 {unknown}"), values),
+             QStringLiteral("大肥鱼 用 {unknown}"));
+    QCOMPARE(renderTemplate(QStringLiteral("{{literal}} {name}"), values),
+             QStringLiteral("{literal} 大肥鱼"));
+    QCOMPARE(renderTemplate(QStringLiteral("当前会话 {sessionName} 中，{name} 干活"), values,
+                            {QStringLiteral("sessionName")}),
+             QStringLiteral("当前会话 中，大肥鱼 干活"));
+    QCOMPARE(renderTemplate(QStringLiteral("A（{body}）"), values, {QStringLiteral("body")}),
+             QStringLiteral("A"));
+
+    // PhrasePicker：同 key 轮换变体（不连续重复）
+    PhrasePicker picker;
+    const QString first = picker.get(QStringLiteral("legacy"), QStringLiteral("thinking"),
+                                     QStringLiteral("fallback"), values);
+    const QString second = picker.get(QStringLiteral("legacy"), QStringLiteral("thinking"),
+                                      QStringLiteral("fallback"), values);
+    QCOMPARE(first, legacy.value(QStringLiteral("thinking")).toArray().at(0).toString()
+                        .replace(QStringLiteral("{name}"), QStringLiteral("大肥鱼")));
+    QVERIFY(second != first);
+    // 未知 key → 原样返回 fallback
+    QCOMPARE(picker.get(QStringLiteral("legacy"), QStringLiteral("nope"),
+                        QStringLiteral("兜底")),
+             QStringLiteral("兜底"));
+
+    // 自定义：双层（agents 层覆盖 global）/ 旧扁平
+    QJsonObject phrases = normalizeDialoguePhrases(QJsonDocument::fromJson(R"({
+        "global": {"thinking": ["全局：{name} 想想想"], "start": ["开始啦 {name}"]},
+        "agents": {"dsh": {"thinking": ["DSH 专属：{name} 思考中"]}}
+    })").object());
+    QVERIFY(phrases.contains(QStringLiteral("global")));
+    QCOMPARE(phraseForAgent(phrases, QStringLiteral("dsh"), QStringLiteral("thinking"))
+                 .toArray().at(0).toString(),
+             QStringLiteral("DSH 专属：{name} 思考中"));
+    QCOMPARE(phraseForAgent(phrases, QStringLiteral("claude"), QStringLiteral("thinking"))
+                 .toArray().at(0).toString(),
+             QStringLiteral("全局：{name} 想想想"));
+    QCOMPARE(phraseForAgent(phrases, QString(), QStringLiteral("start")).toArray().at(0).toString(),
+             QStringLiteral("开始啦 {name}"));
+    // phraseForMode：custom 命中自定义；未命中回落 fallback（并渲染占位符）
+    PhrasePicker p2;
+    QCOMPARE(phraseForMode(p2, QStringLiteral("custom"), phrases, QStringLiteral("thinking"),
+                           QStringLiteral("兜底 {name}"), values, {}, QStringLiteral("dsh")),
+             QStringLiteral("DSH 专属：大肥鱼 思考中"));
+    QCOMPARE(phraseForMode(p2, QStringLiteral("custom"), phrases, QStringLiteral("agent.error"),
+                           QStringLiteral("兜底 {name}"), values),
+             QStringLiteral("兜底 大肥鱼"));
+    // legacy 模式不受自定义台词影响
+    QVERIFY(phraseForMode(p2, QStringLiteral("legacy"), phrases, QStringLiteral("thinking"),
+                          QStringLiteral("兜底"), values)
+                .startsWith(QStringLiteral("大肥鱼")));
+    // 旧扁平：整张表就是 global 层
+    const QJsonObject flat = normalizeDialoguePhrases(QJsonDocument::fromJson(
+        R"({"thinking": ["扁平：{name}"]})").object());
+    QVERIFY(!flat.contains(QStringLiteral("global")));
+    QCOMPARE(phraseForAgent(flat, QStringLiteral("dsh"), QStringLiteral("thinking"))
+                 .toArray().at(0).toString(),
+             QStringLiteral("扁平：{name}"));
+
+    // 清洗：单事件 ≤8 条、每条 ≤240 字、空项丢弃
+    const QJsonObject cleaned = cleanPhraseEvents(QJsonDocument::fromJson(R"({
+        "thinking": ["  a  ", "", "b", "c", "d", "e", "f", "g", "h", "i"],
+        "long": "x"
+    })").object());
+    QCOMPARE(cleaned.value(QStringLiteral("thinking")).toArray().size(), 8);
+    QCOMPARE(cleaned.value(QStringLiteral("thinking")).toArray().at(0).toString(),
+             QStringLiteral("a"));
+    QCOMPARE(cleaned.value(QStringLiteral("long")).toString(), QStringLiteral("x"));
+
+    // 迁移：旧事件键改名 + 旧占位符（幂等）
+    QJsonObject legacyPhrases = QJsonDocument::fromJson(R"({
+        "global": {"rate_limit.one": ["{name} 限流 {source} {errorText}"],
+                   "thinking": ["{name} 想"]}
+    })").object();
+    migrateDialoguePhrases(legacyPhrases);
+    const QJsonObject global = legacyPhrases.value(QStringLiteral("global")).toObject();
+    QVERIFY(!global.contains(QStringLiteral("rate_limit.one")));
+    QVERIFY(global.contains(QStringLiteral("model_access.one")));
+    QCOMPARE(global.value(QStringLiteral("model_access.one")).toArray().at(0).toString(),
+             QStringLiteral("{name} 限流 {failureType} {errorMessage}"));
+    migrateDialoguePhrases(legacyPhrases);  // 幂等
+    QCOMPARE(legacyPhrases.value(QStringLiteral("global")).toObject()
+                 .value(QStringLiteral("model_access.one")).toArray().at(0).toString(),
+             QStringLiteral("{name} 限流 {failureType} {errorMessage}"));
 }
 
 QTEST_MAIN(TestAgentLink)

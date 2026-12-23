@@ -170,6 +170,14 @@ struct Config {
     QJsonObject menuLayout;
     /// 右键菜单外观（M4-T21，旧版 `context_menu_appearance` 同名同形）。
     MenuAppearance menuAppearance;
+    /// 表达风格（M4-T22，旧版 `dialogue_mode`：legacy / whale_maid / custom）。
+    QString dialogueMode = QStringLiteral("legacy");
+    /// 自定义台词（M4-T22，旧版 `dialogue_phrases`：统一预设双层 {global, agents}
+    /// 或旧扁平 {event: [...]}；见 core/PersonaPhrases.h）。
+    QJsonObject dialoguePhrases;
+    /// Agent 联动配置块（M4-T22，旧版 `agent_link`：dsh/claude/cursor/opencode +
+    /// custom_agents；清洗见 core/AgentLink.h）。
+    QJsonObject agentLink;
 
     static QStringList defaultSelfTalkTexts();
     static Config defaults();

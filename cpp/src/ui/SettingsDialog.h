@@ -87,6 +87,22 @@ private:
     QHash<QString, QLineEdit *> m_menuColorEdits;
     MenuLayoutEditor *m_menuEditor = nullptr;
 
+    // ---- Agent 联动（M4-T22）：表达风格 + 台词模式 + 自定义 Agent 列表 ----
+    struct AgentRow {
+        QWidget *row = nullptr;
+        QLineEdit *key = nullptr;
+        QLineEdit *name = nullptr;
+        QLineEdit *path = nullptr;
+    };
+    void addAgentRow(const QString &key, const QString &name, const QString &path);
+    QComboBox *m_dialogueMode = nullptr;
+    QPlainTextEdit *m_dialoguePhrasesEdit = nullptr;
+    QString m_dialoguePhrasesInitial;
+    QCheckBox *m_agentDsh = nullptr;
+    QList<AgentRow> m_agentRows;
+    QWidget *m_agentListHost = nullptr;
+    QVBoxLayout *m_agentListLayout = nullptr;
+
     QComboBox *m_translationAdd = nullptr;
     QWidget *m_translationListHost = nullptr;
     QVBoxLayout *m_translationListLayout = nullptr;

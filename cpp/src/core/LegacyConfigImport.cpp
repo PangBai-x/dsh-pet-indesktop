@@ -149,6 +149,10 @@ QStringList knownKeys() {
         // 右键菜单布局与外观（M4-T21，旧版同名顶层键）
         QStringLiteral("context_menu_layout"),
         QStringLiteral("context_menu_appearance"),
+        // 表达风格 + Agent 联动（M4-T22，旧版同名顶层键）
+        QStringLiteral("dialogue_mode"),
+        QStringLiteral("dialogue_phrases"),
+        QStringLiteral("agent_link"),
     };
 }
 

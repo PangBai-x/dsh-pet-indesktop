@@ -41,6 +41,8 @@
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
+#include "core/AgentLink.h"
+#include "core/PersonaPhrases.h"
 #include "core/LiveRelay.h"
 #include "core/Logging.h"
 #include "core/MemoryTrim.h"
@@ -83,6 +85,8 @@ AppController::~AppController() {
     m_window = nullptr;
     if (m_liveRelay != nullptr)
         m_liveRelay->stop();
+    if (m_agentMonitor != nullptr)
+        m_agentMonitor->stop();
     delete m_pendingRelease;
     m_pendingRelease = nullptr;
     SoundPlayer::shutdown();
@@ -537,6 +541,13 @@ bool AppController::start() {
     };
     m_liveRelay->start();
 
+    // Agent 联动（M4-T22）：DSH 桥事件 / 自定义 Agent 本地事件文件 → 统一状态 → 气泡。
+    // 默认全关（旧版 agent_link 全 False）；配置里开了 dsh 或自定义 Agent 才实际 tail。
+    m_agentMonitor = new agentlink::AgentEventMonitor(m_paths.dataDir, this);
+    connect(m_agentMonitor, &agentlink::AgentEventMonitor::stateChanged, this,
+            &AppController::onAgentStateChanged);
+    applyAgentLinkConfig();
+
     // 自动更新（M4-T10-8）：托盘手动检查入口已接；启动 15s 后开关开着才自动查
     // （默认关）。发现新版本 = 通知点击打开下载页（Release 未建立时不自动装）。
     m_updater = new Updater(this);
@@ -942,6 +953,83 @@ void AppController::onInterpretFiles(const QStringList &paths) {
     }
 }
 
+void AppController::applyAgentLinkConfig() {
+    if (m_agentMonitor == nullptr)
+        return;
+    const QJsonObject agentLink = m_config.config().agentLink;
+    m_agentMonitor->applyConfig(agentLink);
+    const bool hasWork = agentlink::agentLinkFlag(agentLink, QStringLiteral("dsh"))
+                         || !agentlink::customAgents(agentLink).isEmpty();
+    if (hasWork) {
+        m_agentMonitor->start();
+        if (!m_agentMonitor->active())
+            qInfo().noquote() << "Agent 联动监视启动：桥目录 ="
+                              << agentlink::bridgeDirFor(m_paths.dataDir);
+    } else {
+        m_agentMonitor->stop();
+    }
+}
+
+void AppController::onAgentStateChanged(const QString &agentKey, const QString &agentName,
+                                        const QString &state, const QString &tool,
+                                        const QString &eventName) {
+    // 事件→状态去重：同态重复投递（密集 PreToolUse 等）不重复弹气泡。
+    const QString previous = m_agentLastState.value(agentKey);
+    if (previous == state)
+        return;
+
+    const bool wasBusy = (previous == QLatin1String("thinking")
+                          || previous == QLatin1String("working"));
+    m_agentLastState.insert(agentKey, state);
+    const QString displayName = agentName.trimmed().isEmpty() ? agentKey : agentName;
+    const QString fallbackAgent = displayName;
+
+    QString key;
+    QString fallback;
+    if (state == QLatin1String("thinking")) {
+        key = QStringLiteral("thinking");
+        fallback = QStringLiteral("%1 正在思考。").arg(fallbackAgent);
+    } else if (state == QLatin1String("working")) {
+        if (wasBusy)
+            return;  // 思考→执行/连续工具：不打断，不重复报
+        key = QStringLiteral("start");
+        fallback = QStringLiteral("%1 已开始执行任务。").arg(fallbackAgent);
+    } else if (state == QLatin1String("attention")) {
+        key = eventName == QLatin1String("Stop") ? QStringLiteral("done.attention")
+                                                  : QStringLiteral("agent.attention");
+        fallback = eventName == QLatin1String("Stop")
+                       ? QStringLiteral("%1 已停止，请确认当前结果。").arg(fallbackAgent)
+                       : QStringLiteral("%1 需要你确认一下。").arg(fallbackAgent);
+    } else if (state == QLatin1String("error")) {
+        key = QStringLiteral("agent.error");
+        fallback = QStringLiteral("%1 运行时出现了错误，请检查一下。").arg(fallbackAgent);
+    } else if (state == QLatin1String("idle")) {
+        if (!wasBusy && previous != QLatin1String("attention"))
+            return;  // 普通待机不弹
+        key = QStringLiteral("done.success");
+        fallback = QStringLiteral("%1 已完成本轮任务。").arg(fallbackAgent);
+    } else {
+        return;  // sleeping 等不呈现
+    }
+
+    QHash<QString, QString> values;
+    values.insert(QStringLiteral("name"), displayName);
+    values.insert(QStringLiteral("agent"), displayName);
+    values.insert(QStringLiteral("agentName"), displayName);
+    if (!tool.isEmpty()) {
+        values.insert(QStringLiteral("tool"), tool);
+        values.insert(QStringLiteral("toolName"), tool);
+    }
+    const QString text = persona::phraseForMode(
+        m_personaPicker, m_config.config().dialogueMode, m_config.config().dialoguePhrases, key,
+        fallback, values, {}, agentKey);
+    if (text.trimmed().isEmpty())
+        return;
+    qInfo().noquote() << QStringLiteral("Agent 联动：%1 [%2] %3 → %4")
+                             .arg(displayName, agentKey, state, text.left(60));
+    showBubbleFor(text, qBound(3000, 1500 + text.size() * 150, 9000));
+}
+
 void AppController::onConfigToggled(const QString &key, bool value) {
     // 右键「桌宠控制/功能」开关（M4-T11R）：改配置 → 落盘 → 全链回放；
     // 开机自启例外（系统注册表是唯一真相，不走 Config）。
@@ -1020,6 +1108,7 @@ void AppController::applySettings(const Config &cfg) {
         m_chat->applyTheme(currentTheme());
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
+    applyAgentLinkConfig();  // Agent 联动（M4-T22）：开关/自定义列表即时生效
     if (m_dsh != nullptr) {
         const bool nowEnabled = next.dshEnabled && next.chatEnabled;
         if (wasDshEnabled && !nowEnabled && m_dsh->isStreaming())

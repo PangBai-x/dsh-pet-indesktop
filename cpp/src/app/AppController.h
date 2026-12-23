@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 
 #include <functional>
@@ -13,6 +14,7 @@
 #include "core/DshProtocol.h"
 #include "core/OcrService.h"
 #include "core/Paths.h"
+#include "core/PersonaPhrases.h"
 #include "core/ProactiveWatcher.h"
 #include "core/VoiceInput.h"
 #include "core/TodoReminder.h"
@@ -43,6 +45,9 @@ class ReplySpeechReader;
 class SettingsDialog;
 class TranslateService;
 class Updater;
+namespace agentlink {
+class AgentEventMonitor;
+}
 class VoiceChannel;
 class VoicePlayer;
 
@@ -157,6 +162,11 @@ private:
     uitheme::Theme currentTheme() const;
     // 趣图彩蛋（M4-T10-3）：「来点趣图」→ 厉害了我的鲸弹窗（配置目录回退内置池）。
     void openFunImages();
+    // Agent 联动（M4-T22）：本地事件（DSH 桥 / 自定义 Agent）→ 统一状态 → 气泡（台词模式）。
+    void onAgentStateChanged(const QString &agentKey, const QString &agentName,
+                             const QString &state, const QString &tool,
+                             const QString &eventName);
+    void applyAgentLinkConfig();
 
     LaunchPaths m_paths;
     ConfigStore m_config;
@@ -171,6 +181,9 @@ private:
     ProactiveScheduler *m_proactive = nullptr;
     QuietService *m_quiet = nullptr;  ///< 手动免打扰（M4-T18，进程级运行态）
     MemoryTrimService *m_memTrim = nullptr;  ///< 回收内存（M4-T19，仅 Windows）
+    agentlink::AgentEventMonitor *m_agentMonitor = nullptr;  ///< Agent 联动事件监视（M4-T22）
+    persona::PhrasePicker m_personaPicker;                   ///< 台词选择器（M4-T22）
+    QHash<QString, QString> m_agentLastState;                ///< 各 Agent 上次呈现状态（去重）
     std::function<void(bool, const QString &, const QString &)> m_voiceFallbackDone;
     ReplySpeechReader *m_replyReader = nullptr;
     RawInputHotkeys *m_hotkeys = nullptr;

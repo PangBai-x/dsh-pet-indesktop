@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 281 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 282 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -294,6 +294,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T19——系统工具「回收内存」（4.4.114） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.114 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T20——截图翻译（4.4.115） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.115 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T21——菜单布局编辑器 + 菜单外观（4.4.116） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.116 |
+| R32 / 12-24 · C++（Qt 6.12）重构 M4-T22——台词模式（表达风格）+ Agent 联动本地事件闭环（4.4.117） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.117 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2112,6 +2113,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**（test_core **54 passed / 1 skipped**，+4 用例）：`menuLayoutResolve`（默认解析/可用集过滤/隐藏+别名/未知动作/重复回退/嵌套回退/schema 回退/必需项恢复/新默认动作补回）；`menuLayoutLegacyShapes`（section 物化幂等、mouse_through 丢弃、空/坏形状、editableNodes）；`menuAppearanceCleanAndStyle`（清洗边界、非法色、theme/light/dark/system 四档 QSS、rgba 半透明、字体像素）；`configMenuRoundTrip`（两键往返、null 默认、knownKeys）；`menuLayoutEditorOperations`（默认空覆写、隐藏→覆写→预览同步、恢复默认、上下移、加/删分割线回到默认、动作不可删、子菜单子项移动、载入覆写、设置窗菜单页保存）。
 - **验证**：全量 Release 编译零错；十一套测试 **54/9/12/11/13/16/12/15/14/9/11** 全绿（0.15.16 断言同步）；离屏截图自检四张（菜单页顶部外观/滚动到菜单编排与预览、明/暗两档菜单实拍）；`cpp/build/deploy` 更新 + 自检 **99 PASS**、部署 157.6 MB、安装包 `whale-pet-cpp-0.15.16-setup.exe` 108.1 MB。
 - **版本/文档**：`4.4.115`→`4.4.116`（C++ `0.15.15`→`0.15.16`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.116。**已知限制**：编辑器未做旧版的「移动到指定子菜单」「图标选择/图片图标」「自定义图标显示方式」（拖拽可完成移入/移出）；菜单项默认不显示图标（旧版走 context_menus.icons 矢量图标，C++ 未移植）；托盘菜单仍固定列表（布局编辑器只管右键菜单，旧版同口径）；旧版「菜单」页其余行（网络信息入口、动画菜单常开等）属未移植能力，不摆空壳。
+
+
+**R32 / 2026-12-24 追加：C++（Qt 6.12）重构 M4-T22——台词模式（表达风格）+ Agent 联动本地事件闭环（4.4.117）**。用户口径：「继续」（缺口清单第三块：Agent 联动其余部分 + 台词模式；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。移植旧版 `pet/persona_phrases.py` + `pet/persona_presets/{legacy,whale_maid}.json` + `config` 的 `dialogue_mode`/`dialogue_phrases` 清洗与迁移 + `agent_link` 配置清洗 + `ByteOffsetTailer`/统一事件协议读方关键语义。
+
+- **台词引擎 `core/PersonaPhrases.*` + `core/PersonaPresetData.cpp`**（新文件，预设数据由旧版 JSON 生成嵌入）：两套内置预设（legacy / whale_maid，各 28 事件 × 3 变体）、`phraseKeys()`（按字母序 28 键）、`publicDialogueEvents()`（5 公共事件）、`defaultPhrases()`、`cleanMode`；`renderTemplate`（`{field}` 占位符替换、未知占位符原样保留、`{{`/`}}` 转义、autohide 缺失隐藏 + `（）`/`()`` `` `` 清理 + 多空格折叠）；`PhrasePicker`（同事件变体轮换不连续重复；`get` 内置 / `custom` 只读 global / `customForAgent` 按 agents[agent]→global 路由 / `phraseForMode` 对应旧版 `_persona_text`：custom 未命中回落 fallback 并渲染占位符）；`phraseForAgent`（双层/旧扁平解析）、`cleanPhraseEvents`（≤8 条/≤240 字）、`normalizeDialoguePhrases`（双层 `{global,agents}` / 旧单层视为 global）、`migrateDialoguePhrases`（rate_limit.*→model_access.*、`{source}`→`{failureType}`、`{errorText}`→`{errorMessage}`，幂等）。
+- **Agent 联动配置 `core/AgentLink.*`**：`cleanAgentLink`（四内置开关缺省 false、保留未知合法附加键、`custom_agents` 清洗：key 正则 `[a-z0-9][a-z0-9_-]{0,31}` / 小写化 / 拒内置键与重复 / path ≤500 非空 / name 缺省=key / 上限 8；退役键 39 个读入即丢——概率门/卡住检测/行为模式/探索看门狗/提示音八键）；`agentLinkFlag`、`customAgents`、`normalizeEventState`（六态词表 + 内置事件映射 SessionStart/UserPromptSubmit/PreToolUse/PostToolUse/PostToolUseFailure/Stop/SubagentStop/thinking/idle/error；未知事件忽略绝不默认 working）、`bridgeDirFor(dataDir)`（= dataDir 父目录/dsh-pet-bridge，与旧 Python 版共享）。
+- **事件监视 `AgentEventMonitor`**（`core/AgentLink.*`，QObject + 1.5s 定时）：只读增量 tail（字节偏移；首次发现文件从末尾起读不回放历史；半行缓冲；单次读 ≤64KB；截断/替换重置；UTF-8 BOM 容忍）：DSH → 桥目录 `dsh*.jsonl`（文件名作写者归属喂 `DshStateConverger`，在线基线 Idle，轮询 tick 锁存超时；输出边沿统一为六态：thinking/working/waiting_approval→attention/waiting_question→attention/success→idle/error/idle，`eventName` 保留 approval/question/success/idle）；自定义 Agent → 配置路径文件（事件名/显式状态归一，tool 提取）。信号 `stateChanged(agentKey, agentName, state, tool, eventName)`。
+- **控制器呈现 `AppController`**：构造创建监视器 + `applyAgentLinkConfig()`（dsh 开或无自定义列表才启动；applySettings 即时重配）；`onAgentStateChanged`：同态去重 → 状态边沿→台词键映射（thinking→`thinking`；working 非忙碌态→`start`、思考→执行不重复报；attention→`agent.attention`（Stop→`done.attention`）；error→`agent.error`；idle 且上一态为忙碌/注意→`done.success`；sleeping 忽略）→ `persona::phraseForMode`（custom 台词按 agentKey 路由，内置按表达风格）→ `showBubbleFor`（时长 1500+150×字数，夹 3000-9000ms）；`m_agentLastState` 去重。
+- **配置**：`Config` +`dialogueMode`（默认 legacy）+`dialoguePhrases`（QJsonObject）+`agentLink`（QJsonObject，defaults 给清洗全形）；toJson/fromJson 读写旧版同名顶层键 `dialogue_mode` / `dialogue_phrases` / `agent_link`；`LegacyConfigImport` knownKeys +3。
+- **设置「Agent 联动」页**（侧栏第 7 项，插在功能与更新与关于之间，旧版一级域）：表达风格卡片 = 表达风格下拉（默认模式/鲸鱼娘女仆模式/自定义台词）+ 自定义台词 JSON 编辑框（等宽提示、保存时校验 JSON 对象否则警告中止、未改动保留原值、清洗 + 迁移）；Agent 联动卡片 = DSH 联动开关 + 桥目录说明 + Claude/Cursor/OpenCode 未移植说明 + 自定义 Agent 行（key/显示名/路径/选文件/移除，上限 8，添加按钮）+ 协议说明；保存保留旧配置其他内置开关（claude/cursor/opencode 等不被本页清掉）。
+- **测试**：`test_agent_link` +4（14→18 passed）：`agentLinkConfigClean`、`normalizeEventStateMap`、`eventMonitorTailsDshAndCustom`（真实临时文件：历史不回放/DSH AgentStatus working→idle 边沿/自定义显式 state+tool/Stop 事件→attention/半行缓冲/未知事件忽略/停止）、`personaPhrasesBasics`（预设 28 键×3 变体/渲染/轮换/双层与扁平路由/custom 未命中回落/清洗上限/迁移幂等）；`test_core` +2（54→56 passed）：`configDialogueAndAgentLinkRoundTrip`（往返/旧形状迁移/退役键/knownKeys）、`settingsDialogAgentPage`（模式下拉+JSON 编辑+DSH 开关+自定义行保存与清洗、未改台词不误清空）。
+- **验证**：全量 Release 编译零错；十一套测试 **56/9/12/11/13/16/12/15/18/9/11** 全绿（0.15.17 断言同步）；离屏截图自检「Agent 联动」页通过；打包自检 **99 PASS**（deploy-next 隔离目录：旧实例运行中锁住 deploy/ exe 与 DLL，新版部署在 `cpp/build/deploy-next`、安装包 `whale-pet-cpp-0.15.17-setup.exe` 108.1 MB、部署 157.7 MB）。
+- **版本/文档**：`4.4.116`→`4.4.117`（C++ `0.15.16`→`0.15.17`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.117。**已知限制**：Claude Code hooks 注入、Cursor transcript 直读、OpenCode SQLite 直读、DSH 插件安装/卸载与端口探活（offline 判定）、交互回写均未移植（config 里 claude/cursor/opencode 开关保留不生效）；呈现只做状态边沿（thinking/start/attention/error/done.success），未做旧版工具级过程汇报/审批提问带工具与问题正文/模型访问与 LLM 错误细分/bridge 安装事件/60s 同文案节流与沉睡恢复细腻逻辑；DshStateConverger 的写者 liveness（retireScope）未接进程探活；旧版「台词模式」相关的事件专属文案编辑网格/模板导出仅以 JSON 编辑框等价替代。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

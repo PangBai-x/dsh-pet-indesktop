@@ -14,6 +14,7 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QFrame>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
@@ -34,12 +35,14 @@
 #include <functional>
 
 #include "core/Chime.h"
+#include "core/AgentLink.h"
 #include "core/CharacterLibrary.h"
 #include "core/DshProtocol.h"
 #include "core/EdgeTts.h"
 #include "core/Festival.h"
 #include "core/HotkeySpec.h"
 #include "core/MenuLayout.h"
+#include "core/PersonaPhrases.h"
 #include "core/Physics.h"
 #include "core/TranslateService.h"
 #include "platform/AutoStart.h"
@@ -264,7 +267,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     for (const QString &label : {QStringLiteral("常规"), QStringLiteral("桌宠行为"),
                                  QStringLiteral("互动"), QStringLiteral("菜单"),
                                  QStringLiteral("DSH 连接"), QStringLiteral("功能"),
-                                 QStringLiteral("更新与关于")})
+                                 QStringLiteral("Agent 联动"), QStringLiteral("更新与关于")})
         m_sidebar->addItem(label);
     sideLayout->addWidget(m_sidebar, 1);  // 列表吃满剩余高度（全部分类可见）
     body->addWidget(sidebarPane);
@@ -1074,6 +1077,85 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
              makeCard(QStringLiteral("主动识屏"), proHost)}));
     }
 
+    // ════ Agent 联动：表达风格（台词模式）+ Agent 联动开关与自定义 Agent（M4-T22）════
+    {
+        // ---- 表达风格 ----
+        QWidget *styleHost = formHost(this);
+        auto *styleForm = new QFormLayout(styleHost);
+        m_dialogueMode = new QComboBox(styleHost);
+        m_dialogueMode->setObjectName(QStringLiteral("dialogueModeSelect"));
+        m_dialogueMode->addItem(QStringLiteral("默认模式"), QStringLiteral("legacy"));
+        m_dialogueMode->addItem(QStringLiteral("鲸鱼娘女仆模式"), QStringLiteral("whale_maid"));
+        m_dialogueMode->addItem(QStringLiteral("自定义台词"), QStringLiteral("custom"));
+        m_dialogueMode->setCurrentIndex(
+            qMax(0, m_dialogueMode->findData(current.dialogueMode)));
+        styleForm->addRow(QStringLiteral("表达风格"), m_dialogueMode);
+        styleForm->addRow(makeHint(QStringLiteral(
+            "控制桌宠 Agent 联动气泡的说话方式：内置「默认模式」与「鲸鱼娘女仆模式」不可编辑；"
+            "选「自定义台词」后使用下面 JSON 里的文案（未填的事件回落默认模式文案）。")));
+        m_dialoguePhrasesEdit = new QPlainTextEdit(styleHost);
+        m_dialoguePhrasesEdit->setObjectName(QStringLiteral("dialoguePhrasesEdit"));
+        m_dialoguePhrasesEdit->setMinimumHeight(130);
+        m_dialoguePhrasesEdit->setPlaceholderText(QStringLiteral(
+            "{ \"global\": { \"thinking\": [\"自定义：{name} 正在思考…\"] }, \"agents\": {} }"));
+        m_dialoguePhrasesInitial =
+            current.dialoguePhrases.isEmpty()
+                ? QString()
+                : QString::fromUtf8(
+                      QJsonDocument(current.dialoguePhrases).toJson(QJsonDocument::Indented));
+        m_dialoguePhrasesEdit->setPlainText(m_dialoguePhrasesInitial);
+        styleForm->addRow(QStringLiteral("自定义台词 JSON"), m_dialoguePhrasesEdit);
+        styleForm->addRow(makeHint(QStringLiteral(
+            "格式：{ \"global\": { \"事件\": [\"文案\"] }, \"agents\": { \"dsh\": { … } } }，"
+            "也兼容旧扁平 { \"事件\": [\"文案\"] }。可用占位符 {name}（Agent 名）/{tool}；"
+            "事件名见旧版台词事件表（thinking/start/done.success/agent.attention/…）。"
+            "每事件最多 8 条、每条 240 字；保存时自动校验并清洗。")));
+
+        // ---- Agent 联动 ----
+        QWidget *linkHost = formHost(this);
+        auto *linkForm = new QFormLayout(linkHost);
+        m_agentDsh = new QCheckBox(QStringLiteral("启用 DSH 联动（监听旧版 DSH 桥接事件）"),
+                                   linkHost);
+        m_agentDsh->setObjectName(QStringLiteral("agentDshCheck"));
+        m_agentDsh->setChecked(agentlink::agentLinkFlag(current.agentLink, QStringLiteral("dsh")));
+        linkForm->addRow(m_agentDsh);
+        linkForm->addRow(makeHint(QStringLiteral(
+            "只读监听本地 JSONL 事件文件（不访问外网）：DSH 读取旧版桥接插件写的 "
+            "%1/dsh*.jsonl；桌宠按事件切换状态并弹对应台词气泡（思考中 / 开始干活 / "
+            "等待确认 / 出错 / 完成）。").arg(QDir::toNativeSeparators(
+            agentlink::bridgeDirFor(userDataDir)))));
+        linkForm->addRow(makeHint(QStringLiteral(
+            "说明：Claude Code / Cursor / OpenCode 的监视器（hooks 注入 / transcript 直读）"
+            "尚未移植，旧配置里的开关会被保留但不生效；自定义 Agent 走统一事件协议，"
+            "现在即可用。")));
+
+        QWidget *agentListHost = formHost(this);
+        m_agentListHost = agentListHost;
+        m_agentListLayout = new QVBoxLayout(agentListHost);
+        m_agentListLayout->setContentsMargins(0, 0, 0, 0);
+        m_agentListLayout->setSpacing(8);
+        for (const agentlink::CustomAgent &agent : agentlink::customAgents(current.agentLink))
+            addAgentRow(agent.key, agent.name, agent.path);
+        auto *addAgentBtn = new QPushButton(QStringLiteral("添加自定义 Agent"), agentListHost);
+        addAgentBtn->setObjectName(QStringLiteral("agentRowAdd"));
+        addAgentBtn->setAutoDefault(false);
+        addAgentBtn->setDefault(false);
+        connect(addAgentBtn, &QPushButton::clicked, this, [this]() {
+            addAgentRow(QString(), QString(), QString());
+        });
+        m_agentListLayout->addWidget(addAgentBtn);
+        linkForm->addRow(makeHint(QStringLiteral(
+            "自定义联动 Agent：只读监听你指定的事件文件（统一协议 JSONL，每行 "
+            "{\"state\":\"working\"} 或 {\"event\":\"PreToolUse\",\"tool\":\"bash\"}）；"
+            "key 为小写字母数字（如 gemini），最多 8 个。")));
+        linkForm->addRow(agentListHost);
+
+        m_pages->addWidget(makePage(
+            QStringLiteral("Agent 联动"),
+            {makeCard(QStringLiteral("表达风格"), styleHost),
+             makeCard(QStringLiteral("Agent 联动"), linkHost)}));
+    }
+
     // ════ 更新与关于 ════
     {
         QWidget *aboutHost = formHost(this);
@@ -1308,6 +1390,61 @@ void SettingsDialog::moveTranslationProvider(const QString &id, int step) {
     rebuildTranslationCards();
 }
 
+void SettingsDialog::addAgentRow(const QString &key, const QString &name, const QString &path) {
+    if (m_agentListLayout == nullptr || m_agentRows.size() >= 8)
+        return;
+    auto *row = new QWidget(m_agentListHost);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(6);
+    auto *keyEdit = new QLineEdit(key, row);
+    keyEdit->setObjectName(QStringLiteral("agentRowKey"));
+    keyEdit->setPlaceholderText(QStringLiteral("key（如 gemini）"));
+    keyEdit->setMaximumWidth(110);
+    auto *nameEdit = new QLineEdit(name, row);
+    nameEdit->setObjectName(QStringLiteral("agentRowName"));
+    nameEdit->setPlaceholderText(QStringLiteral("显示名"));
+    nameEdit->setMaximumWidth(140);
+    auto *pathEdit = new QLineEdit(path, row);
+    pathEdit->setObjectName(QStringLiteral("agentRowPath"));
+    pathEdit->setPlaceholderText(QStringLiteral("事件文件路径（JSONL）"));
+    auto *pickBtn = new QPushButton(QStringLiteral("选文件…"), row);
+    pickBtn->setAutoDefault(false);
+    pickBtn->setDefault(false);
+    auto *removeBtn = new QPushButton(QStringLiteral("移除"), row);
+    removeBtn->setAutoDefault(false);
+    removeBtn->setDefault(false);
+    layout->addWidget(keyEdit);
+    layout->addWidget(nameEdit);
+    layout->addWidget(pathEdit, 1);
+    layout->addWidget(pickBtn);
+    layout->addWidget(removeBtn);
+    connect(pickBtn, &QPushButton::clicked, this, [this, pathEdit]() {
+        const QString picked = QFileDialog::getOpenFileName(
+            this, QStringLiteral("选择自定义 Agent 事件文件"), m_userDataDir,
+            QStringLiteral("JSONL 事件文件 (*.jsonl);;所有文件 (*)"));
+        if (!picked.isEmpty())
+            pathEdit->setText(picked);
+    });
+    connect(removeBtn, &QPushButton::clicked, this, [this, row]() {
+        for (int i = 0; i < m_agentRows.size(); ++i) {
+            if (m_agentRows.at(i).row == row) {
+                m_agentRows.removeAt(i);
+                break;
+            }
+        }
+        row->deleteLater();
+    });
+    AgentRow entry;
+    entry.row = row;
+    entry.key = keyEdit;
+    entry.name = nameEdit;
+    entry.path = pathEdit;
+    m_agentRows.append(entry);
+    // 插在「添加自定义 Agent」按钮前面
+    m_agentListLayout->insertWidget(m_agentListLayout->count() - 1, row);
+}
+
 void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &currentId) {
     // 内置素材库在前（同 id 内置优先）；用户导入的角色包根在后（M4-T10-7）。
     QStringList roots;
@@ -1476,6 +1613,47 @@ void SettingsDialog::accept() {
                 secret::removeSecret(secret::secretRefFor(removedId));
         }
         m_removedTranslationIds.clear();
+    }
+
+    // 表达风格 + 自定义台词（M4-T22）：文本没动就保留原值；改动且非空时校验 JSON。
+    out.dialogueMode = persona::cleanMode(m_dialogueMode->currentData().toString());
+    {
+        const QString text = m_dialoguePhrasesEdit->toPlainText().trimmed();
+        if (text != m_dialoguePhrasesInitial.trimmed()) {
+            if (text.isEmpty()) {
+                out.dialoguePhrases = QJsonObject();
+            } else {
+                QJsonParseError error{};
+                const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &error);
+                if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+                    QMessageBox::warning(
+                        this, QStringLiteral("鲸鱼娘 · 设置"),
+                        QStringLiteral("自定义台词不是有效的 JSON 对象：\n%1")
+                            .arg(error.errorString()));
+                    return;
+                }
+                out.dialoguePhrases = persona::normalizeDialoguePhrases(doc.object());
+                persona::migrateDialoguePhrases(out.dialoguePhrases);
+            }
+        } else {
+            out.dialoguePhrases = m_base.dialoguePhrases;
+        }
+    }
+    // Agent 联动（M4-T22）：保留旧配置其余字段（claude/cursor/opencode 等），
+    // 只更新本页可控项（DSH 开关 + 自定义 Agent 列表），再由清洗器规范化。
+    {
+        QJsonObject link = m_base.agentLink;
+        link.insert(QStringLiteral("dsh"), m_agentDsh->isChecked());
+        QJsonArray agents;
+        for (const AgentRow &row : m_agentRows) {
+            QJsonObject item;
+            item.insert(QStringLiteral("key"), row.key->text().trimmed().toLower());
+            item.insert(QStringLiteral("name"), row.name->text().trimmed());
+            item.insert(QStringLiteral("path"), row.path->text().trimmed());
+            agents.append(item);
+        }
+        link.insert(QStringLiteral("custom_agents"), agents);
+        out.agentLink = agentlink::cleanAgentLink(link);
     }
 
     // 菜单外观 + 菜单编排（M4-T21）：外观按控件收集；布局与默认等价时编辑器返回空=无覆写。

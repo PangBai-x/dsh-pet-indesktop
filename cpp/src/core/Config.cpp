@@ -3,8 +3,10 @@
 #include "core/DshProtocol.h"
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
+#include "core/AgentLink.h"
 #include "core/MemoryTrim.h"
 #include "core/MenuLayout.h"
+#include "core/PersonaPhrases.h"
 #include "core/QuietMode.h"
 #include "core/Weather.h"
 
@@ -29,6 +31,7 @@ QStringList Config::defaultSelfTalkTexts() {
 Config Config::defaults() {
     Config cfg;
     cfg.selfTalkTexts = defaultSelfTalkTexts();
+    cfg.agentLink = agentlink::cleanAgentLink(QJsonObject());
     return cfg;
 }
 
@@ -170,6 +173,10 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("context_menu_layout"),
                 menuLayout.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(menuLayout));
     root.insert(QStringLiteral("context_menu_appearance"), menuAppearance.toJson());
+    // 表达风格 + Agent 联动（M4-T22，旧版同名顶层键；agent_link 只存清洗后的块）。
+    root.insert(QStringLiteral("dialogue_mode"), dialogueMode);
+    root.insert(QStringLiteral("dialogue_phrases"), dialoguePhrases);
+    root.insert(QStringLiteral("agent_link"), agentLink);
     return root;
 }
 
@@ -549,6 +556,12 @@ Config Config::fromJson(const QJsonObject &obj) {
         obj.value(QStringLiteral("context_menu_layout")).toObject());
     cfg.menuAppearance =
         MenuAppearance::fromJson(obj.value(QStringLiteral("context_menu_appearance")));
+    cfg.dialogueMode =
+        persona::cleanMode(obj.value(QStringLiteral("dialogue_mode")).toString());
+    cfg.dialoguePhrases =
+        persona::normalizeDialoguePhrases(obj.value(QStringLiteral("dialogue_phrases")));
+    persona::migrateDialoguePhrases(cfg.dialoguePhrases);
+    cfg.agentLink = agentlink::cleanAgentLink(obj.value(QStringLiteral("agent_link")));
     return cfg;
 }
 

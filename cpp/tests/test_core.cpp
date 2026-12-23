@@ -3,7 +3,10 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QTreeWidget>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -36,7 +39,9 @@
 #include "core/MemoryTrim.h"
 #include "core/Movement.h"
 #include "core/Paths.h"
+#include "core/AgentLink.h"
 #include "core/MenuLayout.h"
+#include "core/PersonaPhrases.h"
 #include "core/MenuAppearance.h"
 #include "core/Physics.h"
 #include "core/QuietMode.h"
@@ -186,6 +191,9 @@ private slots:
     void menuAppearanceCleanAndStyle();
     void configMenuRoundTrip();
     void menuLayoutEditorOperations();
+    // M4-T22 台词模式 + Agent 联动配置/设置页
+    void configDialogueAndAgentLinkRoundTrip();
+    void settingsDialogAgentPage();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1083,7 +1091,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.16"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.17"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3025,6 +3033,133 @@ void TestCore::menuLayoutEditorOperations() {
     QCOMPARE(captured.menuAppearance.theme, QStringLiteral("dark"));
     QCOMPARE(captured.menuAppearance.cornerRadius, 16);
     QVERIFY(captured.menuLayout.isEmpty());  // 未动编辑器 → 不写覆写
+}
+
+void TestCore::configDialogueAndAgentLinkRoundTrip() {
+    pet::Config cfg = pet::Config::defaults();
+    QCOMPARE(cfg.dialogueMode, QStringLiteral("legacy"));
+    QVERIFY(cfg.dialoguePhrases.isEmpty());
+    QVERIFY(!pet::agentlink::agentLinkFlag(cfg.agentLink, QStringLiteral("dsh")));
+    QVERIFY(cfg.agentLink.value(QStringLiteral("custom_agents")).isArray());
+
+    // 改台词 + Agent 联动 → 往返
+    cfg.dialogueMode = QStringLiteral("custom");
+    cfg.dialoguePhrases = pet::persona::normalizeDialoguePhrases(QJsonDocument::fromJson(R"({
+        "global": {"thinking": ["自定义：{name} 想"], "start": ["开工 {name}"]},
+        "agents": {"dsh": {"thinking": ["DSH 专属 {name}"]}}
+    })").object());
+    cfg.agentLink = pet::agentlink::cleanAgentLink(QJsonDocument::fromJson(R"({
+        "dsh": true, "claude": true,
+        "custom_agents": [{"key": "gemini", "name": "Gemini CLI", "path": "~/.gemini/ev.jsonl"}]
+    })").object());
+    const QJsonObject json = cfg.toJson();
+    QCOMPARE(json.value(QStringLiteral("dialogue_mode")).toString(), QStringLiteral("custom"));
+    QVERIFY(json.value(QStringLiteral("dialogue_phrases")).isObject());
+    QVERIFY(json.value(QStringLiteral("agent_link")).isObject());
+    const pet::Config round = pet::Config::fromJson(json);
+    QCOMPARE(round.dialogueMode, QStringLiteral("custom"));
+    QCOMPARE(round.dialoguePhrases.value(QStringLiteral("agents")).toObject()
+                 .value(QStringLiteral("dsh")).toObject()
+                 .value(QStringLiteral("thinking")).toArray().at(0).toString(),
+             QStringLiteral("DSH 专属 {name}"));
+    QVERIFY(pet::agentlink::agentLinkFlag(round.agentLink, QStringLiteral("dsh")));
+    QVERIFY(pet::agentlink::agentLinkFlag(round.agentLink, QStringLiteral("claude")));
+    QCOMPARE(pet::agentlink::customAgents(round.agentLink).size(), 1);
+    QCOMPARE(pet::agentlink::customAgents(round.agentLink).first().key,
+             QStringLiteral("gemini"));
+
+    // 旧形状：扁平台词 + 旧占位符/旧事件键迁移 + 未知风格回落 legacy
+    const QJsonObject legacy = QJsonDocument::fromJson(R"({
+        "dialogue_mode": "neon",
+        "dialogue_phrases": {"rate_limit.one": ["限流 {source}"]},
+        "agent_link": {"sound_enabled": true, "dsh": true, "report_gates": {}}
+    })").object();
+    const pet::Config fromLegacy = pet::Config::fromJson(legacy);
+    QCOMPARE(fromLegacy.dialogueMode, QStringLiteral("legacy"));
+    QCOMPARE(fromLegacy.dialoguePhrases.value(QStringLiteral("model_access.one")).toArray().at(0).toString(),
+             QStringLiteral("限流 {failureType}"));
+    QVERIFY(!fromLegacy.agentLink.contains(QStringLiteral("sound_enabled")));
+    QVERIFY(!fromLegacy.agentLink.contains(QStringLiteral("report_gates")));
+    QVERIFY(pet::agentlink::agentLinkFlag(fromLegacy.agentLink, QStringLiteral("dsh")));
+
+    // 旧 config.json 导入键清单含三键
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("dialogue_mode")));
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("dialogue_phrases")));
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("agent_link")));
+}
+
+void TestCore::settingsDialogAgentPage() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::Config base = pet::Config::defaults();
+    base.agentLink = pet::agentlink::cleanAgentLink(QJsonDocument::fromJson(R"({
+        "dsh": false, "claude": true,
+        "custom_agents": [{"key": "myai", "name": "My AI", "path": "/tmp/a.jsonl"}]
+    })").object());
+    pet::SettingsDialog dialog(
+        pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base);
+
+    auto *modeCombo = dialog.findChild<QComboBox *>(QStringLiteral("dialogueModeSelect"));
+    QVERIFY(modeCombo != nullptr);
+    modeCombo->setCurrentIndex(modeCombo->findData(QStringLiteral("custom")));
+    auto *phrasesEdit =
+        dialog.findChild<QPlainTextEdit *>(QStringLiteral("dialoguePhrasesEdit"));
+    QVERIFY(phrasesEdit != nullptr);
+    phrasesEdit->setPlainText(QStringLiteral(
+        R"({"global": {"thinking": ["自定义 {name} 想"]}, "agents": {}})"));
+    auto *dshCheck = dialog.findChild<QCheckBox *>(QStringLiteral("agentDshCheck"));
+    QVERIFY(dshCheck != nullptr);
+    dshCheck->setChecked(true);
+    // 预置的自定义 Agent 行改名/改 key/改路径
+    auto *keyEdit = dialog.findChild<QLineEdit *>(QStringLiteral("agentRowKey"));
+    auto *nameEdit = dialog.findChild<QLineEdit *>(QStringLiteral("agentRowName"));
+    auto *pathEdit = dialog.findChild<QLineEdit *>(QStringLiteral("agentRowPath"));
+    QVERIFY(keyEdit != nullptr && nameEdit != nullptr && pathEdit != nullptr);
+    keyEdit->setText(QStringLiteral("Gemini"));
+    nameEdit->setText(QStringLiteral("Gemini CLI"));
+    pathEdit->setText(QStringLiteral("~/.gemini/ev.jsonl"));
+
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &cfg) {
+                         captured = cfg;
+                         called = true;
+                     });
+    dialog.accept();
+    QVERIFY(called);
+    QCOMPARE(captured.dialogueMode, QStringLiteral("custom"));
+    QCOMPARE(captured.dialoguePhrases.value(QStringLiteral("global")).toObject()
+                 .value(QStringLiteral("thinking")).toArray().at(0).toString(),
+             QStringLiteral("自定义 {name} 想"));
+    QVERIFY(pet::agentlink::agentLinkFlag(captured.agentLink, QStringLiteral("dsh")));
+    // 旧配置里别的内置开关保留（本页不管 claude/cursor/opencode）
+    QVERIFY(pet::agentlink::agentLinkFlag(captured.agentLink, QStringLiteral("claude")));
+    const QList<pet::agentlink::CustomAgent> agents =
+        pet::agentlink::customAgents(captured.agentLink);
+    QCOMPARE(agents.size(), 1);
+    QCOMPARE(agents.first().key, QStringLiteral("gemini"));  // 清洗器转小写
+    QCOMPARE(agents.first().name, QStringLiteral("Gemini CLI"));
+    QCOMPARE(agents.first().path, QStringLiteral("~/.gemini/ev.jsonl"));
+
+    // 未改台词文本 → 保留原配置不误清空
+    pet::Config base2 = pet::Config::defaults();
+    base2.dialogueMode = QStringLiteral("legacy");
+    base2.dialoguePhrases = pet::persona::normalizeDialoguePhrases(
+        QJsonDocument::fromJson(R"({"global": {"start": ["x"]}})").object());
+    pet::SettingsDialog dialog2(
+        pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), assets, base2);
+    pet::Config captured2;
+    bool called2 = false;
+    QObject::connect(&dialog2, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &cfg) {
+                         captured2 = cfg;
+                         called2 = true;
+                     });
+    dialog2.accept();
+    QVERIFY(called2);
+    QCOMPARE(captured2.dialoguePhrases.value(QStringLiteral("global")).toObject()
+                 .value(QStringLiteral("start")).toArray().at(0).toString(),
+             QStringLiteral("x"));
 }
 
 QTEST_MAIN(TestCore)

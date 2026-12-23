@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.16
+    VERSION 0.15.17
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -153,8 +153,13 @@ add_library(pet_cpp_core STATIC
     src/core/ProactiveScheduler.h
     src/core/QuietMode.cpp
     src/core/QuietMode.h
+    src/core/AgentLink.cpp
+    src/core/AgentLink.h
     src/core/MemoryTrim.cpp
     src/core/MemoryTrim.h
+    src/core/PersonaPhrases.cpp
+    src/core/PersonaPhrases.h
+    src/core/PersonaPresetData.cpp
     src/core/MenuAppearance.cpp
     src/core/MenuAppearance.h
     src/core/MenuLayout.cpp
