@@ -26,7 +26,9 @@ SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppNameEn}.exe
 LicenseFile=..\..\LICENSE
-CloseApplications=yes
+; 桌宠是常驻小工具：不查询 RestartManager（非交互/静默升级时 CloseApplications=yes
+; 会卡在 RmStartSession），冲突文件由 ignoreversion 直接覆盖、重启后自然生效。
+CloseApplications=no
 RestartApplications=no
 
 [Messages]

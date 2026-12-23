@@ -126,6 +126,52 @@ def step_models() -> None:
     print("[package] 模型 SHA256 校验通过：", ", ".join(onnx_files))
 
 
+#: C++ 运行期读取的视频分类（M1/M2a）：待机/走动/转向/点击回应/拖拽/随机动作。
+#: `events` 与 `frameseq/`（旧 Python 帧序列模式，~1.5 GB）C++ 不读，绝不随包。
+CORE_VIDEO_DIRS = ("click", "drag", "idle", "move", "random", "turn")
+CORE_VIDEO_FILES = ("manifest.json", "move_strides.json", "text_clips.json")
+
+
+def step_assets() -> None:
+    """角色素材随包（对齐旧 Python 发布口径）：只带 `pet.catalog.CHARACTERS` 的内置
+    角色的 videos 核心分类 + manifest 文件 + sounds；`frameseq`（旧 Python 帧序列，
+    GB 级）与 `events`/`random` 之外的按需素材不随包。C++ 素材定位首选 exe 旁
+    `assets/`（`Paths.cpp` 第 1 优先级）。"""
+    sys.path.insert(0, str(REPO_ROOT))
+    from pet.catalog import CHARACTERS  # noqa: E402  内置角色清单唯一来源
+
+    assets_root = DEPLOY / "assets"
+    if assets_root.exists():
+        shutil.rmtree(assets_root)
+    for name in CHARACTERS:
+        src = REPO_ROOT / "assets" / "characters" / name / "videos"
+        dst = assets_root / "characters" / name / "videos"
+        if not src.exists():
+            die(f"内置角色素材缺失：{src}")
+        for sub in CORE_VIDEO_DIRS:
+            s = src / sub
+            if s.is_dir():
+                shutil.copytree(s, dst / sub)
+        for fname in CORE_VIDEO_FILES:
+            s = src / fname
+            if s.exists():
+                shutil.copy2(s, dst / fname)
+        got = sum(f.stat().st_size for f in dst.rglob("*") if f.is_file())
+        if got < (1 << 20):
+            die(f"角色 {name} 随包素材异常偏小（{got} 字节），核对 videos 目录")
+        print(f"[package] 素材随包：characters/{name}/videos（{got / (1 << 20):.1f} MB，"
+              f"{'/'.join(CORE_VIDEO_DIRS)}）")
+    sounds = REPO_ROOT / "assets" / "sounds"
+    if sounds.is_dir():
+        shutil.copytree(sounds, assets_root / "sounds")
+    for fname in ("icon.ico",):
+        icon = REPO_ROOT / "assets" / fname
+        if icon.exists():
+            shutil.copy2(icon, assets_root / fname)
+    total = sum(f.stat().st_size for f in assets_root.rglob("*") if f.is_file())
+    print(f"[package] 素材合计 {total / (1 << 20):.1f} MB → deploy/assets/")
+
+
 def step_selftest() -> None:
     exe = DEPLOY / "whale-pet-cpp.exe"
     import tempfile
@@ -171,6 +217,7 @@ def main() -> None:
     step_windeployqt(args.qt_bin)
     step_files(args.ffmpeg_root, args.onnx_license_dir)
     step_models()
+    step_assets()
     step_selftest()
     if not args.skip_installer:
         out = step_installer(args.iscc, version)

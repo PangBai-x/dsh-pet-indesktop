@@ -17,6 +17,8 @@ T9-1 落地：**一条命令的 Windows 打包链**——`python cpp/scripts/pac
 | 3 | 许可随包（红线 9） | `FFmpeg-LICENSE.txt`（LGPL-3.0-or-later）、`ONNXRuntime-LICENSE.txt` + `ONNXRuntime-ThirdPartyNotices.txt`（MIT）、`THIRD_PARTY_NOTICES.md`（仓库根，含 §10 ONNXRuntime）全部进入部署目录与安装包 |
 | 4 | Inno 模板 `cpp/packaging/whale-pet-cpp.iss` | UTF-8 BOM；AppId 固定 GUID；**按用户安装**（`PrivilegesRequired=lowest`，`{localappdata}\Programs\whale-pet-cpp`，不需要管理员）；License 页显示仓库 `LICENSE`（AGPL-3.0-or-later）；开始菜单快捷方式 + 卸载项；`lzma2/max` 固实压缩；`CloseApplications=yes`（升级时提示关运行中的桌宠）；版本经 `/DMyAppVersion` 注入（脚本从 CMake 读取），模板零版本改动 |
 | 5 | 自检门禁 | 打包中途先在部署目录跑真实平台 `--self-test`（99 PASS / exit 0 才出安装包）；安装包输出名 `whale-pet-cpp-<ver>-setup.exe` |
+| 6 | **素材随包（同轮补充）** | `pet.catalog.CHARACTERS`（= dafeiyu）的 `videos/` 核心六类（click/drag/idle/move/random/turn）+ `manifest.json` / `move_strides.json` / `text_clips.json` + `assets/sounds/` + `assets/icon.ico` 随包到 exe 旁 `assets/`（`Paths.cpp` 第 1 优先级）；**`frameseq/`（旧 Python 帧序列，约 1.5 GB）与 `events/` C++ 不读，绝不随包**——这是 4.4.80「包体回落只打内置角色」以来口径的 C++ 版延续 |
+| 7 | **静默安装修正（同轮补充）** | `CloseApplications=yes` 在非交互会话卡死（Inno 的 RestartManager 查询阻塞，日志都不落）→ 改 `CloseApplications=no`（桌宠常驻小工具，冲突文件由 `ignoreversion` 覆盖）；修后静默安装 7.8 s |
 
 **红线 / 不变量**：
 
@@ -57,16 +59,17 @@ T9-1 落地：**一条命令的 Windows 打包链**——`python cpp/scripts/pac
   - FFmpeg 5 DLL ≈ **126 MB**：`avcodec-62.dll` **89.9 MB** / `avformat-62.dll` 19.0 MB / `swscale-9.dll` 12.4 MB / `avutil-60.dll` 2.9 MB / `swresample-6.dll` ≈ 1.7 MB；
   - `onnxruntime.dll` 19.6 MB（+ providers_shared）；Qt 6 件套 ≈ 29 MB；模型 31 MB；主程序 1.2 MB。
   - **瘦身边际**：本仓只用到 matroska demux + VP9 解码（webm alpha）+ mp3/wav 解码（TTS/音效）+ swscale（YUV→RGBA）。**自编译裁剪 FFmpeg**（`--enable-decoder=vp9,mp3float,pcm_*` + `--enable-demuxer=matroska,wav,mp3` + 最小 swscale）预计 FFmpeg 126 → **20–30 MB**（净省约 95–100 MB，安装包估计再降 30–35 MB）；需要 MSYS2/nasm 构建环境与解码回归（webm alpha / mp3 / wav 三链）。**换 libvpx 直连**需自写 EBML demux，风险高不推荐。ONNXRuntime CPU-only 19.6 MB 已是官方最小形态，暂不动。
-  - lzma2/max 实测压缩比：208.5 MB → **78.5 MB 安装包**（约 2.66:1），分发体积已可接受，自编译收益主要是安装后磁盘占用。
+  - lzma2/max 实测：258.2 MB → **127.6 MB 安装包**（约 2.02:1；webm/模型已高熵，压缩增益有限），自编译收益主要是安装后磁盘占用。
 
 ## 五、实机运行记录
 
 | # | 项 | 结果 |
 |---|---|---|
 | 1 | 打包链端到端 | `python cpp/scripts/package_windows.py` 一条命令完成：模型 SHA256 逐行复核通过、部署自检 **99 PASS（exit 0，真实平台）**、ISCC 编译成功（37.7 s） |
-| 2 | 安装包产物 | `cpp/build/package/whale-pet-cpp-0.12.0-setup.exe` **78.5 MB**；部署目录合计 **208.5 MB**（179 → 208.5，+模型 31 MB 与 THIRD_PARTY_NOTICES.md） |
+| 2 | 安装包产物 | `cpp/build/package/whale-pet-cpp-0.12.0-setup.exe` **127.6 MB**；部署目录合计 **258.2 MB**（含模型 31 MB、素材 49.7 MB 与许可文件） |
 | 3 | 模型随包验证 | `deploy/resources/rapidocr_models/` 3 onnx + SHA256SUMS + 模型许可齐备；部署自检的 OCR 项从 exe 旁首选位加载（不再走向上回退） |
-| 4 | 测试基线 | 六套 Qt Test **37/8/12/11/13/11 passed**（client-version 0.12.0 断言同步）；ruff 净 |
+| 4 | **安装生命周期实测（同轮补充）** | `/VERYSILENT` 静默安装 **7.8 s** → 安装位 263 MB（assets/resources/许可齐备）→ **安装位自检 99 PASS / exit 0**（素材与模型全部从 exe 旁解析）→ `unins000.exe /VERYSILENT` 静默卸载 exit 0 → 安装目录整体清空；另记录 `CloseApplications=yes` 卡死根因（见能力 7） |
+| 5 | 测试基线 | 六套 Qt Test **37/8/12/11/13/11 passed**（client-version 0.12.0 断言同步）；ruff 净 |
 
 ## 六、测试与验证
 
@@ -83,7 +86,7 @@ T9-1 落地：**一条命令的 Windows 打包链**——`python cpp/scripts/pac
 
 - **T9-2 瘦身**：自编译裁剪 FFmpeg（预计 126 → 20–30 MB）需 MSYS2/nasm 环境与三链解码回归；ONNXRuntime 暂不动（官方 CPU-only 已最小）。
 - **T9-3 Linux / macOS**：打包脚本与安装包只覆盖 Windows；Linux（AppImage/deb）与 macOS（app bundle）待 Linux/macOS 平台层真实实现（ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap）落地后推进；CI 自动构建同样待 T9-3。
-- **真机余项**：安装包在本机的真实安装/卸载/升级（`CloseApplications` 提示）与开机自启未实测（不打包发版口径下由用户验收时确认）；M3b/M3c 真机人感确认项不变。
+- **真机余项**：安装包升级链（旧版本覆盖安装）未实测（当前仅单版本）；图形界面安装/卸载向导未人工走查（静默链路已验）；M3b/M3c 真机人感确认项不变。
 
 ## 八、风险与回滚
 

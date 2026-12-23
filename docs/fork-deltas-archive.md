@@ -1862,7 +1862,8 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **瘦身体积账（T9-2 评估输入）**：FFmpeg 5 DLL ≈126 MB（avcodec-62 **89.9** / avformat 19.0 / swscale 12.4 / avutil 2.9 / swresample 1.7）、onnxruntime 19.6、Qt 件套 ≈29、模型 31、主程序 1.2；自编译裁剪 FFmpeg（matroska+vp9+mp3/wav+最小 swscale）预计 126 → 20-30 MB（净省约 95-100 MB），换 libvpx 直连需自写 EBML demux 不推荐，ONNXRuntime CPU-only 已官方最小暂不动。
 - **验证**：打包链端到端一次通过（模型 SHA256 复核 + 部署自检 99 PASS + ISCC 37.7 s）；六套 Qt Test 37/8/12/11/13/11 passed（client-version 0.12.0 断言同步）；ruff 净；Python 全量并行全绿（见台账 INDEX 刷新段）。
 - **版本/文档**：`4.4.96`→`4.4.97`（C++ `0.11.0`→`0.12.0`；**首次产出 C++ 安装包但不发布 Release**）；新增 `docs/PR-REPORT-CPP-REWRITE-M4-T9-1-4.4.97-2026-12-23.md`（登记 INDEX）、cpp/README 打包一节与路线图拆 T9-1 ✅ / T9-2 / T9-3 待做、AGENTS 快照 4.4.97。
-- **遗留**：T9-2 自编译 FFmpeg 瘦身（需 MSYS2/nasm + 三链解码回归）；T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现）；安装包真机安装/卸载/升级未实测；M3b/M3c 真机人感确认项不变。
+- **同轮补充（素材随包 + 静默安装修正）**：① 首版安装包漏带 `assets/`（装位自检 86 PASS、素材 13 项 FAIL——装好的桌宠没动画）→ 打包脚本补 `step_assets()`：`pet.catalog.CHARACTERS`（dafeiyu）的 videos 核心六类 + manifest 文件 + `assets/sounds/` + `icon.ico` 随包 exe 旁（**frameseq ~1.5 GB 与 events C++ 不读，不随包**，延续 4.4.80 只打内置角色口径）；② `CloseApplications=yes` 在非交互会话卡死（RestartManager 阻塞、日志都不落）→ 改 `CloseApplications=no`（ISCC 6.7.3 无 ForceCloseApplications 指令，弃用）；③ 安装生命周期实测：静默安装 **7.8 s** → 装位 263 MB → 装位自检 **99 PASS** → 静默卸载目录清空；产物更新为安装包 **127.6 MB** / 部署 **258.2 MB**（lzma2 ≈2.02:1）。版本不变（T9-1 收尾，同 4.4.97）。
+- **遗留**：T9-2 自编译 FFmpeg 瘦身（需 MSYS2/nasm + 三链解码回归）；T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现）；安装包升级链未实测；M3b/M3c 真机人感确认项不变。
 ## ▌语音与视觉（桌宠 + 插件）
 
 
