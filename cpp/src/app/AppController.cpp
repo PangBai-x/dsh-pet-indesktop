@@ -2410,7 +2410,7 @@ void AppController::startRecording() {
                    ? QStringLiteral("正在录音…点麦克风结束并转写，✕ 取消")
                    : QStringLiteral("正在录音…再按录音键取消 / 按发送键结束并发送"),
                true);
-    m_recordTimer->start(qRound(voiceinput::kMaxRecordSeconds * 1000.0));
+    m_recordTimer->start(m_config.config().voiceInputMaxSeconds * 1000);
     qInfo() << "语音输入：开始录音";
 }
 
@@ -2440,7 +2440,7 @@ void AppController::onRecordLimit() {
     m_voiceState.reset(QStringLiteral("idle"));
     releaseBubbleHold();
     showBubble(QStringLiteral("⏱ 已到录音上限（%1 秒），本次录音已取消丢弃")
-                   .arg(int(voiceinput::kMaxRecordSeconds)));
+                   .arg(m_config.config().voiceInputMaxSeconds));
     qInfo() << "语音输入：到录音上限，取消丢弃";
 }
 

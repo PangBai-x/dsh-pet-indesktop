@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.152` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.153` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T57) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T58) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.153: C++ M4-T58 - configurable voice input max seconds (user: 继续; gap list item 7; item 6 voice engine dropdown verified obsolete: legacy 4.4.64 keeps only edge in settings, C++ DSH-first+Edge-fallback chain already covers): Config voiceInputMaxSeconds (voice_input_max_seconds, 10-240, default 60) + legacy import; AppController startRecording timer / onRecordLimit message use config; SettingsDialog voiceMaxSecondsSpin (10-240) + SettingsSearch aliases 录音上限/录音时长; test_core +1 voiceInputMaxSecondsSetting (91 passed, eleven suites 91/9/12/11/13/16/12/15/21/9/11, 0.15.53 assert); deploy self-test 99 PASS; known limits: applies to next recording; real-device timeout unverified; see ledger R32 T58;
   (a000000000) 4.4.152: C++ M4-T57 - DSH bridge plugin one-click install/uninstall (user: 继续; gap list item 4): new core/DshBridge.{h,cpp} (pnpm_bin/DSH_PNPM_BIN/PATH discovery, realProfiles, ensureProfile 3-file, installBridge pnpm add + bundles, uninstallBridge pnpm remove or pure-JSON backup+cleanup+junction removal, staleLinks/refreshStaleLinks, injectable Runner) + Config pnpmBin + legacy whitelist + package_windows.py ships integrations/dsh-pet-bridge (70KB); AppController onDshBridgeToggle (legacy authorization dialog, background install/uninstall, rollback on refuse/fail, startup stale-link check); SettingsDialog pnpmBinEdit + syncDshBridgeCheck; test_core +1 dshBridgeInstallAndUninstall (90 passed, eleven suites 90/9/12/11/13/16/12/15/21/9/11, 0.15.52 assert); deploy self-test 99 PASS; known limits: no auto-repair of broken dependency specs, no multi-instance shared-plugin check, real-device DSH unverified; see ledger R32 T57;
   (a000000000) 4.4.151: C++ M4-T56 - bubble style presets (user: 逐个开始吧; gap list item 3): new core/BubbleStyle.{h,cpp} (5 presets classic_top/paper_left/glass_right/soft_blue_top/breath_bubble + cleanStyle + bubbleRectForAnchor) + Config selfTalkBubbleStyle (self_talk_bubble_style, default classic_top) + legacy import whitelist; SpeechBubble setStyleId/setAnchorRect + preset surface/border/radius/shadow/breath organic shape + tail offset; PetWindow syncs anchor rect (frameGeometry) and style; SettingsDialog 「显示」 bubble scheme combo; test_core +1 bubbleStylePresetsAndConfig (89 passed, eleven suites 89/9/12/11/13/16/12/15/21/9/11, 0.15.51 assert); deploy self-test 99 PASS; known limits: breath bubble approximates organic ellipse, real-device visual unverified; see ledger R32 T56;
   (a000000000) 4.4.150: C++ M4-T55 - chat window pin / follow / mic / retry (user: 逐个开始吧; gap list item 2, corrected: legacy hides session CRUD under DSH projection): Config chatAlwaysOnTop + chatFollowPet (chat_always_on_top / chat_follow_pet) + legacy import; ChatWindow pin/follow checkable tool buttons, input-bar mic button (3 states), error retry button; PetWindow::moved signal; AppController persistence + onChatMicToggle (reuses global recorder/STT, dictation fills input without auto-send) + last-send cache for retry; test_core +1 chatWindowPinFollowMicAndRetry (88 passed, eleven suites 88/9/12/11/13/16/12/15/21/9/11, 0.15.50 assert); deploy self-test 99 PASS; known limits: mic shares global recorder lock, STT via DSH, real-device pin/follow unverified; see ledger R32 T55;

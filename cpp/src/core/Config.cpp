@@ -159,6 +159,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("self_talk_bubble_style"),
                 bubblestyle::cleanStyle(selfTalkBubbleStyle));
     root.insert(QStringLiteral("pnpm_bin"), pnpmBin);
+    root.insert(QStringLiteral("voice_input_max_seconds"),
+                qBound(10, voiceInputMaxSeconds, 240));
     // 对话窗背景（M4-T32）：主键沿用旧版肥鱼版 DeepSeek 的 modern_* 前缀。
     root.insert(QStringLiteral("modern_chat_background"), chatBackground);
     root.insert(QStringLiteral("modern_chat_background_opacity"), chatBackgroundOpacity);
@@ -603,6 +605,8 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.selfTalkBubbleStyle =
         bubblestyle::cleanStyle(obj.value(QStringLiteral("self_talk_bubble_style")).toString());
     cfg.pnpmBin = obj.value(QStringLiteral("pnpm_bin")).toString().trimmed();
+    cfg.voiceInputMaxSeconds =
+        qBound(10, intOr(obj.value(QStringLiteral("voice_input_max_seconds")), 60), 240);
     cfg.chatReplyVoiceVolume =
         qBound(0, intOr(obj.value(QStringLiteral("chat_reply_voice_volume")), 100), 100);
     {

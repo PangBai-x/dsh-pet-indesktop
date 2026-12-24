@@ -229,6 +229,9 @@ struct Config {
 
     /// 手动指定 pnpm 入口（旧版键 `pnpm_bin`，空 = 自动发现 / DSH_PNPM_BIN）。
     QString pnpmBin;
+
+    /// 录音上限秒数（旧版键 `voice_input_max_seconds`，10–240，默认 60）。
+    int voiceInputMaxSeconds = 60;
     /// 朗读音量（0-100，默认 100；M3b 新增键 `chat_reply_voice_volume`）。
     int chatReplyVoiceVolume = 100;
     /// 本地 edge 兜底（M3b-2）：音色 / 语速 / 音调（键名沿用旧 Python `voice_chime_*`）。

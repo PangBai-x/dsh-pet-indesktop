@@ -149,6 +149,7 @@ private:
     QString m_dialoguePhrasesInitial;
     QCheckBox *m_agentDsh = nullptr;
     QLineEdit *m_pnpmBin = nullptr;
+    QSpinBox *m_voiceMaxSeconds = nullptr;
     QCheckBox *m_agentClaude = nullptr;
     QCheckBox *m_agentCursor = nullptr;
     QCheckBox *m_agentOpenCode = nullptr;

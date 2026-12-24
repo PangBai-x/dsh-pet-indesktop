@@ -93,6 +93,7 @@ QStringList knownKeys() {
         QStringLiteral("chat_follow_pet"),
         QStringLiteral("self_talk_bubble_style"),
         QStringLiteral("pnpm_bin"),
+        QStringLiteral("voice_input_max_seconds"),
         QStringLiteral("feature_activation"),
         QStringLiteral("network_info_menu_enabled"),
         QStringLiteral("character_profiles"),

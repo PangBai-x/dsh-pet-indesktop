@@ -332,6 +332,7 @@ private slots:
     void chatWindowPinFollowMicAndRetry();
     void bubbleStylePresetsAndConfig();
     void dshBridgeInstallAndUninstall();
+    void voiceInputMaxSecondsSetting();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1249,7 +1250,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.52"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.53"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7739,6 +7740,48 @@ void TestCore::dshBridgeInstallAndUninstall() {
     dialog.syncDshBridgeCheck(true);
     auto *dshCheck = dialog.findChild<QCheckBox *>(QStringLiteral("agentDshCheck"));
     QVERIFY(dshCheck != nullptr && dshCheck->isChecked());
+}
+
+void TestCore::voiceInputMaxSecondsSetting() {
+    using namespace pet;
+    Config cfg;
+    QCOMPARE(cfg.voiceInputMaxSeconds, 60);
+    cfg.voiceInputMaxSeconds = 180;
+    QCOMPARE(Config::fromJson(cfg.toJson()).voiceInputMaxSeconds, 180);
+    QJsonObject dirty;
+    dirty.insert(QStringLiteral("voice_input_max_seconds"), 5);
+    QCOMPARE(Config::fromJson(dirty).voiceInputMaxSeconds, 10);
+    dirty.insert(QStringLiteral("voice_input_max_seconds"), 999);
+    QCOMPARE(Config::fromJson(dirty).voiceInputMaxSeconds, 240);
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("voice_input_max_seconds"), 120);
+    int imported = 0, ignored = 0;
+    QCOMPARE(pet::legacy::importConfig(legacy, &imported, &ignored).voiceInputMaxSeconds, 120);
+    QCOMPARE(imported, 1);
+
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT))
+                               .filePath(QStringLiteral("assets"));
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          assets, cfg);
+    auto *spin = dialog.findChild<QSpinBox *>(QStringLiteral("voiceMaxSecondsSpin"));
+    QVERIFY(spin != nullptr);
+    QCOMPARE(spin->minimum(), 10);
+    QCOMPARE(spin->maximum(), 240);
+    QCOMPARE(spin->value(), 180);
+    spin->setValue(90);
+    Config captured;
+    bool applied = false;
+    QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                     [&](const Config &c) { captured = c; applied = true; });
+    dialog.accept();
+    QVERIFY(applied);
+    QCOMPARE(captured.voiceInputMaxSeconds, 90);
+
+    // 搜索别名命中控件 key
+    const QList<settingssearch::Entry> entries{
+        {QStringLiteral("voiceMaxSecondsSpin"), QStringLiteral("录音上限")}};
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("录音上限")),
+             (QStringList{QStringLiteral("voiceMaxSecondsSpin")}));
 }
 
 QTEST_MAIN(TestCore)

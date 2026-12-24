@@ -12,6 +12,8 @@ const QList<QPair<QString, QStringList>> &aliases()
         {QStringLiteral("壁纸"), {QStringLiteral("chatBg"), QStringLiteral("chat_background")}},
         {QStringLiteral("快捷键"), {QStringLiteral("hotkey"), QStringLiteral("lookScreen")}},
         {QStringLiteral("热键"), {QStringLiteral("hotkey"), QStringLiteral("lookScreen")}},
+        {QStringLiteral("录音上限"), {QStringLiteral("voiceMaxSeconds")}},
+        {QStringLiteral("录音时长"), {QStringLiteral("voiceMaxSeconds")}},
         {QStringLiteral("副屏"), {QStringLiteral("crossScreen"), QStringLiteral("allow_cross_screen")}},
         {QStringLiteral("多屏"), {QStringLiteral("crossScreen"), QStringLiteral("allow_cross_screen")}},
         {QStringLiteral("tts"), {QStringLiteral("edgeTts"), QStringLiteral("voice")}},

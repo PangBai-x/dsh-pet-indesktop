@@ -895,6 +895,14 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_hotkeyVoiceSend = addHotkeyRow(QStringLiteral("voice_send"), current.hotkeyVoiceSend);
         m_hotkeyVoiceCapture =
             addHotkeyRow(QStringLiteral("voice_capture_send"), current.hotkeyVoiceCapture);
+        m_voiceMaxSeconds = new QSpinBox(hotkeyHost);
+        m_voiceMaxSeconds->setObjectName(QStringLiteral("voiceMaxSecondsSpin"));
+        m_voiceMaxSeconds->setRange(10, 240);
+        m_voiceMaxSeconds->setSingleStep(10);
+        m_voiceMaxSeconds->setSuffix(QStringLiteral(" 秒"));
+        m_voiceMaxSeconds->setToolTip(QStringLiteral("录音到上限会自动取消并丢弃本次录音（10–240 秒）"));
+        m_voiceMaxSeconds->setValue(qBound(10, current.voiceInputMaxSeconds, 240));
+        hotkeyForm->addRow(QStringLiteral("录音上限"), m_voiceMaxSeconds);
 
         m_pages->addWidget(makePage(
             QStringLiteral("互动"),
@@ -2665,6 +2673,7 @@ void SettingsDialog::accept() {
     }
     out.featureActivation = featureactivation::makeActivationBlock(enabledFeatures);
     out.pnpmBin = m_pnpmBin->text().trimmed();
+    out.voiceInputMaxSeconds = qBound(10, m_voiceMaxSeconds->value(), 240);
     out.edgeProbeEnabled = m_edgeProbe->isChecked();
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
