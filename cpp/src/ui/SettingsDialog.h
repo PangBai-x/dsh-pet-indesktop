@@ -242,6 +242,10 @@ private:
     // 动画速率 / 大小 / 拖拽输入开关（M4-T23，旧版键 playback_speed / scale /
     // lock_position / shift_drag / drop_gravity / slingshot_enabled）
     QComboBox *m_playbackSpeed = nullptr;
+    // 动画间隔与闲置省电降帧（M4-T49，旧版 animation_gap_seconds / idle_low_fps_*）
+    QDoubleSpinBox *m_animationGap = nullptr;
+    QCheckBox *m_idleLowFpsCheck = nullptr;
+    QDoubleSpinBox *m_idleLowFpsThreshold = nullptr;
     QComboBox *m_petScale = nullptr;
     QCheckBox *m_lockPosition = nullptr;
     QCheckBox *m_shiftDrag = nullptr;

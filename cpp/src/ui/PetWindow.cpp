@@ -418,6 +418,7 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
       m_userDataDir(userDataDir),
       m_player(new ClipPlayer(this)),
       m_idleTimer(new QTimer(this)),
+      m_lowFpsTimer(new QTimer(this)),
       m_selfTalkTimer(new QTimer(this)),
       m_physicsTimer(new QTimer(this)),
       m_probeTimer(new QTimer(this)) {
@@ -433,8 +434,11 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     setWindowTitle(QStringLiteral("鲸鱼娘 · C++"));
 
     m_clock.start();
+    m_lastInteractionSec = nowSeconds();
 
     m_idleTimer->setSingleShot(true);
+    m_lowFpsTimer->setInterval(1000);  // 每秒判定一次闲置降帧
+    connect(m_lowFpsTimer, &QTimer::timeout, this, &PetWindow::onLowFpsTick);
     m_selfTalkTimer->setSingleShot(true);
     m_physicsTimer->setTimerType(Qt::PreciseTimer);
     connect(m_idleTimer, &QTimer::timeout, this, &PetWindow::onIdleRollTimeout);
@@ -467,6 +471,7 @@ PetWindow::~PetWindow() {
 
 void PetWindow::shutdown() {
     m_idleTimer->stop();
+    m_lowFpsTimer->stop();
     m_selfTalkTimer->stop();
     m_physicsTimer->stop();
     if (m_probeTimer != nullptr)
@@ -491,6 +496,17 @@ void PetWindow::applyConfig(const Config &cfg) {
         m_bubble->setTextScalePercent(cfg.bubbleTextScale);
     // 动画播放速率（M4-T23，旧版 playback_speed）：实时作用于解码帧间隔。
     m_player->setSpeed(cfg.playbackSpeed);
+    // 动画间隔与闲置省电降帧（M4-T49）：改配置视为一次交互，立即恢复全帧率。
+    m_animationGapSeconds = qBound(0.0, cfg.animationGapSeconds, 3600.0);
+    m_idleLowFpsEnabled = cfg.idleLowFpsEnabled;
+    m_idleLowFpsThreshold = qBound(1.0, cfg.idleLowFpsThreshold, 3600.0);
+    noteInteraction();
+    if (m_idleLowFpsEnabled && isVisible()) {
+        if (!m_lowFpsTimer->isActive())
+            m_lowFpsTimer->start();
+    } else {
+        m_lowFpsTimer->stop();
+    }
     // 显示大小（M4-T23，旧版 scale）：脚底锚定重排窗口尺寸。
     setPetScale(qIsFinite(cfg.scale) && cfg.scale > 0.0
                     ? qBound(0.1, cfg.scale, 4.0)
@@ -797,6 +813,12 @@ void PetWindow::onIdleRollTimeout() {
     if (m_edgeProbe.active()) {
         // 边缘探头会话期间不掷骰（旧版行为门禁：等点击拉直或拖走）。
         scheduleIdleRoll(1000);
+        return;
+    }
+    if (m_gapStartedAt >= 0.0) {
+        // 动画间隔到点：退出氛围步，恢复常规待机掷骰链。
+        m_gapStartedAt = -1.0;
+        playIdle();
         return;
     }
     rollNextAction();
@@ -1129,13 +1151,33 @@ void PetWindow::onClipFrame(const QImage &frame) {
             finishMove();
     }
     m_frame = frame;
+    // 闲置省电降帧（M4-T49）：隔帧呈现（24fps→12fps），但 Move 位置推进与帧计数
+    // 照常每帧走，避免降帧改变走动距离/时长；任何交互立即恢复全帧率。
+    if (m_lowFpsActive) {
+        m_lowFpsSkipNext = !m_lowFpsSkipNext;
+        if (!m_lowFpsSkipNext)
+            return;
+    } else {
+        m_lowFpsSkipNext = false;
+    }
     update();
 }
 
 void PetWindow::onClipFinished() {
+    // 动画间隔氛围步播完（M4-T49）：间隔未到就续播下一段氛围步，到点回待机掷骰链。
+    if (m_gapStartedAt >= 0.0 && m_mode == Mode::Idle) {
+        if ((nowSeconds() - m_gapStartedAt) < m_animationGapSeconds && playGapStep())
+            return;
+        m_gapStartedAt = -1.0;
+        playIdle();
+        return;
+    }
     if (m_mode == Mode::Click) {
         m_mode = Mode::Idle;
-        playIdle();
+        if (m_animationGapSeconds > 0.0)
+            startAnimationGap();
+        else
+            playIdle();
         if (!m_clickBubbleActive || m_bubble == nullptr || !m_bubble->isVisible())
             m_clickReactionActive = false;
         return;
@@ -1153,19 +1195,28 @@ void PetWindow::onClipFinished() {
                                                       : QStringLiteral("left");
         update();
         emit facingChanged(m_facing);
-        playIdle();
+        if (m_animationGapSeconds > 0.0)
+            startAnimationGap();
+        else
+            playIdle();
         return;
     }
     if (m_mode == Mode::Action) {
-        playIdle();
+        if (m_animationGapSeconds > 0.0)
+            startAnimationGap();
+        else
+            playIdle();
         return;
     }
     if (m_mode == Mode::Move) {
         // 循环素材正常不会 finished；万一一次性播完也收口到目标。
-        if (m_movePlan.active)
+        if (m_movePlan.active) {
             finishMove();
-        else
+        } else if (m_animationGapSeconds > 0.0) {
+            startAnimationGap();
+        } else {
             playIdle();
+        }
     }
 }
 
@@ -1418,6 +1469,60 @@ double PetWindow::nowSeconds() const {
     return static_cast<double>(m_clock.nsecsElapsed()) / 1e9;
 }
 
+void PetWindow::noteInteraction() {
+    m_lastInteractionSec = nowSeconds();
+    // 任何交互立即恢复全帧率，并打断动画间隔的氛围步（旧版 _cancel_animation_gap）。
+    m_lowFpsActive = false;
+    m_lowFpsSkipNext = false;
+    m_gapStartedAt = -1.0;
+}
+
+void PetWindow::onLowFpsTick() {
+    if (!m_idleLowFpsEnabled || !isVisible() || m_dragging) {
+        m_lowFpsActive = false;
+        m_lowFpsSkipNext = false;
+        return;
+    }
+    const bool idle = (nowSeconds() - m_lastInteractionSec) >= m_idleLowFpsThreshold;
+    m_lowFpsActive = idle;
+    if (!idle)
+        m_lowFpsSkipNext = false;
+}
+
+bool PetWindow::playGapStep() {
+    // 氛围步池 = 待机 + 转向，滤掉与移动素材同名者（旧版 _gap_pool）。
+    QList<CharacterClip> pool;
+    if (!m_library.idleClip().path.isEmpty())
+        pool.append(m_library.idleClip());
+    QStringList moveNames;
+    for (const CharacterClip &c : m_library.moveClips())
+        moveNames.append(c.name);
+    for (const CharacterClip &c : m_library.turnClips()) {
+        if (!moveNames.contains(c.name))
+            pool.append(c);
+    }
+    if (pool.isEmpty())
+        return false;
+    const CharacterClip step = pickClip(pool, m_lastAnim);
+    if (!playClip(step.path, /*loop=*/false, Mode::Idle))
+        return false;
+    m_mode = Mode::Idle;
+    m_lastAnim = step.name;
+    // 间隔期间不掷骰：用 idleTimer 在间隔结束再收口（氛围步播完由 onClipFinished 续播）。
+    scheduleIdleRoll(static_cast<int>(m_animationGapSeconds * 1000.0));
+    return true;
+}
+
+void PetWindow::startAnimationGap() {
+    if (m_animationGapSeconds <= 0.0 || m_dragging)
+        return;
+    m_gapStartedAt = nowSeconds();
+    if (!playGapStep()) {
+        m_gapStartedAt = -1.0;
+        playIdle();
+    }
+}
+
 void PetWindow::startThrow(double vx, double vy) {
     if (m_edgeProbe.onThrow(nowSeconds()))
         applyProbePose();  // 抛掷取消探头并 arm 5s 重进倒计时（M4-T28）
@@ -1611,6 +1716,7 @@ void PetWindow::onPhysicsTick() {
 }
 
 void PetWindow::mousePressEvent(QMouseEvent *event) {
+    noteInteraction();
     if (event->button() == Qt::RightButton) {
         // 弹弓瞄准（M4-T10-4）：瞄准中再点右键=取消并就地恢复拖拽；拖拽中
         // 右键=进瞄准（角色定锚不动）。两种情况都不弹菜单。
@@ -1666,6 +1772,8 @@ void PetWindow::mousePressEvent(QMouseEvent *event) {
 }
 
 void PetWindow::mouseMoveEvent(QMouseEvent *event) {
+    if (event->buttons() != Qt::NoButton)
+        noteInteraction();  // 拖动中持续记交互
     if (m_slingAiming) {
         // 瞄准中：只更新拉拽，角色定锚不动（drag 无限质量语义）。
         updateSlingshotPull(event->globalPosition().toPoint());
@@ -1728,6 +1836,7 @@ void PetWindow::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
+    noteInteraction();
     if (event->button() == Qt::LeftButton && m_slingAiming) {
         // 瞄准中松左键=发射（拉拽不足最小距离时 fireSlingshot 内部按取消处理）。
         fireSlingshot();
@@ -1812,6 +1921,7 @@ void PetWindow::contextMenuEvent(QContextMenuEvent *event) {
 }
 
 void PetWindow::keyPressEvent(QKeyEvent *event) {
+    noteInteraction();
     if (event->key() == Qt::Key_Escape && m_slingAiming) {
         cancelSlingshot(false);  // Esc：取消回锚点（旧 _cancel_slingshot_to_anchor 语义）
         event->accept();
@@ -2382,11 +2492,14 @@ void PetWindow::showEvent(QShowEvent *event) {
         applyCaptureExclusion();  // 原生句柄重建后重放（M4-T27）
     if (m_cfg.edgeProbeEnabled && m_probeTimer != nullptr && !m_probeTimer->isActive())
         m_probeTimer->start();  // 边缘探头（M4-T28）
+    if (m_idleLowFpsEnabled && !m_lowFpsTimer->isActive())
+        m_lowFpsTimer->start();  // 闲置省电降帧（M4-T49）
     scheduleSelfTalk(false);
 }
 
 void PetWindow::hideEvent(QHideEvent *event) {
     m_idleTimer->stop();
+    m_lowFpsTimer->stop();
     m_selfTalkTimer->stop();
     if (m_probeTimer != nullptr)
         m_probeTimer->stop();

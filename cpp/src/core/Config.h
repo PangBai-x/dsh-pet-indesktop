@@ -117,6 +117,14 @@ struct Config {
     bool dragPhysics = false;
     /// 甩出力度档位（旧版键 throw_strength：gentle / standard / strong / crazy）。
     QString throwStrength = QStringLiteral("standard");
+    /// 动作/移动播完后的强制间隔秒数（M4-T49，旧版键 animation_gap_seconds，
+    /// 0–3600，0=关；期间插播待机/转向氛围步，抑制自动掷骰）。
+    double animationGapSeconds = 0.0;
+    /// 闲置省电降帧（M4-T49，旧版键 idle_low_fps_enabled，默认关）：
+    /// 长时间无交互且窗口可见时按半帧率呈现并停止后台预热，任何交互立即恢复。
+    bool idleLowFpsEnabled = false;
+    /// 闲置判定秒数（旧版键 idle_low_fps_threshold，1–3600，默认 30）。
+    double idleLowFpsThreshold = 30.0;
     /// 动画播放速率（M4-T23，旧版键 playback_speed，0.1–8.0，默认 1.0）。
     double playbackSpeed = 1.0;
     /// 桌宠显示大小（M4-T23，旧版键 scale，0.1–4.0，默认 0.72）。

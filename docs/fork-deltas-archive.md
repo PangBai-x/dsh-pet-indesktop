@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 308 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 309 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -321,6 +321,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T46——在线角色包清单与分件下载安装（4.4.141） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.141 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T47——语音报时设置行补全与音量透传（4.4.142） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.142 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T48——主动识屏设置细项与陪伴记忆按钮（4.4.143） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.143 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T49——动作间隔与闲置省电降帧（4.4.144） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.144 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2452,6 +2453,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `proactiveSettingsDetailsAndMemoryClear`（新控件初值、启用/闲置/预设门控、保存写回全部细项、陪伴记忆写入→clear→重复 clear 幂等）；test_core 80→81 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **81/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.43 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.142`→`4.4.143`（C++ `0.15.42`→`0.15.43`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.143。**已知限制**：前台窗口采样后的模态选择框、清空记忆消息框在自动化测试中未点开（逻辑经 `doProAddForeground` 与 `ProactiveMemory::clear()` 分别验证），真机交互观感未人工验收；旧版 `proactive_dry_run` / `change_threshold` 的展示细度按现行口径对齐（变化阈值沿用既有代码默认）。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T49——动作间隔与闲置省电降帧（4.4.144）**。用户口径：「继续」「请继续完成未完成的任务」（清单第 11 项）。对齐旧版 `pet/sprite_behavior.py`（`_animation_gap_seconds` / `_start_animation_gap` / `_gap_pool`）、`pet/config.py`（`animation_gap_seconds` / `idle_low_fps_enabled` / `idle_low_fps_threshold`）与 `pet/settings_pet_controls.py`。
+
+- **`core/Config`**：新增 `animationGapSeconds`（键 `animation_gap_seconds`，0–3600，默认 0）、`idleLowFpsEnabled`（`idle_low_fps_enabled`，默认 false）、`idleLowFpsThreshold`（`idle_low_fps_threshold`，1–3600，默认 30），toJson/fromJson（脏值夹取）+ LegacyConfigImport 白名单。
+- **`ui/PetWindow`**：① 动画间隔：Click/Turn/Action/Move 播完后若 `animationGapSeconds > 0` 调 `startAnimationGap()` → `playGapStep()` 从「待机 + 转向滤移动同名」池播一段氛围步（Mode::Idle 一次性），`onClipFinished` 间隔未到续播、到点 `onIdleRollTimeout` 收口回待机掷骰链；② 闲置省电降帧：`m_lowFpsTimer` 每秒判定 `idleLowFpsEnabled && isVisible() && !dragging && 闲置 ≥ threshold`，`onClipFrame` 隔帧 `update()`（24fps→12fps 效果，Move 位置推进与帧计数照常每帧走，不改变走动距离/时长）；`noteInteraction()` 在四处鼠标/按键入口与 `applyConfig` 中重置闲置计时、立即恢复全帧率并打断间隔氛围步；`showEvent`/`hideEvent`/`shutdown` 管理降帧定时器；新增观察 getter `lowFpsActive()` / `animationGapActive()`。
+- **`ui/SettingsDialog`「桌宠行为 → 动画与移动」卡**：新增「动画间隔」`animationGap`（QDoubleSpinBox 0–3600 秒）、「闲置省电降帧」`idleLowFpsEnabled` 复选 + 「闲置判定秒数」`idleLowFpsThreshold`（勾选时启用）；`settingsApplied` 写回三字段。
+- **测试**：`test_core` 新增 `animationGapAndIdleLowFps`（Config 往返与脏值夹取、设置页控件与联动、PetWindow 应用配置 → 闲置降帧触发 → 交互恢复 → 隐藏停降帧）；test_core 81→82 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **82/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.44 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.143`→`4.4.144`（C++ `0.15.43`→`0.15.44`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.144。**已知限制**：C++ 无后台动画预热（旧版「停止后台预热」条目天然满足）；动画间隔氛围步的真机观感与闲置降帧的实际 CPU 占用未人工验收；转向氛围步仍走既有朝向闸门简化（未逐帧复刻旧版 `_play_animation_gap_step` 的中线滞回判据）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

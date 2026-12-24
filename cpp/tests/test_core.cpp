@@ -331,6 +331,7 @@ private slots:
     void settingsPacksPageAndUseThis();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
+    void animationGapAndIdleLowFps();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1232,7 +1233,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.43"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.44"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6900,6 +6901,87 @@ void TestCore::proactiveSettingsDetailsAndMemoryClear() {
     QVERIFY(mem.clear());
     QVERIFY(!QFileInfo::exists(memPath));
     QVERIFY(mem.clear());  // 文件本来不存在 = 目标状态达成
+}
+
+void TestCore::animationGapAndIdleLowFps() {
+    using namespace pet;
+    // 1) Config 往返 + 脏值夹取。
+    pet::Config cfg = pet::Config::defaults();
+    QCOMPARE(cfg.animationGapSeconds, 0.0);
+    QVERIFY(!cfg.idleLowFpsEnabled);
+    QCOMPARE(cfg.idleLowFpsThreshold, 30.0);
+    cfg.animationGapSeconds = 12.5;
+    cfg.idleLowFpsEnabled = true;
+    cfg.idleLowFpsThreshold = 45.0;
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        pet::ConfigStore store(tmp.path());
+        store.config() = cfg;
+        QVERIFY(store.save());
+        pet::ConfigStore reloaded(tmp.path());
+        QVERIFY(reloaded.load());
+        QCOMPARE(reloaded.config().animationGapSeconds, 12.5);
+        QVERIFY(reloaded.config().idleLowFpsEnabled);
+        QCOMPARE(reloaded.config().idleLowFpsThreshold, 45.0);
+        // 脏值夹取。
+        QFile f(store.filePath());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        obj.insert(QStringLiteral("animation_gap_seconds"), -99);
+        obj.insert(QStringLiteral("idle_low_fps_threshold"), 99999);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(obj).toJson());
+        f.close();
+        pet::ConfigStore dirty(tmp.path());
+        QVERIFY(dirty.load());
+        QCOMPARE(dirty.config().animationGapSeconds, 0.0);
+        QCOMPARE(dirty.config().idleLowFpsThreshold, 3600.0);
+    }
+
+    // 2) 设置页控件读写 + 闲置秒数联动。
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                               assets, cfg);
+    auto *gap = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("animationGap"));
+    auto *idleCheck = dialog.findChild<QCheckBox *>(QStringLiteral("idleLowFpsEnabled"));
+    auto *threshold = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("idleLowFpsThreshold"));
+    QVERIFY(gap && idleCheck && threshold);
+    QCOMPARE(gap->value(), 12.5);
+    QVERIFY(idleCheck->isChecked());
+    QVERIFY(threshold->isEnabled());
+    idleCheck->setChecked(false);
+    QVERIFY(!threshold->isEnabled());
+    idleCheck->setChecked(true);
+    gap->setValue(3.0);
+    threshold->setValue(20.0);
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &c) { captured = c; called = true; });
+    dialog.accept();
+    QVERIFY(called);
+    QCOMPARE(captured.animationGapSeconds, 3.0);
+    QVERIFY(captured.idleLowFpsEnabled);
+    QCOMPARE(captured.idleLowFpsThreshold, 20.0);
+
+    // 3) PetWindow 应用配置：降帧/间隔状态机与交互恢复（不依赖真实素材解码）。
+    PetWindow window(assets);
+    cfg.animationGapSeconds = 5.0;
+    cfg.idleLowFpsEnabled = true;
+    cfg.idleLowFpsThreshold = 0.001;  // 几乎立即判定闲置
+    window.applyConfig(cfg);
+    QVERIFY(!window.lowFpsActive());
+    QVERIFY(!window.animationGapActive());
+    // 通过公有配置应用路径验证不崩；空闲计时与交互恢复由 noteInteraction 门控。
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.lowFpsActive(), 3000);
+    // 模拟一次用户交互（左键按下在窗口内）：立即恢复全帧率。
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
+    QVERIFY(!window.lowFpsActive());
+    window.hide();
+    QVERIFY(!window.lowFpsActive());
 }
 
 QTEST_MAIN(TestCore)

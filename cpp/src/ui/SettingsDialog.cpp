@@ -536,6 +536,38 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         }
         animForm->addRow(QStringLiteral("播放速率"), m_playbackSpeed);
 
+        // 动画间隔与闲置省电降帧（M4-T49，旧版 animation_gap_seconds /
+        // idle_low_fps_enabled / idle_low_fps_threshold）。
+        m_animationGap = new QDoubleSpinBox(animHost);
+        m_animationGap->setObjectName(QStringLiteral("animationGap"));
+        m_animationGap->setRange(0.0, 3600.0);
+        m_animationGap->setSingleStep(0.5);
+        m_animationGap->setDecimals(1);
+        m_animationGap->setSuffix(QStringLiteral(" 秒"));
+        m_animationGap->setToolTip(QStringLiteral(
+            "动作/移动播完后强制插入一段待机/转向氛围步、抑制自动掷骰；0 = 关闭。"));
+        m_animationGap->setValue(qBound(0.0, current.animationGapSeconds, 3600.0));
+        animForm->addRow(QStringLiteral("动画间隔"), m_animationGap);
+
+        m_idleLowFpsCheck = new QCheckBox(
+            QStringLiteral("闲置省电降帧（一段时间不操作桌宠时按半帧率呈现，交互即恢复）"),
+            animHost);
+        m_idleLowFpsCheck->setObjectName(QStringLiteral("idleLowFpsEnabled"));
+        m_idleLowFpsCheck->setChecked(current.idleLowFpsEnabled);
+        animForm->addRow(m_idleLowFpsCheck);
+
+        m_idleLowFpsThreshold = new QDoubleSpinBox(animHost);
+        m_idleLowFpsThreshold->setObjectName(QStringLiteral("idleLowFpsThreshold"));
+        m_idleLowFpsThreshold->setRange(1.0, 3600.0);
+        m_idleLowFpsThreshold->setSingleStep(1.0);
+        m_idleLowFpsThreshold->setDecimals(1);
+        m_idleLowFpsThreshold->setSuffix(QStringLiteral(" 秒"));
+        m_idleLowFpsThreshold->setValue(qBound(1.0, current.idleLowFpsThreshold, 3600.0));
+        animForm->addRow(QStringLiteral("闲置判定秒数"), m_idleLowFpsThreshold);
+        connect(m_idleLowFpsCheck, &QCheckBox::toggled, m_idleLowFpsThreshold,
+                &QWidget::setEnabled);
+        m_idleLowFpsThreshold->setEnabled(current.idleLowFpsEnabled);
+
         QWidget *dragHost = formHost(this);
         auto *dragForm = new QFormLayout(dragHost);
         m_dragPhysics = new QCheckBox(QStringLiteral("拖拽物理（弹簧跟随鼠标，松手按速度甩出）"),
@@ -2626,6 +2658,9 @@ void SettingsDialog::accept() {
     out.throwStrength = m_throwStrength->currentData().toString();
     out.noMove = m_noMove->isChecked();
     out.playbackSpeed = m_playbackSpeed->currentData().toDouble();
+    out.animationGapSeconds = qBound(0.0, m_animationGap->value(), 3600.0);
+    out.idleLowFpsEnabled = m_idleLowFpsCheck->isChecked();
+    out.idleLowFpsThreshold = qBound(1.0, m_idleLowFpsThreshold->value(), 3600.0);
     out.scale = m_petScale->currentData().toDouble();
     out.bubbleTextScale = qBound(50, m_bubbleTextScale->value(), 300);
     out.petOpacity = qBound(10, m_petOpacity->value(), 100);

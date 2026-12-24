@@ -122,6 +122,10 @@ public:
     QString facingName() const { return m_facing; }
     /// 当前显示大小倍率 / 窗口像素尺寸（M4-T23，旧版 scale 口径）。
     double petScale() const { return m_scale; }
+    /// 闲置省电降帧是否生效（M4-T49，测试观察用）。
+    bool lowFpsActive() const { return m_lowFpsActive; }
+    /// 动画间隔氛围步是否进行中（M4-T49，测试观察用）。
+    bool animationGapActive() const { return m_gapStartedAt >= 0.0; }
     int displayWidth() const;
     int displayHeight() const;
     /// 应用显示大小（旧版 change_scale 口径：脚底不动=底边中心锚定）。
@@ -215,6 +219,7 @@ private slots:
     void onClipFailed(const QString &error);
     void onBubbleHidden();
     void onIdleRollTimeout();
+    void onLowFpsTick();
     void onSelfTalkTimeout();
     void onPhysicsTick();
 
@@ -274,6 +279,11 @@ private:
 
     double nowSeconds() const;
     void startThrow(double vx, double vy);
+    /// 记一次用户交互（M4-T49）：重置闲置计时、取消省电降帧、打断动画间隔氛围步。
+    void noteInteraction();
+    /// 进入动画间隔：播一段待机/转向氛围步，抑制自动掷骰 until 间隔结束。
+    void startAnimationGap();
+    bool playGapStep();
 
     // 弹弓瞄准（M4-T10-4，移植自旧 Python `pet/sprite_slingshot.py` 交互协议）：
     // 拖拽中右键进瞄准（角色定锚不动）；瞄准中左键松开=发射（拉拽方向），
@@ -296,6 +306,7 @@ private:
     ClipPlayer *m_player = nullptr;
     SpeechBubble *m_bubble = nullptr;
     QTimer *m_idleTimer = nullptr;
+    QTimer *m_lowFpsTimer = nullptr;   ///< 闲置省电降帧周期判定（M4-T49）
     QTimer *m_selfTalkTimer = nullptr;
     QTimer *m_physicsTimer = nullptr;
     QElapsedTimer m_clock;
@@ -362,6 +373,18 @@ private:
     // 扔蛋彩蛋会话（M4-T10-4）
     bool m_throwEggActive = false;
     double m_throwEggAngle = 0.0;
+
+    // 动画间隔（M4-T49，旧版 animation_gap_seconds）：动作/移动播完后强制插入待机/
+    // 转向氛围步并抑制自动掷骰，直到间隔结束（交互打断）。
+    double m_animationGapSeconds = 0.0;
+    double m_gapStartedAt = -1.0;     ///< <0 = 不在间隔中
+    // 闲置省电降帧（M4-T49，旧版 idle_low_fps_enabled/threshold）：
+    // 长时间无交互且窗口可见时隔帧呈现（24fps→12fps），任何交互立即恢复全帧率。
+    bool m_idleLowFpsEnabled = false;
+    double m_idleLowFpsThreshold = 30.0;
+    double m_lastInteractionSec = 0.0;
+    bool m_lowFpsActive = false;
+    bool m_lowFpsSkipNext = false;
 
     // 气泡配图（M4-T11R）：图片池缓存（目录内容不变不重扫）。
     QStringList m_selfTalkImages;

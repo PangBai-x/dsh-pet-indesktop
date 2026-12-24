@@ -125,6 +125,9 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("drag_physics"), dragPhysics);
     root.insert(QStringLiteral("throw_strength"), throwStrength);
     root.insert(QStringLiteral("playback_speed"), playbackSpeed);
+    root.insert(QStringLiteral("animation_gap_seconds"), animationGapSeconds);
+    root.insert(QStringLiteral("idle_low_fps_enabled"), idleLowFpsEnabled);
+    root.insert(QStringLiteral("idle_low_fps_threshold"), idleLowFpsThreshold);
     root.insert(QStringLiteral("scale"), scale);
     root.insert(QStringLiteral("lock_position"), lockPosition);
     root.insert(QStringLiteral("shift_drag"), shiftDrag);
@@ -490,6 +493,12 @@ Config Config::fromJson(const QJsonObject &obj) {
     };
     cfg.playbackSpeed =
         finiteDoubleOr(QStringLiteral("playback_speed"), 1.0, 0.1, 8.0);
+    cfg.animationGapSeconds =
+        finiteDoubleOr(QStringLiteral("animation_gap_seconds"), 0.0, 0.0, 3600.0);
+    if (obj.value(QStringLiteral("idle_low_fps_enabled")).isBool())
+        cfg.idleLowFpsEnabled = obj.value(QStringLiteral("idle_low_fps_enabled")).toBool();
+    cfg.idleLowFpsThreshold =
+        finiteDoubleOr(QStringLiteral("idle_low_fps_threshold"), 30.0, 1.0, 3600.0);
     cfg.scale = finiteDoubleOr(QStringLiteral("scale"), 0.72, 0.1, 4.0);
     if (obj.value(QStringLiteral("lock_position")).isBool())
         cfg.lockPosition = obj.value(QStringLiteral("lock_position")).toBool();
