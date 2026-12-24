@@ -61,6 +61,7 @@
 #include "core/SettingsIO.h"
 #include "core/SettingsSearch.h"
 #include "core/FeatureActivation.h"
+#include "core/ScreenAskSession.h"
 #include "core/NetworkInfo.h"
 #include "core/Config.h"
 #include "core/EdgeProbe.h"
@@ -95,6 +96,7 @@
 #include "ui/SelectionOverlay.h"
 #include "ui/MenuLayoutEditor.h"
 #include "ui/TranslatePanel.h"
+#include "ui/ScreenAskDialog.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
 #include "ui/OjingjingMenuEntry.h"
@@ -324,6 +326,7 @@ private slots:
     void animationMenuThumbnailCache();
     void settingsSearchAndImportExport();
     void featureActivationAndNetworkInfo();
+    void screenAskDialogAndSession();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1241,7 +1244,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.48"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.49"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7261,6 +7264,113 @@ void TestCore::showDockIconConfigAndPlatform() {
 #else
     QVERIFY(captured.showDockIcon);  // 非 macOS 恒 true
 #endif
+}
+
+void TestCore::screenAskDialogAndSession() {
+    using namespace pet;
+    // 1) 纯逻辑：内存 JPEG（不落盘）、默认问法、参考文字截断
+    QVERIFY(screenask::encodeJpeg(QImage()).isEmpty());
+    QImage image(1200, 600, QImage::Format_ARGB32);
+    image.fill(QColor(30, 90, 160, 255));
+    const QByteArray jpeg = screenask::encodeJpeg(image);
+    QVERIFY(!jpeg.isEmpty());
+    QImage decoded;
+    QVERIFY(decoded.loadFromData(jpeg, "JPEG"));
+    QCOMPARE(decoded.width(), screenask::kMaxEdge);
+    QCOMPARE(decoded.height(), screenask::kMaxEdge / 2);
+    QVERIFY(screenask::defaultQuestion().contains(QStringLiteral("框选了一块区域")));
+    QCOMPARE(screenask::composeFirstTurnText("问", "  "), QStringLiteral("问"));
+    QCOMPARE(screenask::composeFirstTurnText("问", QString(5000, QChar('a'))).size(),
+             QString("问").size() + QStringLiteral("\n\n（附图的文字识别参考：").size()
+                 + screenask::kMaxContextChars + QStringLiteral("）").size());
+
+    // 2) 会话：首轮带图 + 参考文字，后续纯文本，generation 递增
+    screenask::Session session;
+    QString text;
+    QList<dsh::ImageAttachment> images;
+    QVERIFY(!session.buildRequest("问", &text, &images));
+    session.start(image, QStringLiteral("截图里的字"));
+    QCOMPARE(session.generation(), 1);
+    QVERIFY(session.ready() && session.firstTurn());
+    QVERIFY(session.buildRequest("   ", &text, &images));
+    QVERIFY(text.contains(screenask::defaultQuestion()));
+    QVERIFY(text.contains(QStringLiteral("附图的文字识别参考：截图里的字")));
+    QCOMPARE(images.size(), 1);
+    QVERIFY(!images.at(0).data.isEmpty());
+    QVERIFY(!session.firstTurn());
+    QVERIFY(session.buildRequest("第二问", &text, &images));
+    QCOMPARE(text, QStringLiteral("第二问"));
+    QVERIFY(images.isEmpty());
+    session.start(image);
+    QCOMPARE(session.generation(), 2);
+    QVERIFY(session.firstTurn());
+    session.clear();
+    QVERIFY(!session.ready());
+
+    // 3) 浮窗：图进 chip、用户打字点发送才出网、代号隔离、多轮
+    const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+    ScreenAskDialog dialog(theme);
+    QVERIFY(!dialog.startWithImage(QImage()));
+    QVERIFY(dialog.startWithImage(image, QStringLiteral("OCR 参考"), QRect(100, 100, 200, 100)));
+    QVERIFY(dialog.chipText().contains(
+        QStringLiteral("附识别文字 %1 字").arg(QStringLiteral("OCR 参考").size())));
+    QCOMPARE(dialog.messageCount(), 0);
+    QCOMPARE(dialog.generation(), 1);
+
+    int sentCount = 0;
+    int sentGen = -1;
+    QString sentText;
+    QList<dsh::ImageAttachment> sentImages;
+    QObject::connect(&dialog, &ScreenAskDialog::sendRequested,
+                     [&](const QString &t, const QList<dsh::ImageAttachment> &imgs, int gen) {
+                         ++sentCount;
+                         sentText = t;
+                         sentImages = imgs;
+                         sentGen = gen;
+                     });
+    dialog.input()->setText(QStringLiteral("这段报错什么意思？"));
+    QVERIFY(dialog.sendCurrent());
+    QCOMPARE(sentCount, 1);
+    QCOMPARE(sentGen, 1);
+    QVERIFY(sentText.contains(QStringLiteral("这段报错什么意思？")));
+    QVERIFY(sentText.contains(QStringLiteral("附图的文字识别参考：OCR 参考")));
+    QCOMPARE(sentImages.size(), 1);
+    QCOMPARE(dialog.messageCount(), 1);  // 用户消息气泡
+    QVERIFY(dialog.isSending());
+    QVERIFY(!dialog.sendCurrent());      // 在途拒收
+    dialog.appendReply(QStringLiteral("旧会话迟到回复"), 0);
+    QCOMPARE(dialog.messageCount(), 1);  // 代号不符丢弃
+    dialog.appendReply(QStringLiteral("这是索引越界"), 1);
+    QCOMPARE(dialog.messageCount(), 2);
+    QVERIFY(!dialog.isSending());
+    QVERIFY(dialog.statusText().isEmpty());
+
+    // 第二轮：空输入走默认问法，不再带图
+    QVERIFY(dialog.sendCurrent());
+    QCOMPARE(sentCount, 2);
+    QVERIFY(sentText.contains(screenask::defaultQuestion()));
+    QVERIFY(sentImages.isEmpty());
+    dialog.setError(QStringLiteral("网络断了"), 1);
+    QVERIFY(dialog.statusText().contains(QStringLiteral("网络断了")));
+    QVERIFY(!dialog.isSending());
+
+    // 换图开新会话：清消息、代号递增
+    QVERIFY(dialog.startWithImage(image, QString(), QRect(100, 100, 200, 100)));
+    QCOMPARE(dialog.generation(), 2);
+    QCOMPARE(dialog.messageCount(), 0);
+
+    // 4) 翻译面板「继续提问…」
+    TranslatePanel panel(theme);
+    bool asked = false;
+    QObject::connect(&panel, &TranslatePanel::askRequested, [&]() { asked = true; });
+    panel.showLoading(QStringLiteral("原文"));
+    auto *askButton = panel.findChild<QPushButton *>(QStringLiteral("translateAskMore"));
+    QVERIFY(askButton != nullptr);
+    QVERIFY(askButton->isHidden());
+    panel.showResult(QStringLiteral("原文"), QStringLiteral("译文"), QStringLiteral("已翻译"), true);
+    QVERIFY(!askButton->isHidden());
+    askButton->click();
+    QVERIFY(asked);
 }
 
 QTEST_MAIN(TestCore)

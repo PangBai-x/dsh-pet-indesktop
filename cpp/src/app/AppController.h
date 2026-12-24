@@ -48,6 +48,7 @@ class RawInputHotkeys;
 class ReplySpeechReader;
 class SettingsDialog;
 class NetworkInfoDialog;
+class ScreenAskDialog;
 class TranslateService;
 class Updater;
 namespace agentlink {
@@ -200,6 +201,9 @@ private:
     void applyProactiveScreenConfig(const Config &cfg);
     /// 更新页状态回推（M4-T41）：把待安装版本/检查中/下载中同步给已打开的设置窗。
     void syncUpdatePageFromPendingRelease();
+    /// 打开截图问答浮窗（M4-T54）：图进输入栏上方，用户打字点「发送」才出网。
+    void openScreenAsk(const QImage &image, const QString &contextText,
+                       const QRect &anchorGlobal);
 
     QStringList m_selfTalkPrecacheQueue;
     LaunchPaths m_paths;
@@ -208,6 +212,9 @@ private:
     QSystemTrayIcon *m_tray = nullptr;
     SettingsDialog *m_settings = nullptr;
     QPointer<NetworkInfoDialog> m_networkInfoDialog;  ///< 网络信息弹窗（M4-T37，非模态单例）
+    QPointer<ScreenAskDialog> m_screenAsk;  ///< 截图问答浮窗（M4-T54，复用窗）
+    bool m_screenAskReply = false;  ///< 当前 DSH 流属于截图问答窗
+    int m_screenAskGeneration = 0;  ///< 问答窗会话代号（换图/旧回复丢弃）
     DshClient *m_dsh = nullptr;
     ChatWindow *m_chat = nullptr;
     QPointer<QuickChatBubble> m_quickChat;  ///< 快速对话气泡（M4-T25，懒建常驻）
@@ -291,6 +298,7 @@ private:
     bool m_translateOcrPending = false;
     QString m_translateSource;
     QRect m_translateAnchor;  ///< 选区全局矩形（面板摆在其正下方）
+    QImage m_overlayCrop;  ///< 最近一次框选的选区图（提取文字/翻译「继续提问…」用）
 };
 
 }  // namespace pet

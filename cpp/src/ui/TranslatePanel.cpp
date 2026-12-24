@@ -138,6 +138,18 @@ TranslatePanel::TranslatePanel(const uitheme::Theme &theme, QWidget *parent)
     langLayout->addStretch(1);
     m_languageRow->setVisible(false);
     layout->addWidget(m_languageRow);
+
+    // 终态「继续提问…」：带着这张选区图转去截图问答浮窗（M4-T54）。
+    auto *askRow = new QHBoxLayout();
+    askRow->setContentsMargins(0, 0, 0, 0);
+    askRow->addStretch(1);
+    m_askMore = new QPushButton(QStringLiteral("继续提问…"), this);
+    m_askMore->setObjectName(QStringLiteral("translateAskMore"));
+    m_askMore->setCursor(Qt::PointingHandCursor);
+    connect(m_askMore, &QPushButton::clicked, this, &TranslatePanel::askRequested);
+    askRow->addWidget(m_askMore);
+    m_askMore->setVisible(false);
+    layout->addLayout(askRow);
 }
 
 void TranslatePanel::resetLanguageToAuto() {
@@ -162,6 +174,7 @@ void TranslatePanel::showLoading(const QString &primary) {
     m_secondaryView->setPlainText(QString());
     m_copySecondary->setVisible(false);
     m_languageRow->setVisible(false);
+    m_askMore->setVisible(false);
     resetLanguageToAuto();
     m_status->setText(QStringLiteral("正在翻译…"));
     m_status->setVisible(true);
@@ -186,6 +199,7 @@ void TranslatePanel::showResult(const QString &primary, const QString &secondary
     m_status->setText(status);
     m_status->setVisible(!status.isEmpty());
     m_languageRow->setVisible(languageSelector);
+    m_askMore->setVisible(hasSecondary);
     if (languageSelector)
         resetLanguageToAuto();
     fitPanel();
@@ -206,6 +220,7 @@ void TranslatePanel::showStatus(const QString &primary, const QString &status,
     m_status->setText(status);
     m_status->setVisible(!status.isEmpty());
     m_languageRow->setVisible(languageSelector);
+    m_askMore->setVisible(true);
     fitPanel();
 }
 

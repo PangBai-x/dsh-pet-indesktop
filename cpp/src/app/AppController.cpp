@@ -75,6 +75,8 @@
 #include "platform/SoundPlayer.h"
 #include "ui/ChatWindow.h"
 #include "ui/NetworkInfoDialog.h"
+#include "core/ScreenAskSession.h"
+#include "ui/ScreenAskDialog.h"
 #include "core/ChatBackground.h"
 #include "core/SelfTalkVoice.h"
 #include "ui/FunImageWindow.h"
@@ -249,7 +251,7 @@ bool AppController::start() {
     connect(m_dsh, &DshClient::streamStarted, this,
             [this](const QString &entry, const QString &sessionId) {
                 // M4-T39：流开始时记下本轮真实会话 id，后续 token/activity 都写进那条会话视图。
-                if (m_chat == nullptr || entry != m_replyEntry)
+                if (m_chat == nullptr || entry != m_replyEntry || m_screenAskReply)
                     return;
                 m_replySessionId = sessionId;
                 if (!m_replyFromVision && !sessionId.isEmpty()
@@ -257,7 +259,7 @@ bool AppController::start() {
                     m_chat->selectProjectedSession(entry, sessionId);
             });
     connect(m_dsh, &DshClient::tokenReceived, m_chat, [this](const QString &text) {
-        if (m_replyFromVision)
+        if (m_replyFromVision || m_screenAskReply)
             return;
         m_chat->switchToSession(m_replyEntry, m_replySessionId);  // 回复写进回合所属会话
         m_chat->appendAssistantDelta(text);
@@ -270,12 +272,35 @@ bool AppController::start() {
             m_fileInterpretChars += text.size();
     });
     connect(m_dsh, &DshClient::activityReceived, m_chat, [this](const QString &label) {
-        if (m_replyFromVision)
+        if (m_replyFromVision || m_screenAskReply)
             return;
         m_chat->switchToSession(m_replyEntry, m_replySessionId);
         m_chat->appendActivity(label);
     });
     connect(m_dsh, &DshClient::streamFinished, this, [this](const QString &reason) {
+        if (m_screenAskReply) {
+            const QString text = m_replyText.trimmed();
+            const int gen = m_screenAskGeneration;
+            m_screenAskReply = false;
+            m_replyText.clear();
+            if (m_screenAsk != nullptr) {
+                if (reason == QLatin1String("completed"))
+                    m_screenAsk->appendReply(text, gen);
+                else
+                    m_screenAsk->setError(
+                        reason == QLatin1String("cancelled")
+                            ? QStringLiteral("已停止")
+                            : QStringLiteral("本次问答已结束（%1）").arg(reason), gen);
+            }
+            // 识屏问答也是「AI 回复」：投喂朗读订阅（旧版 notify_reply_finished，entry=pet-shot）。
+            if (reason == QLatin1String("completed") && !text.isEmpty()
+                && m_replyReader != nullptr) {
+                const QString sessionId =
+                    m_dsh != nullptr ? m_dsh->cachedSession(QStringLiteral("pet-shot")) : QString();
+                m_replyReader->feed(text, sessionId, QStringLiteral("pet-shot"));
+            }
+            return;
+        }
         if (m_replyFromVision) {
             // 识屏回合（M3c-2）：不进对话窗，气泡展示 + 按「念出回复」投喂朗读。
             const QString text = m_replyText.trimmed();
@@ -394,6 +419,15 @@ bool AppController::start() {
                 m_screenWatcher->finishRequest(false, m_visionProcess, m_visionActivity);
             }
             qWarning().noquote() << "识屏失败：" << message;
+            return;
+        }
+        if (m_screenAskReply) {
+            const int gen = m_screenAskGeneration;
+            m_screenAskReply = false;
+            m_replyText.clear();
+            if (m_screenAsk != nullptr)
+                m_screenAsk->setError(message, gen);
+            qWarning().noquote() << "截图问答失败：" << message;
             return;
         }
         m_replyText.clear();
@@ -2710,6 +2744,7 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
     }
     const QImage crop = m_overlayFrame.copy(phys);
     m_overlayFrame = QImage();
+    m_overlayCrop = crop;
     // 平移翻译定位：选区逻辑坐标 + 覆盖层窗口原点 = 全局屏幕坐标。
     QRect globalSelection = selection;
     if (m_selectionOverlay != nullptr)
@@ -2717,8 +2752,8 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
     m_translateAnchor = globalSelection;
     switch (action) {
     case SelectionOverlay::Action::Ask:
-        // 沿用识屏管线（pet-shot 入口）：本地 OCR + 截图发 DSH → 气泡回复。
-        startVisionPipeline(QStringLiteral("shot"), crop, QString(), QString(), QString());
+        // 截图问答浮窗（M4-T54）：图进输入栏上方，用户自己打字点「发送」才出网。
+        openScreenAsk(crop, QString(), globalSelection);
         break;
     case SelectionOverlay::Action::Copy:
         QApplication::clipboard()->setImage(crop);
@@ -2772,6 +2807,9 @@ void AppController::startTranslateFromSource(const QString &source) {
         m_translatePanel = new TranslatePanel(currentTheme());
         connect(m_translatePanel, &TranslatePanel::languageChanged, this,
                 &AppController::retranslate);
+        connect(m_translatePanel, &TranslatePanel::askRequested, this, [this]() {
+            openScreenAsk(m_overlayCrop, m_translateSource, m_translateAnchor);
+        });
     }
     if (m_translate != nullptr)
         m_translate->cancel();  // 新一次翻译覆盖在飞的那一次
@@ -2842,7 +2880,12 @@ void AppController::showOcrResultDialog(const QString &text) {
     layout->addWidget(edit);
     auto *buttons = new QHBoxLayout();
     auto *copyButton = new QPushButton(QStringLiteral("复制全文"), &dialog);
+    auto *askButton = new QPushButton(QStringLiteral("继续提问…"), &dialog);
     auto *closeButton = new QPushButton(QStringLiteral("关闭"), &dialog);
+    QObject::connect(askButton, &QPushButton::clicked, &dialog, [this, &dialog, text]() {
+        dialog.reject();
+        openScreenAsk(m_overlayCrop, text, m_translateAnchor);
+    });
     QObject::connect(copyButton, &QPushButton::clicked, &dialog,
                      [text, &dialog]() {
                          QApplication::clipboard()->setText(text);
@@ -2851,6 +2894,7 @@ void AppController::showOcrResultDialog(const QString &text) {
     QObject::connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::reject);
     buttons->addStretch(1);
     buttons->addWidget(copyButton);
+    buttons->addWidget(askButton);
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);
     dialog.exec();
@@ -3159,6 +3203,61 @@ void AppController::pumpSelfTalkPrecache() {
         qInfo().noquote() << "台词语音预缓存：开始合成" << line;
         return;
     }
+}
+
+void AppController::openScreenAsk(const QImage &image, const QString &contextText,
+                                  const QRect &anchorGlobal) {
+    if (image.isNull())
+        return;
+    if (!featureactivation::isActive(QStringLiteral("vision"))) {
+        showBubbleFor(QStringLiteral("看看屏幕模块未激活，暂时不能截图问答"), 4000);
+        return;
+    }
+    const Config &cfg = m_config.config();
+    if (m_dsh == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
+        showBubbleFor(dshNotEnabledMessage(), 5000);
+        return;
+    }
+    if (m_screenAsk.isNull()) {
+        m_screenAsk = new ScreenAskDialog(currentTheme());
+        m_screenAsk->setAttribute(Qt::WA_DeleteOnClose, false);
+        // 用户点「发送」才把图与问题送进 DSH（entry = pet-shot）。
+        connect(m_screenAsk, &ScreenAskDialog::sendRequested, this,
+                [this](const QString &text, const QList<dsh::ImageAttachment> &images,
+                       int generation) {
+                    const Config &nowCfg = m_config.config();
+                    if (m_dsh == nullptr || !nowCfg.dshEnabled || !nowCfg.chatEnabled) {
+                        if (m_screenAsk != nullptr)
+                            m_screenAsk->setError(dshNotEnabledMessage(), generation);
+                        return;
+                    }
+                    if (m_dsh->isBusy()) {
+                        if (m_screenAsk != nullptr)
+                            m_screenAsk->setError(
+                                QStringLiteral("DSH 还在处理上一条消息，稍后再试"), generation);
+                        return;
+                    }
+                    m_replyFromVision = false;
+                    m_screenAskReply = true;
+                    m_screenAskGeneration = generation;
+                    m_replyEntry = QStringLiteral("pet-shot");
+                    m_replyText.clear();
+                    m_dsh->setConnection(dshConnection());
+                    if (!m_dsh->sendMessage(text, m_replyEntry, images)) {
+                        m_screenAskReply = false;
+                        if (m_screenAsk != nullptr)
+                            m_screenAsk->setError(QStringLiteral("DSH 客户端正忙"), generation);
+                    }
+                });
+    }
+    if (!m_screenAsk->startWithImage(image, contextText, anchorGlobal)) {
+        showBubbleFor(QStringLiteral("截图无效，无法打开问答"), 4000);
+        return;
+    }
+    qInfo().noquote() << QStringLiteral("截图问答：浮窗已就位（%1×%2，附参考文字 %3 字），等待用户发送")
+                             .arg(image.width())
+                             .arg(image.height())
+                             .arg(contextText.size());
 }
 
 }  // namespace pet

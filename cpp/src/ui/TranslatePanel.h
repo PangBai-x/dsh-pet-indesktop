@@ -49,6 +49,8 @@ public:
 signals:
     /// 语言行切换：target = auto / 中文 / English / 日本語。
     void languageChanged(const QString &target);
+    /// 结果面板「继续提问…」：带着这张选区图转去截图问答浮窗（M4-T54）。
+    void askRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -72,6 +74,7 @@ private:
     QPlainTextEdit *m_secondaryView = nullptr;
     QWidget *m_languageRow = nullptr;
     QComboBox *m_language = nullptr;
+    QPushButton *m_askMore = nullptr;
     bool m_dragging = false;
     QPoint m_dragOffset;
 };

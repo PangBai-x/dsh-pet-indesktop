@@ -412,7 +412,10 @@ QString translatePanelStyleSheet(const Theme &theme) {
                "    border-radius: 7px; padding: 2px 10px; color: #3d4350;"
                "    font-size: 12px; }"
                "QComboBox#translateLang:hover { border: 1px solid %1; }"
-               "QComboBox#translateLang QAbstractItemView { background: #ffffff;"
+               "QPushButton#translateAskMore { background: #ffffff; border: 1px solid #d9dfeb;"
+        "    border-radius: 7px; color: %2; font-size: 12px; padding: 4px 10px; }"
+        "QPushButton#translateAskMore:hover { border: 1px solid %1; }"
+        "QComboBox#translateLang QAbstractItemView { background: #ffffff;"
                "    color: #2c313a; border: 1px solid #d9dfeb; selection-background-color: %3;"
                "    selection-color: %2; }")
         .arg(theme.accent, theme.accentDark, theme.accentSoft);
