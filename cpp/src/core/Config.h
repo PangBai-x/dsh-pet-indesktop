@@ -33,6 +33,10 @@ struct Config {
     QString character = QStringLiteral("dafeiyu");
     /// 窗口左上角（屏幕坐标）；(-1, -1) 表示未记录，按默认右下角。
     QPoint windowPos{-1, -1};
+    /// 位置记忆增强（M4-T62，旧版 screen_name + rx/ry）：屏幕归属与窗口中心比例坐标。
+    QString screenName;
+    double rx = -1.0;
+    double ry = -1.0;
     /// 鼠标点击穿透（旧版键 `mouse_through`，M4-T42 接 Win32/Qt 透传；
     /// 兼容读取旧 C++ 导出键 `click_through`）。与全屏穿透叠加生效。
     bool mouseThrough = false;

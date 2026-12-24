@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 321 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 322 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -334,6 +334,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T59——关机 / 注销 / 锁屏 / 挂起保护（4.4.154） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.154 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T60——Agent 模型可用性追踪（4.4.155） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.155 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T61——Agent 台词分层编辑与模板导入导出（4.4.156） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.156 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T62——外部配置热重载与比例位置记忆（4.4.157） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.157 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2579,6 +2580,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`ui/SettingsDialog`「表达风格」卡**：新增「专属文案对象(仅在自定义模式生效)」下拉（global + 内置四 Agent + 自定义 Agent key），切换层时缓存/载入当前 JSON；「弹窗文案模板（JSON）」区含粘贴框 +「一键复制模板」（导出到剪贴板）+「导入模板」（解析并回填 global / 各 Agent 层）；保存时 `mergedDialoguePhrases()` 合并各层并清洗成 `{global, agents}` 规范形态。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **93/9/12/11/13/16/12/15/22/9/11** 全绿（core 92→93，新增 `personaTemplateAndScopedPhrases`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.56-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.155`→`4.4.156`（C++ `0.15.56`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.156。**已知限制**：模板的 `variables` / `upstream` 详细字段说明表未逐项展开（仅保留顶层说明与 entries）；真机剪贴板导入导出未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T62——外部配置热重载与比例位置记忆（4.4.157）**。用户口径：「继续」→ 选择「先做 9–11 项」（差距清单第 11 项）。对齐旧版 `pet/app.py::_install_config_watcher` 与 `pet/window_placement.py`（`screen_name` + `rx`/`ry`）。
+
+- **`core/WindowPlacement.{h,cpp}`**：`capture` 以窗口中心相对屏幕可用区比例存 `rx`/`ry` 与 `screenName`；`restore` 按比例还原并夹回可用区（无记录返回空 optional）；`screenNameFor` / `screenByName` / `screenForPoint` 按 `QScreen::name()` 匹配屏幕。
+- **`core/Config` + 旧版导入**：新增 `screenName` / `rx` / `ry`（键 `screen_name` / `rx` / `ry`，无记录写 null 读入 -1）toJson/fromJson 与 `LegacyConfigImport` 白名单；`windowPos` 保留作兼容兜底。
+- **`core/ConfigWatcher.{h,cpp}`**：`QFileSystemWatcher` 盯配置目录 + 文件（`QSaveFile` 原子写换 inode 后重盯文件）+ 300ms 去抖 + 文件内容 SHA1 签名过滤进程内自事件；外部写盘签名变化时发 `externalChanged()`。
+- **`AppController`**：启动优先按 `screen_name` + `rx`/`ry` 恢复（目标屏暂不在线时先落主屏并记 `m_awaitingScreenName`，`QGuiApplication::screenAdded` 上线后自动恢复）；`savePosition` / `applySettings` 同步比例坐标与文件签名；外部变更时 `m_config.load()` + `applySettings` 全链应用，不回写旧文件。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **94/9/12/11/13/16/12/15/22/9/11** 全绿（core 93→94，新增 `configHotReloadAndProportionalPlacement`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.57-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.156`→`4.4.157`（C++ `0.15.57`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.157。**已知限制**：仅按 `QScreen::name()` 匹配屏幕（Qt 6.12 无 `serializedName()`）；外部热重载应用运行态但不自动刷新已打开的设置窗控件；真机拔插副屏未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

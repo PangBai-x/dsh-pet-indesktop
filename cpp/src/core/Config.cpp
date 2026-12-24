@@ -161,6 +161,9 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("pnpm_bin"), pnpmBin);
     root.insert(QStringLiteral("voice_input_max_seconds"),
                 qBound(10, voiceInputMaxSeconds, 240));
+    root.insert(QStringLiteral("screen_name"), screenName.isEmpty() ? QJsonValue() : QJsonValue(screenName));
+    root.insert(QStringLiteral("rx"), rx < 0 ? QJsonValue() : QJsonValue(rx));
+    root.insert(QStringLiteral("ry"), ry < 0 ? QJsonValue() : QJsonValue(ry));
     // 对话窗背景（M4-T32）：主键沿用旧版肥鱼版 DeepSeek 的 modern_* 前缀。
     root.insert(QStringLiteral("modern_chat_background"), chatBackground);
     root.insert(QStringLiteral("modern_chat_background_opacity"), chatBackgroundOpacity);
@@ -607,6 +610,11 @@ Config Config::fromJson(const QJsonObject &obj) {
     cfg.pnpmBin = obj.value(QStringLiteral("pnpm_bin")).toString().trimmed();
     cfg.voiceInputMaxSeconds =
         qBound(10, intOr(obj.value(QStringLiteral("voice_input_max_seconds")), 60), 240);
+    cfg.screenName = obj.value(QStringLiteral("screen_name")).toString().trimmed();
+    const QJsonValue rawRx = obj.value(QStringLiteral("rx"));
+    const QJsonValue rawRy = obj.value(QStringLiteral("ry"));
+    cfg.rx = (rawRx.isDouble() && rawRx.toDouble() >= 0.0) ? rawRx.toDouble() : -1.0;
+    cfg.ry = (rawRy.isDouble() && rawRy.toDouble() >= 0.0) ? rawRy.toDouble() : -1.0;
     cfg.chatReplyVoiceVolume =
         qBound(0, intOr(obj.value(QStringLiteral("chat_reply_voice_volume")), 100), 100);
     {

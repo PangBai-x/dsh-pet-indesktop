@@ -54,6 +54,8 @@
 #include "core/PackZip.h"
 #include "core/PackInstall.h"
 #include "core/PersonaTemplate.h"
+#include "core/WindowPlacement.h"
+#include "core/ConfigWatcher.h"
 #include "core/ClipPlayer.h"
 #include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
@@ -337,6 +339,7 @@ private slots:
     void voiceInputMaxSecondsSetting();
     void sessionEndingAndSuspendGuard();
     void personaTemplateAndScopedPhrases();
+    void configHotReloadAndProportionalPlacement();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1254,7 +1257,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.56"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.57"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7951,6 +7954,85 @@ void TestCore::personaTemplateAndScopedPhrases() {
                  .value(QStringLiteral("dsh")).toObject()
                  .value(QStringLiteral("thinking")).toArray().at(0).toString(),
              QStringLiteral("DSH 专属"));
+}
+
+void TestCore::configHotReloadAndProportionalPlacement() {
+    using namespace pet;
+    // 1) 比例坐标往返与钳回
+    const QRect avail(100, 50, 1000, 800);
+    const QSize size(100, 100);
+    const placement::Placement saved = placement::capture(QPoint(600, 450), size, avail,
+                                                          QStringLiteral("Screen-1"));
+    QCOMPARE(saved.screenName, QStringLiteral("Screen-1"));
+    QVERIFY(qAbs(saved.rx - 0.55) < 0.001);
+    QVERIFY(qAbs(saved.ry - 0.5625) < 0.001);
+    const auto restored = placement::restore(saved, size, avail);
+    QVERIFY(restored.has_value());
+    QCOMPARE(*restored, QPoint(600, 450));
+    QVERIFY(!placement::restore({}, size, avail).has_value());
+    const placement::Placement far{QStringLiteral("Screen-1"), 5.0, 2.0};
+    const auto clamped = placement::restore(far, size, avail);
+    QVERIFY(clamped.has_value());
+    QVERIFY(avail.contains(QRect(*clamped, size)));
+    QScreen *primary = QGuiApplication::primaryScreen();
+    QVERIFY(primary != nullptr);
+    QCOMPARE(placement::screenNameFor(primary), primary->name());
+    if (!primary->name().isEmpty())
+        QCOMPARE(placement::screenByName(primary->name()), primary);
+    QCOMPARE(placement::screenForPoint(primary->availableGeometry().center()), primary);
+
+    // 2) Config 往返 + 旧版导入白名单
+    Config cfg;
+    QVERIFY(cfg.screenName.isEmpty() && cfg.rx < 0 && cfg.ry < 0);
+    cfg.screenName = QStringLiteral("Screen-1");
+    cfg.rx = 0.25;
+    cfg.ry = 0.75;
+    const Config round = Config::fromJson(cfg.toJson());
+    QCOMPARE(round.screenName, QStringLiteral("Screen-1"));
+    QVERIFY(qAbs(round.rx - 0.25) < 0.0001);
+    QVERIFY(qAbs(round.ry - 0.75) < 0.0001);
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("screen_name"), QStringLiteral("HDMI-1"));
+    legacy.insert(QStringLiteral("rx"), 0.4);
+    legacy.insert(QStringLiteral("ry"), 0.6);
+    int imported = 0, ignored = 0;
+    const Config fromLegacy = pet::legacy::importConfig(legacy, &imported, &ignored);
+    QCOMPARE(fromLegacy.screenName, QStringLiteral("HDMI-1"));
+    QVERIFY(qAbs(fromLegacy.rx - 0.4) < 0.0001);
+    QCOMPARE(imported, 3);
+
+    // 3) ConfigWatcher：进程内签名同步不误报，外部写盘去抖后发信号
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("cpp-config.json"));
+    QFile initial(path);
+    QVERIFY(initial.open(QIODevice::WriteOnly));
+    initial.write("{\"character\":\"dafeiyu\"}");
+    initial.close();
+    ConfigWatcher watcher;
+    QVERIFY(watcher.install(path));
+    const QByteArray sig1 = ConfigWatcher::fileSignature(path);
+    QVERIFY(!sig1.isEmpty());
+    QSignalSpy spy(&watcher, &ConfigWatcher::externalChanged);
+    // 同内容重写（签名不变）不应触发
+    QVERIFY(initial.open(QIODevice::WriteOnly));
+    initial.write("{\"character\":\"dafeiyu\"}");
+    initial.close();
+    QTest::qWait(450);
+    QCOMPARE(spy.count(), 0);
+    // 外部写新内容 → 去抖 300ms 后触发一次
+    QVERIFY(initial.open(QIODevice::WriteOnly));
+    initial.write("{\"character\":\"xiaoke\"}");
+    initial.close();
+    QTRY_COMPARE(spy.count(), 1);
+    QVERIFY(watcher.currentSignature() != sig1);
+    watcher.setCurrentSignature(ConfigWatcher::fileSignature(path));
+    QVERIFY(initial.open(QIODevice::WriteOnly));
+    initial.write("{\"character\":\"xiaoke\"}");
+    initial.close();
+    QTest::qWait(450);
+    QCOMPARE(spy.count(), 1);
+    watcher.uninstall();
 }
 
 QTEST_MAIN(TestCore)

@@ -277,8 +277,53 @@ bool AppController::start() {
     connect(m_window, &PetWindow::quickChatRequested, this, &AppController::openQuickChat);
     connect(m_window, &PetWindow::filesDropped, this, &AppController::onFilesDropped);
     connect(qApp, &QCoreApplication::aboutToQuit, m_window, &PetWindow::shutdown);
-    m_window->restorePosition(m_config.config().windowPos);
+    // 位置记忆增强（M4-T62）：优先按 screen_name + rx/ry 比例恢复；目标屏
+    // 暂不在线时先落主屏，等 screenAdded 后自动恢复（不覆盖副屏记忆）。
+    {
+        const Config &cfg = m_config.config();
+        const placement::Placement saved{cfg.screenName, cfg.rx, cfg.ry};
+        QScreen *target = saved.screenName.isEmpty() ? nullptr
+                                                     : placement::screenByName(saved.screenName);
+        if (target == nullptr && !saved.screenName.isEmpty()) {
+            m_awaitingScreenName = saved.screenName;
+            qInfo().noquote() << "目标屏幕" << saved.screenName
+                              << "暂不在线，先落主屏，等它上线后自动恢复";
+        }
+        QScreen *screen = target != nullptr ? target : QGuiApplication::primaryScreen();
+        const QRect avail = screen != nullptr ? screen->availableGeometry() : QRect();
+        const auto restored = placement::restore(saved, m_window->size(), avail);
+        if (restored.has_value())
+            m_window->move(*restored);
+        else
+            m_window->restorePosition(cfg.windowPos);
+    }
+    connect(qApp, &QGuiApplication::screenAdded, this, [this](QScreen *added) {
+        if (m_awaitingScreenName.isEmpty() || added == nullptr
+            || placement::screenNameFor(added) != m_awaitingScreenName)
+            return;
+        const QString wanted = m_awaitingScreenName;
+        m_awaitingScreenName.clear();
+        const Config &cfg = m_config.config();
+        const placement::Placement saved{cfg.screenName, cfg.rx, cfg.ry};
+        const auto pos = placement::restore(saved, m_window->size(), added->availableGeometry());
+        if (pos.has_value()) {
+            m_window->move(*pos);
+            qInfo().noquote() << "目标屏幕已上线，恢复桌宠位置：" << wanted;
+        }
+    });
     m_window->show();
+    // 外部手改 config.json 热重载：盯目录 + 文件，300ms 去抖，SHA1 签名过滤自事件。
+    m_configWatcher = new ConfigWatcher(this);
+    if (m_configWatcher->install(m_config.filePath())) {
+        connect(m_configWatcher, &ConfigWatcher::externalChanged, this, [this]() {
+            if (!m_config.load()) {
+                qWarning().noquote() << "外部配置重载失败：" << m_config.lastError();
+                return;
+            }
+            qInfo().noquote() << "检测到外部配置变更，已重新加载并应用";
+            applySettings(m_config.config());
+        });
+    }
     if (m_sessionWatcher != nullptr) {
         m_sessionWatcher->install();
         m_sessionWatcher->registerSessionNotifications(m_window->winId());
@@ -1302,11 +1347,26 @@ void AppController::toggleWindow() {
 }
 
 void AppController::savePosition(const QPoint &pos) {
+    if (!m_awaitingScreenName.isEmpty())
+        return;  // 临时落脚主屏，不覆盖保存的副屏坐标
     m_config.config().windowPos = pos;
+    if (m_window != nullptr) {
+        QScreen *screen = placement::screenForPoint(
+            pos + QPoint(m_window->width() / 2, m_window->height() / 2));
+        const placement::Placement saved = placement::capture(
+            pos, m_window->size(),
+            screen != nullptr ? screen->availableGeometry() : QRect(),
+            placement::screenNameFor(screen));
+        m_config.config().screenName = saved.screenName;
+        m_config.config().rx = saved.rx;
+        m_config.config().ry = saved.ry;
+    }
     if (!m_config.save()) {
         qWarning().noquote() << "保存窗口位置失败：" << m_config.lastError();
         return;
     }
+    if (m_configWatcher != nullptr)
+        m_configWatcher->setCurrentSignature(ConfigWatcher::fileSignature(m_config.filePath()));
     qInfo().noquote() << QStringLiteral("窗口位置已保存：%1,%2").arg(pos.x()).arg(pos.y());
 }
 
@@ -1899,6 +1959,17 @@ void AppController::applySettings(const Config &cfg) {
     if (m_window != nullptr) {
         // 位置与朝向由主窗实时持有，不让设置页打开期间的旧快照覆盖。
         next.windowPos = m_window->pos();
+        if (m_awaitingScreenName.isEmpty()) {
+            QScreen *screen = placement::screenForPoint(
+                next.windowPos + QPoint(m_window->width() / 2, m_window->height() / 2));
+            const placement::Placement saved = placement::capture(
+                next.windowPos, m_window->size(),
+                screen != nullptr ? screen->availableGeometry() : QRect(),
+                placement::screenNameFor(screen));
+            next.screenName = saved.screenName;
+            next.rx = saved.rx;
+            next.ry = saved.ry;
+        }
         next.facing = m_window->facingName();
     }
     // 抽签状态由调度器实时持有，不让设置页打开期间的旧快照覆盖。
@@ -1912,6 +1983,9 @@ void AppController::applySettings(const Config &cfg) {
         QMessageBox::warning(nullptr, QStringLiteral("鲸鱼娘 · 保存失败"),
                              QStringLiteral("设置保存失败：\n%1").arg(m_config.lastError()));
     } else {
+        if (m_configWatcher != nullptr)
+            m_configWatcher->setCurrentSignature(
+                ConfigWatcher::fileSignature(m_config.filePath()));
         qInfo().noquote() << "设置已保存：" << m_config.filePath()
                           << "| 角色=" << next.character
                           << "| 点击音效=" << (next.clickSoundEnabled ? "开" : "关")
@@ -1944,9 +2018,7 @@ void AppController::applySettings(const Config &cfg) {
             int(qBound(5.0, next.fileInterpretProgressInterval, 120.0) * 1000));
     // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。
     if (m_window != nullptr && m_window->pos() != m_config.config().windowPos) {
-        m_config.config().windowPos = m_window->pos();
-        if (!m_config.save())
-            qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+        savePosition(m_window->pos());
     }
     applyAgentLinkConfig();  // Agent 联动（M4-T22）：开关/自定义列表即时生效
     applyFullscreenConfig();  // 全屏行为（M4-T27）：相关开关即时生效并立即收敛一次
