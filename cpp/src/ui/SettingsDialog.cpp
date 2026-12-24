@@ -1144,6 +1144,22 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         // 填充方式 + 裁切取景 + 消息卡片不透明度（旧版 AI 设置「外观」行）。----
         QWidget *chatBgHost = formHost(this);
         auto *chatBgForm = new QFormLayout(chatBgHost);
+        // M4-T44：对话窗口双样式（旧版 chat_ui_style，展示名与顺序对齐旧版
+        // CHAT_UI_STYLE_LABELS：modern 在前、classic 在后）。
+        m_chatUiStyle = new QComboBox(chatBgHost);
+        m_chatUiStyle->setObjectName(QStringLiteral("chatUiStyle"));
+        m_chatUiStyle->addItem(QStringLiteral("肥鱼版 DeepSeek（宽屏现代）"), QStringLiteral("modern"));
+        m_chatUiStyle->addItem(QStringLiteral("肥鱼牌小手机（紧凑经典）"), QStringLiteral("classic"));
+        const int uiStyleIndex =
+            m_chatUiStyle->findData(current.chatUiStyle == QLatin1String("classic")
+                                        ? QStringLiteral("classic")
+                                        : QStringLiteral("modern"));
+        m_chatUiStyle->setCurrentIndex(uiStyleIndex >= 0 ? uiStyleIndex : 0);
+        chatBgForm->addRow(QStringLiteral("对话窗口"), m_chatUiStyle);
+        chatBgForm->addRow(makeHint(QStringLiteral(
+            "宽屏现代窗带左侧会话列表；紧凑经典窗为手机式小窗，会话改在顶部下拉选择。"
+            "切换风格后点「保存」即生效，两种风格共用同一份会话与外观配置。")));
+
         m_chatBgSelect = new QComboBox(chatBgHost);
         m_chatBgSelect->setObjectName(QStringLiteral("chatBgSelect"));
         m_chatBgSelect->addItem(QStringLiteral("纯色背景"), QString());
@@ -2255,6 +2271,9 @@ void SettingsDialog::accept() {
     Config out = m_base;
     out.autoUpdateEnabled = m_autoUpdate->isChecked();
     // 对话窗外观（M4-T32）：背景值 + 不透明度/填充/取景/卡片不透明度。
+    out.chatUiStyle = m_chatUiStyle->currentData().toString() == QLatin1String("classic")
+                          ? QStringLiteral("classic")
+                          : QStringLiteral("modern");
     out.chatBackground = chatBgValueFromUi().left(1000);
     out.chatBackgroundOpacity = chatbg::clampOpacity(m_chatBgOpacity->value());
     out.chatBackgroundFill = chatbg::normalizeFill(m_chatBgFill->currentData().toString());

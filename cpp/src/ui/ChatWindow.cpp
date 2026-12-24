@@ -4,6 +4,7 @@
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -97,6 +98,7 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
 
     // ---- 左侧会话列表（M4-T11R；4.4.95 起 = DSH 会话投影，见 setSessionEntries）----
     auto *sidebar = new QFrame(this);
+    m_sidebar = sidebar;
     sidebar->setObjectName(QStringLiteral("chatSidebar"));
     auto *sidebarLayout = new QVBoxLayout(sidebar);
     sidebarLayout->setContentsMargins(8, 12, 8, 10);
@@ -153,6 +155,19 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_sessionLabel->setObjectName(QStringLiteral("chatSessionLabel"));
     m_sessionLabel->setVisible(false);
     headerLayout->addWidget(m_sessionLabel);
+    // M4-T44：classic（肥鱼牌小手机）风格没有左侧侧栏，会话选择改在头部下拉
+    // （对齐旧版 legacy_widgets.ChatWindow 的 session_combo），与侧栏同源投影。
+    auto *classicSessionRow = new QWidget(header);
+    m_classicSessionRow = classicSessionRow;
+    auto *classicSessionLayout = new QHBoxLayout(classicSessionRow);
+    classicSessionLayout->setContentsMargins(0, 4, 0, 0);
+    classicSessionLayout->setSpacing(6);
+    classicSessionLayout->addWidget(new QLabel(QStringLiteral("会话"), classicSessionRow));
+    m_sessionCombo = new QComboBox(classicSessionRow);
+    m_sessionCombo->setObjectName(QStringLiteral("chatSessionCombo"));
+    classicSessionLayout->addWidget(m_sessionCombo, 1);
+    classicSessionRow->setVisible(false);
+    headerLayout->addWidget(classicSessionRow);
     mainLayout->addWidget(header);
 
     // ---- 会话栈：每会话一个独立气泡区（视图按需在 activateRow/投影重建时加入）----
@@ -224,6 +239,16 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     connect(m_sessionList, &QListWidget::currentRowChanged, this, [this](int row) {
         activateRow(row, true);
     });
+    // M4-T44：classic 顶部会话下拉选中 → 映射到 m_sessionList 对应行（下拉 UserRole
+    // 存的是列表行号；档名分组头不可选，已排除）。
+    connect(m_sessionCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int index) {
+                if (index < 0)
+                    return;
+                const int row = m_sessionCombo->itemData(index).toInt();
+                if (row >= 0 && row < m_sessionList->count())
+                    activateRow(row, true);
+            });
     m_activeEntry = QStringLiteral("pet-ai");
     m_activeSessionId.clear();
     m_activeKey = QStringLiteral("pet-ai");
@@ -315,6 +340,7 @@ bool ChatWindow::activateRow(int row, bool notify) {
         m_sessionStack->setCurrentWidget(m_views.value(key).scrollHost);
     }
     updateComposerLock();
+    syncSessionCombo();
     if (notify && changed)
         emit sessionSelected(entry, sessionId);
     return true;
@@ -471,6 +497,7 @@ void ChatWindow::setProjectedSessions(const QList<ProjectedSession> &sessions,
                                     ? QStringLiteral("DSH 里还没有会话")
                                     : emptyHint);
         updateComposerLock();
+        syncSessionCombo();
         return;
     }
     // 选中优先级：原会话仍在 → 原入口的第一条 → 首条可选行（跳过档名分组头）。
@@ -618,10 +645,86 @@ void ChatWindow::setBackground(const chatbg::Background &background, int cardOpa
 void ChatWindow::applyStyle() {
     // 二次元底座 + 气泡窗专属样式；有背景图时追加旧版明/暗面板叠加层 QSS。
     QString qss = uitheme::dialogStyleSheet(m_theme) + uitheme::chatStyleSheet(m_theme);
+    if (m_uiStyle == QLatin1String("classic")) {
+        // 经典手机式（旧版 legacy_widgets.ChatWindow）：紧凑内边距 + 头部会话下拉。
+        qss += QStringLiteral(
+            "QComboBox#chatSessionCombo { background: #ffffff; border: 1px solid #dfe3e9;"
+            "    border-radius: 8px; padding: 3px 8px; color: #343a44; font-size: 12px; }"
+            "QComboBox#chatSessionCombo:focus { border: 1px solid %1; }"
+            "QFrame#chatHeader { border-bottom: 1px solid #edf0f5; }")
+            .arg(m_theme.accent);
+    }
     if (m_bgSource.isNull() == false)
         qss += uitheme::chatBackgroundOverlayStyleSheet(
             m_theme, m_background.dark, m_cardOpacity);
     setStyleSheet(qss);
+}
+
+void ChatWindow::setUiStyle(const QString &style) {
+    // M4-T44：对话窗口双样式（旧版 chat_ui_style）。modern=宽屏+左侧侧栏（既有
+    // 形态）；classic=紧凑手机式 430x780 + 顶部会话下拉（侧栏隐藏）。两形态共用
+    // 同一套投影/气泡/背景管线，仅切窗口几何与会话选择器；脏值回落 modern。
+    const QString normalized = (style == QLatin1String("classic"))
+                                   ? QStringLiteral("classic")
+                                   : QStringLiteral("modern");
+    const bool changed = (m_uiStyle != normalized);
+    m_uiStyle = normalized;
+    setProperty("uiStyle", m_uiStyle);
+    const bool classic = (m_uiStyle == QLatin1String("classic"));
+    if (m_sidebar != nullptr)
+        m_sidebar->setVisible(!classic);
+    if (m_classicSessionRow != nullptr)
+        m_classicSessionRow->setVisible(classic);
+    if (classic) {
+        setMinimumSize(380, 620);
+        setMaximumSize(560, 980);
+        resize(430, 780);
+    } else {
+        setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        setMinimumSize(560, 440);
+        resize(700, 700);
+    }
+    syncSessionCombo();
+    if (changed || classic)
+        applyStyle();
+}
+
+void ChatWindow::syncSessionCombo() {
+    if (m_sessionCombo == nullptr || m_sessionList == nullptr)
+        return;
+    m_sessionCombo->blockSignals(true);
+    m_sessionCombo->clear();
+    QString group;
+    int preferredIndex = -1;
+    for (int row = 0; row < m_sessionList->count(); ++row) {
+        QListWidgetItem *item = m_sessionList->item(row);
+        if (item == nullptr)
+            continue;
+        const QString entry = item->data(Qt::UserRole).toString();
+        if (entry.isEmpty()) {
+            // 档名分组头（不可选）：记下档名给紧随其后的会话行做前缀。
+            if (item->flags() == Qt::NoItemFlags)
+                group = item->text();
+            continue;
+        }
+        const QString key = item->data(Qt::UserRole + 2).toString().isEmpty()
+                                ? item->data(Qt::UserRole + 1).toString()
+                                : item->data(Qt::UserRole + 2).toString();
+        QString label = sessionDisplayName(entry);
+        if (!group.isEmpty())
+            label = group + QStringLiteral(" · ") + label;
+        m_sessionCombo->addItem(label, row);
+        const int comboIndex = m_sessionCombo->count() - 1;
+        if (item->toolTip().isEmpty() == false)
+            m_sessionCombo->setItemData(comboIndex, item->toolTip(), Qt::ToolTipRole);
+        if (preferredIndex < 0 && key == m_activeKey)
+            preferredIndex = comboIndex;
+    }
+    if (preferredIndex >= 0)
+        m_sessionCombo->setCurrentIndex(preferredIndex);
+    else if (m_sessionCombo->count() > 0)
+        m_sessionCombo->setCurrentIndex(0);
+    m_sessionCombo->blockSignals(false);
 }
 
 void ChatWindow::paintEvent(QPaintEvent *event) {

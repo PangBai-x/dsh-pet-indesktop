@@ -1830,8 +1830,11 @@ void AppController::applyChatAppearance() {
     const chatbg::Background background = chatbg::resolveBackground(
         cfg.chatBackground, cfg.chatBackgroundOpacity, cfg.chatBackgroundFill,
         cfg.chatBgCrops, m_paths.assetsDir);
-    if (m_chat != nullptr)
+    if (m_chat != nullptr) {
+        // M4-T44：设置页「对话窗口」风格切换即时生效（宽屏现代 / 紧凑经典）。
+        m_chat->setUiStyle(cfg.chatUiStyle);
         m_chat->setBackground(background, cfg.chatCardOpacity);
+    }
     if (m_quickChat != nullptr)
         m_quickChat->setBackground(background, cfg.chatCardOpacity);
 }

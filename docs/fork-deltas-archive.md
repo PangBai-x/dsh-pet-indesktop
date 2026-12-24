@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 303 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 304 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -316,6 +316,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T41——一键更新下载安装闭环 + 设置「在线更新」页（4.4.136） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.136 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T42——托盘菜单 6 组补全 + 鼠标穿透开关（4.4.137） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.137 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T43——文件解读「先询问再解读」+ 进度心跳 + 进度汇报间隔（4.4.138） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.138 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T44——对话窗 classic / modern 双样式（4.4.139） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.139 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2399,6 +2400,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `fileInterpretPromptAndProgressInterval`（嵌套键往返/越界/脏值、设置页 spin 写回、询问气泡两按钮信号）；test_core 72→73 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **73/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.38 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.137`→`4.4.138`（C++ `0.15.37`→`0.15.38`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.138。**已知限制**：解读完成气泡长回复截 300 字并加省略号（旧版全文，防超大气泡）；旧版 `show_alert` 的完整告警队列/优先级/免打扰交互未移植（本气泡为单一文件解读专用）；「只收前 N 个文件」的副标题提示未做（逐字节文本预算已由 `FileInterpret.cpp::buildRequest` 覆盖）；真机拖文件询问与心跳观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T44——对话窗 classic / modern 双样式（4.4.139）**。用户口径：「继续」（本轮复核清单第 8 项：旧版现行 `chat_ui_style` 双对话窗；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。对齐旧版 `pet/config.py::chat_ui_style`、`pet/chat/ai_settings_page.py` 的「对话窗口」行与 `pet/chat/legacy_widgets.py`（手机式紧凑窗）/ `pet/chat/widgets.py`（宽屏现代窗）。
+
+- **`core/Config`**：新增 `chatUiStyle`（旧版键 `chat_ui_style`，`modern` / `classic`，默认 `modern`，脏值回落 `modern`）；toJson/fromJson 往返 + `LegacyConfigImport::knownKeys` 白名单同步。
+- **`ui/ChatWindow`**：新增 `setUiStyle` / `uiStyle` + `syncSessionCombo`；modern=宽屏 700×700 + 左侧会话侧栏（既有形态），classic=紧凑手机式 430×780（380×620–560×980）+ 侧栏隐藏改头部会话下拉（对齐旧版 `session_combo`，带档名前缀、tooltip=会话标题、选中映射侧栏行）。两形态共用同一套会话投影/气泡/背景/composer 管线，切换不丢当前会话；`setProjectedSessions` / `activateRow` 同步下拉。
+- **`ui/SettingsDialog`**：「DSH 连接 → 对话窗外观」增「对话窗口」下拉（`chatUiStyle`：肥鱼版 DeepSeek 宽屏现代 / 肥鱼牌小手机紧凑经典，顺序对齐旧版 `CHAT_UI_STYLE_LABELS`），accept 写回 `out.chatUiStyle`。
+- **`AppController`**：`applyChatAppearance` 按 `cfg.chatUiStyle` 即时调 `m_chat->setUiStyle`，设置保存后即时生效，无需重开对话窗。
+- **测试**：`test_core` 新增 `chatUiStyleDualWindow`（配置往返/脏值/旧版导入、设置页选择行写回、两形态侧栏与下拉显隐/窗口尺寸/投影同源与切会话信号）；test_core 73→74 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **74/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.39 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.138`→`4.4.139`（C++ `0.15.38`→`0.15.39`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.139。**已知限制**：两风格共用同一份背景/卡片不透明度配置（旧版 classic/modern 各自独立背景键，本实现未拆双份背景配置）；旧版 classic 的标题栏置顶/最小化/跟随桌宠/会话增删改按钮未移植（对话窗仍只做「当前会话」）；真机两风格切换观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

@@ -176,6 +176,8 @@ QStringList knownKeys() {
         QStringLiteral("modern_chat_background_opacity"),
         QStringLiteral("modern_chat_background_fill"),
         QStringLiteral("modern_chat_card_opacity"),
+        // 对话窗口双风格（M4-T44，旧版同名顶层键）
+        QStringLiteral("chat_ui_style"),
         QStringLiteral("chat_bg_crops"),
         // 右键菜单布局与外观（M4-T21，旧版同名顶层键）
         QStringLiteral("context_menu_layout"),

@@ -8,6 +8,8 @@
 #include "core/DshProtocol.h"
 #include "ui/UiTheme.h"
 
+class QComboBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -50,6 +52,12 @@ public:
 
     /// 角色切换后刷新主题（保存设置时由控制器调用）。
     void applyTheme(const uitheme::Theme &theme);
+
+    /// 对话窗口风格（M4-T44，旧版 `chat_ui_style`）："modern"=宽屏侧栏 /
+    /// "classic"=紧凑手机式 + 顶部会话下拉（旧版 legacy_widgets.ChatWindow）。
+    /// 两形态共用同一套会话投影/气泡/背景管线，只切窗口尺寸、侧栏显隐与会话选择器。
+    void setUiStyle(const QString &style);
+    QString uiStyle() const { return m_uiStyle; }
 
     /// 对话窗外观（M4-T32）：背景图/不透明度/填充/取景框 + 消息卡片不透明度。
     /// 由控制器按配置解析后下发；无图时保持纯色底座，有图时自绘整窗背景并叠加
@@ -224,6 +232,13 @@ private:
     QPixmap m_bgSource;
     chatbg::PaintCache m_bgCache;
     int m_cardOpacity = 84;
+
+    // 对话窗口风格（M4-T44）：modern / classic。
+    QString m_uiStyle = QStringLiteral("modern");
+    QFrame *m_sidebar = nullptr;          ///< 左侧会话列表容器（classic 隐藏）
+    QWidget *m_classicSessionRow = nullptr;  ///< classic 顶部会话选择行（含标签）
+    QComboBox *m_sessionCombo = nullptr;  ///< classic 顶部会话下拉（与侧栏同源）
+    void syncSessionCombo();
 };
 
 }  // namespace pet

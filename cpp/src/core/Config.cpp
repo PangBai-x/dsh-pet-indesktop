@@ -151,6 +151,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("modern_chat_background_opacity"), chatBackgroundOpacity);
     root.insert(QStringLiteral("modern_chat_background_fill"), chatBackgroundFill);
     root.insert(QStringLiteral("modern_chat_card_opacity"), chatCardOpacity);
+    root.insert(QStringLiteral("chat_ui_style"), chatUiStyle);
     root.insert(QStringLiteral("chat_bg_crops"), chatbg::cropsToJson(chatBgCrops));
     root.insert(QStringLiteral("chat_reply_voice_volume"), chatReplyVoiceVolume);
     root.insert(QStringLiteral("voice_chime_voice"), edgeTtsVoice);
@@ -564,6 +565,10 @@ Config Config::fromJson(const QJsonObject &obj) {
             chatbg::normalizeFill(obj.value(prefix + QStringLiteral("_fill")).toString());
         cfg.chatCardOpacity = chatbg::clampCardOpacity(
             intOr(obj.value(QStringLiteral("modern_chat_card_opacity")), 84));
+        const QString uiStyle = obj.value(QStringLiteral("chat_ui_style")).toString().trimmed();
+        cfg.chatUiStyle = (uiStyle == QLatin1String("classic"))
+                              ? QStringLiteral("classic")
+                              : QStringLiteral("modern");
         cfg.chatBgCrops = chatbg::cleanCrops(obj.value(QStringLiteral("chat_bg_crops")).toObject());
     }
     if (obj.value(QStringLiteral("chat_reply_voice_enabled")).isBool())

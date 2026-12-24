@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QCheckBox>
 #include <QAction>
@@ -254,6 +255,7 @@ private slots:
     void featureActivationAndNetworkInfo();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
+    void chatUiStyleDualWindow();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1155,7 +1157,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.38"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.39"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6010,6 +6012,88 @@ void TestCore::fileInterpretPromptAndProgressInterval() {
     declineBtn->click();
     QCOMPARE(declined.count(), 1);
     QVERIFY(!prompt.isPending());
+}
+
+void TestCore::chatUiStyleDualWindow() {
+    using namespace pet;
+
+    // 1) Config 往返 + 脏值回落 + 旧版导入白名单（旧版键 chat_ui_style）。
+    Config cfg = Config::defaults();
+    QCOMPARE(cfg.chatUiStyle, QStringLiteral("modern"));
+    cfg.chatUiStyle = QStringLiteral("classic");
+    QCOMPARE(Config::fromJson(cfg.toJson()).chatUiStyle, QStringLiteral("classic"));
+    QJsonObject dirty = cfg.toJson();
+    dirty.insert(QStringLiteral("chat_ui_style"), QStringLiteral("bogus"));
+    QCOMPARE(Config::fromJson(dirty).chatUiStyle, QStringLiteral("modern"));
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("chat_ui_style"), QStringLiteral("classic"));
+    int imported = 0;
+    int ignored = 0;
+    const Config fromLegacy = legacy::importConfig(legacy, &imported, &ignored);
+    QCOMPARE(fromLegacy.chatUiStyle, QStringLiteral("classic"));
+    QVERIFY(imported >= 1);
+    QCOMPARE(ignored, 0);
+
+    // 2) 设置页「对话窗口」选择行与保存写回。
+    {
+        Config dialogCfg = Config::defaults();
+        dialogCfg.chatUiStyle = QStringLiteral("classic");
+        SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                              QString(), dialogCfg);
+        auto *styleCombo = dialog.findChild<QComboBox *>(QStringLiteral("chatUiStyle"));
+        QVERIFY(styleCombo != nullptr);
+        QCOMPARE(styleCombo->count(), 2);
+        QCOMPARE(styleCombo->currentData().toString(), QStringLiteral("classic"));
+        styleCombo->setCurrentIndex(styleCombo->findData(QStringLiteral("modern")));
+        Config applied;
+        bool gotApplied = false;
+        connect(&dialog, &SettingsDialog::settingsApplied,
+                [&applied, &gotApplied](const Config &c) {
+                    applied = c;
+                    gotApplied = true;
+                });
+        dialog.accept();
+        QVERIFY(gotApplied);
+        QCOMPARE(applied.chatUiStyle, QStringLiteral("modern"));
+    }
+
+    // 3) ChatWindow 两形态切换：侧栏/会话下拉、窗口尺寸、投影同源与切会话。
+    const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+    ChatWindow chat(theme);
+    QCOMPARE(chat.uiStyle(), QStringLiteral("modern"));
+    auto *sidebar = chat.findChild<QFrame *>(QStringLiteral("chatSidebar"));
+    auto *combo = chat.findChild<QComboBox *>(QStringLiteral("chatSessionCombo"));
+    QVERIFY(sidebar != nullptr && combo != nullptr);
+    QVERIFY(sidebar->isVisibleTo(&chat));
+    QVERIFY(!combo->isVisibleTo(&chat));
+
+    chat.setProjectedSessions(
+        {ProjectedSession{QStringLiteral("pet-ai"), QStringLiteral("s1"), QStringLiteral("AI 会话 1"),
+                          QStringLiteral("我的档")},
+         ProjectedSession{QStringLiteral("pet-files"), QStringLiteral("s2"), QStringLiteral("文件会话"),
+                          QStringLiteral("我的档")}});
+    QSignalSpy selected(&chat, &ChatWindow::sessionSelected);
+    chat.setUiStyle(QStringLiteral("classic"));
+    QCOMPARE(chat.uiStyle(), QStringLiteral("classic"));
+    QVERIFY(!sidebar->isVisibleTo(&chat));
+    QVERIFY(combo->isVisibleTo(&chat));
+    QCOMPARE(chat.size(), QSize(430, 780));
+    QCOMPARE(chat.minimumSize(), QSize(380, 620));
+    QCOMPARE(chat.maximumSize(), QSize(560, 980));
+    QCOMPARE(combo->count(), 2);  // 投影两条会话（档名头不进下拉）
+    QVERIFY(combo->itemText(0).contains(QStringLiteral("我的档")));
+    combo->setCurrentIndex(1);
+    QCOMPARE(selected.count(), 1);
+    QCOMPARE(selected.takeFirst().at(1).toString(), QStringLiteral("s2"));
+    QCOMPARE(chat.activeSessionId(), QStringLiteral("s2"));
+
+    // 切回 modern：侧栏恢复、下拉隐藏、尺寸回到宽屏；textarea/会话仍同源。
+    chat.setUiStyle(QStringLiteral("bogus"));  // 脏值回落 modern
+    QCOMPARE(chat.uiStyle(), QStringLiteral("modern"));
+    QVERIFY(sidebar->isVisibleTo(&chat));
+    QVERIFY(!combo->isVisibleTo(&chat));
+    QCOMPARE(chat.size(), QSize(700, 700));
+    QCOMPARE(chat.activeSessionId(), QStringLiteral("s2"));
 }
 
 QTEST_MAIN(TestCore)

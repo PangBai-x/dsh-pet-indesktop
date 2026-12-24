@@ -191,6 +191,10 @@ struct Config {
     /// 消息卡片不透明度（旧版键 `modern_chat_card_opacity`，10–100，默认 84）：
     /// 对话窗有背景图时气泡卡片透出背景的程度。
     int chatCardOpacity = 84;
+    /// 对话窗口风格（旧版键 `chat_ui_style`：modern=肥鱼版 DeepSeek 宽屏 /
+    /// classic=肥鱼牌小手机紧凑手机式；默认 modern，脏值回落 modern）。两形态共用
+    /// 同一套会话投影/气泡/背景管线，只切换窗口形态与会话选择控件。
+    QString chatUiStyle = QStringLiteral("modern");
     /// 背景裁切取景（旧版键 `chat_bg_crops`：{背景标识: [x,y,w,h] 归一化}）；
     /// 自定义选区优先于内置主题默认焦点，清洗见 chatbg::cleanCrops。
     QMap<QString, QRectF> chatBgCrops;
