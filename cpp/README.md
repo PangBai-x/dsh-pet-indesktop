@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T37：网络信息弹窗 + 功能模块激活（4.4.132）——core/NetworkInfo 打开时取一次公网 IP/属地/连通性（pconline→ip-api 回退），ui/NetworkInfoDialog 非模态单例；core/FeatureActivation 13 模块清单 + 进程级快照 + 菜单门控；设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-24）——core/SettingsSearch 关键词+口语别名搜索、core/SettingsIO 已知键白名单导出导入与出厂默认重置，Ctrl+F 聚焦、回车逐项跳转；Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-24）
+## 现状（M4-T38：功能模块激活运行期门控（4.4.133）——停用 file_interpret/vision/proactive/agent_link/live 后拖文件只投喂、识屏入口与热键不触发、主动识屏观察器暂停、Agent 监视器停、直播轮询按模块 ∧ DSH 双闸启停；网络信息弹窗、功能模块激活清单与快照、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——core/FeatureActivation 运行期门控（RuntimeGates/filterHotkeyBindings/liveRelayWanted）+ AppController 各入口与服务启停接线；core/NetworkInfo 打开时取一次公网 IP/属地/连通性（pconline→ip-api 回退），ui/NetworkInfoDialog 非模态单例；core/FeatureActivation 13 模块清单 + 进程级快照 + 菜单门控
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -475,6 +475,7 @@ cpp/
 | M4-T35 | Agent 联动三内置监视器：`core/AgentLinkMonitors`（Claude hooks 授权注入/卸载、Cursor transcript 直读 24h/50 文件/30s 发现、OpenCode SQLite 只读 rowid 增量 + 子代理过滤、统一 JSONL 增量 tail）+ Qt6::Sql 与 qsqlite.dll 随包；test_agent_link 20 passed | ✅ 4.4.130 |
 | M4-T36 | 设置页搜索 / 重置 / 导入导出：`core/SettingsSearch`（关键词 + 口语别名、去重保序）+ `core/SettingsIO`（已知键白名单、排除 version、原子写）+ 侧栏搜索框（Ctrl+F/Enter 逐项高亮跳转）与底部重置/导出/导入按钮；test_core 70 passed | ✅ 4.4.131 |
 | M4-T37 | 网络信息弹窗 + 功能模块激活：`core/NetworkInfo`（pconline→ip-api、Google/GitHub HEAD、属地判定）+ `ui/NetworkInfoDialog`（非模态单例、后台取数、重新获取）+ `core/FeatureActivation`（13 模块、快照冻结、依赖闭包）+ 右键菜单门控与「网络信息」入口；test_core 71 passed | ✅ 4.4.132 |
+| M4-T38 | 功能模块激活运行期门控：`RuntimeGates` + 热键过滤 + live 双闸；停用 `file_interpret`/`vision`/`proactive`/`agent_link`/`live` 后拖文件只投喂、识屏入口与热键不触发、主动识屏观察器暂停、Agent 监视器停、直播轮询停；test_core 71 passed | ✅ 4.4.133 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

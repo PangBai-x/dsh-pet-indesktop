@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QListWidget>
+#include <QMap>
 #include <QTextDocument>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -1146,7 +1147,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.32"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.33"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5635,6 +5636,75 @@ void TestCore::featureActivationAndNetworkInfo() {
     NetworkInfoDialog netDialog(nullptr, false);  // 不发真实网络请求
     QVERIFY(netDialog.findChild<QPushButton *>(QStringLiteral("networkInfoRefresh")) != nullptr);
     QVERIFY(netDialog.findChild<QLabel *>(QStringLiteral("networkInfoValue")) != nullptr);
+
+    // 6) 运行期门控（M4-T38）：模块停用后运行时零活动——汇总 / 热键过滤 / live 双闸。
+    featureactivation::decideAndFreeze(dir.path(),
+                                       featureactivation::makeActivationBlock(QStringList()));
+    {
+        const featureactivation::RuntimeGates g = featureactivation::runtimeGates();
+        QVERIFY(!g.vision);
+        QVERIFY(!g.fileInterpret);
+        QVERIFY(!g.proactive);
+        QVERIFY(!g.agentLink);
+        QVERIFY(!g.live);
+        const QMap<QString, QString> all = {
+            {QStringLiteral("look_screen"), QStringLiteral("Ctrl+Alt+L")},
+            {QStringLiteral("screen_capture"), QStringLiteral("Ctrl+Alt+A")},
+            {QStringLiteral("voice_record"), QStringLiteral("F9")},
+            {QStringLiteral("voice_send"), QStringLiteral("F10")},
+            {QStringLiteral("voice_capture_send"), QStringLiteral("F11")},
+        };
+        const QMap<QString, QString> filtered = featureactivation::filterHotkeyBindings(all);
+        QVERIFY(!filtered.contains(QStringLiteral("look_screen")));
+        QVERIFY(!filtered.contains(QStringLiteral("screen_capture")));
+        QVERIFY(filtered.contains(QStringLiteral("voice_record")));  // voice_input 是 pinned
+        QVERIFY(filtered.contains(QStringLiteral("voice_send")));
+        QVERIFY(filtered.contains(QStringLiteral("voice_capture_send")));
+        QVERIFY(!featureactivation::liveRelayWanted(true));  // 模块未激活，DSH 开着也不轮询
+    }
+    featureactivation::decideAndFreeze(
+        dir.path(), featureactivation::makeActivationBlock(
+                        QStringList{QStringLiteral("vision"), QStringLiteral("live")}));
+    {
+        const featureactivation::RuntimeGates g = featureactivation::runtimeGates();
+        QVERIFY(g.vision);
+        QVERIFY(!g.fileInterpret);
+        QVERIFY(!g.proactive);
+        QVERIFY(!g.agentLink);
+        QVERIFY(g.live);
+        const QMap<QString, QString> filtered = featureactivation::filterHotkeyBindings({
+            {QStringLiteral("look_screen"), QStringLiteral("Ctrl+Alt+L")},
+            {QStringLiteral("screen_capture"), QStringLiteral("Ctrl+Alt+A")},
+            {QStringLiteral("voice_record"), QStringLiteral("F9")},
+        });
+        QVERIFY(filtered.contains(QStringLiteral("look_screen")));
+        QVERIFY(filtered.contains(QStringLiteral("screen_capture")));
+        QVERIFY(filtered.contains(QStringLiteral("voice_record")));
+        QVERIFY(featureactivation::liveRelayWanted(true));
+        QVERIFY(!featureactivation::liveRelayWanted(false));  // DSH 关：双闸不通过
+    }
+    featureactivation::decideAndFreeze(
+        dir.path(), featureactivation::makeActivationBlock(
+                        QStringList{QStringLiteral("proactive"), QStringLiteral("file_interpret"),
+                                    QStringLiteral("agent_link")}));
+    {
+        const featureactivation::RuntimeGates g = featureactivation::runtimeGates();
+        QVERIFY(g.proactive);
+        QVERIFY(g.vision);  // proactive requires vision（依赖闭包补齐）
+        QVERIFY(g.fileInterpret);
+        QVERIFY(g.agentLink);
+        QVERIFY(!g.live);
+    }
+    // 收尾恢复全可停用模块激活，避免影响同进程后续用例。
+    featureactivation::decideAndFreeze(
+        dir.path(), featureactivation::makeActivationBlock(
+                        QStringList{QStringLiteral("file_interpret"), QStringLiteral("vision"),
+                                    QStringLiteral("proactive"), QStringLiteral("agent_link"),
+                                    QStringLiteral("live")}));
+    {
+        const featureactivation::RuntimeGates g = featureactivation::runtimeGates();
+        QVERIFY(g.vision && g.fileInterpret && g.proactive && g.agentLink && g.live);
+    }
 }
 
 QTEST_MAIN(TestCore)

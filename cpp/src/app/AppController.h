@@ -184,6 +184,8 @@ private:
                              const QString &state, const QString &tool,
                              const QString &eventName);
     void applyAgentLinkConfig();
+    /// 主动识屏观察器配置回放（M4-T38：模块未激活时只暂停，不启动心跳）。
+    void applyProactiveScreenConfig(const Config &cfg);
 
     QStringList m_selfTalkPrecacheQueue;
     LaunchPaths m_paths;

@@ -38,6 +38,7 @@
 #include "core/DshClient.h"
 #include "core/EdgeTts.h"
 #include "core/Feeding.h"
+#include "core/FeatureActivation.h"
 #include "core/FunEntry.h"
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
@@ -169,6 +170,14 @@ bool AppController::start() {
                 qWarning().noquote() << "功能模块激活初始集合落盘失败：" << m_config.lastError();
         }
         qInfo().noquote() << "功能模块激活：本次启用" << snapshot.size() << "项";
+        const featureactivation::RuntimeGates gates = featureactivation::runtimeGates();
+        qInfo().noquote() << QStringLiteral("功能模块运行门控：看看屏幕=%1 文件解读=%2 主动识屏=%3 "
+                                            "Agent联动=%4 直播弹幕=%5")
+                                 .arg(gates.vision ? QStringLiteral("开") : QStringLiteral("关"),
+                                      gates.fileInterpret ? QStringLiteral("开") : QStringLiteral("关"),
+                                      gates.proactive ? QStringLiteral("开") : QStringLiteral("关"),
+                                      gates.agentLink ? QStringLiteral("开") : QStringLiteral("关"),
+                                      gates.live ? QStringLiteral("开") : QStringLiteral("关"));
     }
     m_window = new PetWindow(m_paths.assetsDir, nullptr, m_paths.dataDir);
     m_window->applyConfig(m_config.config());
@@ -598,10 +607,12 @@ bool AppController::start() {
         qInfo().noquote() << QStringLiteral("live 回复（%1）：%2")
                                  .arg(event.sourceLabel, event.text.left(60));
     };
-    m_liveRelay->start();
+    // live 轮询双闸（M4-T38）：live 模块激活 ∧ DSH 启用（旧版 `_live_relay_wanted`）；
+    // 设置保存后由 applySettings 随配置收敛。
+    if (featureactivation::liveRelayWanted(m_config.config().dshEnabled))
+        m_liveRelay->start();
 
-    // Agent 联动（M4-T22）：DSH 桥事件 / 自定义 Agent 本地事件文件 → 统一状态 → 气泡。
-    // 默认全关（旧版 agent_link 全 False）；配置里开了 dsh 或自定义 Agent 才实际 tail。
+    // Agent 联动（M4-T22）：DSH 桥事件 / 自定义 Agent 本地事件文件 → 统一状态 → 气泡。    // 默认全关（旧版 agent_link 全 False）；配置里开了 dsh 或自定义 Agent 才实际 tail。
     m_agentMonitor = new agentlink::AgentEventMonitor(m_paths.dataDir, this);
     connect(m_agentMonitor, &agentlink::AgentEventMonitor::stateChanged, this,
             &AppController::onAgentStateChanged);
@@ -682,6 +693,8 @@ bool AppController::start() {
         // 先兆提示：占住气泡位防自言自语顶掉（旧版 hold_bubble(30s) 口径，
         // 回复/中止时 releaseBubbleHold）；先兆是桌宠自身动作的即时反馈，
         // 刻意不被免打扰拦（旧版口径）。
+        if (!featureactivation::isActive(QStringLiteral("proactive")))
+            return;
         if (m_window != nullptr)
             m_window->showBubbleNotice(QStringLiteral("让我看看……"), true);
         qInfo().noquote() << "主动识屏：触发先兆";
@@ -690,8 +703,8 @@ bool AppController::start() {
             &AppController::onProactiveLook);
     connect(m_screenWatcher, &ProactiveWatcher::dshMissingNotice, this,
             &AppController::onProactiveDshMissing);
-    m_screenWatcher->applyConfig(
-        proactive::effectiveProactiveConfig(m_config.config().proactiveScreenRaw()));
+    // 主动识屏模块未激活（M4-T38）：不启动 8s 心跳（旧版构造前挡同口径）。
+    applyProactiveScreenConfig(m_config.config());
     // 右键菜单直连开关/入口（M4-T11R：菜单树对齐旧版 modern-default-v1）。
     // 台词朗读（M4-T11R3，旧 self_talk_speak_enabled 口径）：点击/自动自言自语
     // 弹台词时同步朗读（复用回复朗读通道，respect_quiet 语义由该通道自持）。
@@ -1115,6 +1128,11 @@ void AppController::onFilesDropped(const QStringList &paths) {
     showBubble(QStringLiteral("%1\n%2")
                    .arg(feeding::feedingBubbleText(result, stats),
                         feeding::feedingBubbleSubtitle()));
+    // 文件解读模块未激活（M4-T38）：只留吃动画与统计，不开聊天窗、不询问不解读（旧版口径）。
+    if (!featureactivation::isActive(QStringLiteral("file_interpret"))) {
+        qInfo().noquote() << "文件解读模块未激活：仅投喂，不进入解读";
+        return;
+    }
     if (m_chat == nullptr)
         return;
     openChat();
@@ -1124,6 +1142,10 @@ void AppController::onFilesDropped(const QStringList &paths) {
 void AppController::onInterpretFiles(const QStringList &paths) {
     if (m_chat == nullptr || m_dsh == nullptr || paths.isEmpty())
         return;
+    if (!featureactivation::isActive(QStringLiteral("file_interpret"))) {
+        qInfo().noquote() << "文件解读模块未激活：忽略解读请求";
+        return;
+    }
     const Config &cfg = m_config.config();
     if (!cfg.fileInterpretEnabled) {
         m_chat->appendNotice(QStringLiteral("文件解读已在设置 → DSH 连接里关闭"));
@@ -1164,6 +1186,11 @@ void AppController::onInterpretFiles(const QStringList &paths) {
 void AppController::applyAgentLinkConfig() {
     if (m_agentMonitor == nullptr)
         return;
+    // Agent 联动模块未激活（M4-T38）：监视器不启动（旧版「模块停用时管理器不构造」等价口径）。
+    if (!featureactivation::isActive(QStringLiteral("agent_link"))) {
+        m_agentMonitor->stop();
+        return;
+    }
     const QJsonObject agentLink = m_config.config().agentLink;
     m_agentMonitor->applyConfig(agentLink);
     const bool hasWork = agentlink::agentLinkFlag(agentLink, QStringLiteral("dsh"))
@@ -1181,9 +1208,22 @@ void AppController::applyAgentLinkConfig() {
     }
 }
 
+void AppController::applyProactiveScreenConfig(const Config &cfg) {
+    if (m_screenWatcher == nullptr)
+        return;
+    // 主动识屏模块未激活（M4-T38）：观察器暂停，不跑 8s 心跳、不抓图（旧版构造前挡同口径）。
+    if (!featureactivation::isActive(QStringLiteral("proactive"))) {
+        m_screenWatcher->pause();
+        return;
+    }
+    m_screenWatcher->applyConfig(proactive::effectiveProactiveConfig(cfg.proactiveScreenRaw()));
+}
+
 void AppController::onAgentStateChanged(const QString &agentKey, const QString &agentName,
                                         const QString &state, const QString &tool,
                                         const QString &eventName) {
+    if (!featureactivation::isActive(QStringLiteral("agent_link")))
+        return;
     // 事件→状态去重：同态重复投递（密集 PreToolUse 等）不重复弹气泡。
     const QString previous = m_agentLastState.value(agentKey);
     if (previous == state)
@@ -1373,8 +1413,14 @@ void AppController::applySettings(const Config &cfg) {
         m_proactive->setClaimEnabled(next.dshEnabled && next.chatEnabled);
     }
     if (m_screenWatcher != nullptr)
-        m_screenWatcher->applyConfig(
-            proactive::effectiveProactiveConfig(next.proactiveScreenRaw()));
+        applyProactiveScreenConfig(next);
+    if (m_liveRelay != nullptr) {
+        // live 双闸（M4-T38）：模块激活 ∧ DSH 启用；设置保存后随配置收敛。
+        if (featureactivation::liveRelayWanted(next.dshEnabled))
+            m_liveRelay->start();
+        else
+            m_liveRelay->stop();
+    }
     applyHotkeys();
     refreshChatConnection();
 }
@@ -1737,7 +1783,9 @@ void AppController::applyHotkeys() {
     bindings.insert(QStringLiteral("voice_record"), cfg.hotkeyVoiceRecord);
     bindings.insert(QStringLiteral("voice_send"), cfg.hotkeyVoiceSend);
     bindings.insert(QStringLiteral("voice_capture_send"), cfg.hotkeyVoiceCapture);
-    const QList<HotkeyFailure> failures = m_hotkeys->apply(bindings);
+    const QMap<QString, QString> activeBindings =
+        featureactivation::filterHotkeyBindings(bindings);
+    const QList<HotkeyFailure> failures = m_hotkeys->apply(activeBindings);
     for (const HotkeyFailure &failure : failures) {
         qWarning().noquote() << QStringLiteral("全局快捷键未生效：%1（%2）%3")
                                     .arg(hotkey::actionLabel(failure.action), failure.text,
@@ -1746,6 +1794,14 @@ void AppController::applyHotkeys() {
 }
 
 void AppController::onHotkeyActivated(const QString &action) {
+    // 功能模块激活门控（M4-T38）：模块停用后残留绑定/直连回调一律早退（旧版同口径）。
+    if ((action == QLatin1String("look_screen") || action == QLatin1String("screen_capture"))
+        && !featureactivation::isActive(QStringLiteral("vision")))
+        return;
+    if ((action == QLatin1String("voice_record") || action == QLatin1String("voice_send")
+         || action == QLatin1String("voice_capture_send"))
+        && !featureactivation::isActive(QStringLiteral("voice_input")))
+        return;
     qInfo().noquote() << "全局快捷键触发：" << hotkey::actionLabel(action);
     if (action == QLatin1String("voice_record")) {
         onRecordToggle();
@@ -2089,6 +2145,9 @@ QString AppController::foregroundAppInfo() const {
 }
 
 void AppController::lookAtScreen() {
+    // 看看屏幕模块未激活（M4-T38）：热键/回调兜底早退（菜单已由 PetWindow 门控剔除）。
+    if (!featureactivation::isActive(QStringLiteral("vision")))
+        return;
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
         showBubbleFor(dshNotEnabledMessage(), 6000);
@@ -2108,6 +2167,8 @@ void AppController::lookAtScreen() {
 }
 
 void AppController::screenCaptureAsk() {
+    if (!featureactivation::isActive(QStringLiteral("vision")))
+        return;
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
         showBubbleFor(dshNotEnabledMessage(), 6000);
@@ -2121,6 +2182,8 @@ void AppController::screenCaptureAsk() {
 }
 
 void AppController::startVisionAsk(const QString &kind) {
+    if (!featureactivation::isActive(QStringLiteral("vision")))
+        return;
     if (m_ocr == nullptr) {
         showBubbleFor(QStringLiteral("看不清啊…本地 OCR 服务未初始化"), 5000);
         return;
@@ -2339,6 +2402,12 @@ void AppController::showOcrResultDialog(const QString &text) {
 void AppController::startVisionPipeline(const QString &kind, const QImage &screen,
                                         const QString &memoryContext,
                                         const QString &process, const QString &activity) {
+    // 看看屏幕模块未激活（M4-T38）：识屏管线入口早退（主动识屏依赖闭包含 vision，不会误伤）。
+    if (!featureactivation::isActive(QStringLiteral("vision"))) {
+        if (kind == QLatin1String("proactive") && m_screenWatcher != nullptr)
+            m_screenWatcher->abortRequest();
+        return;
+    }
     if (m_ocr == nullptr) {
         showBubbleFor(QStringLiteral("看不清啊…本地 OCR 服务未初始化"), 5000);
         if (kind == QLatin1String("proactive"))
@@ -2513,6 +2582,12 @@ void AppController::onProactiveLook(const QImage &image, const QString &appInfo,
                                     const QString &process, const QString &activity,
                                     const QString &memoryContext) {
     Q_UNUSED(appInfo);
+    if (!featureactivation::isActive(QStringLiteral("proactive"))) {
+        releaseBubbleHold();
+        if (m_screenWatcher != nullptr)
+            m_screenWatcher->abortRequest();
+        return;
+    }
     // 宿主侧守卫（观察器 G0-G6 之后）：DSH 未启用 / 上一轮未完 → 中止不计熔断
     //（配置/资源状态；观察器的在飞标志同步复位）
     const Config &cfg = m_config.config();
@@ -2528,6 +2603,8 @@ void AppController::onProactiveLook(const QImage &image, const QString &appInfo,
 }
 
 void AppController::onProactiveDshMissing() {
+    if (!featureactivation::isActive(QStringLiteral("proactive")))
+        return;
     // 未连接 DSH 的留痕（红线 7：不静默）——后台功能没有用户在等，只记日志
     // 不冒泡；连上后由观察器复位留痕标志。
     qWarning().noquote() << QStringLiteral(

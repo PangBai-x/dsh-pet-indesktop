@@ -195,6 +195,43 @@ bool isActive(const QString &featureId)
     return true;
 }
 
+RuntimeGates runtimeGates()
+{
+    RuntimeGates gates;
+    gates.vision = isActive(QStringLiteral("vision"));
+    gates.fileInterpret = isActive(QStringLiteral("file_interpret"));
+    gates.proactive = isActive(QStringLiteral("proactive"));
+    gates.agentLink = isActive(QStringLiteral("agent_link"));
+    gates.live = isActive(QStringLiteral("live"));
+    return gates;
+}
+
+QMap<QString, QString> filterHotkeyBindings(const QMap<QString, QString> &bindings)
+{
+    const RuntimeGates gates = runtimeGates();
+    const bool voiceInput = isActive(QStringLiteral("voice_input"));
+    QMap<QString, QString> out;
+    for (auto it = bindings.constBegin(); it != bindings.constEnd(); ++it) {
+        const QString &action = it.key();
+        if (!gates.vision
+            && (action == QLatin1String("look_screen")
+                || action == QLatin1String("screen_capture")))
+            continue;
+        if (!voiceInput
+            && (action == QLatin1String("voice_record")
+                || action == QLatin1String("voice_send")
+                || action == QLatin1String("voice_capture_send")))
+            continue;
+        out.insert(action, it.value());
+    }
+    return out;
+}
+
+bool liveRelayWanted(bool dshEnabled)
+{
+    return isActive(QStringLiteral("live")) && dshEnabled;
+}
+
 QJsonObject makeActivationBlock(const QStringList &enabled)
 {
     const Normalized norm = normalizeEnabled(QJsonArray::fromStringList(enabled));

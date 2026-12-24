@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 297 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 298 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -310,6 +310,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T35——Agent 联动三内置监视器（4.4.130） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.130 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T36——设置页搜索 / 重置 / 导入导出（4.4.131） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.131 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T37——网络信息弹窗 + 功能模块激活（4.4.132） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.132 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T38——功能模块激活运行期门控（4.4.133） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.133 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2317,6 +2318,21 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：test_core +1（70→71 passed）：`featureActivationAndNetworkInfo`（归一化/闭包/新装纯核心/升级基线/损坏基线/makeActivationBlock 往返、属地判定/GBK 解码/pconline+ip-api 映射、配置往返、设置页开关与功能模块卡片接线、弹窗控件存在性）。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **71/9/12/11/13/16/12/15/18/9/11**（agent_link 20/0/0）全绿（0.15.32 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS** + qsqlite.dll 随包）；安装包 `whale-pet-cpp-0.15.32-setup.exe` 112.4 MB；部署 165.3 MB。
 - **版本/文档**：`4.4.131`→`4.4.132`（C++ `0.15.31`→`0.15.32`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.132。**已知限制**：GB18030 解码走系统本地码页（Qt 6.12 无 Core5Compat，英文系统上境内源中文属地可能乱码，ip-api 回退不受影响）；功能激活仅门控三个有菜单节点的可停用模块（文件解读/直播弹幕无菜单节点）；真机网络取数与三模块停用观感未人工验收。
+
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T38——功能模块激活运行期门控（4.4.133）**。用户口径：「逐个开始做吧」（本轮复核清单第 4 项 / 推荐优先级第 1：模块停用后运行时零活动；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。补齐 T37 只做了菜单显隐的缺口，对齐旧版 `feature_activation.py`「未激活零活动」承诺与 `app.py` 各门控点。
+
+- **`core/FeatureActivation.{h,cpp}`**：新增 `RuntimeGates`（vision / fileInterpret / proactive / agentLink / live）、`runtimeGates()`、`filterHotkeyBindings()`（vision 停用丢 `look_screen`/`screen_capture`；voice_input 停用丢三个语音键）、`liveRelayWanted(dshEnabled)`（live 模块 ∧ DSH 启用双闸，旧版 `_live_relay_wanted` 口径）；均只读已冻结快照，未冻结恒 true。
+- **`AppController` 运行期接线**：
+  - `vision`：`lookAtScreen` / `screenCaptureAsk` / `startVisionAsk` / `startVisionPipeline` 入口早退；全局热键注册前过滤 `look_screen`/`screen_capture`，`onHotkeyActivated` 再兜底早退；
+  - `file_interpret`：`onFilesDropped` 模块停用时只留吃动画与统计（不开聊天窗、不进解读）；`onInterpretFiles` 忽略请求（旧版「模块停用不接缝、只播吃动画」口径）；
+  - `proactive`：新增 `applyProactiveScreenConfig`，模块停用时 `pause()` 观察器、不跑 8s 心跳；`preCueRequested` / `onProactiveLook` / `onProactiveDshMissing` 兜底早退；
+  - `agent_link`：`applyAgentLinkConfig` 模块停用时不 applyConfig/不启动监视器并 `stop()`；`onAgentStateChanged` 兜底早退；
+  - `live`：启动与 `applySettings` 按 `liveRelayWanted(dshEnabled)` 启停 `LiveRelay`（模块停用或 DSH 关都不轮询，设置保存后随配置收敛）；
+  - 启动冻结快照后打印运行门控日志（五项开/关）。
+- **测试**：`test_core.cpp::featureActivationAndNetworkInfo` 追加第 6 段运行期门控断言（纯核心冻结五模块全关 + 热键过滤只留 pinned 语音键 + live 不轮询；vision/live 冻结热键保留与 DSH 双闸；proactive/file_interpret/agent_link 闭包与门控；收尾恢复全可停用模块激活）。test_core 仍 71 passed。
+- **验证**：全量 Release 编译零错；十一套测试 **71/9/12/11/13/16/12/15/20/9/11** 全绿（0.15.33 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.132`→`4.4.133`（C++ `0.15.32`→`0.15.33`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.133。**已知限制**：模块激活快照重启生效（旧版同口径，运行中切换不热生效）；`live` 轮询随 DSH 启用双闸收敛只在启动与保存设置时触发；真机停用各模块后的零活动观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）
