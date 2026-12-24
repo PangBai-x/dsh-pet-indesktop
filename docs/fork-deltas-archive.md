@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 305 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 306 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -318,6 +318,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T43——文件解读「先询问再解读」+ 进度心跳 + 进度汇报间隔（4.4.138） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.138 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T44——对话窗 classic / modern 双样式（4.4.139） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.139 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T45——无损帧序列播放地基（4.4.140） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.140 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T46——在线角色包清单与分件下载安装（4.4.141） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.141 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2421,6 +2422,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `characterPackAndFrameSeqPlayback`（索引正常/脏值/穿越、采纳闸门、coreGaps、active 指针与脏指针、FrameSeqClip 解码 alpha/rewind、ClipPlayer 播帧序列目录、CharacterLibrary 经 active 指针加载无源包、真实内置 `frameseq` 资产解码 640×360 透明帧）；test_core 74→75 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **75/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.40 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.139`→`4.4.140`（C++ `0.15.39`→`0.15.40`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.140。**已知限制**：在线清单（`packs-index.json`）拉取、分件下载与 SHA-256 校验、zip 安全解包事务安装、设置「角色与素材」在线包卡片与「使用这套」按钮尚未移植（下一轮）；本轮 `active.json` 指针已能驱动加载，但无 UI 入口切换；首跑自动供给帧序列（Python `maybe_provision_frameseq`）不移植，C++ 仍默认播内置 webm；真机无源包观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T46——在线角色包清单与分件下载安装（4.4.141）**。用户口径：「继续」（接 M4-T45 帧序列播放地基，补齐清单第 1 项后半部分）。对齐旧版 `pet/pack_download.py`、`pet/character_packs_page.py`、`pet/updater.py::_trusted_https_url`、`pet/catalog.py::canonical_character_id`。
+
+- **`core/PackRegistry.{h,cpp}`**（新文件）：`packs-index.json` 解析（schema=1、空 packs 合法、canvas/resolution 两正整数、parts 非空、urls 全过可信 https 白名单、bytes 0<..≤4GiB、sha256 64hex、unpacked_bytes/clips≥0、file 仅文件名、id/variant/version 单路径组件、去重键含分辨率、shenshen→dafeiyu 归一）；`registryUrls()`（`PET_PACK_REGISTRY` 覆盖 + jsdelivr 三镜像 + GitHub assets-v1 Release 兜底）；`isTrustedPackUrl`（白名单主机 + github.com 本仓库路径校验）；`packArchiveName`（保留 Unicode 显示名、剥路径/非法字符/尾点空格/Windows 保留名）；`versionTuple`/`appSupports`/`fmtMb`/`flattenParts`。
+- **`core/PackZip.{h,cpp}`**（新文件）：自包含 ZIP_STORED 安全解包（零新依赖；旧版发行包全为 ZIP_STORED）。EOCD + 中央目录解析（含 ZIP64 拒绝/识别）、CRC32 校验；第一道防线含文件数 200000 / 总字节 8GiB / 单文件 64MiB 预算、路径组件逐个校验（绝对路径/盘符/上跳/反斜杠/ADS 冒号/尾点尾空格/控制字符/Windows 保留名）、目录大小写折叠冲突、重名、后缀白名单 `.webp`/`.json`、符号链接拒绝、非 STORED 条目拒绝。
+- **`core/PackInstall.{h,cpp}`**（新文件）：`fetchRegistry`（多源按序、1MiB 上限、逐源拉取+解析+校验同一尝试边界）；`downloadPart`（HTTP Range 断点续传、`.part` 临时、多地址 10 次瞬断重试、字节数+SHA-256 双重校验、原子替换，Fetcher 可注入便于单测）；`verifyAndCommit`；`frameDigest`（帧名字节+`\0`+内容拼接摘要）；`installPart`（解到 staging → `part.json` 过 `charpack::parseIndex` 同尺校验 → 不可变发行身份核对 → 逐 clip `frameDigest` + 首尾帧 QImageReader 可解码/画布核对 → `.__old__` 事务落地 + meta 内容摘要原子写 + sidecar + `mergeIndex` + `install-receipt.json`，失败回滚不污染目标目录）；`recoverInstalls`（启动期 `.install-*` 暂存与 `.__old__` 收口）；`installedPacks`/`isActive`/`usePack`。
+- **`ui/PacksPanel.{h,cpp}`**（新文件）+ `SettingsDialog`/`AppController`：设置侧栏新增「角色与素材」页——「已安装」卡片（徽标/使用这套写 active.json）+「可下载」卡片（后台 std::thread 拉清单/下载/安装，`invokeMethod` 回主线程渲染进度与错误，`m_alive` 存活守卫）；`appSupports` 判定 app_min；下载校验后事务安装，成功刷新角色下拉并提示重启生效；`AppController::start` 逐角色目录崩溃恢复，`packsChanged` 气泡提示。
+- **测试**：`test_core` 新增 `packRegistryParseAndTrust` / `packZipStoredValidationAndUnpack` / `packInstallDownloadVerifyAndUse` / `settingsPacksPageAndUseThis`（清单信任链/净化/版本、zip 穿越/类型/符号链接拒绝、Range 续传+sha256、完整 core 闭环角色包安装→usePack→坏包拒绝、设置页「使用这套」）；test_core 75→79 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **79/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.41 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.140`→`4.4.141`（C++ `0.15.40`→`0.15.41`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.141。**已知限制**：zip 仅支持 ZIP_STORED（旧版发行口径；deflate 明确拒绝），非 ZIP64；多步安装事务以 `.__old__` 回滚为主，未逐 sidecar 记 journal（启动期 `recoverInstalls` 兜底）；无断点续传/多源下载的实机网络验收，在线清单与真机安装观感未人工验收；首跑自动供给帧序列不移植。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

@@ -1,5 +1,8 @@
 #include <QtTest>
 #include <QApplication>
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDataStream>
 #include <QDir>
 #include <QFile>
 #include <QFrame>
@@ -46,6 +49,9 @@
 #include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
 #include "core/CharacterPack.h"
+#include "core/PackRegistry.h"
+#include "core/PackZip.h"
+#include "core/PackInstall.h"
 #include "core/ClipPlayer.h"
 #include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
@@ -90,6 +96,7 @@
 #include "ui/QuickChatBubble.h"
 #include "ui/ClickTalkBindingsDialog.h"
 #include "ui/SettingsDialog.h"
+#include "ui/PacksPanel.h"
 #include "ui/FileInterpretPrompt.h"
 #include "ui/SpeechBubble.h"
 
@@ -162,6 +169,63 @@ QByteArray httpResponse(int status, const QByteArray &contentType, const QByteAr
            "Content-Type: " + contentType + "\r\n"
            "Content-Length: " + QByteArray::number(body.size()) + "\r\n"
            "Connection: close\r\n\r\n" + body;
+}
+
+/// 构造一个最小的 ZIP_STORED 归档（测试 installPart / packzip 用）。
+struct StoredZipBuilder {
+    struct Item { QString name; QByteArray data; quint32 externalAttr = 0; };
+    QList<Item> items;
+    void add(const QString &name, const QByteArray &data, quint32 externalAttr = 0) {
+        items.append({name, data, externalAttr});
+    }
+    QByteArray build() const {
+        QByteArray local, central;
+        quint32 offset = 0;
+        for (const Item &it : items) {
+            const QByteArray name = it.name.toUtf8();
+            const quint32 crc = pet::packzip::crc32(it.data.constData(), it.data.size());
+            QByteArray lh;
+            QDataStream ds(&lh, QIODevice::WriteOnly);
+            ds.setByteOrder(QDataStream::LittleEndian);
+            ds << quint32(0x04034b50) << quint16(20) << quint16(0) << quint16(0)
+               << quint16(0) << quint16(0) << crc
+               << quint32(it.data.size()) << quint32(it.data.size())
+               << quint16(name.size()) << quint16(0);
+            lh.append(name);
+            lh.append(it.data);
+            local.append(lh);
+
+            QByteArray ch;
+            QDataStream cs(&ch, QIODevice::WriteOnly);
+            cs.setByteOrder(QDataStream::LittleEndian);
+            cs << quint32(0x02014b50) << quint16(20) << quint16(20) << quint16(0) << quint16(0)
+               << quint16(0) << quint16(0) << crc
+               << quint32(it.data.size()) << quint32(it.data.size())
+               << quint16(name.size()) << quint16(0) << quint16(0)
+               << quint16(0) << quint16(0) << it.externalAttr << offset;
+            ch.append(name);
+            central.append(ch);
+            offset += static_cast<quint32>(lh.size());
+        }
+        QByteArray eocd;
+        QDataStream es(&eocd, QIODevice::WriteOnly);
+        es.setByteOrder(QDataStream::LittleEndian);
+        es << quint32(0x06054b50) << quint16(0) << quint16(0)
+           << quint16(items.size()) << quint16(items.size())
+           << quint32(central.size()) << quint32(local.size()) << quint16(0);
+        return local + central + eocd;
+    }
+};
+
+/// 造一张可解码、带 alpha 的最小 WEBP 帧（QImageReader 能读、尺寸可核对）。
+QByteArray makeWebpFrame(int w, int h) {
+    QImage img(w, h, QImage::Format_RGBA8888);
+    img.fill(QColor(0, 0, 0, 0));
+    QByteArray buf;
+    QBuffer out(&buf);
+    out.open(QIODevice::WriteOnly);
+    img.save(&out, "WEBP");
+    return buf;
 }
 
 }  // namespace
@@ -259,6 +323,11 @@ private slots:
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
     void characterPackAndFrameSeqPlayback();
+    // M4-T46 在线角色包清单与分件下载安装
+    void packRegistryParseAndTrust();
+    void packZipStoredValidationAndUnpack();
+    void packInstallDownloadVerifyAndUse();
+    void settingsPacksPageAndUseThis();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1160,7 +1229,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.40"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.41"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6286,6 +6355,374 @@ void TestCore::characterPackAndFrameSeqPlayback() {
         QCOMPARE(realFrame.format(), QImage::Format_RGBA8888);
         QVERIFY2(qAlpha(realFrame.pixel(2, 2)) < 16, "真实资产帧仍保留透明背景");
     }
+}
+
+void TestCore::packRegistryParseAndTrust() {
+    using namespace pet::packreg;
+    // 可信 URL 白名单。
+    QVERIFY(isTrustedPackUrl(QStringLiteral(
+        "https://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/packs-index.json")));
+    QVERIFY(isTrustedPackUrl(QStringLiteral(
+        "https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/assets-v1/a.zip")));
+    QVERIFY(!isTrustedPackUrl(QStringLiteral(
+        "http://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/packs-index.json")));
+    QVERIFY(!isTrustedPackUrl(QStringLiteral("https://evil.example.com/a.zip")));
+    QVERIFY(!isTrustedPackUrl(QStringLiteral(
+        "https://github.com/Other/repo/releases/download/v1/a.zip")));
+
+    // 文件名净化：保留 Unicode 显示名，剥离路径/非法字符/尾点空格/保留名。
+    QCOMPARE(packArchiveName(QStringLiteral("鲸鱼娘女仆标清2.0.zip")),
+             QStringLiteral("鲸鱼娘女仆标清2.0.zip"));
+    QCOMPARE(packArchiveName(QStringLiteral("a/b/你好:世界.zip")),
+             QStringLiteral("你好_世界.zip"));
+    QCOMPARE(packArchiveName(QStringLiteral("CON.zip")), QStringLiteral("_CON.zip"));
+    QCOMPARE(packArchiveName(QStringLiteral("  a.zip. ")), QStringLiteral("a.zip"));
+
+    // 版本比较。
+    QVERIFY(appSupports(QStringLiteral("4.4.70"), QStringLiteral("4.4.140")));
+    QVERIFY(appSupports(QStringLiteral("v4.4.140"), QStringLiteral("4.4.140")));
+    QVERIFY(!appSupports(QStringLiteral("4.4.200"), QStringLiteral("4.4.140")));
+
+    // 合法清单。
+    const QByteArray sha(64, 'a');
+    const QJsonObject part{
+        {QStringLiteral("name"), QStringLiteral("core")},
+        {QStringLiteral("urls"), QJsonArray{QStringLiteral(
+            "https://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/pack.zip")}},
+        {QStringLiteral("bytes"), 1024},
+        {QStringLiteral("sha256"), QString::fromLatin1(sha)},
+        {QStringLiteral("unpacked_bytes"), 2048},
+        {QStringLiteral("file"), QStringLiteral("鲸鱼娘女仆标清2.0.zip")},
+        {QStringLiteral("clips"), 12},
+    };
+    const QJsonObject pack{
+        {QStringLiteral("id"), QStringLiteral("shenshen")},
+        {QStringLiteral("name"), QStringLiteral("dafeiyu")},
+        {QStringLiteral("variant"), QStringLiteral("base")},
+        {QStringLiteral("version"), QStringLiteral("2.0.0")},
+        {QStringLiteral("canvas"), QJsonArray{640, 360}},
+        {QStringLiteral("pipeline"), QStringLiteral("unblend-white-v6")},
+        {QStringLiteral("format"), QStringLiteral("lossless-frame-v1")},
+        {QStringLiteral("app_min"), QStringLiteral("4.4.70")},
+        {QStringLiteral("parts"), QJsonArray{part}},
+    };
+    QList<PackEntry> entries;
+    QString err;
+    QVERIFY2(parseRegistry(QJsonObject{{QStringLiteral("schema"), 1},
+                                       {QStringLiteral("packs"), QJsonArray{pack}}},
+                           &entries, &err),
+             qPrintable(err));
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.at(0).id, QStringLiteral("dafeiyu"));  // shenshen → dafeiyu 归一
+    QCOMPARE(entries.at(0).folderName(), QStringLiteral("2.0.0-base-640x360"));
+    QCOMPARE(entries.at(0).parts.at(0).archiveName(), QStringLiteral("鲸鱼娘女仆标清2.0.zip"));
+    QCOMPARE(flattenParts(entries).size(), 1);
+
+    // 空 packs 合法（还没上架）。
+    QVERIFY(parseRegistry(QJsonObject{{QStringLiteral("schema"), 1},
+                                      {QStringLiteral("packs"), QJsonArray()}},
+                          &entries, &err));
+    QVERIFY(entries.isEmpty());
+    QVERIFY(!parseRegistry(QJsonObject{{QStringLiteral("schema"), 2}}, &entries, &err));
+
+    // 坏字段：穿越 id / 不可信 URL / 非法 sha256 / file 带路径 / 重复包。
+    auto badRegistry = [&](const QJsonObject &p) {
+        return parseRegistry(QJsonObject{{QStringLiteral("schema"), 1},
+                                         {QStringLiteral("packs"), QJsonArray{p}}},
+                             &entries, &err);
+    };
+    QJsonObject bad = pack;
+    bad[QStringLiteral("id")] = QStringLiteral("../evil");
+    QVERIFY(!badRegistry(bad));
+    bad = pack;
+    QJsonObject badPart = part;
+    badPart[QStringLiteral("urls")] = QJsonArray{QStringLiteral("https://evil.example/x.zip")};
+    bad[QStringLiteral("parts")] = QJsonArray{badPart};
+    QVERIFY(!badRegistry(bad));
+    badPart = part;
+    badPart[QStringLiteral("sha256")] = QStringLiteral("xyz");
+    bad[QStringLiteral("parts")] = QJsonArray{badPart};
+    QVERIFY(!badRegistry(bad));
+    badPart = part;
+    badPart[QStringLiteral("file")] = QStringLiteral("a/b.zip");
+    bad[QStringLiteral("parts")] = QJsonArray{badPart};
+    QVERIFY(!badRegistry(bad));
+    QVERIFY(!parseRegistry(QJsonObject{{QStringLiteral("schema"), 1},
+                                       {QStringLiteral("packs"), QJsonArray{pack, pack}}},
+                           &entries, &err));
+}
+
+void TestCore::packZipStoredValidationAndUnpack() {
+    using namespace pet::packzip;
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QByteArray payload = makeWebpFrame(8, 8);
+    StoredZipBuilder zip;
+    zip.add(QStringLiteral("part.json"), QByteArray(R"({"id":"dafeiyu"})"));
+    zip.add(QStringLiteral("anim/idle/c/f_0001.webp"), payload);
+    const QString archive = QDir(tmp.path()).filePath(QStringLiteral("ok.zip"));
+    QFile f(archive);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(zip.build());
+    f.close();
+
+    QList<ZipEntry> entries;
+    QString err;
+    QVERIFY2(inspectZip(archive, &entries, &err), qPrintable(err));
+    QCOMPARE(entries.size(), 2);
+    const QString dest = QDir(tmp.path()).filePath(QStringLiteral("out"));
+    QVERIFY(QDir().mkpath(dest));
+    QVERIFY2(unpackZipStored(archive, dest, &err), qPrintable(err));
+    QCOMPARE(QFileInfo(QDir(dest).filePath(QStringLiteral("anim/idle/c/f_0001.webp"))).size(),
+             payload.size());
+
+    // 路径穿越拒绝。
+    StoredZipBuilder evil;
+    evil.add(QStringLiteral("../escape.json"), QByteArray("{}"));
+    const QString evilPath = QDir(tmp.path()).filePath(QStringLiteral("evil.zip"));
+    QFile ef(evilPath);
+    QVERIFY(ef.open(QIODevice::WriteOnly));
+    ef.write(evil.build());
+    ef.close();
+    QVERIFY(!inspectZip(evilPath, &entries, &err));
+
+    // 不允许的文件类型拒绝。
+    StoredZipBuilder badType;
+    badType.add(QStringLiteral("run.exe"), QByteArray("MZ"));
+    QFile bf(evilPath);
+    QVERIFY(bf.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    bf.write(badType.build());
+    bf.close();
+    QVERIFY(!inspectZip(evilPath, &entries, &err));
+
+    // 符号链接拒绝（unix mode 0o120000 = 0xa000 << 16）。
+    StoredZipBuilder sym;
+    sym.add(QStringLiteral("link.json"), QByteArray("{}"), 0xa000u << 16);
+    QFile sf(evilPath);
+    QVERIFY(sf.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    sf.write(sym.build());
+    sf.close();
+    QVERIFY(!inspectZip(evilPath, &entries, &err));
+}
+
+void TestCore::packInstallDownloadVerifyAndUse() {
+    using namespace pet::packinst;
+    using namespace pet::packreg;
+    using namespace pet::charpack;
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    // 1) Range 断点续传 + sha256 校验（注入假 fetcher，两次拼出完整内容）。
+    const QByteArray body = QByteArray("hello-lossless-frame-sequence-payload");
+    const QByteArray digest = QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex();
+    const PackPart part{
+        QStringLiteral("core"),
+        {QStringLiteral("https://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/p.zip")},
+        body.size(), QString::fromLatin1(digest), 0, QStringLiteral("鲸鱼娘.p.zip"), 1};
+    const QString dlDir = QDir(tmp.path()).filePath(QStringLiteral("dl"));
+    int calls = 0;
+    const Fetcher fake = [&](const QString &, qint64 rangeFrom, QIODevice *out,
+                             int *statusOut, QString *) {
+        ++calls;
+        if (rangeFrom == 0) {
+            out->write(body.left(10));
+            *statusOut = 200;
+        } else {
+            out->write(body.mid(rangeFrom));
+            *statusOut = 206;
+        }
+        return true;
+    };
+    QString err;
+    const QString got = downloadPart(part, dlDir, nullptr, fake, &err);
+    QVERIFY2(!got.isEmpty(), qPrintable(err));
+    QCOMPARE(got, QDir(dlDir).filePath(QStringLiteral("鲸鱼娘.p.zip")));
+    QVERIFY(calls >= 2);  // 第一次截短 → 第二次 Range 续传补齐
+    QFile gotFile(got);
+    QVERIFY(gotFile.open(QIODevice::ReadOnly));
+    QCOMPARE(gotFile.readAll(), body);
+    gotFile.close();
+
+    // 2) 构造一套完整 core 闭环的角色包 zip，走 installPart → installedPacks → usePack。
+    const QByteArray frame = makeWebpFrame(64, 36);
+    auto makeClip = [&](const QString &name, const QString &category, const QString &dir) {
+        QJsonObject meta{
+            {QStringLiteral("frames"), 1},
+            {QStringLiteral("fps"), 24},
+            {QStringLiteral("encoder"), pet::charpack::kEncoderDesc},
+            {QStringLiteral("content_sha"), QString()},  // 稍后填 frameDigest
+        };
+        const QString clipDir = QStringLiteral("anim/%1/%2").arg(category, dir);
+        // frameDigest 口径：文件名 + '\0' + 内容；单帧 f_0001.webp。
+        QCryptographicHash h(QCryptographicHash::Sha256);
+        const QByteArray fname = QByteArray("f_0001.webp");
+        h.addData(QByteArrayView(fname.constData(), fname.size()));
+        h.addData(QByteArrayView("\0", 1));
+        h.addData(QByteArrayView(frame.constData(), frame.size()));
+        const QString shaHex = QString::fromLatin1(h.result().toHex());
+        meta[QStringLiteral("content_sha")] = shaHex;
+        QJsonObject clip{
+            {QStringLiteral("name"), name},
+            {QStringLiteral("category"), category},
+            {QStringLiteral("dir"), clipDir},
+            {QStringLiteral("frames"), 1},
+            {QStringLiteral("key_every"), 1},
+            {QStringLiteral("part"), QStringLiteral("core")},
+            {QStringLiteral("content_sha"), shaHex},
+            {QStringLiteral("bytes"), frame.size()},
+        };
+        return QPair<QJsonObject, QByteArray>{clip, QJsonDocument(meta).toJson()};
+    };
+    struct ClipSpec { QString name, category, dir; };
+    const QList<ClipSpec> specs = {
+        {QStringLiteral("待机呼吸"), QStringLiteral("idle"), QStringLiteral("c1")},
+        {QStringLiteral("螃蟹走路"), QStringLiteral("move"), QStringLiteral("c1")},
+        {QStringLiteral("东张西望"), QStringLiteral("turn"), QStringLiteral("c1")},
+        {QStringLiteral("戳一下"), QStringLiteral("click"), QStringLiteral("c1")},
+        {QStringLiteral("提起来"), QStringLiteral("drag"), QStringLiteral("c1")},
+    };
+    QJsonArray clips;
+    StoredZipBuilder zip;
+    for (const ClipSpec &s : specs) {
+        const auto pair = makeClip(s.name, s.category, s.dir);
+        clips.append(pair.first);
+        const QString dir = QStringLiteral("anim/%1/%2").arg(s.category, s.dir);
+        zip.add(dir + QStringLiteral("/meta.json"), pair.second);
+        zip.add(dir + QStringLiteral("/f_0001.webp"), frame);
+    }
+    const QJsonObject partDoc{
+        {QStringLiteral("schema"), 1},
+        {QStringLiteral("id"), QStringLiteral("dafeiyu")},
+        {QStringLiteral("name"), QStringLiteral("测试鲸鱼娘")},
+        {QStringLiteral("canvas"), QJsonArray{64, 36}},
+        {QStringLiteral("fps"), 24},
+        {QStringLiteral("pipeline"), QStringLiteral("unblend-white-v6")},
+        {QStringLiteral("format"), QStringLiteral("lossless-frame-v1")},
+        {QStringLiteral("parts"), QJsonArray{QStringLiteral("core")}},
+        {QStringLiteral("clips"), clips},
+    };
+    zip.add(QStringLiteral("part.json"), QJsonDocument(partDoc).toJson());
+    const QString packZip = QDir(tmp.path()).filePath(QStringLiteral("pack.zip"));
+    QFile pf(packZip);
+    QVERIFY(pf.open(QIODevice::WriteOnly));
+    pf.write(zip.build());
+    pf.close();
+
+    const QString charRoot = QDir(tmp.path()).filePath(QStringLiteral("characters"));
+    const QString versionDir = QDir(charRoot).filePath(
+        QStringLiteral("dafeiyu/2.0.0-base-64x36"));
+    QVERIFY2(installPart(packZip, versionDir, true, &err), qPrintable(err));
+    QVERIFY(QFileInfo::exists(QDir(versionDir).filePath(kIndexName)));
+    QVERIFY(QFileInfo::exists(QDir(versionDir).filePath(QStringLiteral("install-receipt.json"))));
+    const auto installed = installedPacks(charRoot, QStringLiteral("dafeiyu"));
+    QCOMPARE(installed.size(), 1);
+    QCOMPARE(installed.at(0).id, QStringLiteral("dafeiyu"));
+    QCOMPARE(installed.at(0).clips, 5);
+    QVERIFY(!installed.at(0).active);
+
+    // 3) usePack 写 active.json；坏包 core 不闭环时拒绝。
+    const QString charIdRoot = QFileInfo(versionDir).absolutePath();
+    QVERIFY2(usePack(versionDir), "core 闭环包应可激活");
+    QVERIFY(isActive(versionDir));
+    QCOMPARE(pet::charpack::activeVersionDir(charIdRoot),
+             QDir(versionDir).absolutePath());
+    QVERIFY(installedPacks(charRoot, QStringLiteral("dafeiyu")).at(0).inUse);
+    QVERIFY(!installedPacks(charRoot, QStringLiteral("other")).at(0).inUse);
+
+    QVERIFY(QFile::remove(QDir(versionDir).filePath(
+        QStringLiteral("anim/idle/c1/f_0001.webp"))));
+    QVERIFY(!usePack(versionDir));
+    QVERIFY(pet::charpack::activeVersionDir(charIdRoot).isEmpty());
+}
+
+void TestCore::settingsPacksPageAndUseThis() {
+    using namespace pet::charpack;
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    // 让后台清单拉取走一个不可信地址，测试不依赖真实网络。
+    qputenv("PET_PACK_REGISTRY", "https://invalid.example.com/packs-index.json");
+
+    // 造一套 core 闭环的已安装包到 userDataDir/characters/dafeiyu/2.0.0-base-64x36。
+    const QByteArray frame = makeWebpFrame(64, 36);
+    const QString versionDir = QDir(QDir(tmp.path()).filePath(
+        QStringLiteral("characters/dafeiyu/2.0.0-base-64x36"))).absolutePath();
+    const QString encoder = kEncoderDesc;
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    const QByteArray fname = QByteArray("f_0001.webp");
+    h.addData(QByteArrayView(fname.constData(), fname.size()));
+    h.addData(QByteArrayView("\0", 1));
+    h.addData(QByteArrayView(frame.constData(), frame.size()));
+    const QString shaHex = QString::fromLatin1(h.result().toHex());
+    QJsonArray clips;
+    for (const auto &spec : QList<QPair<QString, QString>>{
+             {QStringLiteral("idle"), QStringLiteral("待机呼吸")},
+             {QStringLiteral("move"), QStringLiteral("螃蟹走路")},
+             {QStringLiteral("turn"), QStringLiteral("东张西望")},
+             {QStringLiteral("click"), QStringLiteral("戳一下")},
+             {QStringLiteral("drag"), QStringLiteral("提起来")}}) {
+        const QString dir = QStringLiteral("anim/%1/c1").arg(spec.first);
+        clips.append(QJsonObject{
+            {QStringLiteral("name"), spec.second},
+            {QStringLiteral("category"), spec.first},
+            {QStringLiteral("dir"), dir},
+            {QStringLiteral("frames"), 1},
+            {QStringLiteral("key_every"), 1},
+            {QStringLiteral("part"), QStringLiteral("core")},
+            {QStringLiteral("content_sha"), shaHex},
+            {QStringLiteral("bytes"), frame.size()}});
+        QVERIFY(QDir().mkpath(QDir(versionDir).filePath(dir)));
+        QFile webp(QDir(versionDir).filePath(dir + QStringLiteral("/f_0001.webp")));
+        QVERIFY(webp.open(QIODevice::WriteOnly));
+        webp.write(frame);
+        webp.close();
+        const QJsonObject meta{{QStringLiteral("frames"), 1},
+                               {QStringLiteral("fps"), 24},
+                               {QStringLiteral("encoder"), encoder},
+                               {QStringLiteral("content_sha"), shaHex}};
+        QFile metaFile(QDir(versionDir).filePath(dir + QStringLiteral("/meta.json")));
+        QVERIFY(metaFile.open(QIODevice::WriteOnly));
+        metaFile.write(QJsonDocument(meta).toJson());
+        metaFile.close();
+    }
+    const QJsonObject index{{QStringLiteral("schema"), 1},
+                            {QStringLiteral("id"), QStringLiteral("dafeiyu")},
+                            {QStringLiteral("name"), QStringLiteral("测试鲸鱼娘")},
+                            {QStringLiteral("canvas"), QJsonArray{64, 36}},
+                            {QStringLiteral("fps"), 24},
+                            {QStringLiteral("pipeline"), QStringLiteral("unblend-white-v6")},
+                            {QStringLiteral("format"), QStringLiteral("lossless-frame-v1")},
+                            {QStringLiteral("parts"), QJsonArray{QStringLiteral("core")}},
+                            {QStringLiteral("clips"), clips}};
+    QFile idx(QDir(versionDir).filePath(kIndexName));
+    QVERIFY(idx.open(QIODevice::WriteOnly));
+    idx.write(QJsonDocument(index).toJson());
+    idx.close();
+
+    pet::Config base = pet::Config::defaults();
+    base.character = QStringLiteral("dafeiyu");
+    pet::SettingsDialog dialog(
+        pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+        QString(), base, tmp.path());
+    auto *sidebar = dialog.findChild<QListWidget *>(QStringLiteral("settingsSidebar"));
+    QVERIFY(sidebar != nullptr);
+    const auto labels = sidebar->findItems(QStringLiteral("角色与素材"), Qt::MatchExactly);
+    QCOMPARE(labels.size(), 1);
+    auto *panel = dialog.findChild<pet::PacksPanel *>();
+    QVERIFY(panel != nullptr);
+    // 「已安装」卡片里应有「使用这套」按钮，点击后写 active.json。
+    QPushButton *useBtn = nullptr;
+    for (QPushButton *btn : panel->findChildren<QPushButton *>()) {
+        if (btn->text() == QStringLiteral("使用这套")) {
+            useBtn = btn;
+            break;
+        }
+    }
+    QVERIFY(useBtn != nullptr);
+    useBtn->click();
+    QVERIFY(QFileInfo::exists(QDir(QDir(versionDir).absolutePath())
+                                  .filePath(QStringLiteral("../active.json"))));
+    QVERIFY(pet::packinst::isActive(versionDir));
+    qunsetenv("PET_PACK_REGISTRY");
 }
 
 QTEST_MAIN(TestCore)

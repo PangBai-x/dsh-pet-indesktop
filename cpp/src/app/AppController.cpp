@@ -57,6 +57,7 @@
 #include "core/QuietMode.h"
 #include "core/TodoReminder.h"
 #include "core/ReplySpeechReader.h"
+#include "core/PackInstall.h"
 #include "core/Updater.h"
 #include "core/Weather.h"
 #include "core/WeatherService.h"
@@ -117,6 +118,18 @@ DshConnection AppController::dshConnection() const {
 bool AppController::start() {
     if (!m_paths.dataDir.isEmpty())
         QDir().mkpath(m_paths.dataDir);
+
+    // 在线角色包安装事务崩溃恢复（M4-T46）：逐角色目录收口 .__old__ 与暂存。
+    {
+        const QDir charsRoot(QDir(m_paths.dataDir).filePath(QStringLiteral("characters")));
+        for (const QFileInfo &idDir : charsRoot.entryInfoList(
+                 QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            const QDir idRoot(idDir.absoluteFilePath());
+            for (const QFileInfo &verDir : idRoot.entryInfoList(
+                     QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+                packinst::recoverInstalls(verDir.absoluteFilePath());
+        }
+    }
 
     if (!m_config.load()) {
         qWarning().noquote() << "配置读取失败，已回退默认值：" << m_config.lastError();
@@ -1215,6 +1228,10 @@ void AppController::openSettings() {
             m_updater->openDownloadPage(*m_pendingRelease);
         else
             m_updater->openDownloadPage();
+    });
+    // 在线角色包安装/激活（M4-T46）：提示重启生效，并让主窗启动期崩溃恢复。
+    connect(m_settings, &SettingsDialog::packsChanged, this, [this]() {
+        showBubbleFor(QStringLiteral("角色包已安装或已选择，重启鲸鱼娘后生效～"), 3600);
     });
     syncUpdatePageFromPendingRelease();
     connect(m_settings, &QObject::destroyed, this, [this]() { m_settings = nullptr; });

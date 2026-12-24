@@ -44,6 +44,8 @@ public:
                    QWidget *parent = nullptr);
     /// 设置文件路径（M4-T36 重置/导入导出直接写盘；空则禁用这些命令）。
     void setConfigFilePath(const QString &path) { m_configFilePath = path; }
+    /// 在线角色包页刷新（M4-T46）：打开/切换角色后同步「已安装」列表与指针徽标。
+    void refreshPacks();
 
     // ---- 更新页（M4-T41，旧版 update_settings.UpdatePage 口径）----
     /// 检查开始（禁用按钮；已有检查进行中时也用它恢复界面状态）。
@@ -71,6 +73,8 @@ signals:
     void updateCheckRequested();
     void updateInstallRequested();
     void updateOpenDownloadPageRequested();
+    /// 在线角色包安装或激活成功（M4-T46）：控制器可提示重启生效。
+    void packsChanged();
 
 public slots:
     void accept() override;
@@ -190,6 +194,8 @@ private:
     QCheckBox *m_edgeProbe = nullptr;
     // 角色包导入（M4-T10-7）
     QLabel *m_importStatus = nullptr;
+    // 在线角色包清单与分件下载安装（M4-T46）
+    class PacksPanel *m_packsPanel = nullptr;
     QLineEdit *m_searchEdit = nullptr;
     QLabel *m_searchStatus = nullptr;
     QPushButton *m_resetDefaultsBtn = nullptr;

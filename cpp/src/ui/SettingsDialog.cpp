@@ -62,6 +62,7 @@
 #include "ui/ClickTalkBindingsDialog.h"
 #include "ui/CropDialog.h"
 #include "ui/MenuLayoutEditor.h"
+#include "ui/PacksPanel.h"
 
 #ifndef PET_CPP_VERSION
 #define PET_CPP_VERSION "unknown"
@@ -295,7 +296,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     for (const QString &label : {QStringLiteral("常规"), QStringLiteral("桌宠行为"),
                                  QStringLiteral("互动"), QStringLiteral("菜单"),
                                  QStringLiteral("DSH 连接"), QStringLiteral("功能"),
-                                 QStringLiteral("Agent 联动"), QStringLiteral("更新与关于")})
+                                 QStringLiteral("Agent 联动"), QStringLiteral("角色与素材"),
+                                 QStringLiteral("更新与关于")})
         m_sidebar->addItem(label);
     sideLayout->addWidget(m_sidebar, 1);  // 列表吃满剩余高度（全部分类可见）
     body->addWidget(sidebarPane);
@@ -1817,6 +1819,26 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
              makeCard(QStringLiteral("关于鲸鱼娘 C++ 桌宠"), aboutHost)}));
     }
 
+    // ════ 角色与素材：已安装角色包 + 在线清单分件下载安装（M4-T46）════
+    {
+        auto *packs = new PacksPanel(
+            m_userDataDir, current.character, QStringLiteral(PET_CPP_VERSION), this);
+        m_packsPanel = packs;
+        connect(packs, &PacksPanel::packsChanged, this, [this]() {
+            // 装/激活后角色 id 目录可能新增，同步「角色」下拉（保留当前选中）。
+            const QString selected = m_character != nullptr
+                                         ? m_character->currentData().toString()
+                                         : QString();
+            if (m_character != nullptr) {
+                m_character->clear();
+                collectCharacters(m_assetsDir, selected);
+            }
+            emit packsChanged();
+        });
+        m_pages->addWidget(makePage(QStringLiteral("角色与素材"),
+                                    {makeCard(QString(), packs)}));
+    }
+
     // ---- 侧栏切换分页 + 搜索 + 命令按钮 ----
     connect(m_sidebar, &QListWidget::currentRowChanged, m_pages,
             &QStackedWidget::setCurrentIndex);
@@ -2777,6 +2799,11 @@ void SettingsDialog::closeAfterExternalWrite() {
 }
 
 // ── 更新页（M4-T41，旧版 update_settings.UpdatePage 口径）──────────────────
+
+void SettingsDialog::refreshPacks() {
+    if (m_packsPanel != nullptr)
+        m_packsPanel->refresh();
+}
 
 void SettingsDialog::setUpdateChecking(bool checking) {
     m_updateBusy = checking;
