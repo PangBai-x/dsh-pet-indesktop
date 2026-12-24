@@ -122,6 +122,35 @@ bool agentLinkFlag(const QJsonObject &agentLink, const QString &key)
     return agentLink.value(key).toBool(false);
 }
 
+bool busyAgentOwnsProcess(const QJsonObject &agentLink,
+                          const QHash<QString, QString> &lastStates,
+                          const QString &processName, const QString &title)
+{
+    const QString process = processName.trimmed().toLower();
+    const QString windowTitle = title.trimmed().toLower();
+    const auto busy = [&lastStates](const QString &agentKey) {
+        const QString state = lastStates.value(agentKey);
+        return state == QLatin1String("working") || state == QLatin1String("thinking");
+    };
+    // opencode / cursor：独立桌面进程，按进程名识别（配置开关 ∧ 该 Agent 正忙）。
+    if (!process.isEmpty()) {
+        if (process == QLatin1String("opencode.exe")
+            && agentLinkFlag(agentLink, QStringLiteral("opencode"))
+            && busy(QStringLiteral("opencode")))
+            return true;
+        if (process == QLatin1String("cursor.exe")
+            && agentLinkFlag(agentLink, QStringLiteral("cursor"))
+            && busy(QStringLiteral("cursor")))
+            return true;
+    }
+    // dsh 跑在浏览器/应用窗口里，按窗口标题识别；claude 在终端里标题不可控，不映射。
+    if (!windowTitle.isEmpty() && windowTitle.contains(QStringLiteral("deepseek harness"))
+        && agentLinkFlag(agentLink, QStringLiteral("dsh"))
+        && busy(QStringLiteral("dsh")))
+        return true;
+    return false;
+}
+
 QList<CustomAgent> customAgents(const QJsonObject &agentLink)
 {
     QList<CustomAgent> agents;

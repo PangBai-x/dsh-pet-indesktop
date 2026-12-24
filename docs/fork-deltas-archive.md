@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 299 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 300 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -312,6 +312,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T37——网络信息弹窗 + 功能模块激活（4.4.132） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.132 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T38——功能模块激活运行期门控（4.4.133） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.133 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T39——对话窗 D103 会话投影修正：按档分组 + 侧栏会话即发送目标（4.4.134） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.134 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T40——Agent 联动 G2.5 识屏避让守卫（4.4.135） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.135 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2344,6 +2345,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core.cpp` 扩展两处：`dshClientFakeServerResolveAndStream` 追加 `pinSession` 后发送直接进 `sess-2`、不重新解析入口（请求序号/标题档名断言）；`chatWindowStreamsAndDisplays` 追加投影分组（2 档名头 + 3 行）、点开 pet-screen 可聊且 `sessionSelected(entry, sessionId)`、静默对齐/切换、空投影禁用等断言。test_core 仍 71 passed。
 - **验证**：全量 Release 编译零错；十一套测试 **71/9/12/11/13/16/12/15/20/9/11** 全绿（0.15.34 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.133`→`4.4.134`（C++ `0.15.33`→`0.15.34`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.134。**已知限制**：投影置顶（pin 排序）与逐行「…」会话操作菜单未做（旧版投影下改名/删除本就提示去 DSH 操作）；切档后旧档会话仍留在侧栏直到下次总览；真机 DSH 多档会话端到端未人工验收。
+
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T40——Agent 联动 G2.5 识屏避让守卫（4.4.135）**。用户口径：「继续」（本轮复核清单第 6 项 / 推荐优先级第 3：Agent 忙时主动识屏抢话；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。对齐旧版 `AgentLinkManager.busy_agent_owns_process` 与 `proactive/__init__.py` G2.5 去重口径。
+
+- **`core/AgentLink.{h,cpp}`**：新增 `busyAgentOwnsProcess(agentLink, lastStates, processName, title)`：opencode / cursor 按独立桌面进程名（`opencode.exe` / `cursor.exe`，大小写不敏感），dsh 按窗口标题含 `deepseek harness`，claude 不映射；条件 = 该 Agent 联动开关开 ∧ 最近状态 ∈ {thinking, working}（attention / idle / error / 缺席均不避让）。
+- **`core/ProactiveWatcher.{h,cpp}`**：`Callbacks` 新增 `agentOwnsProcess(process, title)`；`onTick` 在 G2 白名单匹配之后、G3 停留计时之前调用（命中直接 return，不记停留、不抓图；与旧版插入点一致）。
+- **`AppController`**：构造观察器时注入回调，实时读 `m_config.config().agentLink` 与 `m_agentLastState`（M4-T22 已有状态缓存，每 tick 现场查询）。
+- **测试**：`test_agent_link.cpp` 新增 `busyAgentOwnsProcessGuard`（opencode / cursor 进程名大小写、dsh 标题、claude 不映射、attention / idle / 缺席不避让、开关关闭不避让）；test_agent_link 20→21 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **71/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.35 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.134`→`4.4.135`（C++ `0.15.34`→`0.15.35`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.135。**已知限制**：旧版审批/提问「专属常驻气泡（带工具名/问题正文、按交互 id 消隐）」仍未移植（C++ 仍只走状态边沿气泡；T22 已知限制；通用同态去抖与旧版 `_last_applied` 一致）；G2.5 避让只在观察器 tick 层生效，真机三 Agent + 主动识屏联动未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

@@ -38,6 +38,9 @@ public:
         std::function<bool()> petInteracting;  ///< 桌宠是否交互中（拖拽/物理/点击特效）
         std::function<bool()> petMouseThrough; ///< 桌宠窗口是否鼠标穿透
         std::function<bool()> dshConnected;    ///< DSH 是否已连接（G0）
+        /// G2.5 联动去重（M4-T40）：前台窗口是否属于「联动开启且正忙」的 Agent
+        /// （旧版 `busy_agent_owns_process` 口径；空回调 = 不启用）。
+        std::function<bool(const QString &processName, const QString &title)> agentOwnsProcess;
     };
 
     /// ``configDir`` = 频控状态与陪伴记忆的落盘目录（进程配置目录）。

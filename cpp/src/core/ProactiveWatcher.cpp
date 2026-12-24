@@ -130,6 +130,12 @@ void ProactiveWatcher::onTick() {
         return;
     }
 
+    // G2.5 联动去重（M4-T40，旧版 proactive/__init__.py 同口径）：该窗口所属 Agent
+    // 联动开启且正忙时，联动气泡已在汇报，主动识屏跳过（否则 Agent 每动一下她就
+    // 评一句，等于刷屏）。
+    if (m_cb.agentOwnsProcess && m_cb.agentOwnsProcess(info->process, info->title))
+        return;
+
     const double now = nowSeconds();
     // G3 停留时长统计：窗口切换即重新起算（本 tick 只记进入时刻）
     if (info->hwnd != m_currentHwnd) {

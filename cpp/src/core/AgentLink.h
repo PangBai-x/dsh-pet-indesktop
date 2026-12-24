@@ -40,6 +40,15 @@ bool agentLinkFlag(const QJsonObject &agentLink, const QString &key);
 /// 解析 `custom_agents` 列表（清洗后）。
 QList<CustomAgent> customAgents(const QJsonObject &agentLink);
 
+/// G2.5 识屏避让（M4-T40，旧版 `AgentLinkManager.busy_agent_owns_process`）：
+/// 前台窗口属于「联动开启且正忙（thinking/working）」的 Agent 时返回 true——
+/// opencode / cursor 按独立桌面进程名（`opencode.exe` / `cursor.exe`）识别，
+/// dsh 按窗口标题（含 `deepseek harness`）识别；claude 在终端里标题不可控，不映射。
+/// `lastStates` = 各 Agent 最近一次状态（thinking/working/attention/…）。
+bool busyAgentOwnsProcess(const QJsonObject &agentLink,
+                          const QHash<QString, QString> &lastStates,
+                          const QString &processName, const QString &title = {});
+
 /// 标准统一状态词汇：idle / thinking / working / attention / sleeping / error。
 /// 事件名或显式 state → 统一状态；不认识返回空串（忽略，绝不默认 working）。
 QString normalizeEventState(const QString &eventName, const QString &explicitState = {});

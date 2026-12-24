@@ -730,6 +730,11 @@ bool AppController::start() {
             [this]() { return m_window != nullptr && m_window->mode() != PetWindow::Mode::Idle; },
             [this]() { return m_config.config().clickThrough; },
             [this]() { return m_config.config().dshEnabled && m_config.config().chatEnabled; },
+            // G2.5 联动去重（M4-T40）：前台窗口所属 Agent 联动开启且正忙 → 识屏跳过。
+            [this](const QString &processName, const QString &title) {
+                return agentlink::busyAgentOwnsProcess(m_config.config().agentLink,
+                                                       m_agentLastState, processName, title);
+            },
         },
         m_paths.dataDir, this);
     connect(m_screenWatcher, &ProactiveWatcher::preCueRequested, this, [this]() {

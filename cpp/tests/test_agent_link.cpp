@@ -48,6 +48,7 @@ private slots:
     void personaPhrasesBasics();
     void builtinMonitorsParsingAndHooks();
     void builtinMonitorsCursorAndOpenCode();
+    void busyAgentOwnsProcessGuard();
 };
 
 void TestAgentLink::stateMapping() {
@@ -829,6 +830,52 @@ void TestAgentLink::builtinMonitorsCursorAndOpenCode() {
     QCOMPARE(spy.at(4).at(2).toString(), QStringLiteral("idle"));
     QSqlDatabase::database(QStringLiteral("agentlink_opencode_ro")).close();
     QSqlDatabase::removeDatabase(QStringLiteral("agentlink_opencode_ro"));
+}
+
+void TestAgentLink::busyAgentOwnsProcessGuard() {
+    // M4-T40 G2.5 识屏避让：联动开启且该 Agent 正忙（thinking/working）时命中。
+    const QJsonObject config = cleanAgentLink(QJsonObject{
+        {QStringLiteral("dsh"), true},
+        {QStringLiteral("cursor"), true},
+        {QStringLiteral("opencode"), true},
+        {QStringLiteral("claude"), true},
+    });
+    QHash<QString, QString> states;
+    states.insert(QStringLiteral("opencode"), QStringLiteral("working"));
+    states.insert(QStringLiteral("cursor"), QStringLiteral("thinking"));
+    states.insert(QStringLiteral("dsh"), QStringLiteral("working"));
+    states.insert(QStringLiteral("claude"), QStringLiteral("working"));
+    // 进程名识别：opencode / cursor（大小写不敏感）。
+    QVERIFY(busyAgentOwnsProcess(config, states, QStringLiteral("OpenCode.EXE")));
+    QVERIFY(busyAgentOwnsProcess(config, states, QStringLiteral("cursor.exe")));
+    QVERIFY(busyAgentOwnsProcess(config, states, QStringLiteral("cursor.exe"),
+                                 QStringLiteral("anything")));
+    QVERIFY(!busyAgentOwnsProcess(config, states, QStringLiteral("chrome.exe")));
+    QVERIFY(!busyAgentOwnsProcess(config, states, QStringLiteral("claude.exe")));  // claude 不映射
+    // 窗口标题识别：dsh（含 deepseek harness，大小写不敏感）。
+    QVERIFY(busyAgentOwnsProcess(config, states, QStringLiteral("chrome.exe"),
+                                 QStringLiteral("DeepSeek Harness - Chrome")));
+    QVERIFY(!busyAgentOwnsProcess(config, states, QStringLiteral("chrome.exe"),
+                                  QStringLiteral("DeepSeek 网页版")));
+    // 状态不是忙（attention/idle/缺席）→ 不避让。
+    QHash<QString, QString> idleStates = states;
+    idleStates.insert(QStringLiteral("opencode"), QStringLiteral("attention"));
+    idleStates.insert(QStringLiteral("dsh"), QStringLiteral("idle"));
+    QVERIFY(!busyAgentOwnsProcess(config, idleStates, QStringLiteral("opencode.exe")));
+    QVERIFY(!busyAgentOwnsProcess(config, idleStates, QStringLiteral("chrome.exe"),
+                                  QStringLiteral("DeepSeek Harness")));
+    QVERIFY(!busyAgentOwnsProcess(config, QHash<QString, QString>(),
+                                  QStringLiteral("cursor.exe")));
+    // 联动开关关闭 → 即使正忙也不避让。
+    const QJsonObject off = cleanAgentLink(QJsonObject{
+        {QStringLiteral("dsh"), false},
+        {QStringLiteral("cursor"), false},
+        {QStringLiteral("opencode"), false},
+    });
+    QVERIFY(!busyAgentOwnsProcess(off, states, QStringLiteral("opencode.exe")));
+    QVERIFY(!busyAgentOwnsProcess(off, states, QStringLiteral("cursor.exe")));
+    QVERIFY(!busyAgentOwnsProcess(off, states, QStringLiteral("chrome.exe"),
+                                  QStringLiteral("DeepSeek Harness")));
 }
 
 QTEST_MAIN(TestAgentLink)
