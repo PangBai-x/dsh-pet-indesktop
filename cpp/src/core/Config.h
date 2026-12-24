@@ -9,6 +9,7 @@
 #include <QString>
 #include <QStringList>
 
+#include "core/CollisionSettings.h"
 #include "core/ClickSound.h"
 #include "core/MenuAppearance.h"
 
@@ -37,6 +38,12 @@ struct Config {
     QString screenName;
     double rx = -1.0;
     double ry = -1.0;
+
+    /// 碰撞设置组（旧版 collision_* 7 键，M4-T63）。
+    collision::Settings collision;
+
+    /// 直播捕获兼容（旧版 `stream_capture_mode`，默认关；Windows 下切普通顶层窗）。
+    bool streamCaptureMode = false;
     /// 鼠标点击穿透（旧版键 `mouse_through`，M4-T42 接 Win32/Qt 透传；
     /// 兼容读取旧 C++ 导出键 `click_through`）。与全屏穿透叠加生效。
     bool mouseThrough = false;

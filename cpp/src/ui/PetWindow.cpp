@@ -490,6 +490,30 @@ void PetWindow::setAudioDuck(bool duck) {
     m_audioDuck = duck;
 }
 
+void PetWindow::setStreamCaptureMode(bool on) {
+    if (m_streamCaptureMode == on)
+        return;
+    m_streamCaptureMode = on;
+    const bool wasVisible = isVisible();
+    const QPoint oldPos = pos();
+    const QSize oldSize = size();
+    // Qt::Tool 映射 WS_EX_TOOLWINDOW，会被 OBS/直播姬窗口捕获过滤；
+    // 切到普通顶层窗并给可见标题（旧版 pet/window.py build_window_flags 口径）。
+    Qt::WindowFlags flags = windowFlags();
+    flags &= ~(Qt::Window | Qt::Tool);
+    flags |= on ? Qt::Window : Qt::Tool;
+    setWindowFlags(flags);
+    setWindowTitle(on ? QStringLiteral("dsh-pet 桌宠")
+                      : QStringLiteral("鲸鱼娘 · C++"));
+    if (wasVisible) {
+        move(oldPos);
+        resize(oldSize);
+        show();  // setWindowFlags 会重建原生窗并先隐藏；showEvent 会重放捕获排除
+    }
+    qInfo().noquote() << "直播捕获兼容：" << (on ? QStringLiteral("开（普通顶层窗）")
+                                                 : QStringLiteral("关（Tool 窗）"));
+}
+
 void PetWindow::setSuspended(bool suspended) {
     if (m_suspended == suspended)
         return;
@@ -560,6 +584,7 @@ void PetWindow::applyConfig(const Config &cfg) {
     }
     // 跨屏边界（M4-T27）与捕获排除（旧键 hide_from_capture）随配置即时生效。
     m_allowCrossScreen = cfg.allowCrossScreen;
+    setStreamCaptureMode(cfg.streamCaptureMode);
     applyCaptureExclusion();
     if (!m_started)
         m_facing = cfg.facing == QLatin1String("right") ? QStringLiteral("right")

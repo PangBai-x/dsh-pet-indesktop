@@ -56,6 +56,7 @@
 #include "core/PersonaTemplate.h"
 #include "core/WindowPlacement.h"
 #include "core/ConfigWatcher.h"
+#include "core/CollisionSettings.h"
 #include "core/ClipPlayer.h"
 #include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
@@ -340,6 +341,7 @@ private slots:
     void sessionEndingAndSuspendGuard();
     void personaTemplateAndScopedPhrases();
     void configHotReloadAndProportionalPlacement();
+    void collisionSettingsAndStreamCaptureMode();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1257,7 +1259,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.57"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.58"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8033,6 +8035,137 @@ void TestCore::configHotReloadAndProportionalPlacement() {
     QTest::qWait(450);
     QCOMPARE(spy.count(), 1);
     watcher.uninstall();
+}
+
+void TestCore::collisionSettingsAndStreamCaptureMode() {
+    using namespace pet;
+    // 1) 碰撞设置清洗 / 往返 / 旧版导入
+    collision::Settings cs;
+    cs.restitution = 2.0; cs.friction = -1.0; cs.massScale = 9.0;
+    cs.impulseCap = 100.0; cs.soundVolume = 5.0;
+    const collision::Settings cleaned = collision::clean(cs);
+    QVERIFY(qAbs(cleaned.restitution - 1.0) < 1e-9);
+    QVERIFY(qAbs(cleaned.friction - 0.0) < 1e-9);
+    QVERIFY(qAbs(cleaned.massScale - 2.0) < 1e-9);
+    QVERIFY(qAbs(cleaned.impulseCap - 1000.0) < 1e-9);
+    QVERIFY(qAbs(cleaned.soundVolume - 1.0) < 1e-9);
+    QJsonObject dirty;
+    dirty.insert(QStringLiteral("collision_enabled"), false);
+    dirty.insert(QStringLiteral("collision_restitution"), 0.65);
+    dirty.insert(QStringLiteral("collision_friction"), 0.12);
+    dirty.insert(QStringLiteral("collision_mass_scale"), 1.4);
+    dirty.insert(QStringLiteral("collision_impulse_cap"), 7500.0);
+    dirty.insert(QStringLiteral("collision_sound_enabled"), false);
+    dirty.insert(QStringLiteral("collision_sound_volume"), 0.35);
+    dirty.insert(QStringLiteral("stream_capture_mode"), true);
+    const collision::Settings parsed = collision::fromJson(dirty);
+    QVERIFY(!parsed.enabled && !parsed.soundEnabled);
+    QVERIFY(qAbs(parsed.restitution - 0.65) < 1e-9);
+    QVERIFY(qAbs(parsed.soundVolume - 0.35) < 1e-9);
+    const QJsonObject written = collision::toJson(parsed);
+    QCOMPARE(written.value(QStringLiteral("collision_enabled")).toBool(), false);
+    QCOMPARE(written.value(QStringLiteral("collision_impulse_cap")).toDouble(), 7500.0);
+    QVERIFY(qAbs(collision::massForScale(0.72, 1.0) - 1.0) < 1e-9);
+    QVERIFY(qAbs(collision::massForScale(0.36, 1.0) - 0.5) < 1e-9);  // 下限 0.5
+    QVERIFY(qAbs(collision::massForScale(2.0, 2.0) - 2.5) < 1e-9);   // 上限 2.5
+
+    // 2) 冲量求解：分离 / 高速反弹 / 低速接触 e=0 / 无限质量 / 摩擦与上限
+    const collision::Body a{100.0, 0.0, 1.0, false};
+    const collision::Body b{-100.0, 0.0, 1.0, false};
+    QCOMPARE(collision::solveImpulse(a, b, -1.0, 0.0, {}).jn, 0.0);  // 已分离
+    collision::Settings s;
+    s.restitution = 0.82; s.friction = 0.0;
+    const collision::Impulse bounce = collision::solveImpulse(a, b, 1.0, 0.0, s);
+    QVERIFY(bounce.jn > 0.0);
+    QVERIFY(qAbs(bounce.dvxA + 182.0) < 1e-6);
+    QVERIFY(qAbs(bounce.dvxB - 182.0) < 1e-6);
+    // 低速接触：e=0，只消接近速度
+    const collision::Body slowA{20.0, 0.0, 1.0, false};
+    const collision::Body slowB{-20.0, 0.0, 1.0, false};
+    const collision::Impulse contact = collision::solveImpulse(slowA, slowB, 1.0, 0.0, s);
+    QVERIFY(qAbs(contact.jn - 20.0) < 1e-6);
+    const collision::Body fixed{0.0, 0.0, 1.0, true};
+    const collision::Body approaching{-100.0, 0.0, 1.0, false};
+    const collision::Impulse vsFixed = collision::solveImpulse(fixed, approaching, 1.0, 0.0, s);
+    QVERIFY(qAbs(vsFixed.dvxA) < 1e-9);          // 无限质量不动
+    QVERIFY(qAbs(vsFixed.dvxB - 100.0) < 1e-6);  // 吸能 e=0，贴停不弹飞
+    // 摩擦与冲量上限
+    s.friction = 0.30; s.impulseCap = 1000.0;
+    const collision::Body slideA{0.0, 200.0, 1.0, false};
+    const collision::Body slideB{-5000.0, 0.0, 1.0, false};
+    const collision::Impulse capped = collision::solveImpulse(slideA, slideB, 1.0, 0.0, s);
+    QVERIFY(capped.jn <= 1000.0 + 1e-6);
+    QVERIFY(capped.dvyA < 0.0 && capped.dvyB > 0.0);  // 切向摩擦作用
+
+    // 3) Config 往返 + 旧版白名单 + 设置页控件
+    Config cfg = Config::fromJson(dirty);
+    QVERIFY(!cfg.collision.enabled);
+    QVERIFY(cfg.streamCaptureMode);
+    const Config round = Config::fromJson(cfg.toJson());
+    QVERIFY(!round.collision.enabled);
+    QVERIFY(round.streamCaptureMode);
+    QVERIFY(qAbs(round.collision.impulseCap - 7500.0) < 1e-6);
+    for (const char *key : {"collision_enabled", "collision_restitution",
+                            "collision_friction", "collision_mass_scale",
+                            "collision_impulse_cap", "collision_sound_enabled",
+                            "collision_sound_volume", "stream_capture_mode"}) {
+        QVERIFY2(legacy::knownKeys().contains(QString::fromLatin1(key)), key);
+    }
+    int imported = 0, ignored = 0;
+    const Config fromLegacy = legacy::importConfig(dirty, &imported, &ignored);
+    QVERIFY(fromLegacy.streamCaptureMode);
+    QVERIFY(qAbs(fromLegacy.collision.massScale - 1.4) < 1e-9);
+    QCOMPARE(imported, 8);
+    QCOMPARE(ignored, 0);
+
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT))
+                               .filePath(QStringLiteral("assets"));
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          assets, cfg);
+    auto *enabled = dialog.findChild<QCheckBox *>(QStringLiteral("collisionEnabled"));
+    auto *rest = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("collisionRestitution"));
+    auto *cap = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("collisionImpulseCap"));
+    auto *sound = dialog.findChild<QCheckBox *>(QStringLiteral("collisionSoundEnabled"));
+    auto *vol = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("collisionSoundVolume"));
+#ifdef Q_OS_WIN
+    auto *stream = dialog.findChild<QCheckBox *>(QStringLiteral("windowStreamCaptureMode"));
+    QVERIFY(stream != nullptr && stream->isChecked());
+    stream->setChecked(false);
+#endif
+    QVERIFY(enabled && rest && cap && sound && vol);
+    QVERIFY(!enabled->isChecked() && !sound->isChecked());
+    QVERIFY(qAbs(rest->value() - 0.65) < 1e-9);
+    QVERIFY(qAbs(cap->value() - 7500.0) < 1e-9);
+    enabled->setChecked(true);
+    rest->setValue(0.5);
+    Config captured;
+    bool applied = false;
+    QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                     [&](const Config &c) { captured = c; applied = true; });
+    dialog.accept();
+    QVERIFY(applied);
+    QVERIFY(captured.collision.enabled);
+    QVERIFY(qAbs(captured.collision.restitution - 0.5) < 1e-9);
+#ifdef Q_OS_WIN
+    QVERIFY(!captured.streamCaptureMode);
+#endif
+
+    // 4) PetWindow 直播捕获窗口切换：Tool ↔ 普通顶层窗 + 标题 + 可见性保持
+    PetWindow window(assets);
+    QVERIFY(!window.streamCaptureMode());
+    QVERIFY((window.windowFlags() & Qt::WindowType_Mask) == Qt::Tool);
+    window.show();
+    window.setStreamCaptureMode(true);
+    QVERIFY(window.streamCaptureMode());
+    QVERIFY((window.windowFlags() & Qt::WindowType_Mask) == Qt::Window);
+    QVERIFY((window.windowFlags() & Qt::WindowType_Mask) != Qt::Tool);
+    QCOMPARE(window.windowTitle(), QStringLiteral("dsh-pet 桌宠"));
+    QVERIFY(window.isVisible());
+    window.setStreamCaptureMode(false);
+    QVERIFY(!window.streamCaptureMode());
+    QVERIFY(window.windowFlags() & Qt::Tool);
+    QCOMPARE(window.windowTitle(), QStringLiteral("鲸鱼娘 · C++"));
+    QVERIFY(window.isVisible());
 }
 
 QTEST_MAIN(TestCore)

@@ -62,6 +62,10 @@ public:
 
     /// 语音播放期间压低声效（duck）：点击音效音量降到 30%，语音念完恢复。
     void setAudioDuck(bool duck);
+    /// 直播捕获兼容（M4-T63，旧版 `stream_capture_mode`）：切普通顶层窗 + 可见标题，
+    /// 让 OBS/直播姬可枚举桌宠窗口；代价是任务栏出现图标。
+    void setStreamCaptureMode(bool on);
+    bool streamCaptureMode() const { return m_streamCaptureMode; }
     /// 锁屏/挂起降档（M4-T59）：停播放节拍与后台计时，解锁/恢复再唤醒。
     void setSuspended(bool suspended);
     bool isSuspended() const { return m_suspended; }
@@ -322,6 +326,7 @@ private:
     bool m_dragging = false;
     /// 语音播放期间压低点击音效（duck）。
     bool m_audioDuck = false;
+    bool m_streamCaptureMode = false;
     bool m_suspended = false;
     bool m_dragMoved = false;
     /// 锁定位置（M4-T23）：按下只记点击候选，不进入拖动；松手走点击回应。

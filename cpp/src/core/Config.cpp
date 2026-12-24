@@ -3,6 +3,7 @@
 #include "core/DshProtocol.h"
 #include "core/ChatBackground.h"
 #include "core/BubbleStyle.h"
+#include "core/CollisionSettings.h"
 #include "core/FeatureActivation.h"
 #include "core/ClickTalk.h"
 #include "core/CharacterAlias.h"
@@ -164,6 +165,10 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("screen_name"), screenName.isEmpty() ? QJsonValue() : QJsonValue(screenName));
     root.insert(QStringLiteral("rx"), rx < 0 ? QJsonValue() : QJsonValue(rx));
     root.insert(QStringLiteral("ry"), ry < 0 ? QJsonValue() : QJsonValue(ry));
+    const QJsonObject collisionObj = collision::toJson(collision);
+    for (auto it = collisionObj.constBegin(); it != collisionObj.constEnd(); ++it)
+        root.insert(it.key(), it.value());
+    root.insert(QStringLiteral("stream_capture_mode"), streamCaptureMode);
     // 对话窗背景（M4-T32）：主键沿用旧版肥鱼版 DeepSeek 的 modern_* 前缀。
     root.insert(QStringLiteral("modern_chat_background"), chatBackground);
     root.insert(QStringLiteral("modern_chat_background_opacity"), chatBackgroundOpacity);
@@ -615,6 +620,9 @@ Config Config::fromJson(const QJsonObject &obj) {
     const QJsonValue rawRy = obj.value(QStringLiteral("ry"));
     cfg.rx = (rawRx.isDouble() && rawRx.toDouble() >= 0.0) ? rawRx.toDouble() : -1.0;
     cfg.ry = (rawRy.isDouble() && rawRy.toDouble() >= 0.0) ? rawRy.toDouble() : -1.0;
+    cfg.collision = collision::fromJson(obj);
+    if (obj.value(QStringLiteral("stream_capture_mode")).isBool())
+        cfg.streamCaptureMode = obj.value(QStringLiteral("stream_capture_mode")).toBool();
     cfg.chatReplyVoiceVolume =
         qBound(0, intOr(obj.value(QStringLiteral("chat_reply_voice_volume")), 100), 100);
     {

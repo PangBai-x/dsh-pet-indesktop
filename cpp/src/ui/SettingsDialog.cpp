@@ -48,6 +48,7 @@
 #include "core/BubbleStyle.h"
 #include "core/SettingsIO.h"
 #include "core/FeatureActivation.h"
+#include "core/CollisionSettings.h"
 #include "core/DshBridge.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
@@ -365,6 +366,17 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_hideFromCapture->setToolTip(
             QStringLiteral("让桌宠不出现在截屏、录屏和直播画面里（Windows 捕获排除）。"));
         windowForm->addRow(m_hideFromCapture);
+
+        // 直播捕获兼容（M4-T63，旧版 stream_capture_mode）：Tool → 普通顶层窗 + 标题。
+        m_streamCaptureMode = new QCheckBox(
+            QStringLiteral("直播捕获兼容（让 OBS / 直播姬枚举到桌宠窗口）"), windowHost);
+        m_streamCaptureMode->setObjectName(QStringLiteral("windowStreamCaptureMode"));
+        m_streamCaptureMode->setChecked(current.streamCaptureMode);
+        m_streamCaptureMode->setToolTip(QStringLiteral(
+            "让 OBS 等工具能够枚举并捕获桌宠窗口；OBS 捕获方式请选 Windows 10（1903 及以上），"
+            "BitBlt 会是黑屏。开启后桌宠改为普通顶层窗并显示标题「dsh-pet 桌宠」，"
+            "任务栏会出现图标；与「不出现在截屏/录屏中」同时开启时以捕获排除为准。"));
+        windowForm->addRow(m_streamCaptureMode);
 #endif
 #ifdef Q_OS_MACOS
         m_showDockIcon = new QCheckBox(
@@ -647,12 +659,84 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_edgeProbe->setChecked(current.edgeProbeEnabled);
         probeForm->addRow(m_edgeProbe);
 
+        // 多开碰撞（M4-T63，旧版 7 键；C++ 单宠拓扑下保留参数与导入导出语义）。
+        QWidget *collisionHost = formHost(this);
+        auto *collisionForm = new QFormLayout(collisionHost);
+        const collision::Settings cs = collision::clean(current.collision);
+        m_collisionEnabled = new QCheckBox(
+            QStringLiteral("碰撞开关（多开桌宠之间发生碰撞物理互动）"), collisionHost);
+        m_collisionEnabled->setObjectName(QStringLiteral("collisionEnabled"));
+        m_collisionEnabled->setChecked(cs.enabled);
+        m_collisionEnabled->setToolTip(QStringLiteral(
+            "多开桌宠之间发生碰撞物理互动。开启鼠标穿透的桌宠仍会参与碰撞，"
+            "锁定位置的桌宠作为固定障碍。"));
+        collisionForm->addRow(m_collisionEnabled);
+
+        m_collisionRestitution = new QDoubleSpinBox(collisionHost);
+        m_collisionRestitution->setObjectName(QStringLiteral("collisionRestitution"));
+        m_collisionRestitution->setRange(0.0, 1.0);
+        m_collisionRestitution->setDecimals(2);
+        m_collisionRestitution->setSingleStep(0.02);
+        m_collisionRestitution->setValue(cs.restitution);
+        m_collisionRestitution->setToolTip(QStringLiteral(
+            "碰撞反弹的能量保留程度（0~1.00，默认 0.82）。"));
+        collisionForm->addRow(QStringLiteral("撞后弹力"), m_collisionRestitution);
+
+        m_collisionFriction = new QDoubleSpinBox(collisionHost);
+        m_collisionFriction->setObjectName(QStringLiteral("collisionFriction"));
+        m_collisionFriction->setRange(0.0, 0.30);
+        m_collisionFriction->setDecimals(2);
+        m_collisionFriction->setSingleStep(0.01);
+        m_collisionFriction->setValue(cs.friction);
+        m_collisionFriction->setToolTip(QStringLiteral(
+            "擦边碰撞时的切向摩擦阻力（0~0.30，默认 0.08）。"));
+        collisionForm->addRow(QStringLiteral("摩擦系数"), m_collisionFriction);
+
+        m_collisionMassScale = new QDoubleSpinBox(collisionHost);
+        m_collisionMassScale->setObjectName(QStringLiteral("collisionMassScale"));
+        m_collisionMassScale->setRange(0.5, 2.0);
+        m_collisionMassScale->setDecimals(2);
+        m_collisionMassScale->setSingleStep(0.1);
+        m_collisionMassScale->setValue(cs.massScale);
+        m_collisionMassScale->setToolTip(QStringLiteral(
+            "桌宠的基础质量加权倍率（0.5~2.0，默认 1.0）。"));
+        collisionForm->addRow(QStringLiteral("体重倍率"), m_collisionMassScale);
+
+        m_collisionImpulseCap = new QDoubleSpinBox(collisionHost);
+        m_collisionImpulseCap->setObjectName(QStringLiteral("collisionImpulseCap"));
+        m_collisionImpulseCap->setRange(1000.0, 12000.0);
+        m_collisionImpulseCap->setDecimals(0);
+        m_collisionImpulseCap->setSingleStep(500.0);
+        m_collisionImpulseCap->setValue(cs.impulseCap);
+        m_collisionImpulseCap->setToolTip(QStringLiteral(
+            "单次碰撞能施加的最大冲量上限（1000~12000，默认 9000）。"));
+        collisionForm->addRow(QStringLiteral("最大撞击力度"), m_collisionImpulseCap);
+
+        m_collisionSoundEnabled = new QCheckBox(
+            QStringLiteral("碰撞音效（碰撞时播放音效反馈）"), collisionHost);
+        m_collisionSoundEnabled->setObjectName(QStringLiteral("collisionSoundEnabled"));
+        m_collisionSoundEnabled->setChecked(cs.soundEnabled);
+        collisionForm->addRow(m_collisionSoundEnabled);
+
+        m_collisionSoundVolume = new QDoubleSpinBox(collisionHost);
+        m_collisionSoundVolume->setObjectName(QStringLiteral("collisionSoundVolume"));
+        m_collisionSoundVolume->setRange(0.0, 1.0);
+        m_collisionSoundVolume->setDecimals(2);
+        m_collisionSoundVolume->setSingleStep(0.05);
+        m_collisionSoundVolume->setValue(cs.soundVolume);
+        m_collisionSoundVolume->setToolTip(QStringLiteral("调整碰撞音效播放音量。"));
+        collisionForm->addRow(QStringLiteral("碰撞音量"), m_collisionSoundVolume);
+        collisionForm->addRow(makeHint(QStringLiteral(
+            "碰撞参数由当前协调者桌宠的设置决定；C++ 版为单宠拓扑，"
+            "这组参数与旧版一一对应并随配置导入导出保留。")));
+
         m_pages->addWidget(makePage(
             QStringLiteral("桌宠行为"),
             {makeCard(QStringLiteral("显示"), displayHost),
              makeCard(QStringLiteral("动画与移动"), animHost),
              makeCard(QStringLiteral("拖拽与弹射"), dragHost),
-             makeCard(QStringLiteral("边缘探头"), probeHost)}));
+             makeCard(QStringLiteral("边缘探头"), probeHost),
+             makeCard(QStringLiteral("多开碰撞"), collisionHost)}));
     }
 
     // ════ 互动：点击与音效 + 自言自语（含配图）+ 全局快捷键 ════
@@ -2813,6 +2897,7 @@ void SettingsDialog::accept() {
     out.autoHideFullscreen = m_autoHideFullscreen->isChecked();
     out.fullscreenPassthrough = m_fullscreenPassthrough->isChecked();
     out.hideFromCapture = m_hideFromCapture->isChecked();
+    out.streamCaptureMode = m_streamCaptureMode->isChecked();
 #endif
     out.allowCrossScreen = m_allowCrossScreen->isChecked();
     out.systemNotificationsEnabled = m_systemNotifications->isChecked();
@@ -2830,6 +2915,15 @@ void SettingsDialog::accept() {
     out.featureActivation = featureactivation::makeActivationBlock(enabledFeatures);
     out.pnpmBin = m_pnpmBin->text().trimmed();
     out.voiceInputMaxSeconds = qBound(10, m_voiceMaxSeconds->value(), 240);
+    collision::Settings cs;
+    cs.enabled = m_collisionEnabled->isChecked();
+    cs.restitution = m_collisionRestitution->value();
+    cs.friction = m_collisionFriction->value();
+    cs.massScale = m_collisionMassScale->value();
+    cs.impulseCap = m_collisionImpulseCap->value();
+    cs.soundEnabled = m_collisionSoundEnabled->isChecked();
+    cs.soundVolume = m_collisionSoundVolume->value();
+    out.collision = collision::clean(cs);
     out.edgeProbeEnabled = m_edgeProbe->isChecked();
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();

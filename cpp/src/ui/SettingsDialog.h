@@ -7,6 +7,7 @@
 #include "core/Config.h"
 #include "core/SettingsSearch.h"
 #include "core/FeatureActivation.h"
+#include "core/CollisionSettings.h"
 #include "core/PersonaTemplate.h"
 #include "ui/UiTheme.h"
 
@@ -158,6 +159,14 @@ private:
     QCheckBox *m_agentDsh = nullptr;
     QLineEdit *m_pnpmBin = nullptr;
     QSpinBox *m_voiceMaxSeconds = nullptr;
+    // 碰撞设置组（M4-T63，旧版 collision_* 7 键）
+    QCheckBox *m_collisionEnabled = nullptr;
+    QDoubleSpinBox *m_collisionRestitution = nullptr;
+    QDoubleSpinBox *m_collisionFriction = nullptr;
+    QDoubleSpinBox *m_collisionMassScale = nullptr;
+    QDoubleSpinBox *m_collisionImpulseCap = nullptr;
+    QCheckBox *m_collisionSoundEnabled = nullptr;
+    QDoubleSpinBox *m_collisionSoundVolume = nullptr;
     QCheckBox *m_agentClaude = nullptr;
     QCheckBox *m_agentCursor = nullptr;
     QCheckBox *m_agentOpenCode = nullptr;
@@ -205,6 +214,7 @@ private:
     QCheckBox *m_autoHideFullscreen = nullptr;
     QCheckBox *m_fullscreenPassthrough = nullptr;
     QCheckBox *m_hideFromCapture = nullptr;
+    QCheckBox *m_streamCaptureMode = nullptr;
     QCheckBox *m_allowCrossScreen = nullptr;
     QCheckBox *m_systemNotifications = nullptr;
     QCheckBox *m_networkInfoMenu = nullptr;

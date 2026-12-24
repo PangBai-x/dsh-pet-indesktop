@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 322 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 323 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -335,6 +335,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T60——Agent 模型可用性追踪（4.4.155） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.155 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T61——Agent 台词分层编辑与模板导入导出（4.4.156） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.156 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T62——外部配置热重载与比例位置记忆（4.4.157） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.157 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T63——碰撞设置组与直播捕获兼容（4.4.158） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.158 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2589,6 +2590,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`AppController`**：启动优先按 `screen_name` + `rx`/`ry` 恢复（目标屏暂不在线时先落主屏并记 `m_awaitingScreenName`，`QGuiApplication::screenAdded` 上线后自动恢复）；`savePosition` / `applySettings` 同步比例坐标与文件签名；外部变更时 `m_config.load()` + `applySettings` 全链应用，不回写旧文件。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **94/9/12/11/13/16/12/15/22/9/11** 全绿（core 93→94，新增 `configHotReloadAndProportionalPlacement`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.57-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.156`→`4.4.157`（C++ `0.15.57`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.157。**已知限制**：仅按 `QScreen::name()` 匹配屏幕（Qt 6.12 无 `serializedName()`）；外部热重载应用运行态但不自动刷新已打开的设置窗控件；真机拔插副屏未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T63——碰撞设置组与直播捕获兼容（4.4.158）**。用户口径：「请继续完成未完成的任务」（差距清单第 12、13 项收尾）。对齐旧版 `pet/config.py::_clean_collision_data`、`pet/collision.py::solve_collision_impulse`、`pet/window.py::build_window_flags` 与 `pet/window_screen.py::set_stream_capture_mode`。
+
+- **`core/CollisionSettings.{h,cpp}`**：旧版 `collision_*` 7 键清洗/往返（enabled 默认 true、restitution 0.82 [0,1]、friction 0.08 [0,0.30]、massScale 1.0 [0.5,2.0]、impulseCap 9000 [1000,12000]、soundEnabled 默认 true、soundVolume 0.70 [0,1]）；`massForScale` 体型/缩放质量加权钳 0.5~2.5；`solveImpulse` 两体冲量纯函数（低速接触 e=0、无限质量体吸能、库仑摩擦上限、每质量冲量上限）。
+- **`stream_capture_mode`（直播捕获兼容）**：Config + 旧版导入白名单；设置「常规 · 窗口与系统」Windows 开关与原提示文案；`PetWindow::setStreamCaptureMode` 把 `Qt::Tool`（WS_EX_TOOLWINDOW）切普通顶层窗并设标题「dsh-pet 桌宠」，保持可见性/位置/尺寸，`applyConfig` 即时生效；与「不出现在截屏/录屏中」共存时以捕获排除为准（同旧版只警告不互斥）。
+- **设置页**：「桌宠行为」页新增「多开碰撞」卡片 7 行（碰撞开关/撞后弹力/摩擦系数/体重倍率/最大撞击力度/碰撞音效/碰撞音量），与原提示文案和范围一致；设置搜索别名补「碰撞 / 直播捕获 / OBS」。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **95/9/12/11/13/16/12/15/22/9/11** 全绿（core 94→95，新增 `collisionSettingsAndStreamCaptureMode`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.58-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.157`→`4.4.158`（C++ `0.15.58`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.158。**已知限制**：C++ 为单宠拓扑，无第二只桌宠参与碰撞，`SpriteCollisionWorld` 未移植，碰撞设置与冲量求解按旧版保留供配置导入导出与后续多宠拓扑复用；直播捕获兼容仅切主窗标志/标题，气泡与快速对话窗仍是独立 Tool 窗；真机 OBS/直播姬枚举未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 
