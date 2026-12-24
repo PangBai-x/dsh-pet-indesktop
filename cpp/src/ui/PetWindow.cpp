@@ -452,7 +452,7 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     connect(m_player, &ClipPlayer::failed, this, &PetWindow::onClipFailed);
 
     QString error;
-    if (!m_library.load(m_assetsDir, m_cfg.character, &error))
+    if (!m_library.load(m_assetsDir, m_cfg.character, &error, m_userDataDir))
         qWarning().noquote() << "角色动画素材加载失败：" << error;
 }
 
@@ -527,7 +527,7 @@ void PetWindow::applyConfig(const Config &cfg) {
     // 换角色时重扫素材。
     if (CharacterLibrary::canonicalId(cfg.character) != m_library.characterId()) {
         QString error;
-        if (!m_library.load(m_assetsDir, cfg.character, &error))
+        if (!m_library.load(m_assetsDir, cfg.character, &error, m_userDataDir))
             qWarning().noquote() << "切换角色素材失败：" << error;
         m_frame = QImage();
         m_movePlan.active = false;

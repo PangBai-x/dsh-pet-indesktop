@@ -1,17 +1,62 @@
 #include "core/ClipPlayer.h"
 
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
 #include <QTimer>
 
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
+
+#include "core/FrameSeqClip.h"
 
 namespace pet {
 
 namespace {
 constexpr int kMaxQueuedFrames = 6;
+
+/// 统一解码后端（M4-T45：webm 文件 / 无损 webp 帧序列目录同接口）。
+class ClipDecoder {
+public:
+    virtual ~ClipDecoder() = default;
+    virtual bool open(const QString &path, QString *error) = 0;
+    virtual void close() = 0;
+    virtual bool decodeNext(QImage *out) = 0;
+    virtual bool rewind() = 0;
+    virtual const media::ClipInfo &info() const = 0;
+};
+
+class WebmDecoder : public ClipDecoder {
+public:
+    bool open(const QString &path, QString *error) override { return m_clip.open(path, error); }
+    void close() override { m_clip.close(); }
+    bool decodeNext(QImage *out) override { return m_clip.decodeNext(out); }
+    bool rewind() override { return m_clip.rewind(); }
+    const media::ClipInfo &info() const override { return m_clip.info(); }
+private:
+    media::WebmClip m_clip;
+};
+
+class FrameSeqDecoder : public ClipDecoder {
+public:
+    bool open(const QString &path, QString *error) override { return m_clip.open(path, error); }
+    void close() override { m_clip.close(); }
+    bool decodeNext(QImage *out) override { return m_clip.decodeNext(out); }
+    bool rewind() override { return m_clip.rewind(); }
+    const media::ClipInfo &info() const override { return m_clip.info(); }
+private:
+    media::FrameSeqClip m_clip;
+};
+
+std::unique_ptr<ClipDecoder> makeDecoder(const QString &path) {
+    std::unique_ptr<ClipDecoder> decoder =
+        QFileInfo(path).isDir() ? std::unique_ptr<ClipDecoder>(new FrameSeqDecoder())
+                                : std::unique_ptr<ClipDecoder>(new WebmDecoder());
+    return decoder;
+}
 }  // namespace
 
 struct ClipPlayer::Shared {
@@ -62,24 +107,24 @@ void ClipPlayer::stop() {
 
 bool ClipPlayer::probe(const QString &path, media::ClipInfo *info, QImage *firstFrame,
                        QString *error) {
-    media::WebmClip clip;
+    auto clip = makeDecoder(path);
     QString err;
-    if (!clip.open(path, &err)) {
+    if (!clip->open(path, &err)) {
         if (error != nullptr)
             *error = err;
         return false;
     }
     if (info != nullptr)
-        *info = clip.info();
+        *info = clip->info();
     if (firstFrame != nullptr) {
         QImage frame;
-        if (!clip.decodeNext(&frame)) {
+        if (!clip->decodeNext(&frame)) {
             if (error != nullptr)
                 *error = QStringLiteral("视频没有可解码的帧：%1").arg(path);
             return false;
         }
         if (info != nullptr)
-            *info = clip.info();  // 首帧解码后 hasAlpha 才是权威值
+            *info = clip->info();  // 首帧解码后 hasAlpha 才是权威值
         *firstFrame = frame;
     }
     return true;
@@ -115,9 +160,9 @@ bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QStrin
     m_state = state;
 
     m_worker = std::thread([state]() {
-        media::WebmClip clip;
+        auto clip = makeDecoder(state->path);
         QString openError;
-        bool opened = clip.open(state->path, &openError);
+        bool opened = clip->open(state->path, &openError);
         if (!opened) {
             std::lock_guard<std::mutex> lock(state->mutex);
             state->failed = true;
@@ -133,7 +178,7 @@ bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QStrin
                     break;
             }
             QImage frame;
-            if (!clip.decodeNext(&frame)) {
+            if (!clip->decodeNext(&frame)) {
                 bool aborted = false;
                 {
                     std::lock_guard<std::mutex> lock(state->mutex);
@@ -142,11 +187,11 @@ bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QStrin
                 if (aborted)
                     break;
                 if (state->loop) {
-                    if (!clip.rewind()) {
+                    if (!clip->rewind()) {
                         // seek 失败就重开容器（极少数容器）：重新来一轮。
-                        clip.close();
+                        clip->close();
                         QString reopenError;
-                        if (!clip.open(state->path, &reopenError)) {
+                        if (!clip->open(state->path, &reopenError)) {
                             std::lock_guard<std::mutex> lock(state->mutex);
                             state->failed = true;
                             state->error = reopenError;

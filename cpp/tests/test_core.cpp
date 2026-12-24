@@ -45,7 +45,9 @@
 #include "core/AnimationMenu.h"
 #include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
+#include "core/CharacterPack.h"
 #include "core/ClipPlayer.h"
+#include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
 #include "core/ClickTalk.h"
 #include "core/SelfTalkVoice.h"
@@ -256,6 +258,7 @@ private slots:
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
+    void characterPackAndFrameSeqPlayback();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1157,7 +1160,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.39"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.40"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6094,6 +6097,195 @@ void TestCore::chatUiStyleDualWindow() {
     QVERIFY(!combo->isVisibleTo(&chat));
     QCOMPARE(chat.size(), QSize(700, 700));
     QCOMPARE(chat.activeSessionId(), QStringLiteral("s2"));
+}
+
+void TestCore::characterPackAndFrameSeqPlayback() {
+    using namespace pet;
+    const QString sha = QString(64, QLatin1Char('a'));
+    const QString encoder = charpack::kEncoderDesc;
+
+    // 写一个带 alpha 的 lossless webp 帧（Qt qwebp 插件）。
+    auto writeFrame = [](const QString &path) {
+        QImage img(8, 8, QImage::Format_RGBA8888);
+        img.fill(Qt::transparent);
+        for (int y = 2; y < 6; ++y)
+            for (int x = 2; x < 6; ++x)
+                img.setPixelColor(x, y, QColor(255, 80, 120, 255));
+        return img.save(path, "WEBP");
+    };
+    auto writeClip = [&](const QString &dir, int frames, const QString &contentSha) {
+        QVERIFY(QDir().mkpath(dir));
+        for (int i = 1; i <= frames; ++i)
+            QVERIFY(writeFrame(QDir(dir).filePath(
+                QStringLiteral("f_%1.webp").arg(i, 4, 10, QLatin1Char('0')))));
+        QJsonObject meta;
+        meta.insert(QStringLiteral("fps"), 24.0);
+        meta.insert(QStringLiteral("frames"), frames);
+        meta.insert(QStringLiteral("encoder"), encoder);
+        meta.insert(QStringLiteral("content_sha"), contentSha);
+        meta.insert(QStringLiteral("canvas"), QJsonArray{640, 360});
+        QFile f(QDir(dir).filePath(QStringLiteral("meta.json")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QJsonDocument(meta).toJson());
+        f.close();
+    };
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString packRoot = QDir(tmp.path()).filePath(
+        QStringLiteral("characters/dafeiyu/2.0.0-base-640x360"));
+    QVERIFY(QDir().mkpath(packRoot));
+
+    const QVector<QPair<QString, QString>> spec = {
+        {QStringLiteral("idle"), QStringLiteral("待机呼吸休闲")},
+        {QStringLiteral("move"), QStringLiteral("漂浮踏步")},
+        {QStringLiteral("turn"), QStringLiteral("东张西望")},
+        {QStringLiteral("click"), QStringLiteral("开心跃动")},
+        {QStringLiteral("drag"), QStringLiteral("悬空反馈")},
+        {QStringLiteral("random"), QStringLiteral("招手")},
+    };
+    QJsonArray clips;
+    for (const auto &item : spec) {
+        const QString rel = QStringLiteral("anim/%1/%2").arg(item.first, item.second);
+        const QString part = item.first == QLatin1String("random")
+                                 ? QStringLiteral("extra")
+                                 : QStringLiteral("core");
+        writeClip(QDir(packRoot).filePath(rel), 2, sha);
+        clips.append(QJsonObject{{QStringLiteral("name"), item.second},
+                                 {QStringLiteral("category"), item.first},
+                                 {QStringLiteral("dir"), rel},
+                                 {QStringLiteral("frames"), 2},
+                                 {QStringLiteral("key_every"), 12},
+                                 {QStringLiteral("part"), part},
+                                 {QStringLiteral("content_sha"), sha},
+                                 {QStringLiteral("bytes"), 100}});
+    }
+    QJsonObject indexObj;
+    indexObj.insert(QStringLiteral("schema"), 1);
+    indexObj.insert(QStringLiteral("id"), QStringLiteral("dafeiyu"));
+    indexObj.insert(QStringLiteral("name"), QStringLiteral("测试鲸鱼娘"));
+    indexObj.insert(QStringLiteral("canvas"), QJsonArray{640, 360});
+    indexObj.insert(QStringLiteral("fps"), 24.0);
+    indexObj.insert(QStringLiteral("pipeline"), QStringLiteral("unblend-white-v6"));
+    indexObj.insert(QStringLiteral("format"), QStringLiteral("lossless-frame-v1"));
+    indexObj.insert(QStringLiteral("parts"), QJsonArray{QStringLiteral("core"), QStringLiteral("extra")});
+    indexObj.insert(QStringLiteral("clips"), clips);
+    {
+        QFile f(QDir(packRoot).filePath(QStringLiteral("character.json")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QJsonDocument(indexObj).toJson());
+        f.close();
+    }
+
+    // 1) parseIndex：正常 + 脏值/穿越拒绝。
+    charpack::CharacterIndex idx;
+    QString err;
+    QVERIFY2(charpack::parseIndex(indexObj, &idx, &err), qPrintable(err));
+    QCOMPARE(idx.clips.size(), 6);
+    QCOMPARE(idx.canvasW, 640);
+    QVERIFY(charpack::coreGaps(packRoot, idx).isEmpty());
+    QJsonObject bad = indexObj;
+    bad.insert(QStringLiteral("format"), QStringLiteral("bogus"));
+    QVERIFY(!charpack::parseIndex(bad, &idx, &err));
+    bad = indexObj;
+    bad.insert(QStringLiteral("schema"), 2);
+    QVERIFY(!charpack::parseIndex(bad, &idx, &err));
+    QJsonArray evil = clips;
+    QJsonObject evilClip = evil.at(0).toObject();
+    evilClip.insert(QStringLiteral("dir"), QStringLiteral("../escape"));
+    evil.replace(0, evilClip);
+    bad = indexObj;
+    bad.insert(QStringLiteral("clips"), evil);
+    QVERIFY(!charpack::parseIndex(bad, &idx, &err));
+    QVERIFY(!charpack::safeRelDir(QStringLiteral("C:/abs/path")));
+    QVERIFY(!charpack::safeRelDir(QStringLiteral("a/../b")));
+
+    // 2) admissible：采纳闸门（帧数/摘要/编码档/帧连续性）。
+    const charpack::ClipEntry &idleEntry = idx.clips.first();
+    QJsonObject meta;
+    meta.insert(QStringLiteral("fps"), 24.0);
+    meta.insert(QStringLiteral("frames"), 2);
+    meta.insert(QStringLiteral("encoder"), encoder);
+    meta.insert(QStringLiteral("content_sha"), sha);
+    QStringList names{QStringLiteral("f_0001.webp"), QStringLiteral("f_0002.webp")};
+    QVERIFY(charpack::admissible(idleEntry, meta, names, encoder, 24.0, 640, 360).first);
+    QJsonObject missingSha = meta;
+    missingSha.remove(QStringLiteral("content_sha"));
+    QVERIFY(!charpack::admissible(idleEntry, missingSha, names, encoder, 24.0, 640, 360).first);
+    QVERIFY(!charpack::admissible(idleEntry, meta, QStringList{QStringLiteral("f_0001.webp")},
+                                  encoder, 24.0, 640, 360).first);
+    QVERIFY(!charpack::admissible(idleEntry, meta, names, QStringLiteral("old-encoder"),
+                                  24.0, 640, 360).first);
+
+    // 3) active.json 指针（setActive 过 core 闭包、脏指针拒收）。
+    const QString base = QDir(tmp.path()).filePath(QStringLiteral("characters/dafeiyu"));
+    QVERIFY(charpack::setActive(packRoot));
+    QCOMPARE(charpack::activeVersionDir(base), QDir(packRoot).absolutePath());
+    {
+        QFile f(QDir(base).filePath(QStringLiteral("active.json")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"use\":\"../escape\"}");
+        f.close();
+    }
+    QVERIFY(charpack::activeVersionDir(base).isEmpty());
+    QVERIFY(charpack::setActive(packRoot));
+
+    // 4) FrameSeqClip：webp 解码保留 alpha、rewind、缺帧拒绝。
+    media::FrameSeqClip seq;
+    const QString idleDir = QDir(packRoot).filePath(idleEntry.dir);
+    QVERIFY2(seq.open(idleDir, &err), qPrintable(err));
+    QCOMPARE(seq.frameCount(), 2);
+    QCOMPARE(seq.info().codec, QStringLiteral("lossless-webp"));
+    QImage frame;
+    QVERIFY(seq.decodeNext(&frame));
+    QCOMPARE(frame.size(), QSize(8, 8));
+    QCOMPARE(frame.format(), QImage::Format_RGBA8888);
+    QCOMPARE(qAlpha(frame.pixel(2, 2)), 255);
+    QCOMPARE(qAlpha(frame.pixel(0, 0)), 0);
+    QVERIFY(seq.rewind());
+    QVERIFY(seq.decodeNext(&frame));
+
+    // 5) ClipPlayer 直接播放帧序列目录。
+    ClipPlayer player;
+    QSignalSpy frames(&player, &ClipPlayer::frameReady);
+    QSignalSpy finished(&player, &ClipPlayer::clipFinished);
+    QVERIFY2(player.playFile(idleDir, false, 2, &err), qPrintable(err));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+    QVERIFY(frames.count() >= 1);
+    QCOMPARE(frames.at(0).at(0).value<QImage>().size(), QSize(8, 8));
+
+    // 6) CharacterLibrary 通过 active 指针加载无源包，clip 指向 webp 目录。
+    CharacterLibrary lib;
+    QVERIFY2(lib.load(QString(), QStringLiteral("dafeiyu"), &err, tmp.path()), qPrintable(err));
+    QCOMPARE(lib.displayName(), QStringLiteral("测试鲸鱼娘"));
+    QVERIFY(lib.idleClip().path.endsWith(idleEntry.dir));
+    QCOMPARE(lib.clickClips().size(), 1);
+    QCOMPARE(lib.randomClips().size(), 1);
+    QVERIFY(lib.bodyBox().isValid() == false);  // 无 manifest sidecar
+
+    // core 缺一类时 coreGaps 报错、setActive 拒绝。
+    QFile broken(QDir(QDir(packRoot).filePath(
+        QStringLiteral("anim/turn/东张西望"))).filePath(QStringLiteral("f_0002.webp")));
+    QVERIFY(broken.remove());
+    QVERIFY(!charpack::coreGaps(packRoot, idx).isEmpty());
+    QVERIFY(!charpack::setActive(packRoot));
+
+    // 7) 真实内置帧序列资产（开发树无 character.json，但 f_*.webp + meta.json 可解码）。
+    const QString realAssets = QDir(QStringLiteral(PET_CPP_REPO_ROOT))
+                                   .filePath(QStringLiteral("assets/characters/dafeiyu/frameseq"));
+    const QDir clickDir(QDir(realAssets).filePath(QStringLiteral("click")));
+    const QStringList gens = clickDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    if (!gens.isEmpty() && QFileInfo::exists(
+            QDir(clickDir.filePath(gens.first())).filePath(QStringLiteral("meta.json")))) {
+        media::FrameSeqClip realSeq;
+        QVERIFY2(realSeq.open(clickDir.filePath(gens.first()), &err), qPrintable(err));
+        QVERIFY(realSeq.frameCount() > 10);
+        QImage realFrame;
+        QVERIFY(realSeq.decodeNext(&realFrame));
+        QCOMPARE(realFrame.size(), QSize(640, 360));
+        QCOMPARE(realFrame.format(), QImage::Format_RGBA8888);
+        QVERIFY2(qAlpha(realFrame.pixel(2, 2)) < 16, "真实资产帧仍保留透明背景");
+    }
 }
 
 QTEST_MAIN(TestCore)

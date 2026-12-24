@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 304 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 305 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -317,6 +317,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T42——托盘菜单 6 组补全 + 鼠标穿透开关（4.4.137） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.137 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T43——文件解读「先询问再解读」+ 进度心跳 + 进度汇报间隔（4.4.138） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.138 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T44——对话窗 classic / modern 双样式（4.4.139） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.139 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T45——无损帧序列播放地基（4.4.140） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.140 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2410,6 +2411,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `chatUiStyleDualWindow`（配置往返/脏值/旧版导入、设置页选择行写回、两形态侧栏与下拉显隐/窗口尺寸/投影同源与切会话信号）；test_core 73→74 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **74/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.39 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.138`→`4.4.139`（C++ `0.15.38`→`0.15.39`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.139。**已知限制**：两风格共用同一份背景/卡片不透明度配置（旧版 classic/modern 各自独立背景键，本实现未拆双份背景配置）；旧版 classic 的标题栏置顶/最小化/跟随桌宠/会话增删改按钮未移植（对话窗仍只做「当前会话」）；真机两风格切换观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T45——无损帧序列播放地基（4.4.140）**。用户口径：「继续」（清单第 1 项「角色包在线清单与分包下载安装」经范围确认，用户选「先补帧序列播放地基」——旧版在线包为 `lossless-frame-v1` 无损帧序列，C++ 此前只读 webm，直接做下载安装会「装了播不了」；本轮先让 C++ 具备播放无源帧序列包的能力，下一轮再接在线清单与分包下载安装）。对齐旧版 `pet/character_pack.py`、`pet/frameseq_clip.py`、`pet/frameseq_provision.py`、`pet/catalog.py::character_pack_active`。
+
+- **`core/CharacterPack.{h,cpp}`**（新文件）：`character.json` 索引解析（schema=1、canvas 正整数、fps 有限正数、format=`lossless-frame-v1`、pipeline 白名单、parts/clips 非空、name 唯一、相对路径防穿越、frames>0、key_every>=1、part∈parts、content_sha 64 位 hex）；`admissible` 采纳闸门（失败关闭：帧数/编码档 `kEncoderDesc`/fps/canvas/content_sha/连续帧 `f_%04d.webp` 逐条核对）；`coreGaps` core 闭包（idle/move/turn/click/drag 五类齐全 + 每 clip 过闸门）；`setActive`（原子写 `<角色根>/active.json`，写前过 core 闭包）/ `activeVersionDir`（指针非法/目标缺失/不闭环一律空串）；常量 `kEncoderDesc` / `kIndexName` / `kActiveName` / `kCoreRequiredCategories`。
+- **`core/FrameSeqClip.{h,cpp}`**（新文件）：webp 帧序列解码器，与 `WebmClip` 同接口（`open`/`decodeNext`/`rewind`/`info`），读 `meta.json` + 连续 `f_%04d.webp`，逐帧 `QImage` 加载保留 RGBA8888 alpha（Qt qwebp），不物化帧表；缺帧/非法 meta 失败关闭。
+- **`core/ClipPlayer`**：抽象 `ClipDecoder` 后端，`probe` 与 worker 按路径是目录/文件分派 `FrameSeqDecoder` / `WebmDecoder`，复用既有线程队列/循环/速率/frameLimit 管线。
+- **`core/CharacterLibrary`**：`load` 增 `loadFromPack`（活动包指针 `active.json` 或包根 `character.json` 优先，core 闭包 + 逐 clip 采纳闸门，按 category 分派 idle/click/drag/turn/move/random，读 `manifest.json`/`move_strides.json` sidecar），无源包不可采纳时失败关闭不回退 webm；其余回退传统 `videos/*.webm`。`PetWindow` 构造/切换角色两处 `load` 补传 `m_userDataDir`（与 `showEvent` 一致）。
+- **测试**：`test_core` 新增 `characterPackAndFrameSeqPlayback`（索引正常/脏值/穿越、采纳闸门、coreGaps、active 指针与脏指针、FrameSeqClip 解码 alpha/rewind、ClipPlayer 播帧序列目录、CharacterLibrary 经 active 指针加载无源包、真实内置 `frameseq` 资产解码 640×360 透明帧）；test_core 74→75 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **75/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.40 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.139`→`4.4.140`（C++ `0.15.39`→`0.15.40`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.140。**已知限制**：在线清单（`packs-index.json`）拉取、分件下载与 SHA-256 校验、zip 安全解包事务安装、设置「角色与素材」在线包卡片与「使用这套」按钮尚未移植（下一轮）；本轮 `active.json` 指针已能驱动加载，但无 UI 入口切换；首跑自动供给帧序列（Python `maybe_provision_frameseq`）不移植，C++ 仍默认播内置 webm；真机无源包观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

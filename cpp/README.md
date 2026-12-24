@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T44：对话窗 classic / modern 双样式（4.4.139）——旧版现行 `chat_ui_style` 落地：宽屏现代（700×700 + 左侧会话侧栏）/ 紧凑经典手机式（430×780 + 顶部会话下拉），两形态共用同一套会话投影/气泡/背景/输入管线、设置保存即时切换；文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——ui/ChatWindow setUiStyle/syncSessionCombo + SettingsDialog「对话窗口」 + core/Config chat_ui_style
+## 现状（M4-T45：无损帧序列播放地基（4.4.140）——C++ 现已能播放旧版在线包的 `lossless-frame-v1` 无源 webp 帧序列：`core/CharacterPack` 索引解析/采纳闸门/core 闭包/active 指针、`core/FrameSeqClip` 逐帧 RGBA8888 解码、`core/ClipPlayer` 目录/文件分派解码器、`core/CharacterLibrary::loadFromPack` 优先发现活动包（失败关闭不回退 webm）；对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——core/CharacterPack + core/FrameSeqClip + core/ClipPlayer makeDecoder + core/CharacterLibrary loadFromPack
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -482,6 +482,7 @@ cpp/
 | M4-T42 | 托盘菜单 6 组补全 + 鼠标穿透开关：快速对话/切换角色子菜单/鼠标穿透/全屏自动隐藏/开机自启/打开 DSH 界面 + 勾选态同步；`mouse_through` 键恢复并兼容旧 `click_through`，用户穿透与全屏穿透叠加；test_core 72 passed | ✅ 4.4.137 |
 | M4-T43 | 文件解读「先询问再解读」+ 进度心跳 + 进度汇报间隔：常驻两按钮询问气泡（解读/不用了）、按配置 5–120s 间隔汇报已读字数/耗时、设置页「进度汇报间隔」；test_core 73 passed | ✅ 4.4.138 |
 | M4-T44 | 对话窗 classic / modern 双样式：`chat_ui_style` 配置与旧版导入、modern 宽屏侧栏 / classic 手机式顶部会话下拉、设置「对话窗口」选择行、保存即时生效；test_core 74 passed | ✅ 4.4.139 |
+| M4-T45 | 无损帧序列播放地基：`core/CharacterPack`（索引解析/采纳闸门/core 闭包/active 指针）、`core/FrameSeqClip`（webp 逐帧 RGBA8888）、`core/ClipPlayer` 目录/文件分派、`core/CharacterLibrary::loadFromPack` 优先发现活动包（失败关闭）；test_core 75 passed | ✅ 4.4.140 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

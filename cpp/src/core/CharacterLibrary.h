@@ -72,6 +72,11 @@ public:
     int totalClipCount() const;
 
 private:
+    /// 无源帧序列包（`character.json` + 采纳闸门）加载；成功填好各 clip 列表。
+    bool loadFromPack(const QString &packDir, QString *error);
+    /// 从包根读 manifest.json / move_strides.json（可选 sidecar）。
+    void loadPackSidecars(const QString &packDir);
+
     QString m_characterId;
     QString m_videosDir;
     QString m_displayName;
