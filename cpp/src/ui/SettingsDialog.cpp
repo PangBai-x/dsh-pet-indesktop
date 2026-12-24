@@ -317,6 +317,16 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_autostart = new QCheckBox(QStringLiteral("开机自动启动鲸鱼娘"), appHost);
         m_autostart->setChecked(AutoStart::isEnabled());
         appForm->addRow(m_autostart);
+#ifdef Q_OS_WIN
+        m_runElevated = new QCheckBox(
+            QStringLiteral("以管理员权限运行（重启后生效；启动时弹管理员授权，"
+                           "拒绝则取消本次启动。提权不等于防误杀：被 360/反作弊"
+                           "误报时仍需加信任区并提交申诉）"),
+            appHost);
+        m_runElevated->setObjectName(QStringLiteral("runElevated"));
+        m_runElevated->setChecked(current.runElevated);
+        appForm->addRow(m_runElevated);
+#endif
         m_autoUpdate = new QCheckBox(QStringLiteral("启动后自动检查更新（手动「检查更新」不受影响）"), appHost);
         m_autoUpdate->setChecked(current.autoUpdateEnabled);
         appForm->addRow(m_autoUpdate);
@@ -2588,6 +2598,11 @@ void SettingsDialog::accept() {
 
     Config out = m_base;
     out.autoUpdateEnabled = m_autoUpdate->isChecked();
+#ifdef Q_OS_WIN
+    out.runElevated = m_runElevated->isChecked();
+#else
+    out.runElevated = false;
+#endif
     // 对话窗外观（M4-T32）：背景值 + 不透明度/填充/取景/卡片不透明度。
     out.chatUiStyle = m_chatUiStyle->currentData().toString() == QLatin1String("classic")
                           ? QStringLiteral("classic")

@@ -74,6 +74,7 @@ QStringList knownKeys() {
         QStringLiteral("menu_easter_egg_avatar"),
         QStringLiteral("anim_menu_stay_open"),
         QStringLiteral("auto_update_enabled"),
+        QStringLiteral("run_elevated"),
         QStringLiteral("on_top"),
         QStringLiteral("auto_hide_fullscreen"),
         QStringLiteral("fullscreen_passthrough"),

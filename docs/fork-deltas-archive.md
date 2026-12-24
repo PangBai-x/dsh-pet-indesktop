@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 309 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 310 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -322,6 +322,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T47——语音报时设置行补全与音量透传（4.4.142） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.142 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T48——主动识屏设置细项与陪伴记忆按钮（4.4.143） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.143 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T49——动作间隔与闲置省电降帧（4.4.144） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.144 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T50——以管理员权限运行 run_elevated（4.4.145） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.145 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2462,6 +2463,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `animationGapAndIdleLowFps`（Config 往返与脏值夹取、设置页控件与联动、PetWindow 应用配置 → 闲置降帧触发 → 交互恢复 → 隐藏停降帧）；test_core 81→82 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **82/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.44 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.143`→`4.4.144`（C++ `0.15.43`→`0.15.44`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.144。**已知限制**：C++ 无后台动画预热（旧版「停止后台预热」条目天然满足）；动画间隔氛围步的真机观感与闲置降帧的实际 CPU 占用未人工验收；转向氛围步仍走既有朝向闸门简化（未逐帧复刻旧版 `_play_animation_gap_step` 的中线滞回判据）。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T50——以管理员权限运行 run_elevated（4.4.145）**。用户口径：「继续」「请继续完成未完成的任务」（清单第 12 项）。对齐旧版 `pet/elevation.py`（D56「防误杀开关」/ D57「拒绝授权取消启动」）。
+
+- **`core/Elevation.{h,cpp}`**（新文件）：纯决策 `shouldRelaunchElevated(configPath, argv, admin, windows)`（非 Windows / argv 已带防环标记 / 已提权 / 无配置 / `run_elevated` 关 → false）与 `maybeRelaunchElevated`（平台函数注入便于单测；返回 -1 照常启动 / 0 提权实例已发起让位 / 2 用户拒绝授权取消本次启动，不降级运行）。
+- **`platform/Elevation.h` + 三平台实现**：Windows `isAdmin()` 用 `OpenProcessToken` + `GetTokenInformation(TokenElevation)`，`relaunchElevated()` 用 `ShellExecuteW(NULL, "runas", exe, params, NULL, SW_SHOWNORMAL)`（返回值 >32 视为已发起），防环标记 `kAttemptFlag = --dsh-pet-elevation-attempted` 走 argv 追加（环境变量穿不过 UAC 启动链）；CMake 链接 `shell32`。Linux/macOS 为显式失败桩（恒不提权）。
+- **`core/Config`**：`runElevated`（键 `run_elevated`，默认关、重启生效）toJson/fromJson + LegacyConfigImport 白名单。
+- **`main.cpp`**：在任何锁之前（self-test 之后、QLockFile 之前）读主配置 `cpp-config.json` 并调 `maybeRelaunchElevated`（原始 argv 快照供防环与透传），返回 0/2 直接退出让位或取消启动。
+- **`ui/SettingsDialog`「常规 → 应用启动」卡**：Windows 下新增 `runElevated` 复选，文案如实声明「提权不等于防误杀：被 360/反作弊误报时仍需加信任区并提交申诉」；非 Windows 恒写 false。
+- **测试**：`test_core` 新增 `runElevatedDecisionAndSettings`（shouldRelaunchElevated 各分支、maybeRelaunchElevated 同意/拒绝/不需提权、Config 往返、设置页勾选写回）；test_core 82→83 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **83/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.45 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.144`→`4.4.145`（C++ `0.15.44`→`0.15.45`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.145。**已知限制**：真实 UAC 弹窗同意/拒绝与提权后单实例锁竞争未在本机人工验收（决策链经注入函数单测覆盖）；`ShellExecuteW` 透传参数用简单空格/引号转义，未逐字符复刻 Python `subprocess.list2cmdline`；非 Windows 平台仅桩实现。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

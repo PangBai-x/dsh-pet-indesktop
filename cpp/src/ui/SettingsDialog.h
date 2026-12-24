@@ -186,6 +186,7 @@ private:
     // 通用（M4-T10-1/T10-8）：开机自启（系统注册表是唯一真相，不走 Config）+ 自动检查更新
     QCheckBox *m_autostart = nullptr;
     QCheckBox *m_autoUpdate = nullptr;
+    QCheckBox *m_runElevated = nullptr;  ///< 以管理员权限运行（M4-T50，仅 Windows）
     // 窗口与系统（M4-T27，旧版「常规 · 窗口与系统」分组）
     QCheckBox *m_autoHideFullscreen = nullptr;
     QCheckBox *m_fullscreenPassthrough = nullptr;

@@ -94,6 +94,7 @@ QJsonObject Config::toJson() const {
                 proactiveScreenChangeThreshold);
     root.insert(QStringLiteral("proactive_screen_pre_cue"), proactiveScreenPreCue);
     root.insert(QStringLiteral("auto_update_enabled"), autoUpdateEnabled);
+    root.insert(QStringLiteral("run_elevated"), runElevated);
     root.insert(QStringLiteral("on_top"), onTop);
     root.insert(QStringLiteral("auto_hide_fullscreen"), autoHideFullscreen);
     root.insert(QStringLiteral("fullscreen_passthrough"), fullscreenPassthrough);
@@ -407,6 +408,7 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.animMenuStayOpen =
             obj.value(QStringLiteral("anim_menu_stay_open")).toBool(false);
         cfg.autoUpdateEnabled = obj.value(QStringLiteral("auto_update_enabled")).toBool(false);
+        cfg.runElevated = obj.value(QStringLiteral("run_elevated")).toBool(false);
         cfg.onTop = obj.value(QStringLiteral("on_top")).toBool(true);
         cfg.autoHideFullscreen =
             obj.value(QStringLiteral("auto_hide_fullscreen")).toBool(true);

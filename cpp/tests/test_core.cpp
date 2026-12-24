@@ -63,7 +63,9 @@
 #include "core/NetworkInfo.h"
 #include "core/Config.h"
 #include "core/EdgeProbe.h"
+#include "core/Elevation.h"
 #include "core/FullscreenPolicy.h"
+#include "platform/Elevation.h"
 #include "platform/ForegroundWindow.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
@@ -332,6 +334,7 @@ private slots:
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
+    void runElevatedDecisionAndSettings();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1233,7 +1236,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.44"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.45"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6982,6 +6985,87 @@ void TestCore::animationGapAndIdleLowFps() {
     QVERIFY(!window.lowFpsActive());
     window.hide();
     QVERIFY(!window.lowFpsActive());
+}
+
+void TestCore::runElevatedDecisionAndSettings() {
+    using namespace pet;
+    // 1) shouldRelaunchElevated 纯决策：非 Windows / 已提权 / 防环标记 / 无配置 / 关 → 不提权。
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString cfgPath = QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json"));
+    const QStringList argv{QStringLiteral("whale-pet-cpp.exe")};
+    QVERIFY(!elevation::shouldRelaunchElevated(cfgPath, argv, false, false));  // 非 Windows
+    QVERIFY(!elevation::shouldRelaunchElevated(cfgPath, argv, true, true));    // 已提权
+    QVERIFY(!elevation::shouldRelaunchElevated(cfgPath, argv, false, true));   // 无配置
+    const QStringList flagged{QStringLiteral("whale-pet-cpp.exe"), Elevation::kAttemptFlag};
+    QVERIFY(!elevation::shouldRelaunchElevated(cfgPath, flagged, false, true));  // 防环标记
+
+    QFile f(cfgPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(QJsonDocument(QJsonObject{{QStringLiteral("run_elevated"), false}}).toJson());
+    f.close();
+    QVERIFY(!elevation::shouldRelaunchElevated(cfgPath, argv, false, true));  // 开关关
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(QJsonDocument(QJsonObject{{QStringLiteral("run_elevated"), true}}).toJson());
+    f.close();
+    QVERIFY(elevation::shouldRelaunchElevated(cfgPath, argv, false, true));
+    QVERIFY(!elevation::shouldRelaunchElevated(cfgPath, flagged, false, true));
+
+    // 2) maybeRelaunchElevated：同意授权 → 0 让位；拒绝授权 → 2 取消启动；不需提权 → -1。
+    int relaunchCalls = 0;
+    QStringList passedExtra;
+    auto call = [&](bool grant) {
+        return elevation::maybeRelaunchElevated(
+            cfgPath, argv, true, []() { return false; },
+            [&](const QStringList &extra) {
+                ++relaunchCalls;
+                passedExtra = extra;
+                return grant;
+            });
+    };
+    QCOMPARE(call(true), 0);
+    QCOMPARE(relaunchCalls, 1);
+    QVERIFY(passedExtra.isEmpty());
+    QCOMPARE(call(false), 2);
+    QCOMPARE(relaunchCalls, 2);
+    QCOMPARE(elevation::maybeRelaunchElevated(
+                 cfgPath, argv, false, []() { return false; },
+                 [&](const QStringList &) { return true; }),
+             -1);
+    QCOMPARE(relaunchCalls, 2);
+
+    // 3) Config 往返 + 设置页 runElevated 勾选写回。
+    Config cfg = Config::defaults();
+    QVERIFY(!cfg.runElevated);
+    cfg.runElevated = true;
+    {
+        ConfigStore store(tmp.path());
+        store.config() = cfg;
+        QVERIFY(store.save());
+        ConfigStore reloaded(tmp.path());
+        QVERIFY(reloaded.load());
+        QVERIFY(reloaded.config().runElevated);
+    }
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          assets, cfg);
+#ifdef Q_OS_WIN
+    auto *check = dialog.findChild<QCheckBox *>(QStringLiteral("runElevated"));
+    QVERIFY(check != nullptr);
+    QVERIFY(check->isChecked());
+    check->setChecked(false);
+#endif
+    Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                     [&](const Config &c) { captured = c; called = true; });
+    dialog.accept();
+    QVERIFY(called);
+#ifdef Q_OS_WIN
+    QVERIFY(!captured.runElevated);
+#else
+    QVERIFY(!captured.runElevated);  // 非 Windows 恒 false
+#endif
 }
 
 QTEST_MAIN(TestCore)

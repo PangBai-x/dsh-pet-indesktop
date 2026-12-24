@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.44
+    VERSION 0.15.45
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -69,6 +69,7 @@ if(WIN32)
         src/platform/win/HdrCapture.cpp
         src/platform/win/MemoryTrim.cpp
         src/platform/win/AutoStart.cpp
+        src/platform/win/Elevation.cpp
         src/platform/win/SecretStore.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
@@ -82,6 +83,7 @@ elseif(APPLE)
         src/platform/macos/HdrCapture.cpp
         src/platform/macos/MemoryTrim.cpp
         src/platform/macos/AutoStart.cpp
+        src/platform/macos/Elevation.cpp
         src/platform/macos/SecretStore.cpp)
 else()
     set(PET_PLATFORM_SOURCES
@@ -95,6 +97,7 @@ else()
         src/platform/linux/HdrCapture.cpp
         src/platform/linux/MemoryTrim.cpp
         src/platform/linux/AutoStart.cpp
+        src/platform/linux/Elevation.cpp
         src/platform/linux/SecretStore.cpp)
 endif()
 
@@ -136,6 +139,8 @@ add_library(pet_cpp_core STATIC
     src/core/VoiceInput.h
     src/core/DshTts.cpp
     src/core/DshTts.h
+    src/core/Elevation.cpp
+    src/core/Elevation.h
     src/core/EdgeTts.cpp
     src/core/EdgeTts.h
     src/core/AudioClip.cpp
@@ -296,6 +301,7 @@ if(WIN32)
         winmm
         advapi32
         user32
+        shell32
         shell32
         psapi
         dwmapi

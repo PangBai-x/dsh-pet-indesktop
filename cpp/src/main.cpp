@@ -26,6 +26,7 @@
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/DshTts.h"
+#include "core/Elevation.h"
 #include "core/EdgeTts.h"
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
@@ -41,6 +42,7 @@
 #include "core/VoiceInput.h"
 #include "core/VoicePlayer.h"
 #include "platform/AudioOut.h"
+#include "platform/Elevation.h"
 #include "ui/ChatWindow.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
@@ -607,6 +609,10 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
 }  // namespace
 
 int main(int argc, char *argv[]) {
+    // 提权分流（M4-T50）：在任何锁之前决策；argv 原始快照供防环标记与透传。
+    QStringList rawArgs;
+    for (int i = 0; i < argc; ++i)
+        rawArgs.append(QString::fromLocal8Bit(argv[i]));
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("PangBai-x"));
     QCoreApplication::setApplicationName(QStringLiteral("dsh-pet-cpp"));
@@ -645,6 +651,28 @@ int main(int argc, char *argv[]) {
         const bool ok = runSelfTest(paths);
         pet::uninstallLogging();
         return ok ? 0 : 1;
+    }
+
+    // 提权分流（M4-T50，旧版 pet/elevation.py）：读主配置 cpp-config.json 的
+    // run_elevated；同意授权 → 本进程让位退出（0），拒绝 → 取消本次启动（2，
+    // D57 不降级运行）。提权决策发生在任何锁之前，提权子进程可干净拿单实例锁。
+    {
+        const QString configPath = QDir(paths.dataDir).filePath(QStringLiteral("cpp-config.json"));
+#ifdef Q_OS_WIN
+        const bool isWindows = true;
+#else
+        const bool isWindows = false;
+#endif
+        const int rc = pet::elevation::maybeRelaunchElevated(
+            configPath, rawArgs, isWindows,
+            []() { return pet::Elevation::isAdmin(); },
+            [](const QStringList &extra) {
+                return pet::Elevation::relaunchElevated(extra);
+            });
+        if (rc >= 0) {
+            pet::uninstallLogging();
+            return rc;
+        }
     }
 
     // 单实例：与 Python 版不同数据目录，并存互不影响。
