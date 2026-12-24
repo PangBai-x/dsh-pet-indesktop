@@ -24,6 +24,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QSaveFile>
 #include <QRegularExpression>
 #include <QAbstractSpinBox>
@@ -1703,6 +1704,73 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
 
     // ════ 更新与关于 ════
     {
+        // 在线更新（M4-T41，旧版 update_settings.UpdatePage 口径）：当前版本 / 状态 /
+        // 检查更新 / 下载并安装 / 打开下载页 / 进度条 / 新版本说明。
+        QWidget *updateHost = formHost(this);
+        auto *updateLayout = new QVBoxLayout(updateHost);
+        updateLayout->setContentsMargins(0, 0, 0, 0);
+        updateLayout->setSpacing(8);
+        updateLayout->addWidget(makeHint(QStringLiteral(
+            "当前版本 v" PET_CPP_VERSION "。更新检查优先使用 GitHub API，连接失败时自动切换到 CDN 镜像。")));
+        m_updateStatus = new QLabel(QStringLiteral("尚未检查更新"), updateHost);
+        m_updateStatus->setObjectName(QStringLiteral("updateStatus"));
+        m_updateStatus->setWordWrap(true);
+        updateLayout->addWidget(m_updateStatus);
+
+        auto *actionRow = new QWidget(updateHost);
+        auto *actionLayout = new QHBoxLayout(actionRow);
+        actionLayout->setContentsMargins(0, 0, 0, 0);
+        actionLayout->setSpacing(8);
+        m_updateCheck = new QPushButton(QStringLiteral("检查更新"), actionRow);
+        m_updateCheck->setObjectName(QStringLiteral("checkUpdateButton"));
+        m_updateInstall = new QPushButton(QStringLiteral("下载并安装"), actionRow);
+        m_updateInstall->setObjectName(QStringLiteral("installUpdateButton"));
+        m_updateInstall->setEnabled(false);
+        m_updatePage = new QPushButton(QStringLiteral("打开下载页"), actionRow);
+        m_updatePage->setObjectName(QStringLiteral("manualUpdateButton"));
+        m_updatePage->setEnabled(false);
+        actionLayout->addWidget(m_updateCheck);
+        actionLayout->addWidget(m_updateInstall);
+        actionLayout->addWidget(m_updatePage);
+        actionLayout->addStretch(1);
+        updateLayout->addWidget(actionRow);
+
+        m_updateProgress = new QProgressBar(updateHost);
+        m_updateProgress->setObjectName(QStringLiteral("updateProgress"));
+        m_updateProgress->setRange(0, 100);
+        m_updateProgress->setValue(0);
+        m_updateProgress->setTextVisible(true);
+        m_updateProgress->hide();
+        updateLayout->addWidget(m_updateProgress);
+
+        auto *notesTitle = new QLabel(QStringLiteral("新版本说明"), updateHost);
+        notesTitle->setObjectName(QStringLiteral("updateNotesTitle"));
+        updateLayout->addWidget(notesTitle);
+        m_updateNotes = new QLabel(QStringLiteral("检查到新版本后，这里会显示版本说明。"), updateHost);
+        m_updateNotes->setObjectName(QStringLiteral("updateNotes"));
+        m_updateNotes->setWordWrap(true);
+        m_updateNotes->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                               Qt::TextSelectableByKeyboard);
+        updateLayout->addWidget(m_updateNotes);
+
+        connect(m_updateCheck, &QPushButton::clicked, this, [this]() {
+            if (m_updateBusy)
+                return;
+            m_updateBusy = true;
+            m_updateDownloading = false;
+            m_updateCheck->setEnabled(false);
+            m_updateInstall->setEnabled(false);
+            m_updateStatus->setText(QStringLiteral("正在检查更新…"));
+            emit updateCheckRequested();
+        });
+        connect(m_updateInstall, &QPushButton::clicked, this, [this]() {
+            if (m_updateBusy || !m_updateCanInstall)
+                return;
+            emit updateInstallRequested();
+        });
+        connect(m_updatePage, &QPushButton::clicked, this,
+                &SettingsDialog::updateOpenDownloadPageRequested);
+
         QWidget *aboutHost = formHost(this);
         auto *aboutForm = new QFormLayout(aboutHost);
         auto *versionLabel = new QLabel(QStringLiteral("C++ 桌宠 v" PET_CPP_VERSION), aboutHost);
@@ -1718,7 +1786,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         aboutForm->addRow(githubBtn);
         m_pages->addWidget(makePage(
             QStringLiteral("更新与关于"),
-            {makeCard(QStringLiteral("关于鲸鱼娘 C++ 桌宠"), aboutHost)}));
+            {makeCard(QStringLiteral("在线更新"), updateHost),
+             makeCard(QStringLiteral("关于鲸鱼娘 C++ 桌宠"), aboutHost)}));
     }
 
     // ---- 侧栏切换分页 + 搜索 + 命令按钮 ----
@@ -2674,6 +2743,115 @@ void SettingsDialog::onImportConfig() {
 void SettingsDialog::closeAfterExternalWrite() {
     emit externalConfigWritten();
     QDialog::reject();  // 不触发 accept()，避免用控件里的旧值覆盖刚写盘的配置
+}
+
+// ── 更新页（M4-T41，旧版 update_settings.UpdatePage 口径）──────────────────
+
+void SettingsDialog::setUpdateChecking(bool checking) {
+    m_updateBusy = checking;
+    if (checking)
+        m_updateDownloading = false;
+    if (m_updateCheck != nullptr)
+        m_updateCheck->setEnabled(!checking);
+    if (m_updateInstall != nullptr)
+        m_updateInstall->setEnabled(!checking && m_updateCanInstall && !m_updateDownloading);
+    if (m_updateProgress != nullptr && checking) {
+        m_updateProgress->hide();
+        m_updateProgress->setValue(0);
+    }
+    if (checking && m_updateStatus != nullptr)
+        m_updateStatus->setText(QStringLiteral("正在检查更新…"));
+}
+
+void SettingsDialog::setUpdateResult(bool ok, bool newer, const QString &status,
+                                     const QString &notes, bool installable, bool hasPage) {
+    m_updateBusy = false;
+    m_updateDownloading = false;
+    m_updateCanInstall = ok && newer && installable;
+    if (m_updateCheck != nullptr)
+        m_updateCheck->setEnabled(true);
+    if (m_updateInstall != nullptr)
+        m_updateInstall->setEnabled(m_updateCanInstall);
+    if (m_updatePage != nullptr)
+        m_updatePage->setEnabled(hasPage);
+    if (m_updateStatus != nullptr)
+        m_updateStatus->setText(status);
+    if (m_updateNotes != nullptr) {
+        m_updateNotes->setText(notes.isEmpty() ? QStringLiteral("暂无版本说明。") : notes);
+    }
+    if (m_updateProgress != nullptr) {
+        m_updateProgress->hide();
+        m_updateProgress->setValue(0);
+    }
+}
+
+void SettingsDialog::setUpdateDownloading() {
+    m_updateBusy = true;
+    m_updateDownloading = true;
+    if (m_updateCheck != nullptr)
+        m_updateCheck->setEnabled(false);
+    if (m_updateInstall != nullptr)
+        m_updateInstall->setEnabled(false);
+    if (m_updatePage != nullptr)
+        m_updatePage->setEnabled(false);
+    if (m_updateProgress != nullptr) {
+        m_updateProgress->setValue(0);
+        m_updateProgress->setFormat(QStringLiteral("0%"));
+        m_updateProgress->show();
+    }
+    if (m_updateStatus != nullptr)
+        m_updateStatus->setText(QStringLiteral("正在下载更新…"));
+}
+
+void SettingsDialog::setUpdateProgress(qint64 received, qint64 total) {
+    if (m_updateProgress == nullptr)
+        return;
+    if (total > 0) {
+        const int percent = int(qMin<qint64>(100, received * 100 / total));
+        m_updateProgress->setValue(percent);
+        m_updateProgress->setFormat(QStringLiteral("%1 / %2 MB")
+                                        .arg(received / 1048576.0, 0, 'f', 1)
+                                        .arg(total / 1048576.0, 0, 'f', 1));
+    } else {
+        m_updateProgress->setValue(0);
+        m_updateProgress->setFormat(
+            QStringLiteral("已下载 %1 MB").arg(received / 1048576.0, 0, 'f', 1));
+    }
+}
+
+void SettingsDialog::setUpdateFailed(const QString &message) {
+    m_updateBusy = false;
+    const bool wasDownloading = m_updateDownloading;
+    m_updateDownloading = false;
+    if (m_updateCheck != nullptr)
+        m_updateCheck->setEnabled(true);
+    if (m_updateInstall != nullptr)
+        m_updateInstall->setEnabled(m_updateCanInstall);
+    if (m_updatePage != nullptr)
+        m_updatePage->setEnabled(true);
+    if (m_updateProgress != nullptr && wasDownloading) {
+        m_updateProgress->hide();
+        m_updateProgress->setValue(0);
+    }
+    if (m_updateStatus != nullptr)
+        m_updateStatus->setText(message);
+}
+
+void SettingsDialog::setUpdateInstalling() {
+    m_updateBusy = true;
+    m_updateDownloading = false;
+    if (m_updateCheck != nullptr)
+        m_updateCheck->setEnabled(false);
+    if (m_updateInstall != nullptr)
+        m_updateInstall->setEnabled(false);
+    if (m_updatePage != nullptr)
+        m_updatePage->setEnabled(false);
+    if (m_updateProgress != nullptr) {
+        m_updateProgress->hide();
+        m_updateProgress->setValue(0);
+    }
+    if (m_updateStatus != nullptr)
+        m_updateStatus->setText(QStringLiteral("安装器已启动，软件将关闭并自动重启。"));
 }
 
 }  // namespace pet

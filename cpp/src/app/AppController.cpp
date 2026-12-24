@@ -661,33 +661,62 @@ bool AppController::start() {
             &AppController::onAgentStateChanged);
     applyAgentLinkConfig();
 
-    // 自动更新（M4-T10-8）：托盘手动检查入口已接；启动 15s 后开关开着才自动查
-    // （默认关）。发现新版本 = 通知点击打开下载页（Release 未建立时不自动装）。
+    // 自动更新（M4-T10-8 / M4-T41）：托盘手动检查入口 + 设置「在线更新」页
+    // （检查更新 / 下载并安装 / 打开下载页 / 进度条）；启动 15s 后开关开着才自动查。
     m_updater = new Updater(this);
     connect(m_updater, &Updater::updateChecked, this,
             [this](bool ok, bool newer, const QString &message, const ReleaseInfo &info) {
                 if (!ok) {
                     systemNotify(QStringLiteral("鲸鱼娘 · 检查更新"), message);
+                    if (m_settings != nullptr)
+                        m_settings->setUpdateResult(false, false, message, QString(), false, true);
                     return;
                 }
                 if (newer) {
                     if (m_pendingRelease != nullptr)
                         delete m_pendingRelease;
                     m_pendingRelease = new ReleaseInfo(info);
+                    syncUpdatePageFromPendingRelease();
                     systemNotify(QStringLiteral("鲸鱼娘 · 检查更新"),
                                  QStringLiteral("发现新版本 %1，点击这里打开下载页。")
                                      .arg(info.tag),
                                  [this]() {
-                                     if (m_updater != nullptr)
+                                     if (m_updater == nullptr)
+                                         return;
+                                     if (m_pendingRelease != nullptr)
+                                         m_updater->openDownloadPage(*m_pendingRelease);
+                                     else
                                          m_updater->openDownloadPage();
                                  },
                                  10000);
                 } else {
                     showBubble(message);
+                    if (m_settings != nullptr)
+                        m_settings->setUpdateResult(true, false, message,
+                                                    QStringLiteral("当前没有可用更新。"), false,
+                                                    true);
                 }
             });
-    connect(m_updater, &Updater::installReady, this, [](const QString &path) {
+    connect(m_updater, &Updater::checkStarted, this, [this]() {
+        if (m_settings != nullptr && m_updater != nullptr && !m_updater->isDownloading())
+            m_settings->setUpdateChecking(true);
+    });
+    connect(m_updater, &Updater::downloadProgress, this,
+            [this](qint64 received, qint64 total) {
+                if (m_settings != nullptr)
+                    m_settings->setUpdateProgress(received, total);
+            });
+    connect(m_updater, &Updater::checkFailed, this, [this](const QString &message) {
+        qWarning().noquote() << "更新失败：" << message;
+        if (m_settings != nullptr)
+            m_settings->setUpdateFailed(message);
+        if (m_settings == nullptr || !m_settings->isVisible())
+            systemNotify(QStringLiteral("鲸鱼娘 · 更新失败"), message);
+    });
+    connect(m_updater, &Updater::installReady, this, [this](const QString &path) {
         qInfo().noquote() << "更新安装包已启动：" << path << "；桌宠即将退出";
+        if (m_settings != nullptr)
+            m_settings->setUpdateInstalling();
         QCoreApplication::quit();
     });
     QTimer::singleShot(15000, this, [this]() {
@@ -1037,10 +1066,63 @@ void AppController::openSettings() {
                 if (m_proactive != nullptr)
                     m_proactive->previewFestival(preview);
             });
+    // 更新页操作（M4-T41，旧版 UpdatePage）：检查更新 / 下载并安装 / 打开下载页。
+    connect(m_settings, &SettingsDialog::updateCheckRequested, this, [this]() {
+        if (m_updater == nullptr)
+            return;
+        m_updater->checkForUpdate();
+    });
+    connect(m_settings, &SettingsDialog::updateInstallRequested, this, [this]() {
+        if (m_updater == nullptr || m_pendingRelease == nullptr) {
+            if (m_settings != nullptr)
+                m_settings->setUpdateFailed(
+                    QStringLiteral("还没有检查到可安装的新版本，请先检查更新。"));
+            return;
+        }
+        m_settings->setUpdateDownloading();
+        m_updater->downloadAndInstall(*m_pendingRelease);
+    });
+    connect(m_settings, &SettingsDialog::updateOpenDownloadPageRequested, this, [this]() {
+        if (m_updater == nullptr)
+            return;
+        if (m_pendingRelease != nullptr)
+            m_updater->openDownloadPage(*m_pendingRelease);
+        else
+            m_updater->openDownloadPage();
+    });
+    syncUpdatePageFromPendingRelease();
     connect(m_settings, &QObject::destroyed, this, [this]() { m_settings = nullptr; });
     m_settings->show();
     m_settings->raise();
     m_settings->activateWindow();
+}
+
+void AppController::syncUpdatePageFromPendingRelease() {
+    if (m_settings == nullptr)
+        return;
+    if (m_updater != nullptr && m_updater->isDownloading()) {
+        m_settings->setUpdateDownloading();
+        return;
+    }
+    if (m_updater != nullptr && m_updater->isChecking()) {
+        m_settings->setUpdateChecking(true);
+        return;
+    }
+    if (m_pendingRelease == nullptr)
+        return;
+    const ReleaseInfo &info = *m_pendingRelease;
+    const bool installable = info.installable();
+    QString status;
+    if (!info.hasAsset()) {
+        status = QStringLiteral("发现新版本 %1，但发布里没有 Windows 安装包，请打开下载页。")
+                     .arg(info.tag);
+    } else if (!installable) {
+        status = QStringLiteral("发现新版本 %1，但安装包缺少完整性校验信息，请打开下载页手动更新。")
+                     .arg(info.tag);
+    } else {
+        status = QStringLiteral("发现新版本 %1，下载后会自动关闭并重启安装。").arg(info.tag);
+    }
+    m_settings->setUpdateResult(true, true, status, info.notes, installable, true);
 }
 
 void AppController::refreshChatConnection() {

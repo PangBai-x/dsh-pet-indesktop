@@ -16,6 +16,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
+class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
@@ -44,6 +45,21 @@ public:
     /// 设置文件路径（M4-T36 重置/导入导出直接写盘；空则禁用这些命令）。
     void setConfigFilePath(const QString &path) { m_configFilePath = path; }
 
+    // ---- 更新页（M4-T41，旧版 update_settings.UpdatePage 口径）----
+    /// 检查开始（禁用按钮；已有检查进行中时也用它恢复界面状态）。
+    void setUpdateChecking(bool checking = true);
+    /// 检查结果：ok=false 时 status 为失败原因；newer/installable 决定「下载并安装」可用性；
+    /// hasPage 决定「打开下载页」可用性；notes 进版本说明区。
+    void setUpdateResult(bool ok, bool newer, const QString &status, const QString &notes,
+                         bool installable, bool hasPage);
+    /// 下载开始（禁用三按钮、显示进度条 0）。
+    void setUpdateDownloading();
+    void setUpdateProgress(qint64 received, qint64 total);
+    /// 下载/校验/安装失败（恢复按钮，隐藏进度条，状态行显示原因）。
+    void setUpdateFailed(const QString &message);
+    /// 安装器已启动（状态行提示关闭并重启）。
+    void setUpdateInstalling();
+
 signals:
     void settingsApplied(const Config &cfg);
     /// 节日设置「立即试听」（M4-T30）：携带界面当前（未保存）节日配置，
@@ -51,6 +67,10 @@ signals:
     void festivalPreviewRequested(const Config &cfg);
     /// 重置/导入已直接写盘（M4-T36）：控制器应重新加载配置并应用，且不要再回写控件值。
     void externalConfigWritten();
+    /// 更新页操作（M4-T41）：检查更新 / 下载并安装 / 打开下载页（控制器转给 Updater）。
+    void updateCheckRequested();
+    void updateInstallRequested();
+    void updateOpenDownloadPageRequested();
 
 public slots:
     void accept() override;
@@ -264,6 +284,17 @@ private:
     QSpinBox *m_proScreenDwell = nullptr;
     QDoubleSpinBox *m_proScreenCooldown = nullptr;
     QSpinBox *m_proScreenCap = nullptr;
+
+    // 更新页（M4-T41，旧版 UpdatePage）：状态/按钮/进度/版本说明
+    QLabel *m_updateStatus = nullptr;
+    QLabel *m_updateNotes = nullptr;
+    QPushButton *m_updateCheck = nullptr;
+    QPushButton *m_updateInstall = nullptr;
+    QPushButton *m_updatePage = nullptr;
+    QProgressBar *m_updateProgress = nullptr;
+    bool m_updateBusy = false;
+    bool m_updateDownloading = false;
+    bool m_updateCanInstall = false;
 
     // 设置搜索 / 重置 / 导入导出（M4-T36）
     void rebuildSearchIndex();

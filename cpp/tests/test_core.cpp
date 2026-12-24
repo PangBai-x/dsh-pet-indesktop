@@ -18,6 +18,7 @@
 #include <QMenu>
 #include <QListWidget>
 #include <QMap>
+#include <QProgressBar>
 #include <QTextDocument>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -1151,7 +1152,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.35"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.36"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1995,6 +1996,81 @@ void TestCore::updaterVersionAndTrust() {
         "http://github.com/PangBai-x/dsh-pet-indesktop/x.exe")));
     QVERIFY(!pet::Updater::isTrustedAssetUrl(QStringLiteral(
         "https://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/x.exe")));
+
+    // M4-T41：发布页归属校验（https + 本仓库路径）。
+    QVERIFY(pet::Updater::isTrustedPageUrl(QStringLiteral(
+        "https://github.com/PangBai-x/dsh-pet-indesktop/releases/tag/v0.13.1")));
+    QVERIFY(pet::Updater::isTrustedPageUrl(QStringLiteral(
+        "https://github.com/PangBai-x/dsh-pet-indesktop")));
+    QVERIFY(!pet::Updater::isTrustedPageUrl(QStringLiteral(
+        "https://github.com/MerZlin/dsh-pet-indesktop/releases/tag/v4.4.0")));
+    QVERIFY(!pet::Updater::isTrustedPageUrl(QStringLiteral(
+        "http://github.com/PangBai-x/dsh-pet-indesktop/releases")));
+    QVERIFY(!pet::Updater::isTrustedPageUrl(QString()));
+
+    // M4-T41：更新器初始态 + 设置「在线更新」页控件与状态机（旧版 UpdatePage 口径）。
+    pet::Updater updater;
+    QVERIFY(!updater.isChecking());
+    QVERIFY(!updater.isDownloading());
+
+    pet::SettingsDialog settings(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                                 QString(), pet::Config{});
+    auto *checkBtn = settings.findChild<QPushButton *>(QStringLiteral("checkUpdateButton"));
+    auto *installBtn = settings.findChild<QPushButton *>(QStringLiteral("installUpdateButton"));
+    auto *pageBtn = settings.findChild<QPushButton *>(QStringLiteral("manualUpdateButton"));
+    auto *progress = settings.findChild<QProgressBar *>(QStringLiteral("updateProgress"));
+    auto *status = settings.findChild<QLabel *>(QStringLiteral("updateStatus"));
+    auto *notes = settings.findChild<QLabel *>(QStringLiteral("updateNotes"));
+    QVERIFY(checkBtn != nullptr && installBtn != nullptr && pageBtn != nullptr);
+    QVERIFY(progress != nullptr && status != nullptr && notes != nullptr);
+    QVERIFY(checkBtn->isEnabled());
+    QVERIFY(!installBtn->isEnabled());
+    QVERIFY(!pageBtn->isEnabled());
+    QVERIFY(progress->isHidden());
+    QCOMPARE(status->text(), QStringLiteral("尚未检查更新"));
+    QSignalSpy checkReq(&settings, &pet::SettingsDialog::updateCheckRequested);
+    QSignalSpy installReq(&settings, &pet::SettingsDialog::updateInstallRequested);
+    QSignalSpy pageReq(&settings, &pet::SettingsDialog::updateOpenDownloadPageRequested);
+    checkBtn->click();
+    QCOMPARE(checkReq.count(), 1);
+    QVERIFY(!checkBtn->isEnabled());  // 检查中禁用
+    QCOMPARE(status->text(), QStringLiteral("正在检查更新…"));
+    settings.setUpdateResult(true, true,
+                             QStringLiteral("发现新版本 v9.9.9，下载后会自动关闭并重启安装。"),
+                             QStringLiteral("新版本说明正文"), true, true);
+    QVERIFY(checkBtn->isEnabled());
+    QVERIFY(installBtn->isEnabled());
+    QVERIFY(pageBtn->isEnabled());
+    QCOMPARE(notes->text(), QStringLiteral("新版本说明正文"));
+    installBtn->click();
+    QCOMPARE(installReq.count(), 1);
+    settings.setUpdateDownloading();
+    QVERIFY(!checkBtn->isEnabled());
+    QVERIFY(!installBtn->isEnabled());
+    QVERIFY(!progress->isHidden());
+    QCOMPARE(progress->value(), 0);
+    settings.setUpdateProgress(5 * 1024 * 1024, 10 * 1024 * 1024);
+    QCOMPARE(progress->value(), 50);
+    QVERIFY(progress->format().contains(QStringLiteral("5.0 / 10.0 MB")));
+    settings.setUpdateFailed(QStringLiteral("SHA-256 校验失败，已删除下载内容"));
+    QVERIFY(checkBtn->isEnabled());
+    QVERIFY(installBtn->isEnabled());  // 失败后可重试下载
+    QVERIFY(progress->isHidden());
+    QCOMPARE(status->text(), QStringLiteral("SHA-256 校验失败，已删除下载内容"));
+    pageBtn->click();
+    QCOMPARE(pageReq.count(), 1);
+    // 已是最新：安装禁用、下载页可用、说明替换。
+    settings.setUpdateResult(true, false, QStringLiteral("已是最新版本（x）。"),
+                             QStringLiteral("当前没有可用更新。"), false, true);
+    QVERIFY(!installBtn->isEnabled());
+    QVERIFY(pageBtn->isEnabled());
+    QCOMPARE(notes->text(), QStringLiteral("当前没有可用更新。"));
+    // 检查失败：状态显示原因，下载页仍可手动打开。
+    settings.setUpdateResult(false, false, QStringLiteral("拿不到发布信息"), QString(), false, true);
+    QVERIFY(checkBtn->isEnabled());
+    QVERIFY(!installBtn->isEnabled());
+    QVERIFY(pageBtn->isEnabled());
+    QCOMPARE(status->text(), QStringLiteral("拿不到发布信息"));
 }
 
 void TestCore::autoStartRoundTrip() {

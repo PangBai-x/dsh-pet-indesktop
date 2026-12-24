@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 300 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 301 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -313,6 +313,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T38——功能模块激活运行期门控（4.4.133） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.133 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T39——对话窗 D103 会话投影修正：按档分组 + 侧栏会话即发送目标（4.4.134） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.134 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T40——Agent 联动 G2.5 识屏避让守卫（4.4.135） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.135 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T41——一键更新下载安装闭环 + 设置「在线更新」页（4.4.136） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.136 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2355,6 +2356,22 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_agent_link.cpp` 新增 `busyAgentOwnsProcessGuard`（opencode / cursor 进程名大小写、dsh 标题、claude 不映射、attention / idle / 缺席不避让、开关关闭不避让）；test_agent_link 20→21 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **71/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.35 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.134`→`4.4.135`（C++ `0.15.34`→`0.15.35`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.135。**已知限制**：旧版审批/提问「专属常驻气泡（带工具名/问题正文、按交互 id 消隐）」仍未移植（C++ 仍只走状态边沿气泡；T22 已知限制；通用同态去抖与旧版 `_last_applied` 一致）；G2.5 避让只在观察器 tick 层生效，真机三 Agent + 主动识屏联动未人工验收。
+
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T41——一键更新下载安装闭环 + 设置「在线更新」页（4.4.136）**。用户口径：「继续」（本轮复核清单第 2 项 / 推荐优先级第 4：`Updater::downloadAndInstall` 已实现但全仓零调用、设置更新页无操作区；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。对齐旧版 `pet/update_settings.py::UpdatePage` 与 `updater` 口径。
+
+- **`core/Updater.{h,cpp}`**：
+  - 新增 `isChecking()` / `isDownloading()` 防重入（`m_checkReply` / `m_downloadReply` 跟踪；`checkForUpdate` 检查中重复调用直接返回；`downloadAndInstall` 下载中重复调用显式 `checkFailed("已有更新正在下载，请稍候")`）；新增 `checkStarted()`、`downloadProgress(received,total)` 信号；`checkFailed` 失败路径接上通知（原全仓无监听，失败静默）。
+  - `openDownloadPage(const ReleaseInfo&)` 重载：优先打开归属校验过的 `release.htmlUrl`（新增 `isTrustedPageUrl`：https + github.com + 本仓库路径），非本仓库/空回本仓库 Releases 页；无参旧接口保留。
+  - 修复 `downloadAndInstall` 两处内存缺陷：`received` 栈局部引用捕获（lambda 晚于函数返回触发 → 悬垂引用）改 `shared_ptr` 共享计数；写文件打开失败分支先 delete 后取 `errorString()` 的 use-after-free 改为先取错误串；另补 `commit()` 失败检查、失败分支 `cancelWriting()` 不再紧跟无意义 `commit()`。
+- **`ui/SettingsDialog.{h,cpp}`**：设置「更新与关于」页新增「在线更新」卡（旧版 UpdatePage 口径）：当前版本/说明、状态行（`updateStatus`）、三按钮（检查更新 `checkUpdateButton` / 下载并安装 `installUpdateButton` / 打开下载页 `manualUpdateButton`）、进度条（`updateProgress`，隐藏至下载开始，显示「已下载/总量 MB」）、新版本说明区（`updateNotes`）；新增信号 `updateCheckRequested` / `updateInstallRequested` / `updateOpenDownloadPageRequested`；新增状态回推方法 `setUpdateChecking` / `setUpdateResult` / `setUpdateDownloading` / `setUpdateProgress` / `setUpdateFailed` / `setUpdateInstalling`；原「关于」卡保留。
+- **`AppController`**：
+  - 打开设置窗时接三信号：检查→`Updater::checkForUpdate`；下载安装→要求已有 `m_pendingRelease` 否则提示先检查，随后 `setUpdateDownloading()` + `downloadAndInstall(*m_pendingRelease)`；打开下载页→有 pending 走归属校验重载，否则回本仓库页。
+  - 新增 `syncUpdatePageFromPendingRelease()`：打开设置时回推「下载中 / 检查中 / 待安装版本（可安装/缺资产/缺校验）」状态，托盘先检查再开设置也能看到结果。
+  - `updateChecked`：成功/最新/新版本同步更新设置页（状态文案按旧版三分支：可安装 / 缺 Windows 安装包 / 缺完整性校验信息；最新时说明「当前没有可用更新。」）；失败同步 `setUpdateResult(false,…)`；`checkStarted`→检查中；`downloadProgress`→进度；`checkFailed`→状态行（设置窗不可见时另发系统通知）；`installReady`→`setUpdateInstalling()` 后退出。
+- **测试**：`test_core.cpp::updaterVersionAndTrust` 扩展：`isTrustedPageUrl` 正反例、`Updater` 初始态、设置页更新控件初始态与整条状态机（点击检查→检查中禁用；发现新版本→安装/下载页启用+说明；点击安装信号；下载中禁用+进度条显示；50% 进度格式；失败恢复可重试+隐藏进度；最新禁用安装；检查失败保留下载页）。test_core 仍 71 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **71/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.36 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.135`→`4.4.136`（C++ `0.15.35`→`0.15.36`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.136。**已知限制**：真实「下载安装包 → SHA-256 校验 → 静默 Inno 安装」端到端未在本机自动化（单测只锁信任校验/状态机/控件；真机需等下一个 Release 验证）；未做旧版 `can_auto_install`（按运行方式判定是否允许自动安装）与设置页作者区块；自动检查命中新版本仍只弹通知，一键安装需进设置「更新与关于」页。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

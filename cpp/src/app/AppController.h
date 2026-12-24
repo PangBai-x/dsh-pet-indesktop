@@ -187,6 +187,8 @@ private:
     void applyAgentLinkConfig();
     /// 主动识屏观察器配置回放（M4-T38：模块未激活时只暂停，不启动心跳）。
     void applyProactiveScreenConfig(const Config &cfg);
+    /// 更新页状态回推（M4-T41）：把待安装版本/检查中/下载中同步给已打开的设置窗。
+    void syncUpdatePageFromPendingRelease();
 
     QStringList m_selfTalkPrecacheQueue;
     LaunchPaths m_paths;

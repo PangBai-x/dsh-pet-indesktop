@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T40：Agent 联动 G2.5 识屏避让（4.4.135）——`busyAgentOwnsProcess`（opencode/cursor 进程名、dsh 标题、开关 ∧ thinking/working）接入 `ProactiveWatcher` G2 与 G3 之间，Agent 正忙时主动识屏跳过；对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——core/AgentLink busyAgentOwnsProcess + ProactiveWatcher::Callbacks agentOwnsProcess + AppController 注入；core/DshClient pinSession + ChatWindow ProjectedSession/switchToSession/selectProjectedSession + AppController 按活跃会话发送与历史对账
+## 现状（M4-T41：一键更新下载安装 + 设置「在线更新」页（4.4.136）——设置「更新与关于」页新增在线更新卡（检查更新/下载并安装/打开下载页/进度条/版本说明），`Updater::downloadAndInstall` 接通并补检查/下载防重入、进度信号与下载页归属校验；Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——core/Updater 重入/进度/信任页校验 + 下载回调内存修复；ui/SettingsDialog 在线更新卡 + AppController 双向接线；core/AgentLink busyAgentOwnsProcess + ProactiveWatcher::Callbacks agentOwnsProcess + AppController 注入
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -478,6 +478,7 @@ cpp/
 | M4-T38 | 功能模块激活运行期门控：`RuntimeGates` + 热键过滤 + live 双闸；停用 `file_interpret`/`vision`/`proactive`/`agent_link`/`live` 后拖文件只投喂、识屏入口与热键不触发、主动识屏观察器暂停、Agent 监视器停、直播轮询停；test_core 71 passed | ✅ 4.4.133 |
 | M4-T39 | 对话窗 D103 会话投影修正：侧栏按档分组（档名头 + 每 (入口, 档) 一条会话）；`DshClient::pinSession` + 会话键视图，点开任一会话都能聊且发送/历史进那条会话（解除只锁 pet-ai）；test_core 71 passed | ✅ 4.4.134 |
 | M4-T40 | Agent 联动 G2.5 识屏避让：`busyAgentOwnsProcess`（opencode/cursor 进程名、dsh 窗口标题；开关开 ∧ thinking/working）接入 `ProactiveWatcher` G2 与 G3 之间，Agent 正忙时主动识屏跳过；test_agent_link 21 passed | ✅ 4.4.135 |
+| M4-T41 | 一键更新下载安装 + 设置「在线更新」页：`Updater` 防重入/进度信号/下载页归属校验/下载回调内存修复；设置页检查更新/下载并安装/打开下载页/进度条/版本说明 + 控制器双向接线；test_core 71 passed | ✅ 4.4.136 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。
