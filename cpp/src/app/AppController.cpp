@@ -92,9 +92,38 @@
 namespace pet {
 
 AppController::AppController(LaunchPaths paths, QObject *parent)
-    : QObject(parent), m_paths(std::move(paths)), m_config(m_paths.dataDir) {}
+    : QObject(parent), m_paths(std::move(paths)), m_config(m_paths.dataDir) {
+    // 会话结束探测器在 start() 里安装；本机即先构造，析构时优先摘除原生过滤器。
+    m_sessionWatcher = new session::SessionWatcher(this);
+    connect(m_sessionWatcher, &session::SessionWatcher::sessionEnding, this,
+            [this](const QString &reason) {
+                qInfo().noquote() << "会话结束收口（" << reason << "）";
+                if (m_window != nullptr)
+                    m_window->shutdown();
+                if (m_ocr != nullptr)
+                    m_ocr->shutdown();
+                if (m_screenWatcher != nullptr)
+                    m_screenWatcher->pause();
+                if (m_agentMonitor != nullptr)
+                    m_agentMonitor->stop();
+                if (m_dsh != nullptr)
+                    m_dsh->cancelStream();
+            });
+    connect(m_sessionWatcher, &session::SessionWatcher::suspendChanged, this,
+            [this](bool active, const QString &reason) {
+                qInfo().noquote() << "会话电源状态：" << reason
+                                  << (active ? QStringLiteral("降档暂停")
+                                             : QStringLiteral("恢复"));
+                if (m_window != nullptr)
+                    m_window->setSuspended(active);
+            });
+}
 
 AppController::~AppController() {
+    if (m_sessionWatcher != nullptr) {
+        m_sessionWatcher->uninstall();
+        m_sessionWatcher = nullptr;
+    }
     if (m_screenWatcher != nullptr)
         m_screenWatcher->pause();  // 停表 + 作废在飞任务
     delete m_quickChat;
@@ -250,6 +279,10 @@ bool AppController::start() {
     connect(qApp, &QCoreApplication::aboutToQuit, m_window, &PetWindow::shutdown);
     m_window->restorePosition(m_config.config().windowPos);
     m_window->show();
+    if (m_sessionWatcher != nullptr) {
+        m_sessionWatcher->install();
+        m_sessionWatcher->registerSessionNotifications(m_window->winId());
+    }
 
     // DSH 客户端 + 对话窗（M2b）：单一真相在 DSH，本侧只做桥接与展示。
     m_dsh = new DshClient(this);

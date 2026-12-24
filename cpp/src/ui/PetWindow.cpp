@@ -490,6 +490,25 @@ void PetWindow::setAudioDuck(bool duck) {
     m_audioDuck = duck;
 }
 
+void PetWindow::setSuspended(bool suspended) {
+    if (m_suspended == suspended)
+        return;
+    m_suspended = suspended;
+    if (suspended) {
+        // 锁屏/挂起：窗口仍 isVisible()，主动压到 T3 档位并停播放节拍。
+        m_idleTimer->stop();
+        m_lowFpsTimer->stop();
+        m_selfTalkTimer->stop();
+        m_physicsTimer->stop();
+        if (m_probeTimer != nullptr)
+            m_probeTimer->stop();
+        if (m_player != nullptr)
+            m_player->stop();
+    } else {
+        noteInteraction();
+    }
+}
+
 void PetWindow::applyConfig(const Config &cfg) {
     m_cfg = cfg;
     // 桌宠窗口整体不透明度（M4-T24，旧版 pet_opacity 10–100，100 = 不透明）。

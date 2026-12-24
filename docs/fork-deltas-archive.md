@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 318 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 319 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -331,6 +331,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T56——气泡方案预设（4.4.151） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.151 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T57——DSH 桥接插件一键安装 / 卸载（4.4.152） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.152 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T58——录音上限可调（4.4.153） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.153 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T59——关机 / 注销 / 锁屏 / 挂起保护（4.4.154） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.154 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2554,6 +2555,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`ui/SettingsDialog` + `core/SettingsSearch`**：「互动 → 全局快捷键」卡新增「录音上限」QSpinBox（10–240 秒，step 10，后缀「 秒」，`voiceMaxSecondsSpin`）；搜索别名「录音上限 / 录音时长」映射到该控件。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **91/9/12/11/13/16/12/15/21/9/11** 全绿（core 90→91，新增 `voiceInputMaxSecondsSetting`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.53-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.152`→`4.4.153`（C++ `0.15.53`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.153。**已知限制**：上限改动在下次开始录音时生效（进行中的录音仍按启动时设定计时）；真机到时自动丢弃未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T59——关机 / 注销 / 锁屏 / 挂起保护（4.4.154）**。用户口径：「继续」（差距清单第 8 项）。对齐旧版 `pet/session_watcher.py` 与 `pet/webm_clip.set_session_ending`。
+
+- **`core/SessionGuard.{h,cpp}`**：进程级原子闸门 `setSessionEnding` / `isSessionEnding`；Windows `MSG` 窄读解析 `sessionEndReason`（`WM_QUERYENDSESSION=0x0011` / `WM_ENDSESSION=0x0016`）与 `powerEvent`（`WM_WTSSESSION_CHANGE` 锁/解锁、`WM_POWERBROADCAST` 挂起/恢复），只对命中消息读 `wParam`，绝不误读任意消息；`SessionWatcher` 双继承 `QObject + QAbstractNativeEventFilter`，连接 `QGuiApplication::commitDataRequest` 与 `QCoreApplication::aboutToQuit` 兜底，`arm()` 幂等先关闸门再发 `sessionEnding`，`registerSessionNotifications` 经 `QLibrary("wtsapi32.dll")` 动态解析（失败降级为不支持锁屏探测），原生过滤器恒返回 false 只观测不 veto 关机。
+- **闸门与降档**：`media::WebmClip::open` / `decodeNext` 闸门置位后直接拒绝，避免关机窗口期派生新 ffmpeg 解码进程；`PetWindow::setSuspended(bool)` 锁屏/挂起停播放节拍与后台计时、解锁/恢复 `noteInteraction()` 唤醒（只降档不隐藏窗口）。
+- **`AppController`**：构造安装 `SessionWatcher`，`sessionEnding` 收口窗口 shutdown / OCR shutdown / 主动识屏暂停 / Agent 监视停止 / DSH 流取消；`suspendChanged` 驱动窗口降档；主窗 show 后注册 WTS 通知，析构先摘原生过滤器再反注册。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **92/9/12/11/13/16/12/15/21/9/11** 全绿（core 91→92，新增 `sessionEndingAndSuspendGuard`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.54-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.153`→`4.4.154`（C++ `0.15.54`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.154。**已知限制**：真机 Windows 关机/注销/锁屏/挂起事件未人工验收；POSIX 上仅保留 Qt 会话信号兜底与原子闸门，无原生锁屏探测。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

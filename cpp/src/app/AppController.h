@@ -15,6 +15,7 @@
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/FullscreenPolicy.h"
+#include "core/SessionGuard.h"
 #include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/PersonaPhrases.h"
@@ -296,6 +297,7 @@ private:
     QList<QPointer<NotificationPopup>> m_toasts;
     // 全屏行为（M4-T27）：策略状态机 + 1Hz 探测表 + 是否曾因全屏隐藏过主窗。
     FullscreenPolicy m_fsPolicy;
+    session::SessionWatcher *m_sessionWatcher = nullptr;  ///< 关机/锁屏/挂起探测（M4-T59）
     QTimer *m_fsTimer = nullptr;
     bool m_fsHiddenApplied = false;
     // 截图提问框选（M4-T17）：覆盖层与冻结帧（QPointer 随 WA_DeleteOnClose 失效）。

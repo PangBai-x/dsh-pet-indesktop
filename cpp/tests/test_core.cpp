@@ -64,6 +64,7 @@
 #include "core/ScreenAskSession.h"
 #include "core/BubbleStyle.h"
 #include "core/DshBridge.h"
+#include "core/SessionGuard.h"
 #include "core/NetworkInfo.h"
 #include "core/Config.h"
 #include "core/EdgeProbe.h"
@@ -333,6 +334,7 @@ private slots:
     void bubbleStylePresetsAndConfig();
     void dshBridgeInstallAndUninstall();
     void voiceInputMaxSecondsSetting();
+    void sessionEndingAndSuspendGuard();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1250,7 +1252,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.53"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.54"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7782,6 +7784,81 @@ void TestCore::voiceInputMaxSecondsSetting() {
         {QStringLiteral("voiceMaxSecondsSpin"), QStringLiteral("录音上限")}};
     QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("录音上限")),
              (QStringList{QStringLiteral("voiceMaxSecondsSpin")}));
+}
+
+void TestCore::sessionEndingAndSuspendGuard() {
+    using namespace pet;
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT))
+                               .filePath(QStringLiteral("assets"));
+    const QString clipPath = QDir(assets).filePath(
+        QStringLiteral("characters/dafeiyu/videos/click/click_1.webm"));
+
+    // 1) 闸门关闭时正常解码，置位后拒绝新 open（不派生 ffmpeg）
+    session::setSessionEnding(false);
+    QVERIFY(!session::isSessionEnding());
+    {
+        media::WebmClip clip;
+        QString err;
+        if (QFileInfo::exists(clipPath))
+            QVERIFY(clip.open(clipPath, &err));
+        session::setSessionEnding(true);
+        QVERIFY(session::isSessionEnding());
+        media::WebmClip blocked;
+        QString blockedErr;
+        QVERIFY(!blocked.open(clipPath, &blockedErr));
+        QVERIFY(blockedErr.contains(QStringLiteral("会话正在结束")));
+    }
+    session::setSessionEnding(false);
+
+    // 2) 消息解析：空指针安全 + Windows MSG 窄读
+    QVERIFY(session::sessionEndReason(nullptr).isEmpty());
+    QVERIFY(session::powerEvent(nullptr).isEmpty());
+#ifdef Q_OS_WIN
+    struct WinMsgLayout { void *hwnd; quint32 message; quint32 pad; quintptr wParam; qintptr lParam; };
+    WinMsgLayout msg{};
+    msg.message = 0x0011;  // WM_QUERYENDSESSION
+    QCOMPARE(session::sessionEndReason(&msg), QStringLiteral("native_query_end_session"));
+    msg.message = 0x0016;  // WM_ENDSESSION
+    QCOMPARE(session::sessionEndReason(&msg), QStringLiteral("native_end_session"));
+    msg.message = 0x0218;  // WM_POWERBROADCAST / PBT_APMSUSPEND
+    msg.wParam = 0x0004;
+    QCOMPARE(session::powerEvent(&msg), QStringLiteral("power_suspend"));
+    msg.wParam = 0x0007;
+    QCOMPARE(session::powerEvent(&msg), QStringLiteral("power_resume"));
+    msg.message = 0x02B1;  // WM_WTSSESSION_CHANGE / WTS_SESSION_LOCK
+    msg.wParam = 0x7;
+    QCOMPARE(session::powerEvent(&msg), QStringLiteral("session_lock"));
+    msg.message = 0x0020;  // 无关消息
+    QVERIFY(session::sessionEndReason(&msg).isEmpty());
+    QVERIFY(session::powerEvent(&msg).isEmpty());
+#endif
+
+    // 3) SessionWatcher：arm 幂等、闸门置位、信号只发一次；安装/卸载幂等
+    session::SessionWatcher watcher;
+    int endingCount = 0;
+    QString endingReason;
+    QObject::connect(&watcher, &session::SessionWatcher::sessionEnding,
+                     [&](const QString &reason) { ++endingCount; endingReason = reason; });
+    QVERIFY(watcher.install());
+    QVERIFY(watcher.install());
+    watcher.arm(QStringLiteral("native_query_end_session"));
+    watcher.arm(QStringLiteral("about_to_quit"));
+    QCOMPARE(endingCount, 1);
+    QCOMPARE(endingReason, QStringLiteral("native_query_end_session"));
+    QVERIFY(watcher.armed());
+    QVERIFY(session::isSessionEnding());
+    watcher.uninstall();
+    watcher.uninstall();
+    session::setSessionEnding(false);  // 复位，不影响后续测试
+
+    // 4) PetWindow 锁屏/挂起降档
+    PetWindow window(assets);
+    window.show();
+    QVERIFY(!window.isSuspended());
+    window.setSuspended(true);
+    QVERIFY(window.isSuspended());
+    window.setSuspended(false);
+    QVERIFY(!window.isSuspended());
 }
 
 QTEST_MAIN(TestCore)

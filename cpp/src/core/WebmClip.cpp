@@ -1,4 +1,5 @@
 #include "core/WebmClip.h"
+#include "core/SessionGuard.h"
 
 #include <QDebug>
 
@@ -28,6 +29,11 @@ WebmClip::~WebmClip() {
 }
 
 bool WebmClip::open(const QString &path, QString *error) {
+    if (pet::session::isSessionEnding()) {
+        if (error != nullptr)
+            *error = QStringLiteral("会话正在结束，停止派生解码进程");
+        return false;
+    }
     close();
     m_info = ClipInfo{};
     m_draining = false;
@@ -183,6 +189,8 @@ bool WebmClip::convertFrame(QImage *out) {
 }
 
 bool WebmClip::decodeNext(QImage *out) {
+    if (pet::session::isSessionEnding())
+        return false;
     if (m_ctx == nullptr || m_fmt == nullptr || out == nullptr)
         return false;
 

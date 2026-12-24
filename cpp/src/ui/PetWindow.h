@@ -62,6 +62,9 @@ public:
 
     /// 语音播放期间压低声效（duck）：点击音效音量降到 30%，语音念完恢复。
     void setAudioDuck(bool duck);
+    /// 锁屏/挂起降档（M4-T59）：停播放节拍与后台计时，解锁/恢复再唤醒。
+    void setSuspended(bool suspended);
+    bool isSuspended() const { return m_suspended; }
 
     /// 全屏时整窗鼠标穿透（M4-T27，旧版 fullscreen_passthrough）：可见但点不到；
     /// 关闭即恢复。隐藏优先由控制器的 FullscreenPolicy 决定，这里只落窗口态。
@@ -319,6 +322,7 @@ private:
     bool m_dragging = false;
     /// 语音播放期间压低点击音效（duck）。
     bool m_audioDuck = false;
+    bool m_suspended = false;
     bool m_dragMoved = false;
     /// 锁定位置（M4-T23）：按下只记点击候选，不进入拖动；松手走点击回应。
     bool m_clickOnlyPress = false;
