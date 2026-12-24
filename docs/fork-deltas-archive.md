@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 301 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 302 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -314,6 +314,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T39——对话窗 D103 会话投影修正：按档分组 + 侧栏会话即发送目标（4.4.134） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.134 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T40——Agent 联动 G2.5 识屏避让守卫（4.4.135） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.135 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T41——一键更新下载安装闭环 + 设置「在线更新」页（4.4.136） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.136 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T42——托盘菜单 6 组补全 + 鼠标穿透开关（4.4.137） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.137 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2372,6 +2373,18 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core.cpp::updaterVersionAndTrust` 扩展：`isTrustedPageUrl` 正反例、`Updater` 初始态、设置页更新控件初始态与整条状态机（点击检查→检查中禁用；发现新版本→安装/下载页启用+说明；点击安装信号；下载中禁用+进度条显示；50% 进度格式；失败恢复可重试+隐藏进度；最新禁用安装；检查失败保留下载页）。test_core 仍 71 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **71/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.36 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.135`→`4.4.136`（C++ `0.15.35`→`0.15.36`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.136。**已知限制**：真实「下载安装包 → SHA-256 校验 → 静默 Inno 安装」端到端未在本机自动化（单测只锁信任校验/状态机/控件；真机需等下一个 Release 验证）；未做旧版 `can_auto_install`（按运行方式判定是否允许自动安装）与设置页作者区块；自动检查命中新版本仍只弹通知，一键安装需进设置「更新与关于」页。
+
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T42——托盘菜单 6 组补全 + 鼠标穿透开关（4.4.137）**。用户口径：「继续」（本轮复核清单第 3 项 / 推荐优先级第 5：托盘缺 6 组现行项；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。对齐旧版 `pet/app.py::_build_tray` 与 `pet/window.py::set_mouse_through`。
+
+- **`Config` / `LegacyConfigImport`**：`clickThrough` 字段改名 `mouseThrough`，写盘键恢复为旧版 `mouse_through`；兼容读取旧 C++ 导出键 `click_through`（规范键优先），旧版导入白名单同步改为 `mouse_through`。
+- **`ui/PetWindow`**：新增 `setMouseThrough` / `mouseThrough` / `effectiveMouseThrough()`（= user || fullscreenPassthrough）与 `applyClickThrough()`；用户手动穿透与 M4-T27 全屏穿透叠加落到 `Qt::WindowTransparentForInput`（状态不变不触发窗口重建，切换时保持可见性与捕获排除）；开启时冒泡提示从托盘恢复（旧版 7s 文案）。
+- **`AppController`**：
+  - `setupTray` 对齐旧版托盘菜单：补「快速对话（气泡）」「切换角色」子菜单（枚举 assets 与用户目录角色包、勾选当前角色，点选复用 `onCharacterSwitch`）、「鼠标穿透」勾选、「全屏时自动隐藏」勾选（仅 Win32）、「开机自启」勾选、「打开 DSH 界面」（打开所连接的 `dsh_base_url`，未启用/空地址/打不开显式提示，D78 口径）；`AI 对话`/`显示隐藏`/`桌宠设置`/`检查更新`/`回到右下角`/`退出` 与 C++ 版额外功能快捷入口保留；`aboutToShow` 弹出前收起气泡并同步四项勾选态（`triggered` 接线，程序化 `setChecked` 不触发副作用）。
+  - `onConfigToggled` 增 `mouse_through` / `auto_hide_fullscreen` 分支（抽出 `applySettingsFromToggle`）；`applySettings` 与启动时把 `mouseThrough` 落到 `PetWindow`；主动识屏 `petMouseThrough` 回调改读 `m_window->effectiveMouseThrough()`（旧版有效穿透含全屏穿透）。
+- **测试**：`test_core` 新增 `mouseThroughAndTrayCompat`（`mouse_through` 写盘/旧 `click_through` 兼容/规范键优先/脏值回落、旧版导入白名单、`PetWindow` 用户穿透与全屏穿透叠加及窗口旗标）；test_core 71→72 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **72/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.37 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.136`→`4.4.137`（C++ `0.15.36`→`0.15.37`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.137。**已知限制**：Win32 穿透目前用 `Qt::WindowTransparentForInput`（旧版原生 `WS_EX_TRANSPARENT` 不销毁重建原生窗口、无频闪）；托盘菜单真机弹出/勾选态与多角色切换未做人工验收；角色别名（旧版 `character_aliases`）仍未移植。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

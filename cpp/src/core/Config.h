@@ -32,8 +32,9 @@ struct Config {
     QString character = QStringLiteral("dafeiyu");
     /// 窗口左上角（屏幕坐标）；(-1, -1) 表示未记录，按默认右下角。
     QPoint windowPos{-1, -1};
-    /// 鼠标点击穿透（M0 先只持久化，M1 接 Win32 透传）。
-    bool clickThrough = false;
+    /// 鼠标点击穿透（旧版键 `mouse_through`，M4-T42 接 Win32/Qt 透传；
+    /// 兼容读取旧 C++ 导出键 `click_through`）。与全屏穿透叠加生效。
+    bool mouseThrough = false;
     /// 点击音效开关与音量（0-100）。
     bool clickSoundEnabled = true;
     int clickSoundVolume = 70;

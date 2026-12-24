@@ -251,6 +251,7 @@ private slots:
     void animationMenuThumbnailCache();
     void settingsSearchAndImportExport();
     void featureActivationAndNetworkInfo();
+    void mouseThroughAndTrayCompat();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -262,7 +263,7 @@ void TestCore::configDefaultsWhenMissing() {
     QCOMPARE(store.config().windowPos, QPoint(-1, -1));
     QCOMPARE(store.config().clickSoundVolume, 70);
     QVERIFY(store.config().clickSoundEnabled);
-    QVERIFY(!store.config().clickThrough);
+    QVERIFY(!store.config().mouseThrough);
     QVERIFY(store.filePath().endsWith(QStringLiteral("cpp-config.json")));
 }
 
@@ -274,7 +275,7 @@ void TestCore::configRoundTrip() {
         QVERIFY(store.load());
         store.config().character = QStringLiteral("dafeiyu");
         store.config().windowPos = QPoint(200, 150);
-        store.config().clickThrough = true;
+        store.config().mouseThrough = true;
         store.config().clickSoundEnabled = false;
         store.config().clickSoundVolume = 35;
         QVERIFY(store.save());
@@ -283,7 +284,7 @@ void TestCore::configRoundTrip() {
     QVERIFY(reloaded.load());
     QCOMPARE(reloaded.config().character, QStringLiteral("dafeiyu"));
     QCOMPARE(reloaded.config().windowPos, QPoint(200, 150));
-    QCOMPARE(reloaded.config().clickThrough, true);
+    QCOMPARE(reloaded.config().mouseThrough, true);
     QCOMPARE(reloaded.config().clickSoundEnabled, false);
     QCOMPARE(reloaded.config().clickSoundVolume, 35);
 }
@@ -310,7 +311,7 @@ void TestCore::configPartialAndDirtyFields() {
     const QJsonObject root{{QStringLiteral("character"), QStringLiteral("  xiaoke  ")},
                            {QStringLiteral("window"), window},
                            {QStringLiteral("click_sound_volume"), 250},
-                           {QStringLiteral("click_through"), QStringLiteral("yes")}};
+                           {QStringLiteral("mouse_through"), QStringLiteral("yes")}};
     QFile file(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(QJsonDocument(root).toJson());
@@ -321,7 +322,7 @@ void TestCore::configPartialAndDirtyFields() {
     QCOMPARE(store.config().character, QStringLiteral("xiaoke"));
     QCOMPARE(store.config().windowPos, QPoint(-1, 42));   // 脏 x 回退 -1，好字段 y 保留
     QCOMPARE(store.config().clickSoundVolume, 100);       // 越界夹到 0-100
-    QCOMPARE(store.config().clickThrough, false);         // 类型不对取默认
+    QCOMPARE(store.config().mouseThrough, false);         // 类型不对取默认
 }
 
 void TestCore::assetsDirResolvesFromRepo() {
@@ -1152,7 +1153,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.36"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.37"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5855,6 +5856,71 @@ void TestCore::featureActivationAndNetworkInfo() {
         const featureactivation::RuntimeGates g = featureactivation::runtimeGates();
         QVERIFY(g.vision && g.fileInterpret && g.proactive && g.agentLink && g.live);
     }
+}
+
+void TestCore::mouseThroughAndTrayCompat() {
+    // M4-T42：旧版键 mouse_through 恢复为唯一写盘键，兼容读取旧 C++ click_through。
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    auto writeConfig = [&tmp](const QJsonObject &root) {
+        QFile file(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(root).toJson());
+        file.close();
+    };
+    writeConfig({{QStringLiteral("mouse_through"), true}});
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QVERIFY(store.config().mouseThrough);
+        QVERIFY(store.save());
+        QFile savedFile(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
+        QVERIFY(savedFile.open(QIODevice::ReadOnly));
+        const QJsonObject saved = QJsonDocument::fromJson(savedFile.readAll()).object();
+        QVERIFY(saved.value(QStringLiteral("mouse_through")).toBool());
+        QVERIFY(!saved.contains(QStringLiteral("click_through")));
+    }
+    writeConfig({{QStringLiteral("click_through"), true}});  // 旧 C++ 导出兼容
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QVERIFY(store.config().mouseThrough);
+    }
+    writeConfig({{QStringLiteral("mouse_through"), false},
+                 {QStringLiteral("click_through"), true}});  // 规范键优先
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QVERIFY(!store.config().mouseThrough);
+    }
+    writeConfig({{QStringLiteral("mouse_through"), QStringLiteral("yes")}});  // 脏值回落默认
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QVERIFY(!store.config().mouseThrough);
+    }
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("mouse_through")));
+
+    // PetWindow：用户鼠标穿透与全屏穿透叠加生效（effective = user || fs）。
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    QVERIFY(!window.mouseThrough());
+    QVERIFY(!window.effectiveMouseThrough());
+    QVERIFY(!window.windowFlags().testFlag(Qt::WindowTransparentForInput));
+    window.setMouseThrough(true);
+    QVERIFY(window.mouseThrough());
+    QVERIFY(window.effectiveMouseThrough());
+    QVERIFY(window.windowFlags().testFlag(Qt::WindowTransparentForInput));
+    window.setFullscreenPassthrough(true);
+    window.setMouseThrough(false);
+    QVERIFY(!window.mouseThrough());
+    QVERIFY(window.fullscreenPassthrough());
+    QVERIFY(window.effectiveMouseThrough());
+    QVERIFY(window.windowFlags().testFlag(Qt::WindowTransparentForInput));
+    window.setFullscreenPassthrough(false);
+    QVERIFY(!window.effectiveMouseThrough());
+    QVERIFY(!window.windowFlags().testFlag(Qt::WindowTransparentForInput));
 }
 
 QTEST_MAIN(TestCore)

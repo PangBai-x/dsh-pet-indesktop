@@ -181,6 +181,7 @@ bool AppController::start() {
     }
     m_window = new PetWindow(m_paths.assetsDir, nullptr, m_paths.dataDir);
     m_window->applyConfig(m_config.config());
+    m_window->setMouseThrough(m_config.config().mouseThrough);
     connect(m_window, &PetWindow::positionCommitted, this, &AppController::savePosition);
     connect(m_window, &PetWindow::facingChanged, this, &AppController::saveFacing);
     connect(m_window, &PetWindow::hideRequested, m_window, &QWidget::hide);
@@ -757,7 +758,7 @@ bool AppController::start() {
         ProactiveWatcher::Callbacks{
             [this]() { return m_window != nullptr && m_window->isVisible(); },
             [this]() { return m_window != nullptr && m_window->mode() != PetWindow::Mode::Idle; },
-            [this]() { return m_config.config().clickThrough; },
+            [this]() { return m_window != nullptr && m_window->effectiveMouseThrough(); },
             [this]() { return m_config.config().dshEnabled && m_config.config().chatEnabled; },
             // G2.5 联动去重（M4-T40）：前台窗口所属 Agent 联动开启且正忙 → 识屏跳过。
             [this](const QString &processName, const QString &title) {
@@ -944,7 +945,10 @@ void AppController::setupTray() {
     tray->setToolTip(QStringLiteral("鲸鱼娘 · C++ 重构版"));
 
     auto *menu = new QMenu;
-    // 托盘菜单与右键菜单同一套二次元样式（M4-T11）
+    // 托盘菜单（M4-T42，对齐旧版 app.py::_build_tray）：显示隐藏 / 快捷入口 /
+    // 桌宠设置 / 切换角色子菜单 / 鼠标穿透 / 全屏自动隐藏 / 开机自启 / 打开 DSH
+    // 界面 / 检查更新 / 回到右下角 / 退出；勾选态在 aboutToShow 前同步（旧版
+    // sync_tray_checks 口径）。C++ 版额外的功能快捷入口保留不回退。
     menu->setAttribute(Qt::WA_TranslucentBackground, true);
     menu->setWindowFlags(menu->windowFlags() | Qt::NoDropShadowWindowHint);
     menu->setStyleSheet(uitheme::menuStyleSheet(
@@ -952,6 +956,7 @@ void AppController::setupTray() {
         QGuiApplication::palette().color(QPalette::Window).lightness() < 128));
     menu->setFont(uitheme::menuFont(m_config.config().menuAppearance));
     QAction *chatAct = menu->addAction(QStringLiteral("AI 对话"));
+    QAction *quickChatAct = menu->addAction(QStringLiteral("快速对话（气泡）"));
     QAction *toggleAct = menu->addAction(QStringLiteral("显示 / 隐藏"));
     menu->addSeparator();
     QAction *lookAct = menu->addAction(QStringLiteral("看看屏幕"));
@@ -963,12 +968,53 @@ void AppController::setupTray() {
     QAction *todoAct = menu->addAction(QStringLiteral("待办提醒"));
     menu->addSeparator();
     QAction *settingsAct = menu->addAction(QStringLiteral("桌宠设置"));
+    QMenu *charMenu = menu->addMenu(QStringLiteral("切换角色"));
+    charMenu->setFont(menu->font());
+    QList<QPair<QString, QAction *>> charActions;
+    QStringList characterIds;
+    for (const QString &root :
+         {QDir(m_paths.assetsDir).filePath(QStringLiteral("characters")),
+          QDir(m_paths.dataDir).filePath(QStringLiteral("characters"))}) {
+        if (root.isEmpty() || !QDir(root).exists())
+            continue;
+        for (const QString &cid : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot,
+                                                      QDir::Name)) {
+            if (!characterIds.contains(cid))
+                characterIds.append(cid);
+        }
+    }
+    if (characterIds.isEmpty()) {
+        QAction *empty = charMenu->addAction(QStringLiteral("（没有可用角色）"));
+        empty->setEnabled(false);
+    }
+    for (const QString &cid : characterIds) {
+        QAction *item = charMenu->addAction(cid);
+        item->setCheckable(true);
+        item->setChecked(cid == CharacterLibrary::canonicalId(m_config.config().character));
+        charActions.append({cid, item});
+    }
+    QAction *mouseThroughAct = menu->addAction(QStringLiteral("鼠标穿透"));
+    mouseThroughAct->setCheckable(true);
+    mouseThroughAct->setChecked(m_config.config().mouseThrough);
+    QAction *autoHideAct = nullptr;
+#ifdef Q_OS_WIN
+    autoHideAct = menu->addAction(QStringLiteral("全屏时自动隐藏"));
+    autoHideAct->setCheckable(true);
+    autoHideAct->setChecked(m_config.config().autoHideFullscreen);
+#endif
+    menu->addSeparator();
+    QAction *autostartAct = menu->addAction(QStringLiteral("开机自启"));
+    autostartAct->setCheckable(true);
+    autostartAct->setChecked(AutoStart::isEnabled());
+    menu->addSeparator();
+    QAction *openDshAct = menu->addAction(QStringLiteral("打开 DSH 界面"));
     QAction *updateAct = menu->addAction(QStringLiteral("检查更新"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
     QAction *quitAct = menu->addAction(QStringLiteral("退出"));
 
     connect(chatAct, &QAction::triggered, this, &AppController::openChat);
+    connect(quickChatAct, &QAction::triggered, this, &AppController::openQuickChat);
     connect(toggleAct, &QAction::triggered, this, &AppController::toggleWindow);
     connect(lookAct, &QAction::triggered, this, &AppController::lookAtScreen);
     connect(shotAct, &QAction::triggered, this, &AppController::screenCaptureAsk);
@@ -987,6 +1033,33 @@ void AppController::setupTray() {
     connect(weatherAct, &QAction::triggered, this, &AppController::showWeatherNow);
     connect(todoAct, &QAction::triggered, this, &AppController::openTodoPanel);
     connect(settingsAct, &QAction::triggered, this, &AppController::openSettings);
+    for (const auto &entry : charActions) {
+        connect(entry.second, &QAction::triggered, this,
+                [this, cid = entry.first]() { onCharacterSwitch(cid); });
+    }
+    connect(mouseThroughAct, &QAction::triggered, this,
+            [this](bool checked) { onConfigToggled(QStringLiteral("mouse_through"), checked); });
+#ifdef Q_OS_WIN
+    connect(autoHideAct, &QAction::triggered, this, [this](bool checked) {
+        onConfigToggled(QStringLiteral("auto_hide_fullscreen"), checked);
+    });
+#endif
+    connect(autostartAct, &QAction::triggered, this,
+            [this](bool checked) { onConfigToggled(QStringLiteral("autostart"), checked); });
+    connect(openDshAct, &QAction::triggered, this, [this]() {
+        // D78：打开桌宠所连接的 DSH 地址，不拉起本机服务；未启用/空地址/打不开显式提示。
+        const Config &cfg = m_config.config();
+        if (!cfg.dshEnabled || cfg.dshBaseUrl.trimmed().isEmpty()) {
+            showBubbleFor(QStringLiteral("DSH 未启用或地址为空，请先到「桌宠设置 → DSH 连接」配置。"),
+                          6000);
+            return;
+        }
+        QString url = cfg.dshBaseUrl.trimmed();
+        if (!url.startsWith(QLatin1String("http://")) && !url.startsWith(QLatin1String("https://")))
+            url.prepend(QStringLiteral("http://"));
+        if (!QDesktopServices::openUrl(QUrl(url)))
+            showBubbleFor(QStringLiteral("打不开浏览器：%1").arg(url), 6000);
+    });
     connect(updateAct, &QAction::triggered, this, [this]() {
         if (m_updater != nullptr)
             m_updater->checkForUpdate();
@@ -998,6 +1071,21 @@ void AppController::setupTray() {
         savePosition(m_window->pos());
     });
     connect(quitAct, &QAction::triggered, qApp, &QCoreApplication::quit);
+    // 弹出前同步勾选态（鼠标穿透/全屏隐藏/开机自启/当前角色），并收起头顶气泡；
+    // 勾选态接线走 triggered，程序化 setChecked 不会触发副作用（旧版同口径）。
+    connect(menu, &QMenu::aboutToShow, this,
+            [this, mouseThroughAct, autoHideAct, autostartAct, charActions]() {
+                if (m_window != nullptr && m_window->bubble() != nullptr)
+                    m_window->bubble()->dismiss();
+                mouseThroughAct->setChecked(m_config.config().mouseThrough);
+                if (autoHideAct != nullptr)
+                    autoHideAct->setChecked(m_config.config().autoHideFullscreen);
+                autostartAct->setChecked(AutoStart::isEnabled());
+                const QString current =
+                    CharacterLibrary::canonicalId(m_config.config().character);
+                for (const auto &entry : charActions)
+                    entry.second->setChecked(entry.first == current);
+            });
     connect(tray, &QSystemTrayIcon::activated, this,
             [this](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
@@ -1462,8 +1550,24 @@ void AppController::onConfigToggled(const QString &key, bool value) {
         next.proactiveScreenRequireIdle = value;
     else if (key == QLatin1String("proactive_screen_dry_run"))
         next.proactiveScreenDryRun = value;
+    else if (key == QLatin1String("mouse_through")) {
+        next.mouseThrough = value;
+        applySettingsFromToggle(next);
+        if (value && m_window != nullptr && m_window->isVisible()) {
+            showBubbleFor(QStringLiteral("已开启鼠标穿透～我现在点不动啦。需要恢复点击时，"
+                                         "右键系统托盘图标 → 取消勾选「鼠标穿透」。"),
+                          7000);
+        }
+        return;
+    }
+    else if (key == QLatin1String("auto_hide_fullscreen"))
+        next.autoHideFullscreen = value;
     else
         return;
+    applySettingsFromToggle(next);
+}
+
+void AppController::applySettingsFromToggle(const Config &next) {
     m_config.config() = next;
     if (!m_config.save())
         qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
@@ -1521,6 +1625,8 @@ void AppController::applySettings(const Config &cfg) {
     startSelfTalkPrecache(QStringLiteral("设置保存后"));
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
+    if (m_window != nullptr)
+        m_window->setMouseThrough(next.mouseThrough);
     // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。
     if (m_window != nullptr && m_window->pos() != m_config.config().windowPos) {
         m_config.config().windowPos = m_window->pos();

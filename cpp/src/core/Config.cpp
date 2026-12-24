@@ -46,7 +46,7 @@ QJsonObject Config::toJson() const {
     window.insert(QStringLiteral("x"), windowPos.x());
     window.insert(QStringLiteral("y"), windowPos.y());
     root.insert(QStringLiteral("window"), window);
-    root.insert(QStringLiteral("click_through"), clickThrough);
+    root.insert(QStringLiteral("mouse_through"), mouseThrough);
     root.insert(QStringLiteral("click_sound_enabled"), clickSoundEnabled);
     root.insert(QStringLiteral("click_sound_pack"), clicksound::packToJson(clickSoundPack));
     root.insert(QStringLiteral("menu_easter_egg_enabled"), menuEasterEggEnabled);
@@ -356,8 +356,10 @@ Config Config::fromJson(const QJsonObject &obj) {
             intOr(window.value(QStringLiteral("y")), -1));
     }
 
-    if (obj.value(QStringLiteral("click_through")).isBool())
-        cfg.clickThrough = obj.value(QStringLiteral("click_through")).toBool();
+    if (obj.value(QStringLiteral("mouse_through")).isBool())
+        cfg.mouseThrough = obj.value(QStringLiteral("mouse_through")).toBool();
+    else if (obj.value(QStringLiteral("click_through")).isBool())
+        cfg.mouseThrough = obj.value(QStringLiteral("click_through")).toBool();  // 旧 C++ 配置兼容
     if (obj.value(QStringLiteral("click_sound_enabled")).isBool())
         cfg.clickSoundEnabled = obj.value(QStringLiteral("click_sound_enabled")).toBool();
     if (obj.value(QStringLiteral("click_sound_pack")).isObject()) {

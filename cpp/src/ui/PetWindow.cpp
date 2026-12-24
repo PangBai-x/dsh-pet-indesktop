@@ -276,16 +276,32 @@ void PetWindow::applyCaptureExclusion() {
     m_captureApplied = setWindowCaptureExclusion(reinterpret_cast<quintptr>(winId()), true);
 }
 
+void PetWindow::applyClickThrough() {
+    const bool want = effectiveMouseThrough();
+    if (m_clickThroughApplied == want)
+        return;
+    m_clickThroughApplied = want;
+    const bool wasVisible = isVisible();
+    setWindowFlag(Qt::WindowTransparentForInput, want);
+    if (wasVisible)
+        show();  // setWindowFlag 会隐窗：恢复显示（showEvent 里重放捕获排除）
+    applyCaptureExclusion();
+}
+
 void PetWindow::setFullscreenPassthrough(bool on) {
     if (m_fsPassthrough == on)
         return;
     m_fsPassthrough = on;
-    const bool wasVisible = isVisible();
-    setWindowFlag(Qt::WindowTransparentForInput, on);
-    if (wasVisible)
-        show();  // setWindowFlag 会隐窗：恢复显示（showEvent 里重放捕获排除）
-    applyCaptureExclusion();
+    applyClickThrough();
     qInfo().noquote() << "全屏鼠标穿透：" << (on ? QStringLiteral("开") : QStringLiteral("关"));
+}
+
+void PetWindow::setMouseThrough(bool on) {
+    if (m_userMouseThrough == on)
+        return;
+    m_userMouseThrough = on;
+    applyClickThrough();
+    qInfo().noquote() << "鼠标穿透：" << (on ? QStringLiteral("开") : QStringLiteral("关"));
 }
 
 // ── 边缘探头（M4-T28，移植旧版 pet/sprite_edge_probe.py）──────────────────

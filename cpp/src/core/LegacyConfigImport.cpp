@@ -62,7 +62,7 @@ QStringList knownKeys() {
     return {
         QStringLiteral("character"),
         QStringLiteral("window"),
-        QStringLiteral("click_through"),
+        QStringLiteral("mouse_through"),
         QStringLiteral("click_sound_enabled"),
         QStringLiteral("click_sound_volume"),
         QStringLiteral("click_sound_pack"),

@@ -67,6 +67,11 @@ public:
     /// 关闭即恢复。隐藏优先由控制器的 FullscreenPolicy 决定，这里只落窗口态。
     void setFullscreenPassthrough(bool on);
     bool fullscreenPassthrough() const { return m_fsPassthrough; }
+    /// 用户手动鼠标穿透（M4-T42，旧版 `mouse_through`）：与全屏穿透叠加生效
+    /// （effective = user || fullscreenPassthrough）；开启后从托盘菜单取消勾选恢复。
+    void setMouseThrough(bool on);
+    bool mouseThrough() const { return m_userMouseThrough; }
+    bool effectiveMouseThrough() const { return m_userMouseThrough || m_fsPassthrough; }
     /// 边缘探头（M4-T28）：当前是否处于探头会话 / 状态机模式。
     bool edgeProbeActive() const { return m_edgeProbe.active(); }
     edgeprobe::Mode edgeProbeMode() const { return m_edgeProbe.mode(); }
@@ -231,6 +236,8 @@ private:
     QPoint clampDragTarget(const QPoint &topLeft) const;
     /// 把 hide_from_capture 落到原生窗口（幂等；窗口重建后在 showEvent 重放）。
     void applyCaptureExclusion();
+    /// 把 `effectiveMouseThrough()` 落到 Qt::WindowTransparentForInput（M4-T42）。
+    void applyClickThrough();
     QRectF bodyLocalRectF() const;
     QPointF frameOriginOnScreen() const;
     QRect bodyRectOnScreen() const;
@@ -309,6 +316,8 @@ private:
     bool m_clickBubbleActive = false;
     int m_lastClickIndex = -1;
     bool m_fsPassthrough = false;   ///< 全屏穿透态（M4-T27）
+    bool m_userMouseThrough = false;  ///< 用户手动鼠标穿透（M4-T42，旧版 mouse_through）
+    bool m_clickThroughApplied = false;  ///< Qt::WindowTransparentForInput 当前生效态
     bool m_captureApplied = false;  ///< 捕获排除当前是否已写进原生窗口
     bool m_allowCrossScreen = false;  ///< 允许跨屏（M4-T27，旧键 allow_cross_screen）
     edgeprobe::EdgeProbeState m_edgeProbe;

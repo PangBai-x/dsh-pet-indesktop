@@ -95,6 +95,8 @@ private:
     void onFilesDropped(const QStringList &paths);
     void refreshChatConnection();
     void applySettings(const Config &cfg);
+    /// 右键/托盘开关写回配置并全链回放（落盘 + applySettings）。
+    void applySettingsFromToggle(const Config &next);
     DshConnection dshConnection() const;
     // 右键菜单直连开关/入口（M4-T11R，键名沿用旧 config 平铺键）。
     void onConfigToggled(const QString &key, bool value);
