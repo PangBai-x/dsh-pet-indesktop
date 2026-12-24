@@ -16,6 +16,7 @@
 #include "core/DshProtocol.h"
 #include "core/FullscreenPolicy.h"
 #include "core/SessionGuard.h"
+#include "core/ModelAccessTracker.h"
 #include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/PersonaPhrases.h"
@@ -208,6 +209,8 @@ private:
                        const QRect &anchorGlobal);
     /// 对话窗输入栏麦克风切换（M4-T55）：录音→STT→转写进输入框（不自动发送）。
     void onChatMicToggle();
+    /// Agent 模型访问失败追踪与提醒（M4-T60）。
+    void onAgentRecordObserved(const QString &source, const QJsonObject &record);
     /// DSH 桥接插件开关（M4-T57）：授权后后台安装/卸载，结果回 GUI 线程落盘。
     void onDshBridgeToggle(bool on);
     void applyDshBridgeResult(bool enabling, const dshbridge::Result &result);
@@ -297,7 +300,8 @@ private:
     QList<QPointer<NotificationPopup>> m_toasts;
     // 全屏行为（M4-T27）：策略状态机 + 1Hz 探测表 + 是否曾因全屏隐藏过主窗。
     FullscreenPolicy m_fsPolicy;
-    session::SessionWatcher *m_sessionWatcher = nullptr;  ///< 关机/锁屏/挂起探测（M4-T59）
+    session::SessionWatcher *m_sessionWatcher = nullptr;
+    modelaccess::Tracker m_modelAccessTracker;  ///< 限流/超时连续失败追踪  ///< 关机/锁屏/挂起探测（M4-T59）
     QTimer *m_fsTimer = nullptr;
     bool m_fsHiddenApplied = false;
     // 截图提问框选（M4-T17）：覆盖层与冻结帧（QPointer 随 WA_DeleteOnClose 失效）。

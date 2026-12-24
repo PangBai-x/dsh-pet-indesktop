@@ -210,6 +210,8 @@ AgentEventMonitor::AgentEventMonitor(const QString &dataDir, QObject *parent)
     connect(&m_timer, &QTimer::timeout, this, &AgentEventMonitor::poll);
     connect(&m_builtins, &BuiltinAgentMonitors::stateChanged,
             this, &AgentEventMonitor::stateChanged);
+    connect(&m_builtins, &BuiltinAgentMonitors::recordObserved,
+            this, &AgentEventMonitor::recordObserved);
 }
 
 void AgentEventMonitor::applyConfig(const QJsonObject &agentLink)
@@ -397,6 +399,7 @@ void AgentEventMonitor::readFile(Watch &watch, const QString &filePath, FileCurs
 void AgentEventMonitor::handleRecord(const Watch &watch, const QString &owner,
                                      const QJsonObject &record)
 {
+    emit recordObserved(watch.agentKey, record);
     if (watch.agentKey == QLatin1String("dsh")) {
         QString tool = record.value(QStringLiteral("tool")).toString().trimmed();
         if (tool.isEmpty()) {

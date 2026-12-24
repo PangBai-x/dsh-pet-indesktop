@@ -809,6 +809,8 @@ bool AppController::start() {
     m_agentMonitor = new agentlink::AgentEventMonitor(m_paths.dataDir, this);
     connect(m_agentMonitor, &agentlink::AgentEventMonitor::stateChanged, this,
             &AppController::onAgentStateChanged);
+    connect(m_agentMonitor, &agentlink::AgentEventMonitor::recordObserved, this,
+            &AppController::onAgentRecordObserved);
     applyAgentLinkConfig();
 
     // DSH 桥接 link 自检（M4-T57，旧版 schedule_link_refresh_check）：
@@ -1742,6 +1744,7 @@ void AppController::applyAgentLinkConfig() {
                               << agentlink::bridgeDirFor(m_paths.dataDir);
     } else {
         m_agentMonitor->stop();
+        m_modelAccessTracker.clear();  // 禁用联动清掉模型访问告警 streak（M4-T60）
     }
 }
 
@@ -3466,6 +3469,28 @@ void AppController::rollbackDshBridgeConfig(bool wanted) {
     if (m_settings != nullptr)
         m_settings->syncDshBridgeCheck(wanted);
     applySettings(next);
+}
+
+void AppController::onAgentRecordObserved(const QString &source, const QJsonObject &record) {
+    if (!featureactivation::isActive(QStringLiteral("agent_link")))
+        return;
+    const Config &cfg = m_config.config();
+    std::optional<modelaccess::Alert> alert = m_modelAccessTracker.consumeAndAlert(
+        source, record, QDateTime::currentMSecsSinceEpoch(),
+        [this, &cfg, &source](int count) -> QString {
+            const QString key = count > 1
+                                    ? QStringLiteral("model_access.many")
+                                    : QStringLiteral("model_access.one");
+            const QString fallback =
+                count > 1
+                    ? QStringLiteral("模型访问失败，已连续 %1 次；请稍后重试。").arg(count)
+                    : QStringLiteral("模型访问失败，本次请求未完成；请稍后重试。");
+            return persona::phraseForMode(
+                m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases, key, fallback,
+                {{QStringLiteral("count"), QString::number(count)}}, {}, source);
+        });
+    if (alert.has_value())
+        showBubbleFor(alert->text, 15000);
 }
 
 }  // namespace pet

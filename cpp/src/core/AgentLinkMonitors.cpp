@@ -400,6 +400,7 @@ void BuiltinAgentMonitors::pollUnified(const QString &key, const QString &name,
         return;
     tailFile(joinPath(m_eventsDir, key + QStringLiteral(".jsonl")), cursor,
              [this, &key, &name](const QJsonObject &record) {
+                 emit recordObserved(key, record);
                  QString event = record.value(QStringLiteral("event")).toString().trimmed();
                  if (event.isEmpty())
                      event = record.value(QStringLiteral("type")).toString().trimmed();

@@ -70,6 +70,8 @@ public:
 signals:
     void stateChanged(const QString &agentKey, const QString &agentName, const QString &state,
                       const QString &tool, const QString &eventName);
+    /// 统一事件通道原始记录（M4-T60：模型可用性追踪消费）。
+    void recordObserved(const QString &key, const QJsonObject &record);
 
 private:
     struct FileCursor {

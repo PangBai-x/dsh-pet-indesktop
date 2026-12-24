@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 319 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 320 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -332,6 +332,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T57——DSH 桥接插件一键安装 / 卸载（4.4.152） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.152 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T58——录音上限可调（4.4.153） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.153 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T59——关机 / 注销 / 锁屏 / 挂起保护（4.4.154） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.154 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T60——Agent 模型可用性追踪（4.4.155） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.155 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2563,6 +2564,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`AppController`**：构造安装 `SessionWatcher`，`sessionEnding` 收口窗口 shutdown / OCR shutdown / 主动识屏暂停 / Agent 监视停止 / DSH 流取消；`suspendChanged` 驱动窗口降档；主窗 show 后注册 WTS 通知，析构先摘原生过滤器再反注册。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **92/9/12/11/13/16/12/15/21/9/11** 全绿（core 91→92，新增 `sessionEndingAndSuspendGuard`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.54-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.153`→`4.4.154`（C++ `0.15.54`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.154。**已知限制**：真机 Windows 关机/注销/锁屏/挂起事件未人工验收；POSIX 上仅保留 Qt 会话信号兜底与原子闸门，无原生锁屏探测。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T60——Agent 模型可用性追踪（4.4.155）**。用户口径：「继续」→ 选择「先做 9–11 项」（差距清单第 9 项）。对齐旧版 `pet/model_access_tracker.py` 与 `AgentLinkManager._on_model_access`。
+
+- **`core/ModelAccessTracker.{h,cpp}`**：`isModelAccessCode`（429 / RATE_LIMIT / TOO_MANY_REQUESTS / RESOURCE_EXHAUSTED + TIMEOUT/ETIMEDOUT/ECONNRESET 等连接超时码）与 `isModelAccessMessage`（正则识别 429/rate limit/超时/断连）；`Tracker::consume` 按 `(source, sessionId)` 隔离连续 `llm/retry` 计数、记录 provider/model，`turn/start` / `tool/result(ok)` / 非模型访问 error 重置；`consumeAndAlert` 做 15s 冷却合并与首次触发 +30s 硬上限，生成 `model_access.one` / `model_access.many` 文案（支持自定义台词与按 Agent 分层）；`clear()` 供禁用联动复位。
+- **事件接线**：`BuiltinAgentMonitors` 与 `AgentEventMonitor` 新增 `recordObserved(source, record)` 原始统一事件信号（不回放历史，沿用现有 tail），`AppController::onAgentRecordObserved` 消费并按 `persona::phraseForMode` 出气泡 15s；关闭联动时 `m_modelAccessTracker.clear()`。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **92/9/12/11/13/16/12/15/21/9/11**（agent_link 21→22，新增 `modelAccessStreakAndAlerts`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.55-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.154`→`4.4.155`（C++ `0.15.55`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.155。**已知限制**：提醒以 15s 气泡呈现，未做旧版「知道了」按钮的 sticky 交互气泡与按 session 名注入模板；真机上游限流事件未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

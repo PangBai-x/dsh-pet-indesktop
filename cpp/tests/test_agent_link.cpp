@@ -13,6 +13,7 @@
 #include <QSqlQuery>
 #include "core/AgentLinkDshState.h"
 #include "core/PersonaPhrases.h"
+#include "core/ModelAccessTracker.h"
 
 using namespace pet::agentlink;
 
@@ -43,6 +44,7 @@ private slots:
     void convergerAbortAndErrorEnd();
     void convergerOfflineBaseline();
     void agentLinkConfigClean();
+    void modelAccessStreakAndAlerts();
     void normalizeEventStateMap();
     void eventMonitorTailsDshAndCustom();
     void personaPhrasesBasics();
@@ -876,6 +878,77 @@ void TestAgentLink::busyAgentOwnsProcessGuard() {
     QVERIFY(!busyAgentOwnsProcess(off, states, QStringLiteral("cursor.exe")));
     QVERIFY(!busyAgentOwnsProcess(off, states, QStringLiteral("chrome.exe"),
                                   QStringLiteral("DeepSeek Harness")));
+}
+
+void TestAgentLink::modelAccessStreakAndAlerts() {
+    using namespace pet::modelaccess;
+    QVERIFY(isModelAccessCode(QStringLiteral("429")));
+    QVERIFY(isModelAccessCode(QStringLiteral("RESOURCE_EXHAUSTED")));
+    QVERIFY(isModelAccessCode(QStringLiteral("TIMEOUT")));
+    QVERIFY(isModelAccessCode(QStringLiteral("ECONNRESET")));
+    QVERIFY(!isModelAccessCode(QStringLiteral("500")));
+    QVERIFY(isModelAccessMessage(QStringLiteral("upstream response headers timed out before streaming")));
+    QVERIFY(isModelAccessMessage(QStringLiteral("Rate limit exceeded")));
+    QVERIFY(!isModelAccessMessage(QStringLiteral("invalid tool arguments")));
+
+    Tracker tracker;
+    auto retryEvent = [](const QString &sid, const QString &code, const QString &msg = QString()) {
+        QJsonObject failure;
+        failure.insert(QStringLiteral("code"), code);
+        failure.insert(QStringLiteral("message"), msg);
+        QJsonObject data;
+        data.insert(QStringLiteral("failure"), failure);
+        data.insert(QStringLiteral("provider"), QStringLiteral("deepseek"));
+        data.insert(QStringLiteral("model"), QStringLiteral("ds-chat"));
+        QJsonObject rec;
+        rec.insert(QStringLiteral("source"), QStringLiteral("dsh"));
+        rec.insert(QStringLiteral("sessionId"), sid);
+        rec.insert(QStringLiteral("event"), QStringLiteral("llm/retry"));
+        rec.insert(QStringLiteral("data"), data);
+        return rec;
+    };
+    auto textFn = [](int count) {
+        return QStringLiteral("模型访问失败 %1 次").arg(count);
+    };
+    auto first = tracker.consumeAndAlert(QStringLiteral("dsh"), retryEvent(QStringLiteral("s1"), QStringLiteral("429")),
+                                         1000, textFn);
+    QVERIFY(first.has_value());
+    QCOMPARE(first->count, 1);
+    QCOMPARE(first->text, QStringLiteral("模型访问失败 1 次"));
+    QCOMPARE(tracker.streakCount(QStringLiteral("dsh"), QStringLiteral("s1")), 1);
+
+    auto second = tracker.consumeAndAlert(QStringLiteral("dsh"), retryEvent(QStringLiteral("s1"), QStringLiteral("TIMEOUT")),
+                                          2000, textFn);
+    QVERIFY(second.has_value());
+    QCOMPARE(second->count, 2);  // 冷却内合并，计数推进
+    QVERIFY(second->text.contains(QStringLiteral("2 次")));
+    // 不同 session 隔离
+    auto other = tracker.consumeAndAlert(QStringLiteral("dsh"), retryEvent(QStringLiteral("s2"), QStringLiteral("429")),
+                                         2000, textFn);
+    QVERIFY(other.has_value());
+    QCOMPARE(other->count, 1);
+    QCOMPARE(tracker.streakCount(QStringLiteral("dsh"), QStringLiteral("s1")), 2);
+    QCOMPARE(tracker.streakCount(QStringLiteral("dsh"), QStringLiteral("s2")), 1);
+    // 无 sessionId 不合并
+    QVERIFY(!tracker.consume(QStringLiteral("dsh"), retryEvent(QString(), QStringLiteral("429"))).has_value());
+
+    // 非模型访问错误 / 成功生命周期事件重置 streak
+    QJsonObject turnStart;
+    turnStart.insert(QStringLiteral("sessionId"), QStringLiteral("s1"));
+    turnStart.insert(QStringLiteral("event"), QStringLiteral("turn/start"));
+    QVERIFY(!tracker.consume(QStringLiteral("dsh"), turnStart).has_value());
+    QCOMPARE(tracker.streakCount(QStringLiteral("dsh"), QStringLiteral("s1")), 0);
+
+    // 30s 硬上限后重新开一轮提醒
+    (void)tracker.consumeAndAlert(QStringLiteral("dsh"), retryEvent(QStringLiteral("s2"), QStringLiteral("429")),
+                                  5000, textFn);
+    auto reopened = tracker.consumeAndAlert(QStringLiteral("dsh"), retryEvent(QStringLiteral("s2"), QStringLiteral("429")),
+                                            40000, textFn);
+    QVERIFY(reopened.has_value());
+    QCOMPARE(reopened->count, 3);  // 提醒窗口重开，但沿用桥端实际连续计数
+    tracker.clear();
+    QVERIFY(tracker.consumeAndAlert(QStringLiteral("dsh"), retryEvent(QStringLiteral("s2"), QStringLiteral("429")),
+                                    41000, textFn).has_value());
 }
 
 QTEST_MAIN(TestAgentLink)
