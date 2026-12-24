@@ -46,6 +46,7 @@
 #include "core/BubbleStyle.h"
 #include "core/SettingsIO.h"
 #include "core/FeatureActivation.h"
+#include "core/DshBridge.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
 #include "core/AgentLinkMonitors.h"
@@ -1978,6 +1979,13 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_agentDsh->setObjectName(QStringLiteral("agentDshCheck"));
         m_agentDsh->setChecked(agentlink::agentLinkFlag(current.agentLink, QStringLiteral("dsh")));
         linkForm->addRow(m_agentDsh);
+        m_pnpmBin = new QLineEdit(current.pnpmBin, linkHost);
+        m_pnpmBin->setObjectName(QStringLiteral("pnpmBinEdit"));
+        m_pnpmBin->setPlaceholderText(QStringLiteral("留空 = 自动发现（也可用 DSH_PNPM_BIN）"));
+        linkForm->addRow(QStringLiteral("pnpm 入口（手动指定）"), m_pnpmBin);
+        linkForm->addRow(makeHint(QStringLiteral(
+            "开启 DSH 联动时弹窗授权后一键安装内置桥接插件到 ~/.dsh/profiles，"
+            "关闭时自动卸载；找不到 pnpm 时可在此填写 pnpm.cmd / pnpm.exe / pnpm.cjs 的完整路径。")));
         linkForm->addRow(makeHint(QStringLiteral(
             "只读监听本地 JSONL 事件文件（不访问外网）：DSH 读取旧版桥接插件写的 "
             "%1/dsh*.jsonl；桌宠按事件切换状态并弹对应台词气泡（思考中 / 开始干活 / "
@@ -2542,6 +2550,14 @@ Config SettingsDialog::festivalPreviewConfig() const {
     return cfg;
 }
 
+void SettingsDialog::syncDshBridgeCheck(bool on) {
+    if (m_agentDsh == nullptr)
+        return;
+    m_agentDsh->blockSignals(true);
+    m_agentDsh->setChecked(on);
+    m_agentDsh->blockSignals(false);
+}
+
 void SettingsDialog::updateChatBgRows() {
     if (m_chatBgSelect == nullptr)
         return;
@@ -2648,6 +2664,7 @@ void SettingsDialog::accept() {
             enabledFeatures.append(it.key());
     }
     out.featureActivation = featureactivation::makeActivationBlock(enabledFeatures);
+    out.pnpmBin = m_pnpmBin->text().trimmed();
     out.edgeProbeEnabled = m_edgeProbe->isChecked();
     out.character = m_character->currentData().toString();
     out.clickSoundEnabled = m_clickSoundEnabled->isChecked();
@@ -2832,7 +2849,12 @@ void SettingsDialog::accept() {
     // Claude hooks 写入外部配置前必须弹窗征得同意，拒绝/失败则回滚开关。
     {
         QJsonObject link = m_base.agentLink;
-        link.insert(QStringLiteral("dsh"), m_agentDsh->isChecked());
+        const bool wasDsh = agentlink::agentLinkFlag(m_base.agentLink, QStringLiteral("dsh"));
+        const bool nowDsh = m_agentDsh->isChecked();
+        link.insert(QStringLiteral("dsh"), nowDsh);
+        // 授权 + 后台安装/卸载由控制器执行；拒绝/失败会回滚此项（M4-T57）。
+        if (wasDsh != nowDsh)
+            emit dshBridgeToggleRequested(nowDsh);
         link.insert(QStringLiteral("claude"), m_agentClaude->isChecked());
         link.insert(QStringLiteral("cursor"), m_agentCursor->isChecked());
         link.insert(QStringLiteral("opencode"), m_agentOpenCode->isChecked());

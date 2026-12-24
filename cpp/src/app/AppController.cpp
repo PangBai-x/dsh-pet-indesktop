@@ -76,6 +76,7 @@
 #include "ui/ChatWindow.h"
 #include "ui/NetworkInfoDialog.h"
 #include "core/ScreenAskSession.h"
+#include "core/DshBridge.h"
 #include "ui/ScreenAskDialog.h"
 #include "core/ChatBackground.h"
 #include "core/SelfTalkVoice.h"
@@ -777,6 +778,25 @@ bool AppController::start() {
             &AppController::onAgentStateChanged);
     applyAgentLinkConfig();
 
+    // DSH 桥接 link 自检（M4-T57，旧版 schedule_link_refresh_check）：
+    // 仅在已开启联动且 link 陈旧（换构建目录/插件版本更新）时后台刷新，绝不新建安装。
+    if (agentlink::agentLinkFlag(m_config.config().agentLink, QStringLiteral("dsh"))) {
+        QPointer<AppController> self = this;
+        const QString pluginDir = dshbridge::bundledPluginDir(executableDir());
+        const QString home = dshbridge::dshHome();
+        const QString pnpmBin = m_config.config().pnpmBin;
+        QThreadPool::globalInstance()->start([self, pluginDir, home, pnpmBin]() {
+            const QStringList refreshed =
+                dshbridge::refreshStaleLinks(pluginDir, home, pnpmBin);
+            if (!refreshed.isEmpty())
+                QMetaObject::invokeMethod(qApp, [self, refreshed]() {
+                    if (self != nullptr)
+                        qInfo().noquote() << "DSH 桥接 link 已刷新："
+                                          << refreshed.join(QStringLiteral("、"));
+                });
+        });
+    }
+
     // 自动更新（M4-T10-8 / M4-T41）：托盘手动检查入口 + 设置「在线更新」页
     // （检查更新 / 下载并安装 / 打开下载页 / 进度条）；启动 15s 后开关开着才自动查。
     m_updater = new Updater(this);
@@ -983,6 +1003,11 @@ bool AppController::start() {
                     } else if (!agentlink::ClaudeHooks::uninstallHooks()) {
                         qWarning().noquote() << "Claude hooks 卸载未完全成功";
                     }
+                }
+                // DSH 联动需一键安装/卸载桥接插件，走统一授权 + 后台流程（M4-T57）。
+                if (key == QLatin1String("dsh")) {
+                    onDshBridgeToggle(on);
+                    return;
                 }
                 QJsonObject link = m_config.config().agentLink;
                 link.insert(key, on);
@@ -1275,6 +1300,8 @@ void AppController::openSettings() {
     m_settings->setConfigFilePath(m_config.filePath());
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
     connect(m_settings, &SettingsDialog::settingsApplied, this, &AppController::applySettings);
+    connect(m_settings, &SettingsDialog::dshBridgeToggleRequested, this,
+            &AppController::onDshBridgeToggle);
     // 重置/导入已由设置窗直接写盘（M4-T36）：重新加载并全链应用，避免控件旧值回写。
     connect(m_settings, &SettingsDialog::externalConfigWritten, this, [this]() {
         if (!m_config.load())
@@ -3336,6 +3363,76 @@ void AppController::onChatMicToggle() {
     }
     if (m_chat != nullptr)
         m_chat->setRecording(true);
+}
+
+void AppController::onDshBridgeToggle(bool on) {
+    const Config &cfg = m_config.config();
+    const QString pluginDir = dshbridge::bundledPluginDir(executableDir());
+    const QString home = dshbridge::dshHome();
+    const QString pnpmBin = cfg.pnpmBin;
+    if (on) {
+        const auto answer = QMessageBox::question(
+            m_window, QStringLiteral("开启 DSH 联动"),
+            QStringLiteral("开启联动需要向 DeepSeek Harness 安装一个桥接小插件\n"
+                           "（把 DSH 的运行状态写到本地文件给桌宠读，仅本地、无网络）。\n\n"
+                           "是否允许一键安装？（关闭联动时会自动卸载）"));
+        if (answer != QMessageBox::Yes) {
+            rollbackDshBridgeConfig(false);
+            return;
+        }
+    }
+    showBubbleFor(on ? QStringLiteral("正在安装 DSH 桥接插件…")
+                     : QStringLiteral("正在卸载 DSH 桥接插件…"), 4000);
+    QPointer<AppController> self = this;
+    QThreadPool::globalInstance()->start([self, on, pluginDir, home, pnpmBin]() {
+        dshbridge::Result result;
+        if (on)
+            result = dshbridge::installBridge(pluginDir, home, pnpmBin);
+        else
+            result = dshbridge::uninstallBridge(home, pnpmBin);
+        QMetaObject::invokeMethod(qApp, [self, on, result]() {
+            if (self != nullptr)
+                self->applyDshBridgeResult(on, result);
+        });
+    });
+}
+
+void AppController::applyDshBridgeResult(bool enabling, const dshbridge::Result &result) {
+    if (result.ok) {
+        QJsonObject link = m_config.config().agentLink;
+        link.insert(QStringLiteral("dsh"), enabling);
+        Config next = m_config.config();
+        next.agentLink = agentlink::cleanAgentLink(link);
+        m_config.config() = next;
+        if (!m_config.save())
+            qWarning().noquote() << "DSH 联动配置落盘失败：" << m_config.lastError();
+        applySettings(next);
+        if (m_settings != nullptr)
+            m_settings->syncDshBridgeCheck(enabling);
+        showBubbleFor(enabling ? QStringLiteral("DSH 桥接插件已装好，联动开启～")
+                               : QStringLiteral("DSH 桥接插件已卸载"),
+                      4000);
+    } else {
+        qWarning().noquote() << "DSH 桥接插件操作失败：" << result.message;
+        showBubbleFor(QStringLiteral("DSH 桥接插件%1失败：%2")
+                          .arg(enabling ? QStringLiteral("安装") : QStringLiteral("卸载"))
+                          .arg(result.message),
+                      6000);
+        rollbackDshBridgeConfig(!enabling);
+    }
+}
+
+void AppController::rollbackDshBridgeConfig(bool wanted) {
+    QJsonObject link = m_config.config().agentLink;
+    link.insert(QStringLiteral("dsh"), wanted);
+    Config next = m_config.config();
+    next.agentLink = agentlink::cleanAgentLink(link);
+    m_config.config() = next;
+    if (!m_config.save())
+        qWarning().noquote() << "DSH 联动回滚落盘失败：" << m_config.lastError();
+    if (m_settings != nullptr)
+        m_settings->syncDshBridgeCheck(wanted);
+    applySettings(next);
 }
 
 }  // namespace pet

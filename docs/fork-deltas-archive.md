@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 316 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 317 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -329,6 +329,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T54——截图问答浮窗（4.4.149） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.149 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T55——对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.150 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T56——气泡方案预设（4.4.151） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.151 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T57——DSH 桥接插件一键安装 / 卸载（4.4.152） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.152 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2536,6 +2537,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`core/Config` + `ui/SettingsDialog`**：`selfTalkBubbleStyle`（键 `self_talk_bubble_style`，默认 `classic_top`）toJson/fromJson + 旧版导入白名单；「显示」卡新增「气泡方案」下拉，保存即时生效。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **89/9/12/11/13/16/12/15/21/9/11** 全绿（core 88→89，新增 `bubbleStylePresetsAndConfig`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.51-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.150`→`4.4.151`（C++ `0.15.51`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.151。**已知限制**：吐气水泡为近似有机椭圆轮廓而非旧版贝塞尔路径；多屏边缘位置按主屏候选夹回；真机观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T57——DSH 桥接插件一键安装 / 卸载（4.4.152）**。用户口径：「继续」（差距清单第 4 项）。对齐旧版 `pet/agent_link/__init__.py` 的 `DshMonitor.install_bridge` / `uninstall_bridge` / `_find_pnpm_cli` / `AgentLinkManager.set_enabled`、`pet/config.py`（`pnpm_bin`）。
+
+- **`core/DshBridge.{h,cpp}`**：`kPluginName="@dsh-pet/bridge"`、`dshHome()`（`DSH_HOME` 或 `~/.dsh`）、`realProfiles()`（含 desktop）、`ensureProfile()` 三件套（默认 web bundles + cordis.patch.yml + pnpm-workspace.yaml）、`manifestHasPlugin` / `manifestSetBundle` / `manifestRemovePlugin`；`resolvePnpmCommand` 按 `config.pnpm_bin` → `DSH_PNPM_BIN` → PATH 与常见版本管理器根目录自动发现，JS CLI 自动拼 `node`、`.cmd/.bat` 走 `cmd.exe /c`；`installBridge` 逐 profile `pnpm add <插件目录>` 并维护 `dsh.profile.bundles`（失败不回滚已成功项）；`uninstallBridge` 走 `pnpm remove`，无 pnpm 时备份 `package.json.bak-*` 后纯 JSON 删依赖与 bundles 并尽力摘 junction 链接；`staleLinks` / `refreshStaleLinks` 只刷新已装插件的陈旧 link（失效路径也识别，绝不替用户新装）。
+- **配置与打包**：`pnpmBin`（旧版键 `pnpm_bin`，默认空）toJson/fromJson + 旧版导入白名单；`package_windows.py` 随包复制 `integrations/dsh-pet-bridge`（70 KB），`bundledPluginDir` 从 exe 旁/仓库根定位。
+- **授权与接线**：右键「Agent 联动」与设置页 `dsh` 开关统一走 `AppController::onDshBridgeToggle`：开启时弹旧版原文授权窗，同意后后台线程安装，成功才启用联动并气泡告知，拒绝/失败回滚勾选态；关闭时后台卸载；启动若已开联动则后台 `refreshStaleLinks` 自检。设置「Agent 联动」卡新增「pnpm 入口（手动指定）」输入框（`syncDshBridgeCheck` 同步异步勾选态）。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **90/9/12/11/13/16/12/15/21/9/11** 全绿（core 89→90，新增 `dshBridgeInstallAndUninstall`）；deploy 自检 **99 PASS** + 桥接插件随包；安装包 `whale-pet-cpp-0.15.52-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.151`→`4.4.152`（C++ `0.15.52`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.152。**已知限制**：未移植旧版 `_repair_missing_dependency_specs` 自动修正坏依赖路径（pnpm 失败时只回传输出诊断，不自动改用户 package.json）；多开实例共享插件卸载检测未做；真机 DSH 联动端到端未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

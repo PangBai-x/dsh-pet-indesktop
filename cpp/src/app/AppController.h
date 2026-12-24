@@ -11,6 +11,7 @@
 #include <QPoint>
 
 #include "core/Config.h"
+#include "core/DshBridge.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
 #include "core/FullscreenPolicy.h"
@@ -206,6 +207,10 @@ private:
                        const QRect &anchorGlobal);
     /// 对话窗输入栏麦克风切换（M4-T55）：录音→STT→转写进输入框（不自动发送）。
     void onChatMicToggle();
+    /// DSH 桥接插件开关（M4-T57）：授权后后台安装/卸载，结果回 GUI 线程落盘。
+    void onDshBridgeToggle(bool on);
+    void applyDshBridgeResult(bool enabling, const dshbridge::Result &result);
+    void rollbackDshBridgeConfig(bool wanted);
 
     QStringList m_selfTalkPrecacheQueue;
     LaunchPaths m_paths;

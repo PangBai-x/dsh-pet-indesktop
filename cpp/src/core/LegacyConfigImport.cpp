@@ -92,6 +92,7 @@ QStringList knownKeys() {
         QStringLiteral("chat_always_on_top"),
         QStringLiteral("chat_follow_pet"),
         QStringLiteral("self_talk_bubble_style"),
+        QStringLiteral("pnpm_bin"),
         QStringLiteral("feature_activation"),
         QStringLiteral("network_info_menu_enabled"),
         QStringLiteral("character_profiles"),

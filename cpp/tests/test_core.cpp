@@ -63,6 +63,7 @@
 #include "core/FeatureActivation.h"
 #include "core/ScreenAskSession.h"
 #include "core/BubbleStyle.h"
+#include "core/DshBridge.h"
 #include "core/NetworkInfo.h"
 #include "core/Config.h"
 #include "core/EdgeProbe.h"
@@ -330,6 +331,7 @@ private slots:
     void screenAskDialogAndSession();
     void chatWindowPinFollowMicAndRetry();
     void bubbleStylePresetsAndConfig();
+    void dshBridgeInstallAndUninstall();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1247,7 +1249,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.51"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.52"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7564,6 +7566,179 @@ void TestCore::bubbleStylePresetsAndConfig() {
     dialog.accept();
     QVERIFY(applied);
     QCOMPARE(captured.selfTalkBubbleStyle, QStringLiteral("soft_blue_top"));
+}
+
+void TestCore::dshBridgeInstallAndUninstall() {
+    using namespace pet;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString home = dir.filePath(QStringLiteral(".dsh"));
+    const QString pluginDir = dir.filePath(QStringLiteral("integrations/dsh-pet-bridge"));
+    QVERIFY(QDir().mkpath(pluginDir));
+    QFile pluginPkg(QDir(pluginDir).filePath(QStringLiteral("package.json")));
+    QVERIFY(pluginPkg.open(QIODevice::WriteOnly));
+    pluginPkg.write(R"({"name":"@dsh-pet/bridge","version":"0.3.0"})");
+    pluginPkg.close();
+
+    // 1) 纯逻辑：realProfiles / ensureProfile / manifest
+    QVERIFY(dshbridge::realProfiles(home).isEmpty());
+    QVERIFY(dshbridge::ensureProfile(QDir(home).filePath(QStringLiteral("profiles/web"))));
+    const QString web = QDir(home).filePath(QStringLiteral("profiles/web"));
+    QVERIFY(QFileInfo::exists(QDir(web).filePath(QStringLiteral("package.json"))));
+    QVERIFY(QFileInfo::exists(QDir(web).filePath(QStringLiteral("cordis.patch.yml"))));
+    QVERIFY(QFileInfo::exists(QDir(web).filePath(QStringLiteral("pnpm-workspace.yaml"))));
+    QCOMPARE(dshbridge::realProfiles(home).size(), 1);
+    QVERIFY(dshbridge::ensureProfile(web));  // 幂等
+
+    QJsonObject pkg;
+    pkg.insert(QStringLiteral("dependencies"), QJsonObject());
+    QVERIFY(!dshbridge::manifestHasPlugin(pkg));
+    bool changed = false;
+    const QJsonObject withBundle = dshbridge::manifestSetBundle(pkg, true, &changed);
+    QVERIFY(changed);
+    QCOMPARE(withBundle.value(QStringLiteral("dsh")).toObject()
+                 .value(QStringLiteral("profile")).toObject()
+                 .value(QStringLiteral("bundles")).toArray().size(), 1);
+    QVERIFY(!dshbridge::manifestSetBundle(withBundle, true, &changed).isEmpty());
+    QVERIFY(!changed);
+    QJsonObject withDep = withBundle;
+    QJsonObject deps = withDep.value(QStringLiteral("dependencies")).toObject();
+    deps.insert(QString::fromLatin1(dshbridge::kPluginName),
+                QStringLiteral("link:") + pluginDir);
+    withDep.insert(QStringLiteral("dependencies"), deps);
+    QVERIFY(dshbridge::manifestHasPlugin(withDep));
+    const QJsonObject cleaned = dshbridge::manifestRemovePlugin(withDep, &changed);
+    QVERIFY(changed);
+    QVERIFY(!dshbridge::manifestHasPlugin(cleaned));
+    QCOMPARE(cleaned.value(QStringLiteral("dsh")).toObject()
+                 .value(QStringLiteral("profile")).toObject()
+                 .value(QStringLiteral("bundles")).toArray().size(), 0);
+
+    // 2) pnpm 解析：手动指定JS入口自动拼 node；无有效提示
+    QString err;
+    QVERIFY(dshbridge::resolvePnpmCommand(QString(), &err).isEmpty() || err.isEmpty());
+    const QString pnpmCli = dir.filePath(QStringLiteral("pnpm/bin/pnpm.cjs"));
+    QVERIFY(QDir().mkpath(QFileInfo(pnpmCli).absolutePath()));
+    QFile cli(pnpmCli);
+    QVERIFY(cli.open(QIODevice::WriteOnly));
+    cli.write("// pnpm");
+    cli.close();
+    const QStringList nodeCmd = dshbridge::resolvePnpmCommand(pnpmCli, &err);
+    QVERIFY(!nodeCmd.isEmpty());
+    QVERIFY(nodeCmd.last().endsWith(QStringLiteral("pnpm.cjs")));
+
+    // 3) 注入 Runner 模拟 pnpm add/remove（不依赖真实 pnpm/node）
+    auto fakeRunner = [](const QString &program, const QStringList &args,
+                         const QString &workDir, QString *output) -> int {
+        Q_UNUSED(program);
+        const QString op = args.value(args.size() - 2);
+        const QString manifest = QDir(workDir).filePath(QStringLiteral("package.json"));
+        QFile file(manifest);
+        if (!file.open(QIODevice::ReadOnly)) {
+            if (output) *output = QStringLiteral("manifest missing");
+            return 1;
+        }
+        QJsonParseError perr{};
+        QJsonObject pkg = QJsonDocument::fromJson(file.readAll(), &perr).object();
+        file.close();
+        QJsonObject deps = pkg.value(QStringLiteral("dependencies")).toObject();
+        if (op == QLatin1String("add") && args.size() >= 2) {
+            deps.insert(QString::fromLatin1(dshbridge::kPluginName),
+                        QStringLiteral("link:") + args.last());
+        } else if (op == QLatin1String("remove")) {
+            deps.remove(QString::fromLatin1(dshbridge::kPluginName));
+        } else {
+            return 1;
+        }
+        pkg.insert(QStringLiteral("dependencies"), deps);
+        QSaveFile out(manifest);
+        if (!out.open(QIODevice::WriteOnly)) return 1;
+        out.write(QJsonDocument(pkg).toJson(QJsonDocument::Indented));
+        return out.commit() ? 0 : 1;
+    };
+    // 再建一个 desktop profile
+    QVERIFY(dshbridge::ensureProfile(QDir(home).filePath(QStringLiteral("profiles/desktop"))));
+    const dshbridge::Runner runner = fakeRunner;
+    const dshbridge::Result installed = dshbridge::installBridge(pluginDir, home, pnpmCli, runner);
+    QVERIFY2(installed.ok, qPrintable(installed.message));
+    QVERIFY(installed.message.contains(QStringLiteral("2 个 dsh 实例")));
+    for (const QString &profile : dshbridge::realProfiles(home)) {
+        QFile file(QDir(profile).filePath(QStringLiteral("package.json")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject manifestPkg = QJsonDocument::fromJson(file.readAll()).object();
+        QVERIFY(dshbridge::manifestHasPlugin(manifestPkg));
+        QCOMPARE(manifestPkg.value(QStringLiteral("dsh")).toObject()
+                     .value(QStringLiteral("profile")).toObject()
+                     .value(QStringLiteral("bundles")).toArray().at(0).toString(),
+                 QString::fromLatin1(dshbridge::kPluginName));
+    }
+    QVERIFY(dshbridge::staleLinks(pluginDir, home).isEmpty());
+
+    // 4) 陈旧 link 检测与刷新
+    {
+        const QString manifest = QDir(web).filePath(QStringLiteral("package.json"));
+        QFile file(manifest);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject manifestPkg = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonObject manifestDeps = manifestPkg.value(QStringLiteral("dependencies")).toObject();
+        manifestDeps.insert(QString::fromLatin1(dshbridge::kPluginName),
+                    QStringLiteral("link:") + dir.filePath(QStringLiteral("old-build")));
+        manifestPkg.insert(QStringLiteral("dependencies"), manifestDeps);
+        QSaveFile out(manifest);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write(QJsonDocument(manifestPkg).toJson(QJsonDocument::Indented));
+        QVERIFY(out.commit());
+        QCOMPARE(dshbridge::staleLinks(pluginDir, home), (QStringList{QStringLiteral("web")}));
+        QCOMPARE(dshbridge::refreshStaleLinks(pluginDir, home, pnpmCli, runner),
+                 (QStringList{QStringLiteral("web")}));
+        QVERIFY(dshbridge::staleLinks(pluginDir, home).isEmpty());
+    }
+
+    // 5) 纯 JSON 卸载（无 pnpm 路径）：备份 + 清依赖/bundles + 幂等
+    const dshbridge::Result removed = dshbridge::uninstallBridge(home, QString(), runner, true);
+    QVERIFY(removed.ok);
+    for (const QString &profile : dshbridge::realProfiles(home)) {
+        QFile file(QDir(profile).filePath(QStringLiteral("package.json")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject manifestPkg = QJsonDocument::fromJson(file.readAll()).object();
+        QVERIFY(!dshbridge::manifestHasPlugin(manifestPkg));
+        QCOMPARE(manifestPkg.value(QStringLiteral("dsh")).toObject()
+                     .value(QStringLiteral("profile")).toObject()
+                     .value(QStringLiteral("bundles")).toArray().size(), 0);
+        QVERIFY(!QDir(profile).entryList({QStringLiteral("package.json.bak-*")},
+                                         QDir::Files).isEmpty());
+    }
+    QVERIFY(dshbridge::uninstallBridge(home, QString(), runner, true).ok);  // 幂等
+
+    // 6) Config + 导入白名单 + 设置页 pnpm 输入框
+    Config cfg;
+    QVERIFY(cfg.pnpmBin.isEmpty());
+    cfg.pnpmBin = pnpmCli;
+    QCOMPARE(Config::fromJson(cfg.toJson()).pnpmBin, pnpmCli);
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("pnpm_bin"), pnpmCli);
+    int imported = 0, ignored = 0;
+    QCOMPARE(pet::legacy::importConfig(legacy, &imported, &ignored).pnpmBin, pnpmCli);
+    QCOMPARE(imported, 1);
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT))
+                               .filePath(QStringLiteral("assets"));
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          assets, cfg);
+    auto *edit = dialog.findChild<QLineEdit *>(QStringLiteral("pnpmBinEdit"));
+    QVERIFY(edit != nullptr);
+    QCOMPARE(edit->text(), pnpmCli);
+    edit->setText(QStringLiteral(""));
+    Config captured;
+    bool applied = false;
+    QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                     [&](const Config &c) { captured = c; applied = true; });
+    dialog.accept();
+    QVERIFY(applied);
+    QVERIFY(captured.pnpmBin.isEmpty());
+    dialog.syncDshBridgeCheck(true);
+    auto *dshCheck = dialog.findChild<QCheckBox *>(QStringLiteral("agentDshCheck"));
+    QVERIFY(dshCheck != nullptr && dshCheck->isChecked());
 }
 
 QTEST_MAIN(TestCore)

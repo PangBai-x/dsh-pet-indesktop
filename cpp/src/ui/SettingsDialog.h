@@ -45,6 +45,8 @@ public:
                    QWidget *parent = nullptr);
     /// 设置文件路径（M4-T36 重置/导入导出直接写盘；空则禁用这些命令）。
     void setConfigFilePath(const QString &path) { m_configFilePath = path; }
+    /// 异步安装/卸载结果回来后同步勾选态（不触发信号）。
+    void syncDshBridgeCheck(bool on);
     /// 在线角色包页刷新（M4-T46）：打开/切换角色后同步「已安装」列表与指针徽标。
     void refreshPacks();
 
@@ -68,6 +70,8 @@ signals:
     /// 节日设置「立即试听」（M4-T30）：携带界面当前（未保存）节日配置，
     /// 控制器据此立即演示一次提醒（气泡 + 可选朗读/动画），不写调度状态。
     void festivalPreviewRequested(const Config &cfg);
+    /// DSH 联动开关保存后触发授权与后台安装/卸载（M4-T57）。
+    void dshBridgeToggleRequested(bool on);
     /// 报时「立即试听」（M4-T47）：携带界面当前（未保存）报时配置，立即播报一句。
     void chimePreviewRequested(const Config &cfg);
     /// 重置/导入已直接写盘（M4-T36）：控制器应重新加载配置并应用，且不要再回写控件值。
@@ -144,6 +148,7 @@ private:
     QPlainTextEdit *m_dialoguePhrasesEdit = nullptr;
     QString m_dialoguePhrasesInitial;
     QCheckBox *m_agentDsh = nullptr;
+    QLineEdit *m_pnpmBin = nullptr;
     QCheckBox *m_agentClaude = nullptr;
     QCheckBox *m_agentCursor = nullptr;
     QCheckBox *m_agentOpenCode = nullptr;

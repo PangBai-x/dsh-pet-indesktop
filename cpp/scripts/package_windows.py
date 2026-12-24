@@ -181,6 +181,14 @@ def step_assets() -> None:
     sounds = REPO_ROOT / "assets" / "sounds"
     if sounds.is_dir():
         shutil.copytree(sounds, assets_root / "sounds")
+    # DSH 桥接插件（M4-T57：开启联动时一键安装到 ~/.dsh/profiles，70KB）。
+    bridge_src = REPO_ROOT / "integrations" / "dsh-pet-bridge"
+    if bridge_src.is_dir():
+        bridge_dst = DEPLOY / "integrations" / "dsh-pet-bridge"
+        if bridge_dst.exists():
+            shutil.rmtree(bridge_dst)
+        shutil.copytree(bridge_src, bridge_dst)
+        print("[package] DSH 桥接插件随包：integrations/dsh-pet-bridge")
     # 对话窗内置背景壁纸（M4-T32：builtin:* 主题从 assets/chat/<file> 读取）。
     chat_assets = REPO_ROOT / "assets" / "chat"
     if chat_assets.is_dir():
