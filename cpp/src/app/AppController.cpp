@@ -217,6 +217,32 @@ bool AppController::start() {
         m_networkInfoDialog->raise();
         m_networkInfoDialog->activateWindow();
     });
+    connect(m_window, &PetWindow::moved, this, [this](const QPoint &pos) {
+        if (m_chat != nullptr)
+            m_chat->setPetGlobalPos(pos);
+    });
+    connect(m_chat, &ChatWindow::pinToggled, this, [this](bool on) {
+        Config next = m_config.config();
+        next.chatAlwaysOnTop = on;
+        m_config.config() = next;
+        if (!m_config.save())
+            qWarning().noquote() << "对话窗置顶配置落盘失败：" << m_config.lastError();
+    });
+    connect(m_chat, &ChatWindow::followToggled, this, [this](bool on) {
+        Config next = m_config.config();
+        next.chatFollowPet = on;
+        m_config.config() = next;
+        if (!m_config.save())
+            qWarning().noquote() << "对话窗跟随配置落盘失败：" << m_config.lastError();
+        if (m_window != nullptr)
+            m_chat->setPetGlobalPos(m_window->frameGeometry().topLeft());
+    });
+    connect(m_chat, &ChatWindow::micToggleRequested, this,
+            &AppController::onChatMicToggle);
+    connect(m_chat, &ChatWindow::retryRequested, this, [this]() {
+        if (!m_lastChatText.isEmpty() || !m_lastChatImages.isEmpty())
+            onChatSend(m_lastChatText, m_lastChatImages, false);
+    });
     connect(m_window, &PetWindow::chatRequested, this, &AppController::openChat);
     connect(m_window, &PetWindow::quickChatRequested, this, &AppController::openQuickChat);
     connect(m_window, &PetWindow::filesDropped, this, &AppController::onFilesDropped);
@@ -228,6 +254,8 @@ bool AppController::start() {
     m_dsh = new DshClient(this);
     m_dsh->setConnection(dshConnection());
     m_chat = new ChatWindow(currentTheme());
+    m_chat->setWindowPinned(m_config.config().chatAlwaysOnTop);
+    m_chat->setFollowPet(m_config.config().chatFollowPet);
     applyChatAppearance();
     refreshChatConnection();
     connect(m_chat, &ChatWindow::sendRequested, this,
@@ -1448,6 +1476,10 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
         return;
     if (content.isEmpty())
         content = QStringLiteral("请看看这张图片。");
+    if (!fromQuickChat) {
+        m_lastChatText = text.trimmed();
+        m_lastChatImages = images;
+    }
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
         m_chat->showError(dshNotEnabledMessage());
@@ -1835,6 +1867,10 @@ void AppController::applySettings(const Config &cfg) {
     if (m_quickChat != nullptr)
         m_quickChat->applyTheme(currentTheme());
     applyChatAppearance();
+    if (m_chat != nullptr) {
+        m_chat->setWindowPinned(next.chatAlwaysOnTop);
+        m_chat->setFollowPet(next.chatFollowPet);
+    }
     startSelfTalkPrecache(QStringLiteral("设置保存后"));
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
@@ -2343,7 +2379,10 @@ void AppController::startRecording() {
         m_voice->stop();
     if (m_chat != nullptr)
         m_chat->setReadingState(false);
-    showBubble(QStringLiteral("正在录音…再按录音键取消 / 按发送键结束并发送"), true);
+    showBubble(m_chatMicDictation
+                   ? QStringLiteral("正在录音…点麦克风结束并转写，✕ 取消")
+                   : QStringLiteral("正在录音…再按录音键取消 / 按发送键结束并发送"),
+               true);
     m_recordTimer->start(qRound(voiceinput::kMaxRecordSeconds * 1000.0));
     qInfo() << "语音输入：开始录音";
 }
@@ -2354,6 +2393,9 @@ void AppController::cancelRecording() {
     if (m_audioIn != nullptr)
         m_audioIn->cancel();
     m_recording = false;
+    m_chatMicDictation = false;
+    if (m_chat != nullptr)
+        m_chat->setRecording(false);
     m_voiceState.reset(QStringLiteral("idle"));
     releaseBubbleHold();
     showBubble(QStringLiteral("已取消录音（录音已丢弃）"));
@@ -2365,6 +2407,9 @@ void AppController::onRecordLimit() {
         return;
     m_audioIn->cancel();
     m_recording = false;
+    m_chatMicDictation = false;
+    if (m_chat != nullptr)
+        m_chat->setRecording(false);
     m_voiceState.reset(QStringLiteral("idle"));
     releaseBubbleHold();
     showBubble(QStringLiteral("⏱ 已到录音上限（%1 秒），本次录音已取消丢弃")
@@ -2379,6 +2424,9 @@ void AppController::onVoiceSend(bool capture) {
         QString error;
         const QByteArray wav = m_audioIn != nullptr ? m_audioIn->stop(&error) : QByteArray();
         m_recording = false;
+        m_chatMicDictation = false;
+        if (m_chat != nullptr)
+            m_chat->setRecording(false, true);
         releaseBubbleHold();
         if (!error.isEmpty() || wav.isEmpty()) {
             m_voiceState.reset(QStringLiteral("idle"));
@@ -2441,6 +2489,16 @@ void AppController::startVoiceTranscribe() {
 
 void AppController::onTranscribed(const QString &text) {
     releaseBubbleHold();
+    if (m_chatMicDictation) {
+        m_chatMicDictation = false;
+        m_voiceState.reset(QStringLiteral("idle"));
+        if (m_chat != nullptr) {
+            m_chat->setRecording(false);
+            m_chat->restoreInput(text.trimmed());
+        }
+        qInfo() << "对话窗语音转写：已填入输入框（不自动发送）";
+        return;
+    }
     QList<dsh::ImageAttachment> images;
     if (m_pendingCapture) {
         QString error;
@@ -2460,6 +2518,9 @@ void AppController::onTranscribed(const QString &text) {
 
 void AppController::onTranscriptionFailed(const QString &message) {
     releaseBubbleHold();
+    m_chatMicDictation = false;
+    if (m_chat != nullptr)
+        m_chat->setRecording(false);
     m_voiceState.failSend();
     showBubble(QStringLiteral("语音识别失败：%1（已保留录音，可再按发送键重试）").arg(message));
     qWarning().noquote() << "语音识别失败：" << message;
@@ -3258,6 +3319,23 @@ void AppController::openScreenAsk(const QImage &image, const QString &contextTex
                              .arg(image.width())
                              .arg(image.height())
                              .arg(contextText.size());
+}
+
+void AppController::onChatMicToggle() {
+    if (m_recording) {
+        onVoiceSend(false);
+        return;
+    }
+    m_chatMicDictation = true;
+    startRecording();
+    if (!m_recording) {
+        m_chatMicDictation = false;
+        if (m_chat != nullptr)
+            m_chat->setRecording(false);
+        return;
+    }
+    if (m_chat != nullptr)
+        m_chat->setRecording(true);
 }
 
 }  // namespace pet

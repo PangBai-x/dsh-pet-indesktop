@@ -218,6 +218,11 @@ struct Config {
     QMap<QString, QRectF> chatBgCrops;
     /// 助手回复朗读（旧版 config.json `chat_reply_voice_enabled`，默认 false=主动打扰型默认关）。
     bool chatReplyVoiceEnabled = false;
+
+    /// 对话窗「置顶」工具按钮（旧版 `chat_always_on_top`，默认关）。
+    bool chatAlwaysOnTop = false;
+    /// 对话窗「跟随桌宠」工具按钮（旧版 `chat_follow_pet`，默认关）。
+    bool chatFollowPet = false;
     /// 朗读音量（0-100，默认 100；M3b 新增键 `chat_reply_voice_volume`）。
     int chatReplyVoiceVolume = 100;
     /// 本地 edge 兜底（M3b-2）：音色 / 语速 / 音调（键名沿用旧 Python `voice_chime_*`）。

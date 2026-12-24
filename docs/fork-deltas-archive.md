@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 314 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 315 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -327,6 +327,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T52——network_info 纳入菜单布局编排（4.4.147） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.147 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T53——macOS「显示 Dock 图标」show_dock_icon（4.4.148） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.148 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T54——截图问答浮窗（4.4.149） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.149 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T55——对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.150 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2517,6 +2518,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **「继续提问…」**：`TranslatePanel` 终态新增按钮并发出 `askRequested`；「提取文字」结果对话框新增同名按钮；两者均带当前选区图 + OCR 文字打开问答窗。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **87/9/12/11/13/16/12/15/21/9/11** 全绿（core 86→87，新增 `screenAskDialogAndSession`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.49-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.148`→`4.4.149`（C++ `0.15.48`→`0.15.49`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.149。**已知限制**：C++ 侧复用 DSH `pet-shot` 会话流而非旧版独立同步 POST 通道，因此问答窗与识屏共用同一 DSH 忙锁；未带旧版 DS logo 标题图；真机多轮追问观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T55——对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150）**。用户口径：「逐个开始吧」（差距清单第 2 项；核对旧版后修正：会话新建/置顶/删除/批量管理在 DSH 投影下旧版自身隐藏并提示「会话由 DSH 按档管理」，故本轮只补旧版真实活跃的输入区与窗口行为）。对齐旧版 `pet/chat/widgets.py` 的 `pin_button` / `follow_button` / `voice_button` / `retry_button` 与 `pet/config.py` 的 `chat_always_on_top` / `chat_follow_pet`。
+
+- **`core/Config` + 旧版导入**：新增 `chatAlwaysOnTop` / `chatFollowPet`（旧版键 `chat_always_on_top` / `chat_follow_pet`，默认 false）toJson/fromJson 与 `LegacyConfigImport` 白名单。
+- **`ui/ChatWindow`**：工具行新增可勾选「置顶」「跟随」按钮（`setWindowPinned` 切 `Qt::WindowStaysOnTopHint` 且保留位置/尺寸/可见态，`setFollowPet` + `setPetGlobalPos` 夹回屏幕可用区域）；输入栏新增「麦克风」按钮（`setRecording` 三态文案：麦克风 / 结束录音 / 识别中…）；错误态新增「重试」按钮（`showError` 显示、`setBusy(true)` 隐藏，发 `retryRequested`）；按钮 QSS 主题色 checked / recording 态。
+- **`ui/PetWindow` + `AppController`**：`PetWindow::moved` 信号驱动跟随；置顶/跟随改动即时落盘，`applySettings` 同步；对话窗麦克风走 `onChatMicToggle` 复用全局录音与 STT 通道，`m_chatMicDictation` 使转写结果**只填输入框不自动发送**（对齐旧版 D25）；缓存最近一次 `onChatSend` 文本与图片供「重试」重发。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **88/9/12/11/13/16/12/15/21/9/11** 全绿（core 87→88，新增 `chatWindowPinFollowMicAndRetry`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.50-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.149`→`4.4.150`（C++ `0.15.49`→`0.15.50`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.150。**已知限制**：对话窗麦克风复用全局录音状态机（与全局热键互斥，避免双路抢麦），转写依赖 DSH STT；真机置顶/跟随观感未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

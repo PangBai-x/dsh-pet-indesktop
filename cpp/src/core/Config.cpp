@@ -153,6 +153,8 @@ QJsonObject Config::toJson() const {
                             {QStringLiteral("progress_interval_seconds"),
                              fileInterpretProgressInterval}});
     root.insert(QStringLiteral("chat_reply_voice_enabled"), chatReplyVoiceEnabled);
+    root.insert(QStringLiteral("chat_always_on_top"), chatAlwaysOnTop);
+    root.insert(QStringLiteral("chat_follow_pet"), chatFollowPet);
     // 对话窗背景（M4-T32）：主键沿用旧版肥鱼版 DeepSeek 的 modern_* 前缀。
     root.insert(QStringLiteral("modern_chat_background"), chatBackground);
     root.insert(QStringLiteral("modern_chat_background_opacity"), chatBackgroundOpacity);
@@ -590,6 +592,10 @@ Config Config::fromJson(const QJsonObject &obj) {
     }
     if (obj.value(QStringLiteral("chat_reply_voice_enabled")).isBool())
         cfg.chatReplyVoiceEnabled = obj.value(QStringLiteral("chat_reply_voice_enabled")).toBool();
+    if (obj.value(QStringLiteral("chat_always_on_top")).isBool())
+        cfg.chatAlwaysOnTop = obj.value(QStringLiteral("chat_always_on_top")).toBool();
+    if (obj.value(QStringLiteral("chat_follow_pet")).isBool())
+        cfg.chatFollowPet = obj.value(QStringLiteral("chat_follow_pet")).toBool();
     cfg.chatReplyVoiceVolume =
         qBound(0, intOr(obj.value(QStringLiteral("chat_reply_voice_volume")), 100), 100);
     {

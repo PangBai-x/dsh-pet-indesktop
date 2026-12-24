@@ -12,7 +12,9 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QGuiApplication>
+#include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QScreen>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
@@ -210,7 +212,12 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_stop->setObjectName(QStringLiteral("chatStop"));
     m_stop->setEnabled(false);
     m_stop->setCursor(Qt::PointingHandCursor);
+    m_micButton = new QPushButton(QStringLiteral("麦克风"), composer);
+    m_micButton->setObjectName(QStringLiteral("chatMicButton"));
+    m_micButton->setCursor(Qt::PointingHandCursor);
+    m_micButton->setToolTip(QStringLiteral("录音 → 语音转写进输入框（不会自动发送）"));
     composerLayout->addWidget(m_input, 1);
+    composerLayout->addWidget(m_micButton);
     composerLayout->addWidget(m_send);
     composerLayout->addWidget(m_stop);
     composerAreaLayout->addWidget(composer);
@@ -222,17 +229,32 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_status = new QLabel(QStringLiteral("空闲"), composerArea);
     m_status->setObjectName(QStringLiteral("chatNotice"));
     toolRow->addWidget(m_status, 1);
+    m_retryButton = new QPushButton(QStringLiteral("重试"), composerArea);
+    m_retryButton->setObjectName(QStringLiteral("chatRetryButton"));
+    m_retryButton->setCursor(Qt::PointingHandCursor);
+    m_retryButton->setToolTip(QStringLiteral("重发上一条消息"));
+    m_retryButton->setVisible(false);
     m_pickImage = new QPushButton(QStringLiteral("图片…"), composerArea);
     m_readAloud = new QPushButton(QStringLiteral("朗读"), composerArea);
     m_readAloud->setToolTip(QStringLiteral("朗读最近一条 AI 回复（不受自动朗读开关影响）"));
     m_readAloud->setEnabled(false);
     m_stopRead = new QPushButton(QStringLiteral("停止朗读"), composerArea);
     m_stopRead->setEnabled(false);
+    m_pinButton = new QPushButton(QStringLiteral("置顶"), composerArea);
+    m_pinButton->setObjectName(QStringLiteral("chatPinButton"));
+    m_pinButton->setCheckable(true);
+    m_followButton = new QPushButton(QStringLiteral("跟随"), composerArea);
+    m_followButton->setObjectName(QStringLiteral("chatFollowButton"));
+    m_followButton->setCheckable(true);
+    m_followButton->setToolTip(QStringLiteral("桌宠移动时对话窗跟随到旁边"));
     for (QPushButton *button : {m_pickImage, m_readAloud, m_stopRead})
         button->setObjectName(QStringLiteral("chatToolButton"));
+    toolRow->addWidget(m_retryButton);
     toolRow->addWidget(m_pickImage);
     toolRow->addWidget(m_readAloud);
     toolRow->addWidget(m_stopRead);
+    toolRow->addWidget(m_pinButton);
+    toolRow->addWidget(m_followButton);
     composerAreaLayout->addLayout(toolRow);
     mainLayout->addWidget(composerArea);
 
@@ -259,6 +281,19 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     connect(m_stop, &QPushButton::clicked, this, &ChatWindow::stopRequested);
     connect(m_readAloud, &QPushButton::clicked, this, &ChatWindow::readAloudRequested);
     connect(m_stopRead, &QPushButton::clicked, this, &ChatWindow::stopReadRequested);
+    connect(m_micButton, &QPushButton::clicked, this, &ChatWindow::micToggleRequested);
+    connect(m_retryButton, &QPushButton::clicked, this, [this]() {
+        m_retryButton->hide();
+        emit retryRequested();
+    });
+    connect(m_pinButton, &QPushButton::clicked, this, [this](bool checked) {
+        setWindowPinned(checked);
+        emit pinToggled(checked);
+    });
+    connect(m_followButton, &QPushButton::clicked, this, [this](bool checked) {
+        setFollowPet(checked);
+        emit followToggled(checked);
+    });
     connect(m_pickImage, &QPushButton::clicked, this, [this]() {
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, QStringLiteral("选择图片"),
@@ -1003,6 +1038,71 @@ void ChatWindow::showError(const QString &message) {
     m_streamingText.clear();
     appendNoticeWithColor(QStringLiteral("⚠ ").append(message), QStringLiteral("#cf222e"));
     m_status->setText(QStringLiteral("出错"));
+    if (m_retryButton != nullptr)
+        m_retryButton->setVisible(true);
+}
+
+void ChatWindow::setWindowPinned(bool on) {
+    if (m_pinned == on)
+        return;
+    m_pinned = on;
+    const bool wasVisible = isVisible();
+    const QPoint oldPos = pos();
+    const QSize oldSize = size();
+    Qt::WindowFlags flags = windowFlags();
+    if (on)
+        flags |= Qt::WindowStaysOnTopHint;
+    else
+        flags &= ~Qt::WindowStaysOnTopHint;
+    setWindowFlags(flags);
+    if (m_pinButton != nullptr) {
+        m_pinButton->setChecked(on);
+        m_pinButton->setText(on ? QStringLiteral("已置顶") : QStringLiteral("置顶"));
+    }
+    if (wasVisible) {
+        move(oldPos);
+        resize(oldSize);
+        show();
+    }
+}
+
+void ChatWindow::setFollowPet(bool on) {
+    m_followPet = on;
+    if (m_followButton != nullptr)
+        m_followButton->setChecked(on);
+    updateFollowPosition();
+}
+
+void ChatWindow::setPetGlobalPos(const QPoint &pos) {
+    m_petGlobalPos = pos;
+    m_hasPetPos = true;
+    updateFollowPosition();
+}
+
+void ChatWindow::updateFollowPosition() {
+    if (!m_followPet || !m_hasPetPos)
+        return;
+    QScreen *screen = this->screen() != nullptr ? this->screen()
+                                                : QGuiApplication::primaryScreen();
+    if (screen == nullptr)
+        return;
+    const QRect avail = screen->availableGeometry();
+    const int x = qBound(avail.left(), m_petGlobalPos.x() + 28,
+                         qMax(avail.left(), avail.right() + 1 - width()));
+    const int y = qBound(avail.top(), m_petGlobalPos.y() + 28,
+                         qMax(avail.top(), avail.bottom() + 1 - height()));
+    if (pos() != QPoint(x, y))
+        move(x, y);
+}
+
+void ChatWindow::setRecording(bool recording, bool transcribing) {
+    if (m_micButton == nullptr)
+        return;
+    m_micButton->setText(recording ? QStringLiteral("结束录音")
+                                   : (transcribing ? QStringLiteral("识别中…")
+                                                   : QStringLiteral("麦克风")));
+    m_micButton->setProperty("recording", recording);
+    m_micButton->setEnabled(!transcribing);
 }
 
 void ChatWindow::showStatus(const QString &message) {
@@ -1011,6 +1111,8 @@ void ChatWindow::showStatus(const QString &message) {
 
 void ChatWindow::setBusy(bool busy) {
     m_busy = busy;
+    if (busy && m_retryButton != nullptr)
+        m_retryButton->hide();
     m_stop->setEnabled(busy);
     m_status->setText(busy ? QStringLiteral("正在回复…") : QStringLiteral("空闲"));
     updateComposerLock();
@@ -1025,6 +1127,8 @@ void ChatWindow::updateComposerLock() {
     m_send->setEnabled(enabled);
     m_input->setEnabled(enabled);
     m_pickImage->setEnabled(enabled);
+    if (m_micButton != nullptr && m_micButton->property("recording").toBool() == false)
+        m_micButton->setEnabled(!m_busy);
 }
 
 QString ChatWindow::transcriptPlainText() const {

@@ -152,6 +152,8 @@ signals:
     void hideRequested();
     void quitRequested();
     void settingsRequested();
+    /// 主窗移动（M4-T55：对话窗「跟随桌宠」据此同步位置）。
+    void moved(const QPoint &globalPos);
     /// 右键菜单「网络信息」入口（M4-T37）。
     void networkInfoRequested();
     void chatRequested();

@@ -327,6 +327,7 @@ private slots:
     void settingsSearchAndImportExport();
     void featureActivationAndNetworkInfo();
     void screenAskDialogAndSession();
+    void chatWindowPinFollowMicAndRetry();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1244,7 +1245,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.49"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.50"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7371,6 +7372,116 @@ void TestCore::screenAskDialogAndSession() {
     QVERIFY(!askButton->isHidden());
     askButton->click();
     QVERIFY(asked);
+}
+
+void TestCore::chatWindowPinFollowMicAndRetry() {
+    using namespace pet;
+    // 1) Config 往返 + 旧版导入白名单
+    Config cfg;
+    QVERIFY(!cfg.chatAlwaysOnTop);
+    QVERIFY(!cfg.chatFollowPet);
+    cfg.chatAlwaysOnTop = true;
+    cfg.chatFollowPet = true;
+    const Config round = Config::fromJson(cfg.toJson());
+    QVERIFY(round.chatAlwaysOnTop);
+    QVERIFY(round.chatFollowPet);
+    QJsonObject legacy;
+    legacy.insert(QStringLiteral("chat_always_on_top"), true);
+    legacy.insert(QStringLiteral("chat_follow_pet"), true);
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("chat_always_on_top")));
+    QVERIFY(pet::legacy::knownKeys().contains(QStringLiteral("chat_follow_pet")));
+    int imported = 0, ignored = 0;
+    const Config fromLegacy = pet::legacy::importConfig(legacy, &imported, &ignored);
+    QVERIFY(fromLegacy.chatAlwaysOnTop);
+    QVERIFY(fromLegacy.chatFollowPet);
+    QCOMPARE(imported, 2);
+    QCOMPARE(ignored, 0);
+
+    // 2) 工具按钮：置顶 / 跟随 / 麦克风 / 重试
+    const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+    ChatWindow chat(theme);
+    auto *pin = chat.findChild<QPushButton *>(QStringLiteral("chatPinButton"));
+    auto *follow = chat.findChild<QPushButton *>(QStringLiteral("chatFollowButton"));
+    auto *mic = chat.findChild<QPushButton *>(QStringLiteral("chatMicButton"));
+    auto *retry = chat.findChild<QPushButton *>(QStringLiteral("chatRetryButton"));
+    QVERIFY(pin != nullptr && follow != nullptr && mic != nullptr && retry != nullptr);
+    QVERIFY(!pin->isChecked() && !follow->isChecked());
+    QVERIFY(retry->isHidden());
+
+    int pinCount = 0, followCount = 0, micCount = 0, retryCount = 0;
+    QList<bool> pinValues;
+    QObject::connect(&chat, &ChatWindow::pinToggled, [&](bool on) {
+        ++pinCount;
+        pinValues.append(on);
+    });
+    QObject::connect(&chat, &ChatWindow::followToggled, [&](bool) {
+        ++followCount;
+    });
+    QObject::connect(&chat, &ChatWindow::micToggleRequested, [&]() { ++micCount; });
+    QObject::connect(&chat, &ChatWindow::retryRequested, [&]() { ++retryCount; });
+
+    chat.setWindowPinned(true);   // 程序化切换（无信号）
+    QVERIFY(chat.windowPinned());
+    QVERIFY(chat.windowFlags() & Qt::WindowStaysOnTopHint);
+    QVERIFY(pin->isChecked());
+    chat.setWindowPinned(false);
+    QVERIFY(!chat.windowPinned());
+    pin->click();                 // 勾选 → true
+    QVERIFY(chat.windowPinned());
+    pin->click();                 // 再点 → false
+    QVERIFY(!chat.windowPinned());
+    QCOMPARE(pinValues, (QList<bool>{true, false}));
+
+    chat.resize(320, 240);
+    chat.show();
+    const QPoint petPos(120, 140);
+    chat.setFollowPet(true);
+    chat.setPetGlobalPos(petPos);
+    QVERIFY(chat.followPet());
+    QVERIFY(follow->isChecked());
+    const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+    const int x1 = qBound(avail.left(), petPos.x() + 28,
+                          qMax(avail.left(), avail.right() + 1 - chat.width()));
+    const int y1 = qBound(avail.top(), petPos.y() + 28,
+                          qMax(avail.top(), avail.bottom() + 1 - chat.height()));
+    QCOMPARE(chat.pos(), QPoint(x1, y1));
+    chat.setPetGlobalPos(QPoint(300, 320));
+    const int x2 = qBound(avail.left(), 328,
+                          qMax(avail.left(), avail.right() + 1 - chat.width()));
+    const int y2 = qBound(avail.top(), 348,
+                          qMax(avail.top(), avail.bottom() + 1 - chat.height()));
+    QCOMPARE(chat.pos(), QPoint(x2, y2));
+    chat.setFollowPet(false);
+    follow->click();   // 勾选 → true
+    QVERIFY(chat.followPet());
+    QCOMPARE(followCount, 1);
+
+    mic->click();
+    QCOMPARE(micCount, 1);
+    chat.setRecording(true);
+    QCOMPARE(mic->text(), QStringLiteral("结束录音"));
+    chat.setRecording(false, true);
+    QCOMPARE(mic->text(), QStringLiteral("识别中…"));
+    chat.setRecording(false);
+    QCOMPARE(mic->text(), QStringLiteral("麦克风"));
+
+    chat.showError(QStringLiteral("DSH 还没连上"));
+    QVERIFY(!retry->isHidden());
+    retry->click();
+    QCOMPARE(retryCount, 1);
+    chat.setBusy(true);
+    QVERIFY(retry->isHidden());
+    chat.setBusy(false);
+
+    // 3) PetWindow 移动信号（follow 订阅源）
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT))
+                               .filePath(QStringLiteral("assets"));
+    PetWindow pet(assets);
+    pet.show();
+    QSignalSpy spy(&pet, &PetWindow::moved);
+    pet.move(pet.pos() + QPoint(37, 23));
+    QVERIFY(!spy.isEmpty());
+    QCOMPARE(spy.at(0).at(0).toPoint(), pet.frameGeometry().topLeft());
 }
 
 QTEST_MAIN(TestCore)

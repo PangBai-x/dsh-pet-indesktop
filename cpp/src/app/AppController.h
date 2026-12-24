@@ -204,6 +204,8 @@ private:
     /// 打开截图问答浮窗（M4-T54）：图进输入栏上方，用户打字点「发送」才出网。
     void openScreenAsk(const QImage &image, const QString &contextText,
                        const QRect &anchorGlobal);
+    /// 对话窗输入栏麦克风切换（M4-T55）：录音→STT→转写进输入框（不自动发送）。
+    void onChatMicToggle();
 
     QStringList m_selfTalkPrecacheQueue;
     LaunchPaths m_paths;
@@ -213,6 +215,9 @@ private:
     SettingsDialog *m_settings = nullptr;
     QPointer<NetworkInfoDialog> m_networkInfoDialog;  ///< 网络信息弹窗（M4-T37，非模态单例）
     QPointer<ScreenAskDialog> m_screenAsk;  ///< 截图问答浮窗（M4-T54，复用窗）
+    QString m_lastChatText;  ///< 对话窗最近一次发送（「重试」按钮用）
+    QList<dsh::ImageAttachment> m_lastChatImages;
+    bool m_chatMicDictation = false;  ///< 当前录音来自对话窗麦克风（转写只填输入框）
     bool m_screenAskReply = false;  ///< 当前 DSH 流属于截图问答窗
     int m_screenAskGeneration = 0;  ///< 问答窗会话代号（换图/旧回复丢弃）
     DshClient *m_dsh = nullptr;

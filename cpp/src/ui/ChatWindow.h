@@ -119,6 +119,15 @@ public:
     void setBusy(bool busy);
     bool isBusy() const { return m_busy; }
 
+    // 窗口行为（M4-T55，对齐旧版 chat_always_on_top / chat_follow_pet）。
+    void setWindowPinned(bool on);
+    bool windowPinned() const { return m_pinned; }
+    void setFollowPet(bool on);
+    bool followPet() const { return m_followPet; }
+    void setPetGlobalPos(const QPoint &pos);
+    /// 输入栏麦克风状态（录音中 / 识别中），按钮文案随之切换。
+    void setRecording(bool recording, bool transcribing = false);
+
     // ---- 待发送图片附件（最多 5 张、单张 ≤10 MiB）----
     bool addImageFile(const QString &path, QString *error = nullptr);
     bool addImageData(const QString &name, const QByteArray &bytes, QString *error = nullptr);
@@ -152,6 +161,10 @@ signals:
     void interpretFilesRequested(const QStringList &paths);
     void readAloudRequested();
     void stopReadRequested();
+    void pinToggled(bool on);
+    void followToggled(bool on);
+    void micToggleRequested();
+    void retryRequested();
     /// 4.4.95：侧栏选中变化（控制器据此钉会话并拉 DSH 历史；sessionId 空 = 占位行）。
     void sessionSelected(const QString &entry, const QString &sessionId);
     /// M4-T16 翻页：点击「加载更早的消息」（参数为会话键，控制器据此带 before 拉上一页）。
@@ -220,6 +233,15 @@ private:
     QPushButton *m_readAloud = nullptr;
     QPushButton *m_stopRead = nullptr;
     QLabel *m_status = nullptr;
+    QPushButton *m_micButton = nullptr;
+    QPushButton *m_retryButton = nullptr;
+    QPushButton *m_pinButton = nullptr;
+    QPushButton *m_followButton = nullptr;
+    bool m_pinned = false;
+    bool m_followPet = false;
+    QPoint m_petGlobalPos;
+    bool m_hasPetPos = false;
+    void updateFollowPosition();
 
     QList<dsh::ImageAttachment> m_pendingImages;
     QString m_lastAssistantText;

@@ -2537,6 +2537,7 @@ void PetWindow::moveEvent(QMoveEvent *event) {
     QWidget::moveEvent(event);
     if (m_bubble != nullptr && m_bubble->isVisible())
         m_bubble->moveAnchor(bubbleAnchorGlobal());
+    emit moved(frameGeometry().topLeft());
 }
 
 void PetWindow::closeEvent(QCloseEvent *event) {
