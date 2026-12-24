@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 311 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 312 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -324,6 +324,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T49——动作间隔与闲置省电降帧（4.4.144） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.144 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T50——以管理员权限运行 run_elevated（4.4.145） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.145 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T51——角色显示名别名与「重命名当前角色…」（4.4.146） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.146 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T52——network_info 纳入菜单布局编排（4.4.147） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.147 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2485,6 +2486,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `characterAliasesAndRename`（别名清洗/归一/截断/空名、setAlias、Config 往返、导入白名单、右键子菜单别名项与「重命名当前角色…」信号）；test_core 83→84 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **84/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.46 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.145`→`4.4.146`（C++ `0.15.45`→`0.15.46`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.146。**已知限制**：`QInputDialog` 实际输入交互未自动化（别名清洗与信号链经单测覆盖）；AI 识屏自我识别提示注入别名未逐一核对（旧版 `character_display_name` 注入点）；真机右键/托盘观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T52——network_info 纳入菜单布局编排（4.4.147）**。用户口径：「继续」「请继续完成未完成的任务」（清单第 14 项）。对齐旧版 `pet/context_menus/registry.py`（`"network_info": "网络信息"`）与 `pet/menu_templates/modern-default-v1.json`（`tools_help` 子菜单第 3 项）。
+
+- **现状核对**：C++ `network_info` 此前是 `PetWindow::showContextMenu` 末尾硬编码的单条（受 `networkInfoMenuEnabled` 开关控制），不在 `MenuLayout::registryStorage()`，无法在「设置 → 菜单」布局编辑器编排显隐/顺序/别名/子菜单。
+- **`core/MenuLayout`**：`registryStorage()` 新增 `{network_info, 网络信息, false}`；`defaultNodes()` 的 `tools_help` 子菜单按旧版顺序插在 `check_update` 与 `github_project` 之间。`resolve()` / `editableNodes()` 的 `mergeFutureDefaultActions` 自动把新动作补进老用户覆写布局，无需用户重置。
+- **`ui/PetWindow`**：`showContextMenu` 的 `available` 按 `networkInfoMenuEnabled` 门控移除 `network_info`（旧版 `network_info_menu_enabled`），`buildAction` 增 `network_info` 分支连 `networkInfoRequested`；删除末尾硬编码的「网络信息」动作与分隔线。
+- **测试**：`test_core` 新增 `networkInfoMenuLayout`（注册表/默认标签/默认子菜单位置、老覆写自动补入、开关关闭时过滤、布局编辑器可载入编排）；同步修正 `animationSpeedScaleAndDragSwitches` 中 `tools_help` 子菜单顺序断言以对齐旧版；test_core 84→85 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **85/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.47 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.146`→`4.4.147`（C++ `0.15.46`→`0.15.47`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.147。**已知限制**：真机右键菜单中网络信息弹窗观感与旧版菜单布局交互未人工验收；设置页「窗口与系统」里的 `networkInfoMenuEnabled` 开关与布局编辑器显隐属两层控制（关开关即整条移除，与旧版一致）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

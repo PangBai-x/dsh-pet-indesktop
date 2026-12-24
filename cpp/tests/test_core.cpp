@@ -337,6 +337,7 @@ private slots:
     void animationGapAndIdleLowFps();
     void runElevatedDecisionAndSettings();
     void characterAliasesAndRename();
+    void networkInfoMenuLayout();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1238,7 +1239,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.46"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.47"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3526,10 +3527,11 @@ void TestCore::animationSpeedScaleAndDragSwitches() {
             if (n.id == QLatin1String("size"))
                 idxSize = i;
             if (n.id == QLatin1String("tools_help")) {
-                toolsOk = n.children.size() >= 3 &&
+                toolsOk = n.children.size() >= 4 &&
                           n.children.first().id == QLatin1String("deepseek_web") &&
                           n.children.at(1).id == QLatin1String("check_update") &&
-                          n.children.at(2).id == QLatin1String("github_project");
+                          n.children.at(2).id == QLatin1String("network_info") &&
+                          n.children.at(3).id == QLatin1String("github_project");
             }
         }
         QVERIFY(idxAnim >= 0 && idxChar == idxAnim + 1);
@@ -7144,6 +7146,73 @@ void TestCore::characterAliasesAndRename() {
     QApplication::sendEvent(&window, &event);
     QCOMPARE(renameSpy.count(), 1);
     window.hide();
+}
+
+void TestCore::networkInfoMenuLayout() {
+    using namespace pet;
+    std::function<void(const QList<menulayout::Node> &, QSet<QString> &)> collectIds =
+        [&](const QList<menulayout::Node> &nodes, QSet<QString> &out) {
+            for (const menulayout::Node &n : nodes) {
+                if (n.type == QLatin1String(menulayout::kTypeAction))
+                    out.insert(n.id);
+                collectIds(n.children, out);
+            }
+        };
+    // 1) network_info 已纳入注册表与默认布局（位于「工具与帮助」子菜单）。
+    QVERIFY(menulayout::registeredIds().contains(QStringLiteral("network_info")));
+    QCOMPARE(menulayout::defaultLabel(QStringLiteral("network_info")), QStringLiteral("网络信息"));
+    const QList<menulayout::Node> defaults = menulayout::defaultNodes();
+    bool inTools = false;
+    for (const menulayout::Node &node : defaults) {
+        if (node.type == QLatin1String(menulayout::kTypeSubmenu)
+            && node.id == QLatin1String("tools_help")) {
+            for (const menulayout::Node &child : node.children)
+                if (child.id == QLatin1String("network_info"))
+                    inTools = true;
+        }
+    }
+    QVERIFY(inTools);
+
+    // 2) 老用户覆写布局缺少 network_info 时，editableNodes 自动补入；resolve 亦补入。
+    QJsonObject chatNode;
+    chatNode.insert(QStringLiteral("type"), QStringLiteral("action"));
+    chatNode.insert(QStringLiteral("id"), QStringLiteral("chat"));
+    chatNode.insert(QStringLiteral("visible"), true);
+    const QJsonObject oldOverride{
+        {QStringLiteral("schema_version"), 1},
+        {QStringLiteral("nodes"), QJsonArray{chatNode}}};
+    const QList<menulayout::Node> editable = menulayout::editableNodes(oldOverride);
+    QSet<QString> editableIds;
+    collectIds(editable, editableIds);
+    QVERIFY(editableIds.contains(QStringLiteral("network_info")));
+
+    const menulayout::Resolved resolved =
+        menulayout::resolve(oldOverride, menulayout::registeredIds());
+    QSet<QString> resolvedIds;
+    collectIds(resolved.nodes, resolvedIds);
+    QVERIFY(resolvedIds.contains(QStringLiteral("network_info")));
+
+    // 3) networkInfoMenuEnabled 关时从 available 移除 → resolve 过滤掉。
+    QSet<QString> available = menulayout::registeredIds();
+    available.remove(QStringLiteral("network_info"));
+    const menulayout::Resolved disabled = menulayout::resolve(QJsonObject(), available);
+    QSet<QString> disabledIds;
+    collectIds(disabled.nodes, disabledIds);
+    QVERIFY(!disabledIds.contains(QStringLiteral("network_info")));
+
+    // 4) 布局编辑器可载入并改写 network_info 的显隐/别名（布局可编排）。
+    MenuLayoutEditor editor;
+    editor.setLayoutOverride(oldOverride);
+    bool found = false;
+    for (const menulayout::Node &node : editor.nodes()) {
+        if (node.type == QLatin1String(menulayout::kTypeSubmenu)
+            && node.id == QLatin1String("tools_help")) {
+            for (const menulayout::Node &child : node.children)
+                if (child.id == QLatin1String("network_info"))
+                    found = true;
+        }
+    }
+    QVERIFY(found);
 }
 
 QTEST_MAIN(TestCore)

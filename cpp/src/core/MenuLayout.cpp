@@ -64,6 +64,7 @@ const QList<ActionInfo> &registryStorage()
         {QStringLiteral("divination_draw"), QStringLiteral("抽支签"), false},
         {QStringLiteral("weather"), QStringLiteral("查看天气"), false},
         {QStringLiteral("weather_cities"), QStringLiteral("天气城市"), false},
+        {QStringLiteral("network_info"), QStringLiteral("网络信息"), false},
         {QStringLiteral("agent_link"), QStringLiteral("Agent 联动"), false},
         {QStringLiteral("proactive_screen"), QStringLiteral("主动识屏"), false},
         {QStringLiteral("todo_panel"), QStringLiteral("待办提醒"), false},
@@ -291,6 +292,7 @@ QList<Node> defaultNodes()
         QStringLiteral("tools_help"), QStringLiteral("工具与帮助"),
         {makeAction(QStringLiteral("deepseek_web")),
          makeAction(QStringLiteral("check_update")),
+         makeAction(QStringLiteral("network_info")),
          makeAction(QStringLiteral("github_project"))}));
     nodes.append(makeSeparator(QStringLiteral("default.separator-tools")));
     nodes.append(makeAction(QStringLiteral("agent_link")));

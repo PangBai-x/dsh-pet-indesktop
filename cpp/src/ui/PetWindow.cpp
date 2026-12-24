@@ -1,5 +1,6 @@
 #include "ui/PetWindow.h"
 #include "core/CharacterAlias.h"
+#include "core/MenuLayout.h"
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -1974,6 +1975,9 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     QSet<QString> available = menulayout::registeredIds();
     if (!m_cfg.menuEasterEggEnabled)
         available.remove(QStringLiteral("ojingjing"));
+    // 网络信息入口开关（M4-T52，旧版 network_info_menu_enabled）：纳入菜单布局编排。
+    if (!m_cfg.networkInfoMenuEnabled)
+        available.remove(QStringLiteral("network_info"));
 #ifndef Q_OS_WIN
     available.remove(QStringLiteral("memory_trim"));
     // 主动识屏（M4-T24）：旧版 add_proactive_menu 仅 win32 显示；非 Windows 无
@@ -2244,6 +2248,11 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             connect(act, &QAction::triggered, this, &PetWindow::githubProjectRequested);
             return act;
         }
+        if (id == QLatin1String("network_info")) {
+            QAction *act = target->addAction(displayText(node, QStringLiteral("网络信息")));
+            connect(act, &QAction::triggered, this, &PetWindow::networkInfoRequested);
+            return act;
+        }
         if (id == QLatin1String("voice_chime_now")) {
             QAction *act = target->addAction(displayText(node, QStringLiteral("立即报时")));
             connect(act, &QAction::triggered, this, &PetWindow::chimeNowRequested);
@@ -2470,11 +2479,6 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         }
     };
     fill(&menu, resolved.nodes);
-    if (m_cfg.networkInfoMenuEnabled) {
-        menu.addSeparator();
-        QAction *netInfoAct = menu.addAction(QStringLiteral("网络信息"));
-        connect(netInfoAct, &QAction::triggered, this, &PetWindow::networkInfoRequested);
-    }
     menu.exec(globalPos);
 }
 

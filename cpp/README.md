@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T51：角色显示名别名与「重命名当前角色…」（4.4.146）——`character_aliases` 别名表与清洗、右键「切换角色」子菜单别名显示 +「重命名当前角色…」、托盘/气泡/显示名共用别名口径；以管理员权限运行 run_elevated（M4-T50）、动作间隔与闲置省电降帧（M4-T49）、主动识屏设置细项与陪伴记忆按钮（M4-T48）、语音报时设置行补全与音量透传（M4-T47）、在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——core/CharacterAlias + Config character_aliases + PetWindow/AppController 重命名
+## 现状（M4-T52：network_info 纳入菜单布局编排（4.4.147）——「网络信息」进入 `MenuLayout` 注册表与 `tools_help` 默认子菜单，可在布局编辑器编排显隐/顺序/别名，受 `networkInfoMenuEnabled` 开关门控，老布局自动补入；角色显示名别名与「重命名当前角色…」（M4-T51）、以管理员权限运行 run_elevated（M4-T50）、动作间隔与闲置省电降帧（M4-T49）、主动识屏设置细项与陪伴记忆按钮（M4-T48）、语音报时设置行补全与音量透传（M4-T47）、在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——core/MenuLayout network_info + PetWindow buildAction
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -489,6 +489,7 @@ cpp/
 | M4-T49 | 动作间隔与闲置省电降帧：`animation_gap_seconds`（动作/移动后插播氛围步并抑制掷骰）、`idle_low_fps_enabled/threshold`（隔帧呈现 24→12fps，交互即恢复）；test_core 82 passed | ✅ 4.4.144 |
 | M4-T50 | 以管理员权限运行 `run_elevated`：`core/Elevation` 纯决策 + `platform/Elevation`（Win `runas` UAC / argv 防环标记）+ main.cpp 锁前分流 + 设置页复选；test_core 83 passed | ✅ 4.4.145 |
 | M4-T51 | 角色显示名别名与「重命名当前角色…」：`core/CharacterAlias` 清洗/显示名、`character_aliases` 配置与导入、右键子菜单重命名入口、托盘/气泡别名口径；test_core 84 passed | ✅ 4.4.146 |
+| M4-T52 | network_info 纳入菜单布局编排：注册表与 `tools_help` 默认子菜单、开关门控、老布局自动补入；test_core 85 passed | ✅ 4.4.147 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。
