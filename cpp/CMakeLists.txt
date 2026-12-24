@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.47
+    VERSION 0.15.48
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -70,6 +70,7 @@ if(WIN32)
         src/platform/win/MemoryTrim.cpp
         src/platform/win/AutoStart.cpp
         src/platform/win/Elevation.cpp
+        src/platform/win/DockIcon.cpp
         src/platform/win/SecretStore.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
@@ -84,6 +85,7 @@ elseif(APPLE)
         src/platform/macos/MemoryTrim.cpp
         src/platform/macos/AutoStart.cpp
         src/platform/macos/Elevation.cpp
+        src/platform/macos/DockIcon.cpp
         src/platform/macos/SecretStore.cpp)
 else()
     set(PET_PLATFORM_SOURCES
@@ -98,6 +100,7 @@ else()
         src/platform/linux/MemoryTrim.cpp
         src/platform/linux/AutoStart.cpp
         src/platform/linux/Elevation.cpp
+        src/platform/linux/DockIcon.cpp
         src/platform/linux/SecretStore.cpp)
 endif()
 
@@ -233,6 +236,7 @@ add_library(pet_cpp_core STATIC
     src/core/PackInstall.cpp
     src/core/PackInstall.h
     src/platform/SoundPlayer.h
+    src/platform/DockIcon.h
     src/platform/AudioOut.h
     src/platform/AudioIn.h
     src/platform/RawInputHotkeys.h

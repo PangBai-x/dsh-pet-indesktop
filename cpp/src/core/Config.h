@@ -74,6 +74,9 @@ struct Config {
     /// 全屏时整窗鼠标穿透（旧版键 fullscreen_passthrough，默认关；隐藏优先，
     /// 需关闭 autoHideFullscreen 才生效）。
     bool fullscreenPassthrough = false;
+    /// 显示 macOS Dock 图标（M4-T53，旧版键 show_dock_icon，默认开；仅 macOS 生效：
+    /// 关 = NSApplicationActivationPolicyAccessory，Dock 无图标、不进 Cmd-Tab）。
+    bool showDockIcon = true;
     /// 不出现在截屏/录屏中（旧版键 hide_from_capture，默认关；仅 Windows 生效）。
     bool hideFromCapture = false;
     /// 允许桌宠跨到其他显示器（旧版键 allow_cross_screen，默认关）。

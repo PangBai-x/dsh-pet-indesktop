@@ -67,6 +67,7 @@
 #include "platform/AudioIn.h"
 #include "platform/AudioOut.h"
 #include "platform/AutoStart.h"
+#include "platform/DockIcon.h"
 #include "platform/ForegroundWindow.h"
 #include "platform/SecretStore.h"
 #include "platform/RawInputHotkeys.h"
@@ -161,6 +162,9 @@ bool AppController::start() {
 
     // 开机自启失效项清理（M4-T10-1）：用户「更新后直接删除旧目录但忘了关自启」
     // 时，HKCU Run 残留的命令会让每次开机弹终端报「找不到文件夹」。
+    // macOS Dock 图标（M4-T53，旧版 show_dock_icon）：启动即套用激活策略。
+    DockIcon::setVisible(m_config.config().showDockIcon);
+
     if (const int removed = AutoStart::cleanupStaleEntries(); removed > 0) {
         qInfo().noquote() << "开机自启：已清理失效项" << removed << "条";
         systemNotify(QStringLiteral("鲸鱼娘"),
@@ -1772,6 +1776,8 @@ void AppController::applySettings(const Config &cfg) {
     next.divinationState = m_config.config().divinationState;
     const bool wasDshEnabled = m_config.config().dshEnabled && m_config.config().chatEnabled;
     m_config.config() = next;
+    // macOS Dock 图标（M4-T53）：设置保存即时切换 NSApplication 激活策略。
+    DockIcon::setVisible(next.showDockIcon);
     if (!m_config.save()) {
         qWarning().noquote() << "保存设置失败：" << m_config.lastError();
         QMessageBox::warning(nullptr, QStringLiteral("鲸鱼娘 · 保存失败"),

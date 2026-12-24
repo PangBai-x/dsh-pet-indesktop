@@ -194,6 +194,7 @@ private:
     QCheckBox *m_allowCrossScreen = nullptr;
     QCheckBox *m_systemNotifications = nullptr;
     QCheckBox *m_networkInfoMenu = nullptr;
+    QCheckBox *m_showDockIcon = nullptr;  ///< 显示 macOS Dock 图标（M4-T53，仅 macOS）
     QHash<QString, QCheckBox *> m_featureChecks;
     QCheckBox *m_edgeProbe = nullptr;
     // 角色包导入（M4-T10-7）

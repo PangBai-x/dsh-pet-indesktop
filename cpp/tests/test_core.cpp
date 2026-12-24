@@ -67,6 +67,7 @@
 #include "core/Elevation.h"
 #include "core/FullscreenPolicy.h"
 #include "platform/Elevation.h"
+#include "platform/DockIcon.h"
 #include "platform/ForegroundWindow.h"
 #include "core/DshClient.h"
 #include "core/DshProtocol.h"
@@ -338,6 +339,7 @@ private slots:
     void runElevatedDecisionAndSettings();
     void characterAliasesAndRename();
     void networkInfoMenuLayout();
+    void showDockIconConfigAndPlatform();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1239,7 +1241,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.47"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.48"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7213,6 +7215,52 @@ void TestCore::networkInfoMenuLayout() {
         }
     }
     QVERIFY(found);
+}
+
+void TestCore::showDockIconConfigAndPlatform() {
+    using namespace pet;
+    // 1) 默认开、往返、导入白名单。
+    Config cfg = Config::defaults();
+    QVERIFY(cfg.showDockIcon);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    cfg.showDockIcon = false;
+    {
+        ConfigStore store(tmp.path());
+        store.config() = cfg;
+        QVERIFY(store.save());
+        ConfigStore reloaded(tmp.path());
+        QVERIFY(reloaded.load());
+        QVERIFY(!reloaded.config().showDockIcon);
+    }
+    QVERIFY(legacy::knownKeys().contains(QStringLiteral("show_dock_icon")));
+
+    // 2) 平台实现幂等、不崩（非 macOS 是桩；macOS 切 Regular/Accessory）。
+    DockIcon::setVisible(true);
+    DockIcon::setVisible(false);
+    DockIcon::setVisible(true);
+
+    // 3) 设置页 macOS 下出复选，非 macOS 恒写 true。
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          assets, cfg);
+#ifdef Q_OS_MACOS
+    auto *check = dialog.findChild<QCheckBox *>(QStringLiteral("showDockIcon"));
+    QVERIFY(check != nullptr);
+    QVERIFY(!check->isChecked());
+    check->setChecked(true);
+#endif
+    Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                     [&](const Config &c) { captured = c; called = true; });
+    dialog.accept();
+    QVERIFY(called);
+#ifdef Q_OS_MACOS
+    QVERIFY(captured.showDockIcon);
+#else
+    QVERIFY(captured.showDockIcon);  // 非 macOS 恒 true
+#endif
 }
 
 QTEST_MAIN(TestCore)

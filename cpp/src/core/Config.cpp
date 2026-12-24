@@ -99,6 +99,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("on_top"), onTop);
     root.insert(QStringLiteral("auto_hide_fullscreen"), autoHideFullscreen);
     root.insert(QStringLiteral("fullscreen_passthrough"), fullscreenPassthrough);
+    root.insert(QStringLiteral("show_dock_icon"), showDockIcon);
     root.insert(QStringLiteral("hide_from_capture"), hideFromCapture);
     root.insert(QStringLiteral("allow_cross_screen"), allowCrossScreen);
     root.insert(QStringLiteral("system_notifications_enabled"),
@@ -416,6 +417,7 @@ Config Config::fromJson(const QJsonObject &obj) {
             obj.value(QStringLiteral("auto_hide_fullscreen")).toBool(true);
         cfg.fullscreenPassthrough =
             obj.value(QStringLiteral("fullscreen_passthrough")).toBool(false);
+        cfg.showDockIcon = obj.value(QStringLiteral("show_dock_icon")).toBool(true);
         cfg.hideFromCapture =
             obj.value(QStringLiteral("hide_from_capture")).toBool(false);
         cfg.allowCrossScreen =

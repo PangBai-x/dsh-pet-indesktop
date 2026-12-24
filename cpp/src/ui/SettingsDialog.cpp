@@ -361,6 +361,14 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             QStringLiteral("让桌宠不出现在截屏、录屏和直播画面里（Windows 捕获排除）。"));
         windowForm->addRow(m_hideFromCapture);
 #endif
+#ifdef Q_OS_MACOS
+        m_showDockIcon = new QCheckBox(
+            QStringLiteral("显示 Dock 图标（关闭后桌宠仍常驻，可从菜单栏托盘图标恢复）"),
+            windowHost);
+        m_showDockIcon->setObjectName(QStringLiteral("showDockIcon"));
+        m_showDockIcon->setChecked(current.showDockIcon);
+        windowForm->addRow(m_showDockIcon);
+#endif
         m_allowCrossScreen = new QCheckBox(
             QStringLiteral("允许桌宠跨屏（开启后可拖到其他显示器，关闭时留在当前屏）"),
             windowHost);
@@ -2620,6 +2628,11 @@ void SettingsDialog::accept() {
     out.allowCrossScreen = m_allowCrossScreen->isChecked();
     out.systemNotificationsEnabled = m_systemNotifications->isChecked();
     out.networkInfoMenuEnabled = m_networkInfoMenu->isChecked();
+#ifdef Q_OS_MACOS
+    out.showDockIcon = m_showDockIcon->isChecked();
+#else
+    out.showDockIcon = true;
+#endif
     QStringList enabledFeatures;
     for (auto it = m_featureChecks.constBegin(); it != m_featureChecks.constEnd(); ++it) {
         if (it.value()->isChecked())

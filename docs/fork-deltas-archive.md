@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 312 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 313 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -325,6 +325,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T50——以管理员权限运行 run_elevated（4.4.145） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.145 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T51——角色显示名别名与「重命名当前角色…」（4.4.146） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.146 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T52——network_info 纳入菜单布局编排（4.4.147） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.147 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T53——macOS「显示 Dock 图标」show_dock_icon（4.4.148） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.148 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2495,6 +2496,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `networkInfoMenuLayout`（注册表/默认标签/默认子菜单位置、老覆写自动补入、开关关闭时过滤、布局编辑器可载入编排）；同步修正 `animationSpeedScaleAndDragSwitches` 中 `tools_help` 子菜单顺序断言以对齐旧版；test_core 84→85 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **85/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.47 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.146`→`4.4.147`（C++ `0.15.46`→`0.15.47`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.147。**已知限制**：真机右键菜单中网络信息弹窗观感与旧版菜单布局交互未人工验收；设置页「窗口与系统」里的 `networkInfoMenuEnabled` 开关与布局编辑器显隐属两层控制（关开关即整条移除，与旧版一致）。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T53——macOS「显示 Dock 图标」show_dock_icon（4.4.148）**。用户口径：「继续」「请继续完成未完成的任务」（清单第 15 项）。对齐旧版 `pet/platform_mac.py::_mac_set_dock_icon_visible`、`pet/config.py`（`show_dock_icon`，默认 True）、`pet/settings_pet_controls.py`。
+
+- **`platform/DockIcon.h` + 三平台实现**：`DockIcon::setVisible(bool)`；macOS 经 Objective-C runtime（`dlopen libobjc` + `objc_getClass("NSApplication")` / `sel_registerName` / `objc_msgSend`）调 `[NSApplication.sharedApplication setActivationPolicy: 0|1]`（Regular=0 有 Dock 图标 / Accessory=1 无图标、不进 Cmd-Tab），无需重启且与旧版 ctypes 同口径，不改桌宠工具窗自身可见性/焦点标志；Win/Linux 为桩。
+- **`core/Config`**：新增 `showDockIcon`（键 `show_dock_icon`，默认 true）toJson/fromJson + LegacyConfigImport 白名单。
+- **`ui/AppController`**：`start()` 启动即套用激活策略，`applySettings()` 保存后即时切换。
+- **`ui/SettingsDialog`「常规 → 窗口与系统」卡**：仅 macOS 新增 `showDockIcon` 复选（提示关闭后桌宠仍常驻、可从菜单栏托盘恢复）；非 macOS 恒写 true。
+- **测试**：`test_core` 新增 `showDockIconConfigAndPlatform`（默认/往返/导入白名单、平台实现幂等不崩、设置页控件）；test_core 85→86 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **86/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.48 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.147`→`4.4.148`（C++ `0.15.47`→`0.15.48`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.148。**已知限制**：macOS 分支在本机（Windows）未真机编译/验证（`Q_OS_MACOS` 下 `dlopen`/`objc_msgSend` 路径按旧版 ctypes 口径移植）；Win/Linux 仅桩。
 
 
 ## ▌语音与视觉（桌宠 + 插件）
