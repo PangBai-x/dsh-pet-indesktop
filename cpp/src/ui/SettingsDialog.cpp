@@ -32,6 +32,7 @@
 #include <QShortcut>
 #include <QSet>
 #include <QSpinBox>
+#include <QTimer>
 #include <QStackedWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -63,6 +64,8 @@
 #include "ui/CropDialog.h"
 #include "ui/MenuLayoutEditor.h"
 #include "ui/PacksPanel.h"
+#include "core/ProactiveScreen.h"
+#include "platform/ForegroundWindow.h"
 
 #ifndef PET_CPP_VERSION
 #define PET_CPP_VERSION "unknown"
@@ -1685,10 +1688,17 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
                            "白名单每行一条：进程名支持 * ? 通配（如 code.exe、*notes*）；"
                            "想按窗口标题匹配必须写 title: 前缀（隐私边界：标题可能含敏感信息）。")));
         m_proScreenEnabled = new QCheckBox(QStringLiteral("启用主动识屏"), proHost);
+        m_proScreenEnabled->setObjectName(QStringLiteral("proScreenEnabled"));
         m_proScreenEnabled->setChecked(current.proactiveScreenEnabled);
         proForm->addRow(m_proScreenEnabled);
         connect(m_dshEnabled, &QCheckBox::toggled, m_proScreenEnabled, &QWidget::setEnabled);
         m_proScreenEnabled->setEnabled(current.dshEnabled);
+
+        m_proScreenDryRun = new QCheckBox(
+            QStringLiteral("试运行（只记日志、不调用模型、不消耗额度）"), proHost);
+        m_proScreenDryRun->setObjectName(QStringLiteral("proScreenDryRun"));
+        m_proScreenDryRun->setChecked(current.proactiveScreenDryRun);
+        proForm->addRow(m_proScreenDryRun);
 
         m_proScreenPreset = new QComboBox(proHost);
         m_proScreenPreset->addItem(QStringLiteral("安静（停留 90s · 冷却 10 分钟 · 每日 8 次）"),
@@ -1735,9 +1745,88 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         proParamsLayout->addWidget(m_proScreenCap);
         proParamsLayout->addStretch(1);
         proForm->addRow(QStringLiteral("频控参数（自定义预设生效）"), proParamsRow);
+        // 触发条件（M4-T48，对齐旧版 proactive 分组）：
+        // 两次识屏最短间隔 / 仅闲置时触发 + 闲置秒数 / 鼠标穿透时仍识屏 / 触发前先兆提示。
+        m_proScreenMinInterval = new QSpinBox(proHost);
+        m_proScreenMinInterval->setObjectName(QStringLiteral("proScreenMinInterval"));
+        m_proScreenMinInterval->setRange(30, 3600);
+        m_proScreenMinInterval->setValue(qBound(30, current.proactiveScreenMinRequestIntervalSeconds, 3600));
+        m_proScreenMinInterval->setSuffix(QStringLiteral(" 秒"));
+        proForm->addRow(QStringLiteral("两次识屏最短间隔"), m_proScreenMinInterval);
+
+        m_proScreenRequireIdle = new QCheckBox(
+            QStringLiteral("仅当我闲置时触发（敲键盘/动鼠标时不打扰）"), proHost);
+        m_proScreenRequireIdle->setObjectName(QStringLiteral("proScreenRequireIdle"));
+        m_proScreenRequireIdle->setChecked(current.proactiveScreenRequireIdle);
+        proForm->addRow(m_proScreenRequireIdle);
+
+        m_proScreenMinIdle = new QSpinBox(proHost);
+        m_proScreenMinIdle->setObjectName(QStringLiteral("proScreenMinIdle"));
+        m_proScreenMinIdle->setRange(5, 3600);
+        m_proScreenMinIdle->setValue(qBound(5, current.proactiveScreenMinIdleSeconds, 3600));
+        m_proScreenMinIdle->setSuffix(QStringLiteral(" 秒"));
+        proForm->addRow(QStringLiteral("闲置判定秒数"), m_proScreenMinIdle);
+
+        m_proScreenAllowMouseThrough = new QCheckBox(
+            QStringLiteral("鼠标穿透时仍识屏"), proHost);
+        m_proScreenAllowMouseThrough->setObjectName(QStringLiteral("proScreenAllowMouseThrough"));
+        m_proScreenAllowMouseThrough->setChecked(current.proactiveScreenAllowMouseThrough);
+        proForm->addRow(m_proScreenAllowMouseThrough);
+
+        m_proScreenPreCue = new QCheckBox(
+            QStringLiteral("触发前先兆提示（先冒一句「让我看看……」）"), proHost);
+        m_proScreenPreCue->setObjectName(QStringLiteral("proScreenPreCue"));
+        m_proScreenPreCue->setChecked(current.proactiveScreenPreCue);
+        proForm->addRow(m_proScreenPreCue);
+
+        // 白名单快捷添加（3 秒内切到目标窗口采样进程名/标题）+ 清空陪伴记忆。
+        auto *proActionsRow = new QWidget(proHost);
+        auto *proActionsLayout = new QHBoxLayout(proActionsRow);
+        proActionsLayout->setContentsMargins(0, 0, 0, 0);
+        proActionsLayout->setSpacing(8);
+        m_proScreenAddBtn = new QPushButton(QStringLiteral("从当前前台窗口添加…"), proActionsRow);
+        m_proScreenAddBtn->setObjectName(QStringLiteral("proScreenAddBtn"));
+        m_proScreenClearMemBtn = new QPushButton(QStringLiteral("清空陪伴记忆"), proActionsRow);
+        m_proScreenClearMemBtn->setObjectName(QStringLiteral("proScreenClearMemBtn"));
+        proActionsLayout->addWidget(m_proScreenAddBtn);
+        proActionsLayout->addWidget(m_proScreenClearMemBtn);
+        proActionsLayout->addStretch(1);
+        proForm->addRow(proActionsRow);
+
+        m_proAddTimer.setSingleShot(true);
+        connect(&m_proAddTimer, &QTimer::timeout, this, &SettingsDialog::doProAddForeground);
+        connect(m_proScreenAddBtn, &QPushButton::clicked, this, [this]() {
+            m_proScreenAddBtn->setEnabled(false);
+            m_proScreenAddBtn->setText(QStringLiteral("请在 3 秒内切换到目标窗口…"));
+            m_proAddTimer.start(3000);
+        });
+        connect(m_proScreenClearMemBtn, &QPushButton::clicked, this, [this]() {
+            const QString path = m_userDataDir.isEmpty()
+                                     ? QString()
+                                     : QDir(m_userDataDir).filePath(
+                                           QStringLiteral("proactive_screen_memory.json"));
+            proactive::ProactiveMemory memory(path);
+            if (!memory.clear()) {
+                QMessageBox::warning(this, QStringLiteral("陪伴记忆"),
+                                     QStringLiteral("未能清空陪伴记忆：主程序可能正在写入它，"
+                                                    "或文件被安全软件占用，请稍后重试。"));
+                return;
+            }
+            QMessageBox::information(this, QStringLiteral("陪伴记忆"),
+                                     QStringLiteral("已清空主动识屏的短期陪伴记忆。"));
+        });
+
         auto syncProEnabled = [this](bool enabled) {
+            m_proScreenDryRun->setEnabled(enabled);
             m_proScreenPreset->setEnabled(enabled);
             m_proScreenWhitelist->setEnabled(enabled);
+            m_proScreenMinInterval->setEnabled(enabled);
+            m_proScreenRequireIdle->setEnabled(enabled);
+            m_proScreenMinIdle->setEnabled(enabled && m_proScreenRequireIdle->isChecked());
+            m_proScreenAllowMouseThrough->setEnabled(enabled);
+            m_proScreenPreCue->setEnabled(enabled);
+            m_proScreenAddBtn->setEnabled(enabled);
+            m_proScreenClearMemBtn->setEnabled(enabled);
             const bool custom = m_proScreenPreset->currentData().toString() == QLatin1String("custom");
             m_proScreenDwell->setEnabled(enabled && custom);
             m_proScreenCooldown->setEnabled(enabled && custom);
@@ -1746,6 +1835,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         connect(m_proScreenEnabled, &QCheckBox::toggled, this, syncProEnabled);
         connect(m_proScreenPreset, &QComboBox::currentIndexChanged, this,
                 [this, syncProEnabled](int) { syncProEnabled(m_proScreenEnabled->isChecked()); });
+        connect(m_proScreenRequireIdle, &QCheckBox::toggled, this,
+                [this, syncProEnabled](bool) { syncProEnabled(m_proScreenEnabled->isChecked()); });
         syncProEnabled(current.proactiveScreenEnabled);
 
         // 功能模块激活（M4-T37，对齐旧版 feature_activation）：只列可停用模块，
@@ -2585,7 +2676,13 @@ void SettingsDialog::accept() {
     // 主动识屏（M4-T12d）：白名单逐行 trim 去重；频控参数仅自定义预设时取编辑值，
     // 预设档交给 effectiveProactiveConfig 覆盖。
     out.proactiveScreenEnabled = m_proScreenEnabled->isChecked();
+    out.proactiveScreenDryRun = m_proScreenDryRun->isChecked();
     out.proactiveScreenPreset = m_proScreenPreset->currentData().toString();
+    out.proactiveScreenMinRequestIntervalSeconds = m_proScreenMinInterval->value();
+    out.proactiveScreenRequireIdle = m_proScreenRequireIdle->isChecked();
+    out.proactiveScreenMinIdleSeconds = m_proScreenMinIdle->value();
+    out.proactiveScreenAllowMouseThrough = m_proScreenAllowMouseThrough->isChecked();
+    out.proactiveScreenPreCue = m_proScreenPreCue->isChecked();
     QStringList proWhitelist;
     const QStringList proLines =
         m_proScreenWhitelist->toPlainText().split(QLatin1Char('\n'));
@@ -2975,6 +3072,48 @@ void SettingsDialog::closeAfterExternalWrite() {
 }
 
 // ── 更新页（M4-T41，旧版 update_settings.UpdatePage 口径）──────────────────
+
+void SettingsDialog::doProAddForeground() {
+    if (m_proScreenAddBtn != nullptr) {
+        m_proScreenAddBtn->setEnabled(true);
+        m_proScreenAddBtn->setText(QStringLiteral("从当前前台窗口添加…"));
+    }
+    const auto info = ForegroundWindow::foregroundInfo();
+    if (!info.has_value()) {
+        QMessageBox::information(this, QStringLiteral("添加前台窗口"),
+                                 QStringLiteral("未能检测到有效的前台窗口，请将目标软件置顶后再试。"));
+        return;
+    }
+    const QString proc = info->process.trimmed();
+    const QString title = info->title.trimmed();
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("添加到白名单"));
+    box.setText(QStringLiteral("检测到前台窗口：\n进程：%1\n标题：%2\n\n"
+                               "要按哪种方式关注它？")
+                    .arg(proc.isEmpty() ? QStringLiteral("（未知）") : proc,
+                         title.isEmpty() ? QStringLiteral("（空）") : title));
+    QPushButton *byProc = box.addButton(QStringLiteral("按软件（推荐）"), QMessageBox::AcceptRole);
+    QPushButton *byTitle = box.addButton(QStringLiteral("按标题关键词"), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Cancel);
+    box.exec();
+    QStringList lines;
+    for (const QString &raw : m_proScreenWhitelist->toPlainText().split(QLatin1Char('\n'))) {
+        const QString line = raw.trimmed();
+        if (!line.isEmpty())
+            lines.append(line);
+    }
+    if (box.clickedButton() == byProc && !proc.isEmpty()) {
+        if (!lines.contains(proc))
+            lines.append(proc);
+    } else if (box.clickedButton() == byTitle && !title.isEmpty()) {
+        const QString rule = QStringLiteral("title:*%1*").arg(title);
+        if (!lines.contains(rule))
+            lines.append(rule);
+    } else {
+        return;
+    }
+    m_proScreenWhitelist->setPlainText(lines.join(QLatin1Char('\n')));
+}
 
 void SettingsDialog::refreshPacks() {
     if (m_packsPanel != nullptr)

@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T47：语音报时设置行补全与音量透传（4.4.142）——「功能 → 语音报时」卡补齐音量（0–100）、edge 音色/语速/音调（与回复朗读双向同步）、立即试听、中英文自定义台词多行框与自定义时间点启用联动；播报链（报时/节日/抽签/待办）真正按 `voice_chime_volume` 播放且不影响回复朗读音量：`core/VoiceChannel` 单次音量覆盖 + `core/ProactiveScheduler::previewChime`；在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——ui/SettingsDialog 语音报时卡 + core/VoiceChannel::speak volumePercent + core/ProactiveScheduler::previewChime
+## 现状（M4-T48：主动识屏设置细项与陪伴记忆按钮（4.4.143）——「功能 → 主动识屏」卡补齐试运行、两次识屏最短间隔、仅闲置触发+闲置秒数、鼠标穿透时仍识屏、触发前先兆提示，以及「从当前前台窗口添加…」快捷采样与「清空陪伴记忆」按钮；语音报时设置行补全与音量透传（M4-T47）、在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——ui/SettingsDialog 主动识屏卡 + core/proactive::ProactiveMemory + platform/ForegroundWindow
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -485,6 +485,7 @@ cpp/
 | M4-T45 | 无损帧序列播放地基：`core/CharacterPack`（索引解析/采纳闸门/core 闭包/active 指针）、`core/FrameSeqClip`（webp 逐帧 RGBA8888）、`core/ClipPlayer` 目录/文件分派、`core/CharacterLibrary::loadFromPack` 优先发现活动包（失败关闭）；test_core 75 passed | ✅ 4.4.140 |
 | M4-T46 | 在线角色包清单与分件下载安装：`core/PackRegistry`（清单解析/可信 URL/文件名净化/版本判定）、`core/PackZip`（ZIP_STORED 安全解包）、`core/PackInstall`（Range 断点续传/SHA-256/事务安装/崩溃恢复）、设置「角色与素材」页 `ui/PacksPanel`（已安装卡片/使用这套/在线卡片/后台下载安装）；test_core 79 passed | ✅ 4.4.141 |
 | M4-T47 | 语音报时设置行补全与音量透传：音量（0–100）、edge 音色/语速/音调（与回复朗读双向同步）、立即试听、中英文自定义台词、custom 时间点联动；播报链按 `voice_chime_volume` 播放（回复朗读音量不受影响）；test_core 80 passed | ✅ 4.4.142 |
+| M4-T48 | 主动识屏设置细项与陪伴记忆按钮：试运行/最短间隔/仅闲置+闲置秒数/鼠标穿透仍识屏/先兆提示，前台窗口 3 秒采样快捷添加白名单、清空陪伴记忆（`ProactiveMemory::clear`）；test_core 81 passed | ✅ 4.4.143 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

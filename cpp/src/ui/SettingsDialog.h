@@ -2,6 +2,7 @@
 
 #include <QDialog>
 #include <QHash>
+#include <QTimer>
 
 #include "core/Config.h"
 #include "core/SettingsSearch.h"
@@ -298,11 +299,22 @@ private:
     QCheckBox *m_divinationHint = nullptr;
     // 主动识屏（M4-T12d）：开关 / 预设 / 白名单 / 停留 / 冷却 / 每日上限
     QCheckBox *m_proScreenEnabled = nullptr;
+    QCheckBox *m_proScreenDryRun = nullptr;
     QComboBox *m_proScreenPreset = nullptr;
     QPlainTextEdit *m_proScreenWhitelist = nullptr;
     QSpinBox *m_proScreenDwell = nullptr;
     QDoubleSpinBox *m_proScreenCooldown = nullptr;
     QSpinBox *m_proScreenCap = nullptr;
+    // 主动识屏设置细项（M4-T48，对齐旧版 modern_settings_dialog.py）：
+    QSpinBox *m_proScreenMinInterval = nullptr;
+    QCheckBox *m_proScreenRequireIdle = nullptr;
+    QSpinBox *m_proScreenMinIdle = nullptr;
+    QCheckBox *m_proScreenAllowMouseThrough = nullptr;
+    QCheckBox *m_proScreenPreCue = nullptr;
+    QPushButton *m_proScreenAddBtn = nullptr;
+    QPushButton *m_proScreenClearMemBtn = nullptr;
+    QTimer m_proAddTimer;
+    void doProAddForeground();
 
     // 更新页（M4-T41，旧版 UpdatePage）：状态/按钮/进度/版本说明
     QLabel *m_updateStatus = nullptr;

@@ -81,6 +81,7 @@
 #include "core/MarkdownView.h"
 #include "core/Physics.h"
 #include "core/ProactiveScheduler.h"
+#include "core/ProactiveScreen.h"
 #include "core/QuietMode.h"
 #include "core/TranslateService.h"
 #include "core/Updater.h"
@@ -329,6 +330,7 @@ private slots:
     void packInstallDownloadVerifyAndUse();
     void settingsPacksPageAndUseThis();
     void voiceChimeSettingsRowsAndPreview();
+    void proactiveSettingsDetailsAndMemoryClear();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1230,7 +1232,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.42"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.43"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6826,6 +6828,78 @@ void TestCore::voiceChimeSettingsRowsAndPreview() {
     QCOMPARE(spokenSpy.count(), 2);
     QVERIFY(spokenSpy.at(1).at(0).toString().contains(QStringLiteral("CustomQuoteAlpha")));
     QCOMPARE(sched.lastSpeechVolume(), 66);
+}
+
+void TestCore::proactiveSettingsDetailsAndMemoryClear() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::Config base = pet::Config::defaults();
+    base.dshEnabled = true;
+    base.proactiveScreenEnabled = true;
+    base.proactiveScreenDryRun = false;
+    base.proactiveScreenRequireIdle = false;
+    base.proactiveScreenAllowMouseThrough = true;
+    base.proactiveScreenPreCue = true;
+    base.proactiveScreenMinRequestIntervalSeconds = 60;
+    base.proactiveScreenMinIdleSeconds = 30;
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                               assets, base, tmp.path());
+
+    auto *enabled = dialog.findChild<QCheckBox *>(QStringLiteral("proScreenEnabled"));
+    auto *dryRun = dialog.findChild<QCheckBox *>(QStringLiteral("proScreenDryRun"));
+    auto *minInterval = dialog.findChild<QSpinBox *>(QStringLiteral("proScreenMinInterval"));
+    auto *requireIdle = dialog.findChild<QCheckBox *>(QStringLiteral("proScreenRequireIdle"));
+    auto *minIdle = dialog.findChild<QSpinBox *>(QStringLiteral("proScreenMinIdle"));
+    auto *allowThrough = dialog.findChild<QCheckBox *>(QStringLiteral("proScreenAllowMouseThrough"));
+    auto *preCue = dialog.findChild<QCheckBox *>(QStringLiteral("proScreenPreCue"));
+    auto *addBtn = dialog.findChild<QPushButton *>(QStringLiteral("proScreenAddBtn"));
+    auto *clearBtn = dialog.findChild<QPushButton *>(QStringLiteral("proScreenClearMemBtn"));
+    QVERIFY(enabled && dryRun && minInterval && requireIdle && minIdle);
+    QVERIFY(allowThrough && preCue && addBtn && clearBtn);
+    QCOMPARE(minInterval->value(), 60);
+    QCOMPARE(minIdle->value(), 30);
+    QVERIFY(!minIdle->isEnabled());  // require_idle 关时闲置秒数禁用
+    QVERIFY(dryRun->isEnabled() && addBtn->isEnabled() && clearBtn->isEnabled());
+
+    requireIdle->setChecked(true);
+    QVERIFY(minIdle->isEnabled());
+    dryRun->setChecked(true);
+    minInterval->setValue(120);
+    minIdle->setValue(90);
+    allowThrough->setChecked(false);
+    preCue->setChecked(false);
+
+    // 关闭主动识屏时细项与按钮整体禁用。
+    enabled->setChecked(false);
+    QVERIFY(!dryRun->isEnabled() && !minInterval->isEnabled() && !minIdle->isEnabled());
+    QVERIFY(!addBtn->isEnabled() && !clearBtn->isEnabled());
+    enabled->setChecked(true);
+    QVERIFY(minIdle->isEnabled());
+
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &cfg) { captured = cfg; called = true; });
+    dialog.accept();
+    QVERIFY(called);
+    QVERIFY(captured.proactiveScreenEnabled);
+    QVERIFY(captured.proactiveScreenDryRun);
+    QCOMPARE(captured.proactiveScreenMinRequestIntervalSeconds, 120);
+    QVERIFY(captured.proactiveScreenRequireIdle);
+    QCOMPARE(captured.proactiveScreenMinIdleSeconds, 90);
+    QVERIFY(!captured.proactiveScreenAllowMouseThrough);
+    QVERIFY(!captured.proactiveScreenPreCue);
+
+    // 陪伴记忆清空（与设置页同一路径与类）：写一条后 clear，文件消失；重复 clear 仍为 true。
+    const QString memPath = QDir(tmp.path()).filePath(QStringLiteral("proactive_screen_memory.json"));
+    pet::proactive::ProactiveMemory mem(memPath);
+    QVERIFY(mem.record(QStringLiteral("code.exe"), QStringLiteral("coding")));
+    QVERIFY(QFileInfo::exists(memPath));
+    QVERIFY(mem.latestStrict().has_value());
+    QVERIFY(mem.clear());
+    QVERIFY(!QFileInfo::exists(memPath));
+    QVERIFY(mem.clear());  // 文件本来不存在 = 目标状态达成
 }
 
 QTEST_MAIN(TestCore)

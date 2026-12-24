@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 307 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 308 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -320,6 +320,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T45——无损帧序列播放地基（4.4.140） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.140 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T46——在线角色包清单与分件下载安装（4.4.141） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.141 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T47——语音报时设置行补全与音量透传（4.4.142） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.142 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T48——主动识屏设置细项与陪伴记忆按钮（4.4.143） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.143 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2443,6 +2444,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `voiceChimeSettingsRowsAndPreview`（新控件存在、custom 时间点启用联动、立即试听携带未保存副本、保存写回与双向同步、previewChime 中文/英文自定义台词与音量 42/66 透传）；test_core 79→80 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **80/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.42 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.141`→`4.4.142`（C++ `0.15.41`→`0.15.42`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.142。**已知限制**：试听 DSH 合成音色由插件档决定（本地 edge 参数只影响本地兜底路径），真机试听声音与音量听感未人工验收；`chimeVolume` 现在同时控制报时/节日/抽签/待办音量（与旧版共用报时通道一致），回复朗读仍用 `chat_reply_voice_volume`。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T48——主动识屏设置细项与陪伴记忆按钮（4.4.143）**。用户口径：「继续」「请继续完成未完成的任务」（清单第 10 项）。对齐旧版 `pet/modern_settings_dialog.py::_build_proactive_controls` / `_proactive_page_content`。
+
+- **现状核对**：C++ `Config` 全部主动识屏细项字段（`proactiveScreenDryRun` / `MinRequestIntervalSeconds` / `RequireIdle` / `MinIdleSeconds` / `AllowMouseThrough` / `PreCue`）、`ProactiveWatcher` 运行时消费、`proactive::ProactiveMemory::clear()`、`ForegroundWindow::foregroundInfo()` 与导入白名单均已就位；缺的是设置页对应行与两个专属按钮。
+- **设置页（`ui/SettingsDialog`「功能 → 主动识屏」卡）**：新增「试运行（只记日志、不调用模型、不消耗额度）」`proScreenDryRun`、「两次识屏最短间隔」`proScreenMinInterval`（30–3600 秒）、「仅当我闲置时触发」`proScreenRequireIdle` + 「闲置判定秒数」`proScreenMinIdle`（5–3600 秒，仅勾选时启用）、「鼠标穿透时仍识屏」`proScreenAllowMouseThrough`、「触发前先兆提示」`proScreenPreCue`；白名单动作行「从当前前台窗口添加…」`proScreenAddBtn`（点击后 3 秒 `QTimer` 采样前台窗口，按软件进程名或 `title:*…*` 关键词追加到白名单，去重）与「清空陪伴记忆」`proScreenClearMemBtn`（经 `proactive::ProactiveMemory(QDir(m_userDataDir)/proactive_screen_memory.json).clear()`，失败如实弹警告）；扩展 `syncProEnabled` 门控（主动识屏关闭时全部细项与按钮禁用，闲置秒数随 `require_idle` 联动）；`settingsApplied` 写回全部新字段。
+- **测试**：`test_core` 新增 `proactiveSettingsDetailsAndMemoryClear`（新控件初值、启用/闲置/预设门控、保存写回全部细项、陪伴记忆写入→clear→重复 clear 幂等）；test_core 80→81 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **81/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.43 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.142`→`4.4.143`（C++ `0.15.42`→`0.15.43`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.143。**已知限制**：前台窗口采样后的模态选择框、清空记忆消息框在自动化测试中未点开（逻辑经 `doProAddForeground` 与 `ProactiveMemory::clear()` 分别验证），真机交互观感未人工验收；旧版 `proactive_dry_run` / `change_threshold` 的展示细度按现行口径对齐（变化阈值沿用既有代码默认）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）
