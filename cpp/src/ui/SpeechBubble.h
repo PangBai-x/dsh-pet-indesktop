@@ -8,6 +8,8 @@
 #include <QTimer>
 #include <QWidget>
 
+#include "core/BubbleStyle.h"
+
 class QMouseEvent;
 
 namespace pet {
@@ -43,6 +45,12 @@ public:
     void setTextScalePercent(int percent);
     int textScalePercent() const { return m_textScalePercent; }
 
+    /// 气泡方案预设（M4-T56，旧版 `self_talk_bubble_style` 五套）。
+    void setStyleId(const QString &id);
+    QString styleId() const { return m_preset.id; }
+    /// 桌宠窗口全局矩形（定位算法据此避开桌宠、决定尾巴指向）。
+    void setAnchorRect(const QRect &globalRect) { m_anchorRect = globalRect; }
+
     QString text() const { return m_text; }
     bool isHoldingAutoHide() const { return m_held; }
     /// 不暂停时返回当前剩余倒计时（ms），暂停时返回被记住的剩余值。
@@ -70,6 +78,9 @@ private:
     void layoutForImage();
 
     QString m_text;
+    bubblestyle::Preset m_preset = bubblestyle::preset(QStringLiteral("classic_top"));
+    QRect m_anchorRect;
+    int m_tailX = 0;
     QRect m_textRect;
     QPoint m_anchor;           ///< 最近一次的尾巴尖全局坐标（缩放重排后复位用）
     int m_textScalePercent = 100;

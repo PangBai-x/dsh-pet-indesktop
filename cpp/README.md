@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T55：对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150）——`chat_always_on_top` / `chat_follow_pet` 配置与工具按钮、输入栏麦克风转写填输入框不自动发送、错误「重试」按钮重发上一条；M4-T54：截图问答浮窗（4.4.149）——`core/ScreenAskSession` 内存 JPEG 与首轮带图/后续纯文本、`ui/ScreenAskDialog` 图在输入栏上方由用户打字点「发送」才出网、多轮追问与会话代号隔离，提取文字/翻译面板「继续提问…」；M4-T53：macOS「显示 Dock 图标」show_dock_icon（4.4.148）——`platform/DockIcon` 经 objc runtime 切 NSApplicationActivationPolicy，启动与设置保存即时生效，仅 macOS；network_info 纳入菜单布局编排（M4-T52）、角色显示名别名与「重命名当前角色…」（M4-T51）、以管理员权限运行 run_elevated（M4-T50）、动作间隔与闲置省电降帧（M4-T49）、主动识屏设置细项与陪伴记忆按钮（M4-T48）、语音报时设置行补全与音量透传（M4-T47）、在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——platform/DockIcon + Config show_dock_icon + SettingsDialog/AppController
+## 现状（M4-T56：气泡方案预设（4.4.151）——`core/BubbleStyle` 五套预设与避让定位、`self_talk_bubble_style` 配置与设置页下拉、SpeechBubble 配色/阴影/水泡形状；M4-T55：对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150）——`chat_always_on_top` / `chat_follow_pet` 配置与工具按钮、输入栏麦克风转写填输入框不自动发送、错误「重试」按钮重发上一条；M4-T54：截图问答浮窗（4.4.149）——`core/ScreenAskSession` 内存 JPEG 与首轮带图/后续纯文本、`ui/ScreenAskDialog` 图在输入栏上方由用户打字点「发送」才出网、多轮追问与会话代号隔离，提取文字/翻译面板「继续提问…」；M4-T53：macOS「显示 Dock 图标」show_dock_icon（4.4.148）——`platform/DockIcon` 经 objc runtime 切 NSApplicationActivationPolicy，启动与设置保存即时生效，仅 macOS；network_info 纳入菜单布局编排（M4-T52）、角色显示名别名与「重命名当前角色…」（M4-T51）、以管理员权限运行 run_elevated（M4-T50）、动作间隔与闲置省电降帧（M4-T49）、主动识屏设置细项与陪伴记忆按钮（M4-T48）、语音报时设置行补全与音量透传（M4-T47）、在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——platform/DockIcon + Config show_dock_icon + SettingsDialog/AppController
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -493,6 +493,7 @@ cpp/
 | M4-T53 | macOS「显示 Dock 图标」`show_dock_icon`：`platform/DockIcon` objc runtime 切激活策略 + 配置/设置页/启动应用；test_core 86 passed | ✅ 4.4.148 |
 | M4-T54 | 截图问答浮窗：`core/ScreenAskSession` + `ui/ScreenAskDialog` + 提取文字/翻译「继续提问…」，用户打字点发送才出网；test_core 87 passed | ✅ 4.4.149 |
 | M4-T55 | 对话窗置顶 / 跟随 / 输入栏麦克风 / 错误重试：`chat_always_on_top` / `chat_follow_pet` 配置 + `PetWindow::moved` + 转写填框不自动发送；test_core 88 passed | ✅ 4.4.150 |
+| M4-T56 | 气泡方案预设：`core/BubbleStyle` 五套预设 + `self_talk_bubble_style` 配置/设置页 + SpeechBubble 配色/形状/避让定位；test_core 89 passed | ✅ 4.4.151 |
 | M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
 
 > M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。

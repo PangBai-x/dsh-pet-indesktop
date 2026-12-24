@@ -43,6 +43,7 @@
 #include "core/ClipPlayer.h"
 #include "core/ClickSound.h"
 #include "core/ClickTalk.h"
+#include "core/BubbleStyle.h"
 #include "core/EdgeProbe.h"
 #include "core/FeatureActivation.h"
 #include "core/Feeding.h"
@@ -494,8 +495,10 @@ void PetWindow::applyConfig(const Config &cfg) {
     // 桌宠窗口整体不透明度（M4-T24，旧版 pet_opacity 10–100，100 = 不透明）。
     setWindowOpacity(qBound(10, cfg.petOpacity, 100) / 100.0);
     // 气泡文字缩放（M4-T24，旧版 bubble_text_scale 50–300%）。
-    if (m_bubble != nullptr)
+    if (m_bubble != nullptr) {
         m_bubble->setTextScalePercent(cfg.bubbleTextScale);
+        m_bubble->setStyleId(cfg.selfTalkBubbleStyle);
+    }
     // 动画播放速率（M4-T23，旧版 playback_speed）：实时作用于解码帧间隔。
     m_player->setSpeed(cfg.playbackSpeed);
     // 动画间隔与闲置省电降帧（M4-T49）：改配置视为一次交互，立即恢复全帧率。
@@ -1243,11 +1246,13 @@ void PetWindow::onClipFailed(const QString &error) {
 SpeechBubble *PetWindow::ensureBubble() {
     if (m_bubble == nullptr) {
         m_bubble = new SpeechBubble(nullptr);
-        m_bubble->setTextScalePercent(m_cfg.bubbleTextScale);
         connect(m_bubble, &SpeechBubble::hidden, this, &PetWindow::onBubbleHidden);
         // 点普通气泡 → 快捷对话（M4-T25，旧版 _on_speech_bubble_clicked）。
         connect(m_bubble, &SpeechBubble::clicked, this, &PetWindow::quickChatRequested);
     }
+    m_bubble->setTextScalePercent(m_cfg.bubbleTextScale);
+    m_bubble->setStyleId(m_cfg.selfTalkBubbleStyle);
+    m_bubble->setAnchorRect(frameGeometry());
     return m_bubble;
 }
 
@@ -2498,8 +2503,10 @@ void PetWindow::showEvent(QShowEvent *event) {
         // 从托盘恢复：继续待机（同一素材续播只重开掷骰计时）。
         playIdle();
     }
-    if (m_bubble != nullptr && m_bubble->isVisible())
+    if (m_bubble != nullptr && m_bubble->isVisible()) {
+        m_bubble->setAnchorRect(frameGeometry());
         m_bubble->moveAnchor(bubbleAnchorGlobal());
+    }
     if (m_cfg.hideFromCapture)
         applyCaptureExclusion();  // 原生句柄重建后重放（M4-T27）
     if (m_cfg.edgeProbeEnabled && m_probeTimer != nullptr && !m_probeTimer->isActive())

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.50
+    VERSION 0.15.51
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -186,6 +186,8 @@ add_library(pet_cpp_core STATIC
     src/core/SettingsSearch.h
     src/core/ScreenAskSession.cpp
     src/core/ScreenAskSession.h
+    src/core/BubbleStyle.cpp
+    src/core/BubbleStyle.h
     src/core/FeatureActivation.cpp
     src/core/FeatureActivation.h
     src/core/NetworkInfo.cpp

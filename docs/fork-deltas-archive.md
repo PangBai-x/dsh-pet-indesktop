@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 315 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 316 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -328,6 +328,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T53——macOS「显示 Dock 图标」show_dock_icon（4.4.148） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.148 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T54——截图问答浮窗（4.4.149） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.149 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T55——对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.150 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T56——气泡方案预设（4.4.151） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.151 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2526,6 +2527,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`ui/PetWindow` + `AppController`**：`PetWindow::moved` 信号驱动跟随；置顶/跟随改动即时落盘，`applySettings` 同步；对话窗麦克风走 `onChatMicToggle` 复用全局录音与 STT 通道，`m_chatMicDictation` 使转写结果**只填输入框不自动发送**（对齐旧版 D25）；缓存最近一次 `onChatSend` 文本与图片供「重试」重发。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **88/9/12/11/13/16/12/15/21/9/11** 全绿（core 87→88，新增 `chatWindowPinFollowMicAndRetry`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.50-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.149`→`4.4.150`（C++ `0.15.49`→`0.15.50`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.150。**已知限制**：对话窗麦克风复用全局录音状态机（与全局热键互斥，避免双路抢麦），转写依赖 DSH STT；真机置顶/跟随观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T56——气泡方案预设（4.4.151）**。用户口径：「逐个开始吧」（差距清单第 3 项）。对齐旧版 `pet/speech_bubble.py::BUBBLE_STYLE_PRESETS`、`speech_bubble_text.py::bubble_rect_for_anchor`、`pet/config.py`（`self_talk_bubble_style`）、`pet/settings_pet_controls.py`（「气泡方案」）。
+
+- **`core/BubbleStyle.{h,cpp}`**：五套预设（经典暖黄·正上方 `classic_top` / 纸感卡片·左上方 `paper_left` / 深色玻璃·右上方 `glass_right` / 柔蓝对话·正上方 `soft_blue_top` / 吐气水泡·左上方 `breath_bubble`）、未知值回落 `classic_top`、`bubbleRectForAnchor` 候选定位与最小重叠兜底（完整移植旧版）。
+- **`ui/SpeechBubble`**：`setStyleId` / `setAnchorRect`；按预设绘制底色/描边/前景/圆角/阴影，吐气水泡画有机椭圆 + 小水泡点缀，尾巴随锚点偏移；设置桌宠矩形时走新定位，纯点锚点兼容调用保持旧式正上方居中夹回。
+- **`ui/PetWindow`**：`ensureBubble` / `applyConfig` / 恢复显示时同步预设与 `frameGeometry()` 锚矩形。
+- **`core/Config` + `ui/SettingsDialog`**：`selfTalkBubbleStyle`（键 `self_talk_bubble_style`，默认 `classic_top`）toJson/fromJson + 旧版导入白名单；「显示」卡新增「气泡方案」下拉，保存即时生效。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **89/9/12/11/13/16/12/15/21/9/11** 全绿（core 88→89，新增 `bubbleStylePresetsAndConfig`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.51-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.150`→`4.4.151`（C++ `0.15.51`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.151。**已知限制**：吐气水泡为近似有机椭圆轮廓而非旧版贝塞尔路径；多屏边缘位置按主屏候选夹回；真机观感未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

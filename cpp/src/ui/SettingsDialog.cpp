@@ -43,6 +43,7 @@
 
 #include "core/ChatBackground.h"
 #include "core/ClickTalk.h"
+#include "core/BubbleStyle.h"
 #include "core/SettingsIO.h"
 #include "core/FeatureActivation.h"
 #include "core/Chime.h"
@@ -439,6 +440,14 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_bubbleTextScale->setSuffix(QStringLiteral(" %"));
         m_bubbleTextScale->setValue(qBound(50, current.bubbleTextScale, 300));
         displayForm->addRow(QStringLiteral("气泡文字缩放"), m_bubbleTextScale);
+        // 气泡方案预设（M4-T56，旧版 self_talk_bubble_style 五套，含方位与配色）。
+        m_bubbleStyle = new QComboBox(displayHost);
+        m_bubbleStyle->setObjectName(QStringLiteral("selfTalkBubbleStyle"));
+        for (const bubblestyle::Preset &p : bubblestyle::presets())
+            m_bubbleStyle->addItem(p.label, p.id);
+        m_bubbleStyle->setCurrentIndex(m_bubbleStyle->findData(
+            bubblestyle::cleanStyle(current.selfTalkBubbleStyle)));
+        displayForm->addRow(QStringLiteral("气泡方案"), m_bubbleStyle);
 
         // 桌宠不透明度（M4-T24，旧版 pet_opacity 10–100%）。
         m_petOpacity = new QSpinBox(displayHost);
@@ -2691,6 +2700,8 @@ void SettingsDialog::accept() {
     out.idleLowFpsThreshold = qBound(1.0, m_idleLowFpsThreshold->value(), 3600.0);
     out.scale = m_petScale->currentData().toDouble();
     out.bubbleTextScale = qBound(50, m_bubbleTextScale->value(), 300);
+    out.selfTalkBubbleStyle =
+        bubblestyle::cleanStyle(m_bubbleStyle->currentData().toString());
     out.petOpacity = qBound(10, m_petOpacity->value(), 100);
     out.lockPosition = m_lockPosition->isChecked();
     out.shiftDrag = m_shiftDrag->isChecked();

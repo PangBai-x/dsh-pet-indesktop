@@ -76,15 +76,40 @@ void SpeechBubble::setTextScalePercent(int percent) {
     }
 }
 
+void SpeechBubble::setStyleId(const QString &id) {
+    const bubblestyle::Preset next = bubblestyle::preset(id);
+    if (next.id == m_preset.id)
+        return;
+    m_preset = next;
+    if (isVisible() && !m_anchor.isNull())
+        moveAnchor(m_anchor);
+    update();
+}
+
 void SpeechBubble::moveAnchor(const QPoint &anchorBottomCenter) {
     m_anchor = anchorBottomCenter;
-    QPoint topLeft(anchorBottomCenter.x() - width() / 2, anchorBottomCenter.y() - height());
-    if (const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter)) {
-        const QRect avail = screen->availableGeometry();
-        topLeft.setX(qBound(avail.left(), topLeft.x(), avail.right() - width() + 1));
-        topLeft.setY(qBound(avail.top(), topLeft.y(), avail.bottom() - height() + 1));
+    // 未给桌宠矩形（纯点锚点的兼容调用）维持旧式「正上方居中 + 夹回屏内」。
+    if (!m_anchorRect.isValid()) {
+        QPoint topLeft(anchorBottomCenter.x() - width() / 2,
+                       anchorBottomCenter.y() - height());
+        if (const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter)) {
+            const QRect avail = screen->availableGeometry();
+            topLeft.setX(qBound(avail.left(), topLeft.x(), avail.right() - width() + 1));
+            topLeft.setY(qBound(avail.top(), topLeft.y(), avail.bottom() - height() + 1));
+        }
+        m_tailX = width() / 2;
+        move(topLeft);
+        return;
     }
-    move(topLeft);
+    const QRect anchor = m_anchorRect;
+    const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter);
+    const QRect avail = screen != nullptr
+                            ? screen->availableGeometry()
+                            : QRect(0, 0, 1920, 1080);
+    const QRect target = bubblestyle::bubbleRectForAnchor(
+        anchor, size(), avail, m_preset.placement);
+    m_tailX = qBound(16, anchor.center().x() - target.left(), qMax(16, width() - 16));
+    move(target.topLeft());
 }
 
 void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCenter,
@@ -177,21 +202,48 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     const qreal bubbleBottom = height() - kTailHeight;
-    const qreal radius = qMin<qreal>(kRadius, height() / 2.0);
+    const qreal radius = m_preset.breath
+                             ? qMin<qreal>(bubbleBottom / 2.2, width() / 2.2)
+                             : qMin<qreal>(m_preset.radius, bubbleBottom / 2.0);
     QPainterPath path;
-    path.addRoundedRect(QRectF(0.75, 0.75, width() - 1.5, bubbleBottom - 1.5), radius, radius);
-    // 尾巴（底部居中的小三角，尖指向桌宠头顶）。
-    const qreal cx = width() / 2.0;
-    QPainterPath tail;
-    tail.moveTo(cx - 8.0, bubbleBottom - 2.0);
-    tail.lineTo(cx + 8.0, bubbleBottom - 2.0);
-    tail.lineTo(cx, height() - 0.5);
-    tail.closeSubpath();
-    path = path.united(tail);
-
-    painter.setPen(QPen(QColor(110, 132, 158, 200), 1.4));
-    painter.setBrush(QColor(255, 255, 255, 244));
-    painter.drawPath(path);
+    if (m_preset.breath) {
+        // 吐气水泡：有机椭圆轮廓 + 底部小尾巴 + 两枚小水泡点缀。
+        const QRectF body(0.75, 0.75, width() - 1.5, bubbleBottom - 1.5);
+        path.addEllipse(body);
+        const qreal cx = m_tailX > 0 ? m_tailX : width() / 2.0;
+        QPainterPath tail;
+        tail.moveTo(cx - 7.0, bubbleBottom - 3.0);
+        tail.lineTo(cx + 7.0, bubbleBottom - 3.0);
+        tail.lineTo(cx + 3.0, height() - 0.5);
+        tail.closeSubpath();
+        path = path.united(tail);
+        painter.setPen(QPen(QColor(m_preset.border), 1.6));
+        painter.setBrush(QColor(m_preset.background));
+        painter.drawPath(path);
+        painter.setPen(QPen(QColor(m_preset.border), 1.1));
+        painter.setBrush(QColor(m_preset.background));
+        painter.drawEllipse(QRectF(width() - 12.0, 3.0, 7.0, 7.0));
+        painter.drawEllipse(QRectF(width() - 4.0, 12.0, 4.0, 4.0));
+    } else {
+        path.addRoundedRect(QRectF(0.75, 0.75, width() - 1.5, bubbleBottom - 1.5),
+                            radius, radius);
+        // 尾巴指向桌宠（top_left / top_right 时随锚点偏移）。
+        const qreal cx = m_tailX > 0 ? m_tailX : width() / 2.0;
+        QPainterPath tail;
+        tail.moveTo(cx - 8.0, bubbleBottom - 2.0);
+        tail.lineTo(cx + 8.0, bubbleBottom - 2.0);
+        tail.lineTo(cx, height() - 0.5);
+        tail.closeSubpath();
+        path = path.united(tail);
+        QColor shadow(m_preset.shadow);
+        shadow.setAlpha(45);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(shadow);
+        painter.drawPath(path.translated(0, 2));
+        painter.setPen(QPen(QColor(m_preset.border), 1.4));
+        painter.setBrush(QColor(m_preset.background));
+        painter.drawPath(path);
+    }
 
     if (!m_image.isNull()) {
         // 配图气泡：圆角裁剪绘制，白底衬边（彩蛋图片多为深底，白衬边统一观感）。
@@ -204,7 +256,7 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
         return;
     }
 
-    painter.setPen(QColor(42, 54, 70));
+    painter.setPen(QColor(m_preset.foreground));
     painter.setFont(font());
     painter.drawText(m_textRect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignVCenter, m_text);
 }

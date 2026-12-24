@@ -223,6 +223,9 @@ struct Config {
     bool chatAlwaysOnTop = false;
     /// 对话窗「跟随桌宠」工具按钮（旧版 `chat_follow_pet`，默认关）。
     bool chatFollowPet = false;
+
+    /// 气泡方案预设（旧版键 `self_talk_bubble_style`，默认 classic_top）。
+    QString selfTalkBubbleStyle = QStringLiteral("classic_top");
     /// 朗读音量（0-100，默认 100；M3b 新增键 `chat_reply_voice_volume`）。
     int chatReplyVoiceVolume = 100;
     /// 本地 edge 兜底（M3b-2）：音色 / 语速 / 音调（键名沿用旧 Python `voice_chime_*`）。

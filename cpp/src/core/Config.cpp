@@ -2,6 +2,7 @@
 
 #include "core/DshProtocol.h"
 #include "core/ChatBackground.h"
+#include "core/BubbleStyle.h"
 #include "core/FeatureActivation.h"
 #include "core/ClickTalk.h"
 #include "core/CharacterAlias.h"
@@ -155,6 +156,8 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("chat_reply_voice_enabled"), chatReplyVoiceEnabled);
     root.insert(QStringLiteral("chat_always_on_top"), chatAlwaysOnTop);
     root.insert(QStringLiteral("chat_follow_pet"), chatFollowPet);
+    root.insert(QStringLiteral("self_talk_bubble_style"),
+                bubblestyle::cleanStyle(selfTalkBubbleStyle));
     // 对话窗背景（M4-T32）：主键沿用旧版肥鱼版 DeepSeek 的 modern_* 前缀。
     root.insert(QStringLiteral("modern_chat_background"), chatBackground);
     root.insert(QStringLiteral("modern_chat_background_opacity"), chatBackgroundOpacity);
@@ -596,6 +599,8 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.chatAlwaysOnTop = obj.value(QStringLiteral("chat_always_on_top")).toBool();
     if (obj.value(QStringLiteral("chat_follow_pet")).isBool())
         cfg.chatFollowPet = obj.value(QStringLiteral("chat_follow_pet")).toBool();
+    cfg.selfTalkBubbleStyle =
+        bubblestyle::cleanStyle(obj.value(QStringLiteral("self_talk_bubble_style")).toString());
     cfg.chatReplyVoiceVolume =
         qBound(0, intOr(obj.value(QStringLiteral("chat_reply_voice_volume")), 100), 100);
     {
