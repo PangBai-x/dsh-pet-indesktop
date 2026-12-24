@@ -91,6 +91,7 @@ QStringList knownKeys() {
         QStringLiteral("feature_activation"),
         QStringLiteral("network_info_menu_enabled"),
         QStringLiteral("character_profiles"),
+        QStringLiteral("character_aliases"),
         QStringLiteral("self_talk_voice_precache_enabled"),
         QStringLiteral("self_talk_enabled"),
         QStringLiteral("self_talk_texts"),

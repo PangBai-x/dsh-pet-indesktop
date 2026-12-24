@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 310 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 311 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -323,6 +323,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T48——主动识屏设置细项与陪伴记忆按钮（4.4.143） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.143 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T49——动作间隔与闲置省电降帧（4.4.144） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.144 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T50——以管理员权限运行 run_elevated（4.4.145） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.145 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T51——角色显示名别名与「重命名当前角色…」（4.4.146） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.146 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2474,6 +2475,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `runElevatedDecisionAndSettings`（shouldRelaunchElevated 各分支、maybeRelaunchElevated 同意/拒绝/不需提权、Config 往返、设置页勾选写回）；test_core 82→83 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **83/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.45 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.144`→`4.4.145`（C++ `0.15.44`→`0.15.45`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.145。**已知限制**：真实 UAC 弹窗同意/拒绝与提权后单实例锁竞争未在本机人工验收（决策链经注入函数单测覆盖）；`ShellExecuteW` 透传参数用简单空格/引号转义，未逐字符复刻 Python `subprocess.list2cmdline`；非 Windows 平台仅桩实现。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T51——角色显示名别名与「重命名当前角色…」（4.4.146）**。用户口径：「继续」「请继续完成未完成的任务」（清单第 13 项）。对齐旧版 `pet/config.py`（`character_aliases` / `character_alias` / `set_character_alias` / `character_display_name`）、`pet/window.py::_rename_character`、`pet/context_menus/shared.py::character_menu_label`。
+
+- **`core/CharacterAlias.{h,cpp}`**（新文件）：纯逻辑 `cleanAliases`（键归一 shenshen→dafeiyu、规范键优先、值 strip 截断 24 字、空名删除）、`toJson`、`displayName`（别名优先、回退包显示名/角色 id）、`setAlias`（空名恢复默认）。
+- **`core/Config`**：新增 `characterAliases`（键 `character_aliases`，QHash）toJson/fromJson + LegacyConfigImport 白名单。
+- **`ui/PetWindow`**：右键「切换角色」子菜单各项改用别名显示，追加分隔线 +「重命名当前角色…」动作，发 `characterRenameRequested()` 信号。
+- **`ui/AppController`**：接 `characterRenameRequested` → `renameCurrentCharacter()` 弹 `QInputDialog`（预填当前显示名），写 `characterAliases`、落盘、`applySettings` 即时生效并冒泡「角色名：X」；`characterDisplayName()` 改为别名优先（包显示名/角色 id 兜底）；系统托盘「切换角色」子菜单共用同一别名口径（旧版 4.4.73 右键/托盘一致）。
+- **测试**：`test_core` 新增 `characterAliasesAndRename`（别名清洗/归一/截断/空名、setAlias、Config 往返、导入白名单、右键子菜单别名项与「重命名当前角色…」信号）；test_core 83→84 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **84/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.46 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.145`→`4.4.146`（C++ `0.15.45`→`0.15.46`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.146。**已知限制**：`QInputDialog` 实际输入交互未自动化（别名清洗与信号链经单测覆盖）；AI 识屏自我识别提示注入别名未逐一核对（旧版 `character_display_name` 注入点）；真机右键/托盘观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

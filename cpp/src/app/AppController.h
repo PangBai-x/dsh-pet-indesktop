@@ -108,6 +108,8 @@ private:
     // 右键菜单直连开关/入口（M4-T11R，键名沿用旧 config 平铺键）。
     void onConfigToggled(const QString &key, bool value);
     void onCharacterSwitch(const QString &characterId);
+    /// 右键「重命名当前角色…」（M4-T51）：写 character_aliases 并即时生效。
+    void renameCurrentCharacter();
 
     // 全局热键（M3b）：Raw Input 主通道 + 旧通道回退；动作先分派接口。
     void applyHotkeys();

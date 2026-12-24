@@ -1,4 +1,5 @@
 #include "ui/PetWindow.h"
+#include "core/CharacterAlias.h"
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -2147,13 +2148,20 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                 empty->setEnabled(false);
             }
             for (const QString &cid : characterIds) {
-                QAction *item = sub->addAction(cid);
+                const QString label = charalias::displayName(cid, cid, m_cfg.characterAliases);
+                QAction *item = sub->addAction(label);
                 item->setCheckable(true);
                 item->setChecked(cid == m_cfg.character);
                 connect(item, &QAction::triggered, this, [this, cid]() {
                     emit characterSwitchRequested(cid);
                 });
             }
+            // 角色显示名别名（旧版「重命名当前角色…」，空名恢复默认）。
+            sub->addSeparator();
+            QAction *rename = sub->addAction(QStringLiteral("重命名当前角色…"));
+            connect(rename, &QAction::triggered, this, [this]() {
+                emit characterRenameRequested();
+            });
             attachSubmenu(act, sub);
             return act;
         }

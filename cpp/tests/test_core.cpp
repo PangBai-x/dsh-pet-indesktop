@@ -49,6 +49,7 @@
 #include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
 #include "core/CharacterPack.h"
+#include "core/CharacterAlias.h"
 #include "core/PackRegistry.h"
 #include "core/PackZip.h"
 #include "core/PackInstall.h"
@@ -335,6 +336,7 @@ private slots:
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
     void runElevatedDecisionAndSettings();
+    void characterAliasesAndRename();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1236,7 +1238,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.45"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.46"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7066,6 +7068,82 @@ void TestCore::runElevatedDecisionAndSettings() {
 #else
     QVERIFY(!captured.runElevated);  // 非 Windows 恒 false
 #endif
+}
+
+void TestCore::characterAliasesAndRename() {
+    using namespace pet;
+    // 1) 别名清洗：键归一 shenshen→dafeiyu、规范键优先、24 字截断、空名删除。
+    QJsonObject raw;
+    raw.insert(QStringLiteral("shenshen"), QStringLiteral("  小海沫  "));
+    raw.insert(QStringLiteral("dafeiyu"), QStringLiteral("鲸鱼娘"));
+    raw.insert(QStringLiteral("other"), QStringLiteral("   "));
+    raw.insert(QStringLiteral("long"), QString(40, QLatin1Char('A')));
+    const QHash<QString, QString> aliases = charalias::cleanAliases(raw);
+    QCOMPARE(aliases.value(QStringLiteral("dafeiyu")), QStringLiteral("鲸鱼娘"));  // 规范键优先
+    QVERIFY(!aliases.contains(QStringLiteral("shenshen")));
+    QVERIFY(!aliases.contains(QStringLiteral("other")));
+    QCOMPARE(aliases.value(QStringLiteral("long")).size(), 24);
+    QCOMPARE(charalias::displayName(QStringLiteral("shenshen"), QStringLiteral("默认名"), aliases),
+             QStringLiteral("鲸鱼娘"));
+    QCOMPARE(charalias::displayName(QStringLiteral("unknown"), QStringLiteral("默认名"), aliases),
+             QStringLiteral("默认名"));
+
+    // setAlias：空名删除、超长截断。
+    QHash<QString, QString> mutableAliases = aliases;
+    charalias::setAlias(&mutableAliases, QStringLiteral("shenshen"), QStringLiteral("改名"));
+    QCOMPARE(mutableAliases.value(QStringLiteral("dafeiyu")), QStringLiteral("改名"));
+    charalias::setAlias(&mutableAliases, QStringLiteral("dafeiyu"), QStringLiteral("  "));
+    QVERIFY(!mutableAliases.contains(QStringLiteral("dafeiyu")));
+
+    // 2) Config 往返与导入白名单。
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    Config cfg = Config::defaults();
+    cfg.characterAliases = mutableAliases;
+    charalias::setAlias(&cfg.characterAliases, QStringLiteral("dafeiyu"), QStringLiteral("我的鲸鱼娘"));
+    {
+        ConfigStore store(tmp.path());
+        store.config() = cfg;
+        QVERIFY(store.save());
+        ConfigStore reloaded(tmp.path());
+        QVERIFY(reloaded.load());
+        QCOMPARE(reloaded.config().characterAliases.value(QStringLiteral("dafeiyu")),
+                 QStringLiteral("我的鲸鱼娘"));
+        const QByteArray json =
+            QJsonDocument(charalias::toJson(reloaded.config().characterAliases)).toJson();
+        QVERIFY(json.contains("我的鲸鱼娘"));
+    }
+    // 旧版导入白名单包含 character_aliases。
+    QVERIFY(legacy::knownKeys().contains(QStringLiteral("character_aliases")));
+
+    // 3) PetWindow 右键「切换角色」子菜单带别名与「重命名当前角色…」入口。
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    PetWindow window(assets);
+    QSignalSpy renameSpy(&window, &PetWindow::characterRenameRequested);
+    window.applyConfig(cfg);
+    window.show();
+    QTimer::singleShot(0, [&]() {
+        QMenu *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(popup != nullptr);
+        QAction *renameAct = nullptr;
+        QAction *switchAct = nullptr;
+        for (QMenu *m : popup->findChildren<QMenu *>()) {
+            for (QAction *a : m->actions()) {
+                if (a->text() == QStringLiteral("重命名当前角色…"))
+                    renameAct = a;
+                if (a->text() == QStringLiteral("我的鲸鱼娘"))
+                    switchAct = a;
+            }
+        }
+        QVERIFY(renameAct != nullptr);
+        QVERIFY(switchAct != nullptr);
+        renameAct->trigger();
+        popup->close();
+    });
+    QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), QPoint(10, 10));
+    QApplication::sendEvent(&window, &event);
+    QCOMPARE(renameSpy.count(), 1);
+    window.hide();
 }
 
 QTEST_MAIN(TestCore)

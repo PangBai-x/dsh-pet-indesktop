@@ -179,6 +179,8 @@ signals:
     void configToggled(const QString &key, bool value);
     /// 右键「切换角色」子菜单选中（旧版同款入口）。
     void characterSwitchRequested(const QString &characterId);
+    /// 右键「重命名当前角色…」（M4-T51）：控制器弹输入对话框并写 character_aliases。
+    void characterRenameRequested();
     /// 右键「工具与帮助」：打开网页版 DeepSeek / 检查更新 / GitHub 项目页（旧版同款入口）。
     void deepseekWebRequested();
     void checkUpdateRequested();

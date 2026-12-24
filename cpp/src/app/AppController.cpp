@@ -35,6 +35,7 @@
 #include <windows.h>
 #endif
 
+#include "core/CharacterAlias.h"
 #include "core/DshClient.h"
 #include "core/EdgeTts.h"
 #include "core/Feeding.h"
@@ -856,6 +857,8 @@ bool AppController::start() {
     connect(m_window, &PetWindow::configToggled, this, &AppController::onConfigToggled);
     connect(m_window, &PetWindow::characterSwitchRequested, this,
             &AppController::onCharacterSwitch);
+    connect(m_window, &PetWindow::characterRenameRequested, this,
+            &AppController::renameCurrentCharacter);
     connect(m_window, &PetWindow::checkUpdateRequested, this, [this]() {
         if (m_updater != nullptr)
             m_updater->checkForUpdate();
@@ -1051,7 +1054,8 @@ void AppController::setupTray() {
         empty->setEnabled(false);
     }
     for (const QString &cid : characterIds) {
-        QAction *item = charMenu->addAction(cid);
+        QAction *item = charMenu->addAction(
+            charalias::displayName(cid, cid, m_config.config().characterAliases));
         item->setCheckable(true);
         item->setChecked(cid == CharacterLibrary::canonicalId(m_config.config().character));
         charActions.append({cid, item});
@@ -2531,12 +2535,32 @@ void AppController::showBubbleFor(const QString &text, int durationMs) {
 }
 
 QString AppController::characterDisplayName() const {
-    if (m_window != nullptr) {
-        const QString name = m_window->library().displayName().trimmed();
-        if (!name.isEmpty())
-            return name;
+    const QString cid = CharacterLibrary::canonicalId(m_config.config().character);
+    const QString fallback = m_window != nullptr ? m_window->library().displayName().trimmed()
+                                                 : QString();
+    return charalias::displayName(cid, fallback.isEmpty() ? cid : fallback,
+                                  m_config.config().characterAliases);
+}
+
+void AppController::renameCurrentCharacter() {
+    const Config &current = m_config.config();
+    const QString cid = CharacterLibrary::canonicalId(current.character);
+    const QString shown = characterDisplayName();
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        m_window, QStringLiteral("重命名角色"),
+        QStringLiteral("给桌宠起个名字（留空恢复默认）："), QLineEdit::Normal, shown, &ok);
+    if (!ok)
+        return;
+    Config next = current;
+    charalias::setAlias(&next.characterAliases, cid, name);
+    m_config.config() = next;
+    if (!m_config.save()) {
+        qWarning().noquote() << "角色别名落盘失败：" << m_config.lastError();
+        return;
     }
-    return QString();
+    applySettings(next);
+    showBubbleFor(QStringLiteral("角色名：%1").arg(characterDisplayName()), 2600);
 }
 
 QString AppController::foregroundAppInfo() const {

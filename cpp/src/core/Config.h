@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QMap>
@@ -108,6 +109,9 @@ struct Config {
     /// {角色id: {click_talk_bindings: {动画id: [台词...]}}}，保留其它档案字段；
     /// 清洗见 clicktalk::cleanProfiles。
     QJsonObject characterProfiles;
+    /// 角色显示名别名（M4-T51，旧版键 character_aliases：{角色id: 自定义名}；
+    /// 空名恢复默认；右键「重命名当前角色…」与设置/气泡/托盘共用同一口径）。
+    QHash<QString, QString> characterAliases;
     /// 台词语音预缓存（旧版键 self_talk_voice_precache_enabled，默认关）：
     /// 后台用报时同款 TTS 把全局台词 + 点击绑定台词落成缓存，点击朗读优先命中本地。
     bool selfTalkVoicePrecacheEnabled = false;
