@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 323 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 324 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -336,6 +336,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T61——Agent 台词分层编辑与模板导入导出（4.4.156） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.156 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T62——外部配置热重载与比例位置记忆（4.4.157） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.157 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T63——碰撞设置组与直播捕获兼容（4.4.158） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.158 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T64——Linux / macOS 平台层可移植部分（4.4.159） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.159 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2598,6 +2599,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **设置页**：「桌宠行为」页新增「多开碰撞」卡片 7 行（碰撞开关/撞后弹力/摩擦系数/体重倍率/最大撞击力度/碰撞音效/碰撞音量），与原提示文案和范围一致；设置搜索别名补「碰撞 / 直播捕获 / OBS」。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **95/9/12/11/13/16/12/15/22/9/11** 全绿（core 94→95，新增 `collisionSettingsAndStreamCaptureMode`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.58-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.157`→`4.4.158`（C++ `0.15.58`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.158。**已知限制**：C++ 为单宠拓扑，无第二只桌宠参与碰撞，`SpriteCollisionWorld` 未移植，碰撞设置与冲量求解按旧版保留供配置导入导出与后续多宠拓扑复用；直播捕获兼容仅切主窗标志/标题，气泡与快速对话窗仍是独立 Tool 窗；真机 OBS/直播姬枚举未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T64——Linux / macOS 平台层可移植部分（4.4.159）**。用户口径：「请继续完成未完成的任务」（差距清单第 14 项）。在不新增编译依赖、不引入本机不可编译的原生库前提下，把 Linux/macOS 的开机自启与音频链路从显式失败桩升级为真实实现，并把纯逻辑下沉到 Windows 侧可编译单测的核心库。
+
+- **`core/AutoStartSpec.{h,cpp}`**：XDG `.desktop` / macOS LaunchAgent plist 规格生成与解析（Exec 引号与 `%f/%F` 占位符、XML 转义、Hidden / X-GNOME-Autostart-enabled 判定、历史条目清单）。
+- **`platform/linux/AutoStart.cpp`**：`~/.config/autostart/whale-pet-cpp.desktop` 原子写 + 可执行权限 + 回读校验 + 失效项清理；**`platform/macos/AutoStart.cpp`**：`~/Library/LaunchAgents/com.dsh-pet.whale-pet-cpp.plist` 原子写 + `launchctl load/unload -w` + 失效项清理。
+- **`core/PosixAudio.{h,cpp}`**：44 字节 RIFF/WAVE 头生成、`parseWavPcm`（扫描 fmt/data chunk，PCM 16-bit）、`wrapWav`、逐样本音量缩放、`aplay`/`arecord`/`afplay` 参数拼装、`findCommand`（PATH 查找）。
+- **音频平台实现**：Linux `SoundPlayer` / `AudioOut` / `AudioIn` 走系统 `aplay` / `arecord`（16k 单声道 s16le，stop 封 WAV），macOS `SoundPlayer` / `AudioOut` 走 `afplay` + 临时 WAV；无原生库依赖，找不到命令时显式失败不阻断交互；`AudioOut.h` / `AudioIn.h` 增加 Linux/macOS 子进程字段。
+- **验证**：全量 Windows Release 编译零错零新警告；十一套测试 **96/9/12/11/13/16/12/15/22/9/11** 全绿（core 95→96，新增 `posixAutostartAndAudioHelpers` 覆盖规格生成/解析/WAV 封装解析/音量缩放/命令参数）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.59-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.158`→`4.4.159`（C++ `0.15.59`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.159。**已知限制**：本机只有 Windows MSVC，Linux/macOS 平台 .cpp 未做目标机编译与真机验证；macOS 麦克风录音仍为显式失败桩（无系统自带命令行录音工具，待 CoreAudio/AVFoundation）；Linux/macOS 全局热键（X11/Wayland portal、CGEventTap）、前台窗口/全屏判定、系统钥匙串、管理员提权、HDR 捕获仍为显式失败桩或空桩（主动识屏 v1 旧版亦仅 Windows）；无 Linux/macOS 打包与 CI。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

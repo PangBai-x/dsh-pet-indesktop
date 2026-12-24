@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 
+class QProcess;
 class QTimer;
 
 namespace pet {
@@ -35,6 +36,9 @@ private:
     struct Impl;
     Impl *m_impl = nullptr;
     QTimer *m_poll = nullptr;
+#ifdef Q_OS_LINUX
+    QProcess *m_process = nullptr;  // arecord 子进程
+#endif
     QByteArray m_pcm;
     bool m_recording = false;
 };

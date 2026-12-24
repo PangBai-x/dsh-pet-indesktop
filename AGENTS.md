@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.158` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.159` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T63) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T64) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.159: C++ M4-T64 - portable Linux/macOS platform layer (user: 请继续完成未完成的任务; gap list item 14): new core/AutoStartSpec.{h,cpp} (XDG .desktop & LaunchAgent plist specs/parsers) + core/PosixAudio.{h,cpp} (WAV header/parse/wrap, volume scale, aplay/arecord/afplay args, findCommand); linux/AutoStart.cpp XDG autostart + macos/AutoStart.cpp LaunchAgent/launchctl; linux AudioIn/AudioOut/SoundPlayer via arecord/aplay, macos AudioOut/SoundPlayer via afplay + temp WAV; test_core +1 posixAutostartAndAudioHelpers (96 passed, eleven suites 96/9/12/11/13/16/12/15/22/9/11, 0.15.59 assert); deploy self-test 99 PASS; known limits: Linux/macOS .cpp not compiled on target machine, macOS mic still explicit failure, hotkeys/foreground/keychain/elevation/HDR remain stubs, no Linux/macOS packaging CI; see ledger R32 T64;
   (a000000000) 4.4.158: C++ M4-T63 - collision settings group & stream capture compatibility (user: 请继续完成未完成的任务; gap list items 12/13): new core/CollisionSettings.{h,cpp} (legacy collision_* 7 keys clean/roundtrip + massForScale + solveImpulse pure math); Config/legacy whitelist/search aliases; SettingsDialog 多开碰撞 card (7 rows) + windowStreamCaptureMode; PetWindow::setStreamCaptureMode (Qt::Tool -> normal top-level window + dsh-pet 桌宠 title, visibility preserved); test_core +1 collisionSettingsAndStreamCaptureMode (95 passed, eleven suites 95/9/12/11/13/16/12/15/22/9/11, 0.15.58 assert); deploy self-test 99 PASS; known limits: single-pet topology has no SpriteCollisionWorld, bubble/quick chat remain Tool windows, real OBS enumeration unverified; see ledger R32 T63;
   (a000000000) 4.4.157: C++ M4-T62 - external config hot reload & proportional window placement (user: 继续; chose 9-11 first; gap list item 11): new core/WindowPlacement.{h,cpp} (capture/restore screen_name + rx/ry ratio, screenNameFor/screenByName/screenForPoint) + core/ConfigWatcher.{h,cpp} (QFileSystemWatcher directory+file for QSaveFile inode swap, 300ms debounce, SHA1 signature self-event filter); Config screenName/rx/ry + legacy whitelist; AppController startup proportional restore with screenAdded pending recovery, savePosition/applySettings signature sync + externalChanged reload; test_core +1 configHotReloadAndProportionalPlacement (94 passed, eleven suites 94/9/12/11/13/16/12/15/22/9/11, 0.15.57 assert); deploy self-test 99 PASS; known limits: QScreen::name only, open settings dialog not auto-refreshed, real-device monitor hotplug unverified; see ledger R32 T62;
   (a000000000) 4.4.156: C++ M4-T61 - scoped Agent phrase editing & persona-phrases/v1 template import/export (user: 继续; chose 9-11 first; gap list item 10): new core/PersonaTemplate.{h,cpp} (eventKeys, buildTemplate with global/agents scaffold and entries, parseTemplate with phrases/dialogue_phrases + entries[].phrases fallback); SettingsDialog 表达风格 dialogueScopeSelect (global + 4 builtins + custom agents) with per-layer JSON cache, mergedDialoguePhrases, dialogueTemplateImportEdit + 一键复制模板/导入模板 buttons; test_core +1 personaTemplateAndScopedPhrases (93 passed, eleven suites 93/9/12/11/13/16/12/15/22/9/11, 0.15.56 assert); deploy self-test 99 PASS; known limits: variables/upstream field detail tables not expanded, real-device clipboard unverified; see ledger R32 T61;

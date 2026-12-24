@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.58
+    VERSION 0.15.59
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -53,10 +53,10 @@ if(NOT PET_ONNXRUNTIME_ROOT OR NOT EXISTS "${PET_ONNXRUNTIME_ROOT}/include/onnxr
 endif()
 message(STATUS "ONNXRuntime root: ${PET_ONNXRUNTIME_ROOT}")
 
-# 平台层（M4-T7）：公共头在 src/platform/，实现按平台分目录，CMake 只编译
-# 当前平台目录。Windows = winmm waveOut/waveIn + Raw Input 热键；Linux/macOS
-# 目前为显式失败桩（行为口径见各文件头注释），待补 ALSA/PulseAudio、CoreAudio、
-# X11/Wayland 热键等实现。
+# 平台层（M4-T7 / M4-T64）：公共头在 src/platform/，实现按平台分目录，CMake 只编译
+# 当前平台目录。Windows = winmm waveOut/waveIn + Raw Input 热键；Linux = XDG autostart
+# + aplay/arecord，macOS = LaunchAgent + afplay（共享纯逻辑在 core/AutoStartSpec 与
+# core/PosixAudio，Windows 侧可编译单测）；全局热键 / 前台窗口等仍为显式失败桩。
 if(WIN32)
     set(PET_PLATFORM_SOURCES
         src/platform/win/AudioOut.cpp
@@ -202,6 +202,10 @@ add_library(pet_cpp_core STATIC
     src/core/ConfigWatcher.h
     src/core/CollisionSettings.cpp
     src/core/CollisionSettings.h
+    src/core/AutoStartSpec.cpp
+    src/core/AutoStartSpec.h
+    src/core/PosixAudio.cpp
+    src/core/PosixAudio.h
     src/core/FeatureActivation.cpp
     src/core/FeatureActivation.h
     src/core/NetworkInfo.cpp

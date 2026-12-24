@@ -57,6 +57,8 @@
 #include "core/WindowPlacement.h"
 #include "core/ConfigWatcher.h"
 #include "core/CollisionSettings.h"
+#include "core/AutoStartSpec.h"
+#include "core/PosixAudio.h"
 #include "core/ClipPlayer.h"
 #include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
@@ -342,6 +344,7 @@ private slots:
     void personaTemplateAndScopedPhrases();
     void configHotReloadAndProportionalPlacement();
     void collisionSettingsAndStreamCaptureMode();
+    void posixAutostartAndAudioHelpers();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1259,7 +1262,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.58"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.59"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8166,6 +8169,83 @@ void TestCore::collisionSettingsAndStreamCaptureMode() {
     QVERIFY(window.windowFlags() & Qt::Tool);
     QCOMPARE(window.windowTitle(), QStringLiteral("鲸鱼娘 · C++"));
     QVERIFY(window.isVisible());
+}
+
+void TestCore::posixAutostartAndAudioHelpers() {
+    using namespace pet;
+    // 1) XDG .desktop 规格与解析
+    const QString exe = QStringLiteral("C:/Program Files/Whale/whale-pet-cpp.exe");
+    const QString desktop = autostart::xdgDesktopContent(exe);
+    QVERIFY(desktop.contains(QStringLiteral("[Desktop Entry]")));
+    QVERIFY(desktop.contains(QStringLiteral("Type=Application")));
+    QVERIFY(desktop.contains(QStringLiteral("Terminal=false")));
+    QCOMPARE(autostart::desktopExecPath(desktop), exe);
+    QVERIFY(!autostart::desktopHidden(desktop));
+    QVERIFY(autostart::desktopHidden(desktop + QStringLiteral("Hidden=true\n")));
+    QVERIFY(autostart::desktopHidden(
+        desktop + QStringLiteral("X-GNOME-Autostart-enabled=false\n")));
+    QCOMPARE(autostart::desktopExecPath(
+                 QStringLiteral("Exec=\"C:/My App/pet.exe\" --hidden %F")),
+             QStringLiteral("C:/My App/pet.exe"));
+    QCOMPARE(autostart::quoteExecArg(QStringLiteral("a\"b$c")),
+             QStringLiteral("\"a\\\"b\\$c\""));
+    QVERIFY(!autostart::staleDesktopIds().isEmpty());
+
+    // 2) macOS LaunchAgent plist 规格与解析
+    const QString plist = autostart::launchAgentPlist(
+        QStringLiteral("/Applications/Whale & Pet.app/Contents/MacOS/pet"));
+    QVERIFY(plist.contains(QStringLiteral("<key>Label</key>")));
+    QVERIFY(plist.contains(QString::fromLatin1(autostart::kLaunchAgentLabel)));
+    QVERIFY(plist.contains(QStringLiteral("&amp;")));
+    QCOMPARE(autostart::launchAgentProgramPath(plist),
+             QStringLiteral("/Applications/Whale & Pet.app/Contents/MacOS/pet"));
+    QVERIFY(!autostart::staleLaunchAgentIds().isEmpty());
+    QCOMPARE(autostart::escapeXml(QStringLiteral("<a&b>")),
+             QStringLiteral("&lt;a&amp;b&gt;"));
+    QVERIFY(!autostart::launchAgentsDir().isEmpty());
+    QVERIFY(!autostart::xdgAutostartDir().isEmpty());
+
+    // 3) WAV 封装 / 解析 / 音量缩放
+    QByteArray pcm(8, '\0');
+    qint16 *samples = reinterpret_cast<qint16 *>(pcm.data());
+    samples[0] = 10000; samples[1] = -10000; samples[2] = 20000; samples[3] = -20000;
+    const QByteArray wav = posixaudio::wrapWav(pcm, 16000, 1);
+    QCOMPARE(wav.size(), 44 + pcm.size());
+    QVERIFY(wav.startsWith("RIFF") && wav.mid(8, 4) == "WAVE");
+    QByteArray decoded;
+    int rate = 0, channels = 0;
+    QVERIFY(posixaudio::parseWavPcm(wav, &decoded, &rate, &channels));
+    QCOMPARE(decoded, pcm);
+    QCOMPARE(rate, 16000);
+    QCOMPARE(channels, 1);
+    QVERIFY(!posixaudio::parseWavPcm(QByteArray(20, '\0'), &decoded, &rate, &channels));
+    QVERIFY(!posixaudio::parseWavPcm(QByteArray("NOTWAVE"), &decoded, &rate, &channels));
+    // 50% 音量线性缩放，0 静音，100 原样
+    const QByteArray half = posixaudio::scaleVolume(pcm, 50);
+    const qint16 *halfSamples = reinterpret_cast<const qint16 *>(half.constData());
+    QCOMPARE(halfSamples[0], 5000);
+    QCOMPARE(halfSamples[1], -5000);
+    QCOMPARE(halfSamples[2], 10000);
+    QCOMPARE(posixaudio::scaleVolume(pcm, 0), QByteArray(pcm.size(), '\0'));
+    QCOMPARE(posixaudio::scaleVolume(pcm, 100), pcm);
+    QCOMPARE(posixaudio::scaleVolume(pcm, 200), pcm);
+
+    // 4) 命令行参数拼装
+    QCOMPARE(posixaudio::aplayPcmArgs(16000, 1, true),
+             (QStringList{QStringLiteral("-q"), QStringLiteral("-f"),
+                          QStringLiteral("S16_LE"), QStringLiteral("-r"),
+                          QStringLiteral("16000"), QStringLiteral("-c"),
+                          QStringLiteral("1"), QStringLiteral("-")}));
+    QVERIFY(!posixaudio::aplayPcmArgs(16000, 1, false).contains(QStringLiteral("-")));
+    QCOMPARE(posixaudio::arecordArgs(),
+             (QStringList{QStringLiteral("-q"), QStringLiteral("-t"),
+                          QStringLiteral("raw"), QStringLiteral("-f"),
+                          QStringLiteral("S16_LE"), QStringLiteral("-r"),
+                          QStringLiteral("16000"), QStringLiteral("-c"),
+                          QStringLiteral("1")}));
+    QCOMPARE(posixaudio::afplayArgs(QStringLiteral("/tmp/a.wav")),
+             (QStringList{QStringLiteral("/tmp/a.wav")}));
+    QVERIFY(posixaudio::findCommand({QStringLiteral("__dsh_pet_no_such_cmd__")}).isEmpty());
 }
 
 QTEST_MAIN(TestCore)

@@ -4,6 +4,9 @@
 
 #include "core/VoicePlayer.h"
 
+class QProcess;
+class QTemporaryFile;
+
 namespace pet {
 
 /// Windows 语音播放后端（M3a）：winmm `waveOut` 异步直放一段 16-bit PCM。
@@ -37,6 +40,10 @@ private:
     int m_deviceChannels = 0;
     int m_deviceRate = 0;
     bool m_prepared = false;
+#elif defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+    QProcess *m_process = nullptr;  // aplay / afplay 子进程
+    QTemporaryFile *m_tempWav = nullptr;  // macOS afplay 临时 WAV
+    QByteArray m_scaledPcm;
 #endif
     bool m_playing = false;
     QTimer m_poll;
