@@ -242,6 +242,7 @@ private:
     QLineEdit *m_dshToken = nullptr;
     QLineEdit *m_dshEntry = nullptr;
     QCheckBox *m_fileInterpret = nullptr;
+    QSpinBox *m_fileInterpretInterval = nullptr;
     // 语音（M3a/M3b/M3b-2）：回复朗读开关、音量、本地 edge 兜底音色/语速/音调
     QCheckBox *m_replyRead = nullptr;
     QSpinBox *m_voiceVolume = nullptr;

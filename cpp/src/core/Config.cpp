@@ -142,7 +142,9 @@ QJsonObject Config::toJson() const {
     chat.insert(QStringLiteral("dsh"), dsh);
     root.insert(QStringLiteral("chat"), chat);
     root.insert(QStringLiteral("file_interpret"),
-                QJsonObject{{QStringLiteral("enabled"), fileInterpretEnabled}});
+                QJsonObject{{QStringLiteral("enabled"), fileInterpretEnabled},
+                            {QStringLiteral("progress_interval_seconds"),
+                             fileInterpretProgressInterval}});
     root.insert(QStringLiteral("chat_reply_voice_enabled"), chatReplyVoiceEnabled);
     // 对话窗背景（M4-T32）：主键沿用旧版肥鱼版 DeepSeek 的 modern_* 前缀。
     root.insert(QStringLiteral("modern_chat_background"), chatBackground);
@@ -533,9 +535,16 @@ Config Config::fromJson(const QJsonObject &obj) {
     }
     const QJsonValue interpretValue = obj.value(QStringLiteral("file_interpret"));
     if (interpretValue.isObject()) {
-        const QJsonValue enabled = interpretValue.toObject().value(QStringLiteral("enabled"));
+        const QJsonObject interpretObj = interpretValue.toObject();
+        const QJsonValue enabled = interpretObj.value(QStringLiteral("enabled"));
         if (enabled.isBool())
             cfg.fileInterpretEnabled = enabled.toBool();
+        const QJsonValue interval = interpretObj.value(QStringLiteral("progress_interval_seconds"));
+        if (interval.isDouble()) {
+            const double value = interval.toDouble();
+            cfg.fileInterpretProgressInterval =
+                (value >= 5.0 && value <= 120.0) ? value : 15.0;
+        }
     }
     {
         // 对话窗背景（M4-T32）：主键 modern_chat_background*（肥鱼版宽屏对话窗口径）；

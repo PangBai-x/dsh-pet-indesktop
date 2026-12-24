@@ -78,6 +78,7 @@
 #include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
 #include "ui/QuickChatBubble.h"
+#include "ui/FileInterpretPrompt.h"
 #include "ui/SpeechBubble.h"
 #include "ui/SettingsDialog.h"
 #include "ui/TodoPanelDialog.h"
@@ -245,8 +246,11 @@ bool AppController::start() {
         if (m_quickChat != nullptr && m_quickChat->isVisible())
             m_quickChat->appendDelta(text);
     });
-    connect(m_dsh, &DshClient::tokenReceived, this,
-            [this](const QString &text) { m_replyText += text; });
+    connect(m_dsh, &DshClient::tokenReceived, this, [this](const QString &text) {
+        m_replyText += text;
+        if (m_fileInterpretActive)
+            m_fileInterpretChars += text.size();
+    });
     connect(m_dsh, &DshClient::activityReceived, m_chat, [this](const QString &label) {
         if (m_replyFromVision)
             return;
@@ -340,6 +344,21 @@ bool AppController::start() {
             else if (m_config.config().chatReplyVoiceEnabled)
                 m_replyReader->feed(m_replyText, sessionId, m_replyEntry);
         }
+        // 文件解读收尾（M4-T43，旧版 _on_finished / _on_error / _on_stopped）：
+        // 停心跳并冒「解读完成 / 解读失败 / 解读已停止」气泡；长回复截 300 字防超大气泡。
+        if (m_fileInterpretActive) {
+            const QString reply = m_replyText.trimmed();
+            stopFileInterpretHeartbeat();
+            if (reason == QLatin1String("cancelled")) {
+                showBubbleFor(QStringLiteral("解读已停止"), 3200);
+            } else if (reason == QLatin1String("completed")) {
+                const QString summary = reply.size() > 300
+                                            ? reply.left(300) + QStringLiteral("…")
+                                            : reply;
+                const int duration = qBound(6000, 4000 + int(reply.size()) * 150, 20000);
+                showBubbleFor(QStringLiteral("解读完成：%1").arg(summary), duration);
+            }
+        }
         m_replyFromVoice = false;
         m_replyText.clear();
     });
@@ -365,6 +384,10 @@ bool AppController::start() {
         m_chat->setBusy(false);
         if (m_quickChat != nullptr && m_quickChat->isVisible())
             m_quickChat->showError(message);
+        if (m_fileInterpretActive) {
+            stopFileInterpretHeartbeat();
+            showBubbleFor(QStringLiteral("解读失败了：%1").arg(message), 6000);
+        }
         qWarning().noquote() << "DSH 失败：" << message;
     });
     connect(m_dsh, &DshClient::transcribed, this, &AppController::onTranscribed);
@@ -702,6 +725,19 @@ bool AppController::start() {
         if (m_settings != nullptr && m_updater != nullptr && !m_updater->isDownloading())
             m_settings->setUpdateChecking(true);
     });
+    // 文件解读心跳（M4-T43，旧版 FileInterpretController._heartbeat）：按配置的
+    // 5–120s 间隔冒泡汇报「已读字数 / 已耗时」，流结束/失败时停表。
+    m_fileInterpretHeartbeat = new QTimer(this);
+    connect(m_fileInterpretHeartbeat, &QTimer::timeout, this, [this]() {
+        if (!m_fileInterpretActive || m_window == nullptr)
+            return;
+        const int elapsed = int(m_fileInterpretElapsed.elapsed() / 1000);
+        showBubbleFor(QStringLiteral("正在解读《%1》…（已读 %2 字 / %3 秒）")
+                          .arg(m_fileInterpretTitle)
+                          .arg(m_fileInterpretChars)
+                          .arg(elapsed),
+                      3500);  // 旧版 _PROGRESS_BUBBLE_MS
+    });
     connect(m_updater, &Updater::downloadProgress, this,
             [this](qint64 received, qint64 total) {
                 if (m_settings != nullptr)
@@ -920,6 +956,8 @@ bool AppController::start() {
         if (m_edgeTts != nullptr)
             m_edgeTts->cancel();
         m_voiceFallbackDone = nullptr;
+        if (m_filePrompt != nullptr)
+            m_filePrompt->dismiss();
         if (m_voice != nullptr)
             m_voice->stop();
     });
@@ -1367,13 +1405,68 @@ void AppController::onFilesDropped(const QStringList &paths) {
         qInfo().noquote() << "文件解读模块未激活：仅投喂，不进入解读";
         return;
     }
-    if (m_chat == nullptr)
+    // 旧版「拖文件后询问解读」开关：关闭则只播吃动画，不询问（M4-T43）。
+    if (!m_config.config().fileInterpretEnabled)
         return;
-    openChat();
-    m_chat->handlePaths(paths);
+    offerFileInterpret(paths);
+}
+
+void AppController::offerFileInterpret(const QStringList &paths) {
+    // M4-T43：旧版 FileInterpretController.offer —— 弹常驻气泡询问「要解读刚吃掉的
+    // X 吗？」，用户点「解读」才真正发起；点「不用了」直接回到空闲。
+    const Config &cfg = m_config.config();
+    if (!cfg.dshEnabled || !cfg.chatEnabled) {
+        showBubbleFor(dshNotEnabledMessage(), 6000);
+        return;
+    }
+    if (m_fileInterpretActive || (m_filePrompt != nullptr && m_filePrompt->isPending())) {
+        showBubbleFor(QStringLiteral("正在解读上一个文件，先等等它～"), 3200);
+        return;
+    }
+    QStringList eligible;
+    for (const QString &path : paths) {
+        if (fileinterpret::isInterpretableTextFile(path))
+            eligible.append(path);
+    }
+    if (eligible.isEmpty()) {
+        showBubbleFor(QStringLiteral("这些文件我读不了：目前只认文本类文件哦"), 3200);
+        return;
+    }
+    if (m_window == nullptr)
+        return;
+    if (m_filePrompt == nullptr) {
+        m_filePrompt = new FileInterpretPrompt(m_window);
+        connect(m_filePrompt, &FileInterpretPrompt::confirmed, this, [this]() {
+            startFileInterpret(m_pendingInterpretPaths);
+            m_pendingInterpretPaths.clear();
+        });
+        connect(m_filePrompt, &FileInterpretPrompt::declined, this, [this]() {
+            m_pendingInterpretPaths.clear();
+        });
+    }
+    m_pendingInterpretPaths = eligible;
+    QString names;
+    for (int k = 0; k < qMin(3, eligible.size()); ++k) {
+        if (k > 0)
+            names.append(QStringLiteral("、"));
+        names.append(QFileInfo(eligible.at(k)).fileName());
+    }
+    if (eligible.size() > 3)
+        names.append(QStringLiteral("…"));
+    if (m_window->bubble() != nullptr)
+        m_window->bubble()->dismiss();
+    m_filePrompt->showPrompt(
+        QStringLiteral("要解读刚吃掉的 %1 吗？").arg(names),
+        QStringLiteral("内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传"),
+        m_window->bubbleAnchor());
 }
 
 void AppController::onInterpretFiles(const QStringList &paths) {
+    // 对话窗里主动拖入文本文件：直接走解读链（不走桌宠投喂的询问气泡）。
+    startFileInterpret(paths);
+}
+
+void AppController::startFileInterpret(const QStringList &paths) {
     if (m_chat == nullptr || m_dsh == nullptr || paths.isEmpty())
         return;
     if (!featureactivation::isActive(QStringLiteral("file_interpret"))) {
@@ -1408,13 +1501,33 @@ void AppController::onInterpretFiles(const QStringList &paths) {
                                   .arg(bundle.files.join(QStringLiteral("、"))).arg(bundle.chars));
     m_chat->beginAssistantReply();
     m_replyText.clear();
+    m_replyFromVoice = false;
     m_replyEntry = QStringLiteral("pet-files");
+    m_replySessionId = m_chat->activeSessionId();
+    // 心跳进度（M4-T43）：按配置的 progress_interval_seconds 冒泡汇报。
+    m_fileInterpretActive = true;
+    m_fileInterpretChars = 0;
+    m_fileInterpretTitle = paths.size() == 1
+                               ? QFileInfo(paths.first()).fileName()
+                               : QStringLiteral("%1 个文件").arg(paths.size());
+    m_fileInterpretElapsed.restart();
+    m_fileInterpretHeartbeat->setInterval(
+        int(qBound(5.0, cfg.fileInterpretProgressInterval, 120.0) * 1000));
+    m_fileInterpretHeartbeat->start();
+    showBubbleFor(QStringLiteral("开始解读《%1》～读完了告诉你").arg(m_fileInterpretTitle), 3200);
     m_dsh->setConnection(dshConnection());
     // D126：文件解读固定走 pet-files 入口（插件单列「桌宠·文件识别」会话），不混进 pet-ai。
     if (!m_dsh->sendMessage(bundle.userText, QStringLiteral("pet-files"))) {
+        stopFileInterpretHeartbeat();
         m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
         m_chat->setBusy(false);
     }
+}
+
+void AppController::stopFileInterpretHeartbeat() {
+    m_fileInterpretActive = false;
+    if (m_fileInterpretHeartbeat != nullptr)
+        m_fileInterpretHeartbeat->stop();
 }
 
 void AppController::applyAgentLinkConfig() {
@@ -1627,6 +1740,9 @@ void AppController::applySettings(const Config &cfg) {
         m_window->applyConfig(m_config.config());
     if (m_window != nullptr)
         m_window->setMouseThrough(next.mouseThrough);
+    if (m_fileInterpretHeartbeat != nullptr && m_fileInterpretActive)
+        m_fileInterpretHeartbeat->setInterval(
+            int(qBound(5.0, next.fileInterpretProgressInterval, 120.0) * 1000));
     // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。
     if (m_window != nullptr && m_window->pos() != m_config.config().windowPos) {
         m_config.config().windowPos = m_window->pos();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
 
@@ -34,6 +35,7 @@ class AudioIn;
 class ChatWindow;
 class DshClient;
 class EdgeTts;
+class FileInterpretPrompt;
 class FunImageWindows;
 class LiveRelay;
 class NotificationPopup;
@@ -93,6 +95,11 @@ private:
     void updateReadingState();
     void onInterpretFiles(const QStringList &paths);
     void onFilesDropped(const QStringList &paths);
+    /// 拖文件投喂后的询问气泡（M4-T43，旧版 FileInterpretController.offer）。
+    void offerFileInterpret(const QStringList &paths);
+    /// 真正发起解读请求 + 启动进度心跳（询问确认/对话窗拖文件共用）。
+    void startFileInterpret(const QStringList &paths);
+    void stopFileInterpretHeartbeat();
     void refreshChatConnection();
     void applySettings(const Config &cfg);
     /// 右键/托盘开关写回配置并全链回放（落盘 + applySettings）。
@@ -233,6 +240,14 @@ private:
     QString m_pendingHistoryEntry;
     /// M4-T39：进行中的历史拉取会话键（投影行 = sessionId，占位行 = entry）。
     QString m_pendingHistoryKey;
+    /// 文件解读询问气泡 + 心跳进度（M4-T43，旧版 FileInterpretController）。
+    FileInterpretPrompt *m_filePrompt = nullptr;
+    QStringList m_pendingInterpretPaths;
+    QTimer *m_fileInterpretHeartbeat = nullptr;
+    QElapsedTimer m_fileInterpretElapsed;
+    QString m_fileInterpretTitle;
+    int m_fileInterpretChars = 0;
+    bool m_fileInterpretActive = false;
     /// 最近一次 DSH 会话总览（钉会话时补标题/档名；M4-T39）。
     QList<PetSessionRow> m_petSessions;
     OcrService *m_ocr = nullptr;

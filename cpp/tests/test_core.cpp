@@ -87,6 +87,7 @@
 #include "ui/QuickChatBubble.h"
 #include "ui/ClickTalkBindingsDialog.h"
 #include "ui/SettingsDialog.h"
+#include "ui/FileInterpretPrompt.h"
 #include "ui/SpeechBubble.h"
 
 namespace {
@@ -252,6 +253,7 @@ private slots:
     void settingsSearchAndImportExport();
     void featureActivationAndNetworkInfo();
     void mouseThroughAndTrayCompat();
+    void fileInterpretPromptAndProgressInterval();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1153,7 +1155,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.37"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.38"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5921,6 +5923,93 @@ void TestCore::mouseThroughAndTrayCompat() {
     window.setFullscreenPassthrough(false);
     QVERIFY(!window.effectiveMouseThrough());
     QVERIFY(!window.windowFlags().testFlag(Qt::WindowTransparentForInput));
+}
+
+void TestCore::fileInterpretPromptAndProgressInterval() {
+    // M4-T43：嵌套键 file_interpret.progress_interval_seconds（默认 15，5–120 钳制）。
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    auto writeConfig = [&tmp](const QJsonObject &root) {
+        QFile file(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(root).toJson());
+        file.close();
+    };
+    writeConfig({{QStringLiteral("file_interpret"),
+                  QJsonObject{{QStringLiteral("enabled"), false},
+                              {QStringLiteral("progress_interval_seconds"), 30}}}});
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QVERIFY(!store.config().fileInterpretEnabled);
+        QCOMPARE(store.config().fileInterpretProgressInterval, 30.0);
+        QVERIFY(store.save());
+        QFile saved(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject fi = QJsonDocument::fromJson(saved.readAll())
+                                   .object()
+                                   .value(QStringLiteral("file_interpret"))
+                                   .toObject();
+        QCOMPARE(fi.value(QStringLiteral("progress_interval_seconds")).toDouble(), 30.0);
+    }
+    writeConfig({{QStringLiteral("file_interpret"),
+                  QJsonObject{{QStringLiteral("progress_interval_seconds"), 200}}}});
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QCOMPARE(store.config().fileInterpretProgressInterval, 15.0);  // 越界回落默认
+    }
+    writeConfig({{QStringLiteral("file_interpret"),
+                  QJsonObject{{QStringLiteral("progress_interval_seconds"), QStringLiteral("x")}}}});
+    {
+        pet::ConfigStore store(tmp.path());
+        QVERIFY(store.load());
+        QCOMPARE(store.config().fileInterpretProgressInterval, 15.0);  // 脏值回落默认
+    }
+
+    // 设置页「进度汇报间隔」控件与保存写回。
+    pet::Config cfg;
+    cfg.dshEnabled = true;
+    cfg.fileInterpretProgressInterval = 30.0;
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                               QString(), cfg);
+    auto *spin = dialog.findChild<QSpinBox *>(QStringLiteral("fileInterpretProgressInterval"));
+    QVERIFY(spin != nullptr);
+    QCOMPARE(spin->value(), 30);
+    QVERIFY(spin->isEnabled());
+    spin->setValue(25);
+    pet::Config applied;
+    bool gotApplied = false;
+    connect(&dialog, &pet::SettingsDialog::settingsApplied,
+            [&applied, &gotApplied](const pet::Config &c) {
+                applied = c;
+                gotApplied = true;
+            });
+    dialog.accept();
+    QVERIFY(gotApplied);
+    QCOMPARE(applied.fileInterpretProgressInterval, 25.0);
+
+    // 询问气泡：常驻两按钮，点击「解读」发 confirmed、「不用了」发 declined。
+    pet::FileInterpretPrompt prompt;
+    QSignalSpy confirmed(&prompt, &pet::FileInterpretPrompt::confirmed);
+    QSignalSpy declined(&prompt, &pet::FileInterpretPrompt::declined);
+    prompt.showPrompt(QStringLiteral("要解读刚吃掉的 note.txt 吗？"),
+                      QStringLiteral("内容将发送给当前配置的 AI 模型进行解读"),
+                      QPoint(200, 200));
+    QVERIFY(prompt.isPending());
+    auto *confirmBtn = prompt.findChild<QPushButton *>(QStringLiteral("fileInterpretConfirm"));
+    auto *declineBtn = prompt.findChild<QPushButton *>(QStringLiteral("fileInterpretDecline"));
+    QVERIFY(confirmBtn != nullptr && declineBtn != nullptr);
+    QCOMPARE(confirmBtn->text(), QStringLiteral("解读"));
+    QCOMPARE(declineBtn->text(), QStringLiteral("不用了"));
+    confirmBtn->click();
+    QCOMPARE(confirmed.count(), 1);
+    QCOMPARE(declined.count(), 0);
+    QVERIFY(!prompt.isPending());
+    prompt.showPrompt(QStringLiteral("再问一次"), QString(), QPoint(200, 200));
+    declineBtn->click();
+    QCOMPARE(declined.count(), 1);
+    QVERIFY(!prompt.isPending());
 }
 
 QTEST_MAIN(TestCore)

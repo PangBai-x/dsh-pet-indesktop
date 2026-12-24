@@ -176,6 +176,8 @@ struct Config {
     QString dshEntry = QStringLiteral("pet-ai");
     /// 拖入文本文件解读开关（旧版 config.json `file_interpret.enabled`，默认 true）。
     bool fileInterpretEnabled = true;
+    /// 解读进度汇报间隔秒数（旧版 `file_interpret.progress_interval_seconds`，5–120，默认 15）。
+    double fileInterpretProgressInterval = 15.0;
     /// 对话窗背景（M4-T32，旧版键 `modern_chat_background` 主键；读取时为空则回退
     /// 旧版经典窗键 `chat_background`）：空=纯色；`builtin:<key>`=内置主题；否则
     /// 自定义图片路径。渲染规则见 core/ChatBackground.h。

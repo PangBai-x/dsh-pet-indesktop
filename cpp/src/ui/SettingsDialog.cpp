@@ -1299,11 +1299,22 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         fileForm->addRow(makeHint(
             QStringLiteral("拖入文本文件到桌宠 → 自动汇总后交 DSH「pet-files」入口解读；"
                            "对话窗左侧「文件识别」会话可查看记录。")));
-        m_fileInterpret = new QCheckBox(QStringLiteral("拖入文本文件时自动解读（pet-files 入口）"), fileHost);
+        m_fileInterpret = new QCheckBox(
+            QStringLiteral("拖文件后询问解读（关闭则只播吃动画，不询问）"), fileHost);
         m_fileInterpret->setChecked(current.fileInterpretEnabled);
         fileForm->addRow(m_fileInterpret);
+        m_fileInterpretInterval = new QSpinBox(fileHost);
+        m_fileInterpretInterval->setObjectName(QStringLiteral("fileInterpretProgressInterval"));
+        m_fileInterpretInterval->setRange(5, 120);
+        m_fileInterpretInterval->setSuffix(QStringLiteral(" 秒"));
+        m_fileInterpretInterval->setValue(
+            int(qBound(5.0, current.fileInterpretProgressInterval, 120.0)));
+        fileForm->addRow(QStringLiteral("进度汇报间隔"), m_fileInterpretInterval);
         connect(m_dshEnabled, &QCheckBox::toggled, m_fileInterpret, &QWidget::setEnabled);
+        connect(m_dshEnabled, &QCheckBox::toggled, m_fileInterpretInterval,
+                &QWidget::setEnabled);
         m_fileInterpret->setEnabled(current.dshEnabled);
+        m_fileInterpretInterval->setEnabled(current.dshEnabled);
 
         QWidget *chimeHost = formHost(this);
         auto *chimeForm = new QFormLayout(chimeHost);
@@ -2322,6 +2333,7 @@ void SettingsDialog::accept() {
     out.dshToken = m_dshToken->text().trimmed();
     out.dshEntry = dsh::normalizeEntry(m_dshEntry->text());
     out.fileInterpretEnabled = m_fileInterpret->isChecked();
+    out.fileInterpretProgressInterval = m_fileInterpretInterval->value();
     out.chatReplyVoiceEnabled = m_replyRead->isChecked();
     out.chatReplyVoiceVolume = m_voiceVolume->value();
     out.edgeTtsVoice = EdgeTts::normalizeVoice(m_edgeVoice->currentData().toString());

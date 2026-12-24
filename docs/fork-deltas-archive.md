@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 302 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 303 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -315,6 +315,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T40——Agent 联动 G2.5 识屏避让守卫（4.4.135） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.135 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T41——一键更新下载安装闭环 + 设置「在线更新」页（4.4.136） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.136 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T42——托盘菜单 6 组补全 + 鼠标穿透开关（4.4.137） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.137 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T43——文件解读「先询问再解读」+ 进度心跳 + 进度汇报间隔（4.4.138） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.138 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2385,6 +2386,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `mouseThroughAndTrayCompat`（`mouse_through` 写盘/旧 `click_through` 兼容/规范键优先/脏值回落、旧版导入白名单、`PetWindow` 用户穿透与全屏穿透叠加及窗口旗标）；test_core 71→72 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **72/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.37 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.136`→`4.4.137`（C++ `0.15.36`→`0.15.37`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.137。**已知限制**：Win32 穿透目前用 `Qt::WindowTransparentForInput`（旧版原生 `WS_EX_TRANSPARENT` 不销毁重建原生窗口、无频闪）；托盘菜单真机弹出/勾选态与多角色切换未做人工验收；角色别名（旧版 `character_aliases`）仍未移植。
+
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T43——文件解读「先询问再解读」+ 进度心跳 + 进度汇报间隔（4.4.138）**。用户口径：「继续」（本轮复核清单第 7 项：拖文件解读「先弹确认气泡再解读」与「周期进度汇报」；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。对齐旧版 `pet/file_interpret/__init__.py::FileInterpretController` 与 `pet/file_interpret/settings.py`。
+
+- **`core/Config`**：`file_interpret` 嵌套块补 `progress_interval_seconds`（5–120，默认 15，越界/脏值回落 15）；设置「DSH 连接 → 文件识别」增「进度汇报间隔」spin（并把开关文案对齐旧版「拖文件后询问解读」口径）。
+- **`ui/FileInterpretPrompt.{h,cpp}`**（新文件）：常驻无自动隐藏的头顶询问气泡（与 SpeechBubble 同款圆角/尾巴绘制），「要解读刚吃掉的 X 吗？」+ 副标题 +「解读 / 不用了」两按钮，点击发 `confirmed` / `declined` 并收起；弹出前收起普通气泡。
+- **`ui/PetWindow`**：公开 `bubbleAnchor()` 供询问气泡对齐尾巴尖。
+- **`AppController`**：
+  - `onFilesDropped` 吃动画+统计后：模块关/开关关只投喂不询问；开启则 `offerFileInterpret`（过滤可解读文本，DSH 未启用 / 已有解读在跑 / 无可读文件显式提示；弹询问气泡，确认后 `startFileInterpret`，取消回空闲）；
+  - `startFileInterpret`（对话窗拖入文本文件直接走它，无询问）启动进度心跳 `m_fileInterpretHeartbeat`（按配置间隔冒泡「正在解读《X》…（已读 N 字 / T 秒）」，3500ms 时长，旧版 `_PROGRESS_BUBBLE_MS`）；`tokenReceived` 累计字数，`streamFinished` 停表并冒「解读完成：…」（长回复截 300 字）/「解读已停止」，`streamFailed` 冒「解读失败了：…」；`applySettings` 同步更新心跳间隔；退出时收起询问气泡。
+- **测试**：`test_core` 新增 `fileInterpretPromptAndProgressInterval`（嵌套键往返/越界/脏值、设置页 spin 写回、询问气泡两按钮信号）；test_core 72→73 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **73/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.38 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.137`→`4.4.138`（C++ `0.15.37`→`0.15.38`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.138。**已知限制**：解读完成气泡长回复截 300 字并加省略号（旧版全文，防超大气泡）；旧版 `show_alert` 的完整告警队列/优先级/免打扰交互未移植（本气泡为单一文件解读专用）；「只收前 N 个文件」的副标题提示未做（逐字节文本预算已由 `FileInterpret.cpp::buildRequest` 覆盖）；真机拖文件询问与心跳观感未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

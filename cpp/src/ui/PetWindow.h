@@ -133,6 +133,8 @@ public:
 
     /// 当前头顶气泡控件（首次访问时创建）。
     SpeechBubble *bubble();
+    /// 头顶气泡尾巴尖的桌面坐标（文件解读询问气泡对齐用，M4-T43）。
+    QPoint bubbleAnchor() const { return bubbleAnchorGlobal(); }
 
     /// 免打扰运行态来源（M4-T18，进程级，不随窗口拥有）：右键「免打扰」子菜单
     /// 现场读取进行中档位/剩余时间；空 = 未接（菜单仍显示四档，提前结束置灰）。
