@@ -55,8 +55,11 @@ public:
     DshTts *tts() const { return m_tts; }
 
     /// 念一句（已剥括号 / 已切好的单句）。忙 / 空文本返回 false。
+    /// `volumePercent` >= 0 时本次播放用它（0–100，不改 `m_volume` 默认音量，
+    /// 供报时/节日/抽签按 `voice_chime_volume` 播报而不影响回复朗读）。
     bool speak(const QString &text, const QString &sessionId = QString(),
-               const QString &entry = QString(), const QString &logTag = QString());
+               const QString &entry = QString(), const QString &logTag = QString(),
+               int volumePercent = -1);
 
     /// 停止当前朗读（取消合成、停播放），不发 finished。
     void stop();
@@ -88,6 +91,7 @@ private:
     QTimer *m_watchdog = nullptr;
     FallbackFn m_fallback;
     int m_volume = 100;
+    int m_onceVolume = -1;  ///< 本次播放音量覆盖（-1 = 用 m_volume）；startPlayback/setIdle 复位
     State m_state = State::Idle;
     QString m_text;
     QString m_sessionId;

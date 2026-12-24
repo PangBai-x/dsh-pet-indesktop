@@ -328,6 +328,7 @@ private slots:
     void packZipStoredValidationAndUnpack();
     void packInstallDownloadVerifyAndUse();
     void settingsPacksPageAndUseThis();
+    void voiceChimeSettingsRowsAndPreview();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1229,7 +1230,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.41"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.42"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6723,6 +6724,108 @@ void TestCore::settingsPacksPageAndUseThis() {
                                   .filePath(QStringLiteral("../active.json"))));
     QVERIFY(pet::packinst::isActive(versionDir));
     qunsetenv("PET_PACK_REGISTRY");
+}
+
+void TestCore::voiceChimeSettingsRowsAndPreview() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::Config base = pet::Config::defaults();
+    base.chimeEnabled = true;
+    base.chimeSchedule = QStringLiteral("hourly");
+    base.chimeVolume = 80;
+    base.edgeTtsVoice = QStringLiteral("zh-CN-XiaoxiaoNeural");
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                               assets, base);
+
+    auto *volume = dialog.findChild<QSpinBox *>(QStringLiteral("chimeVolume"));
+    auto *customZh = dialog.findChild<QPlainTextEdit *>(QStringLiteral("chimeCustomQuotesZh"));
+    auto *customEn = dialog.findChild<QPlainTextEdit *>(QStringLiteral("chimeCustomQuotesEn"));
+    auto *previewBtn = dialog.findChild<QPushButton *>(QStringLiteral("chimePreviewButton"));
+    auto *edgeVoice = dialog.findChild<QComboBox *>(QStringLiteral("chimeEdgeVoice"));
+    auto *edgeRate = dialog.findChild<QSpinBox *>(QStringLiteral("chimeEdgeRate"));
+    auto *edgePitch = dialog.findChild<QSpinBox *>(QStringLiteral("chimeEdgePitch"));
+    auto *customTimes = dialog.findChild<QLineEdit *>(QStringLiteral("chimeCustomTimes"));
+    auto *schedule = dialog.findChild<QComboBox *>(QStringLiteral("chimeSchedule"));
+    QVERIFY(volume && customZh && customEn && previewBtn);
+    QVERIFY(edgeVoice && edgeRate && edgePitch && customTimes && schedule);
+    QCOMPARE(volume->value(), 80);
+
+    // 自定义时间点仅在 custom 模式可编辑。
+    QVERIFY(!customTimes->isEnabled());
+    schedule->setCurrentIndex(schedule->findData(QStringLiteral("custom")));
+    QVERIFY(customTimes->isEnabled());
+    schedule->setCurrentIndex(schedule->findData(QStringLiteral("hourly")));
+    QVERIFY(!customTimes->isEnabled());
+
+    volume->setValue(42);
+    customZh->setPlainText(QStringLiteral("自定义中文台词一\n自定义中文台词二"));
+    customEn->setPlainText(QStringLiteral("Custom English line"));
+    edgeRate->setValue(25);
+    edgePitch->setValue(-15);
+    const int voiceIdx = edgeVoice->findData(QStringLiteral("zh-CN-XiaoyiNeural"));
+    QVERIFY(voiceIdx >= 0);
+    edgeVoice->setCurrentIndex(voiceIdx);
+
+    // 「立即试听」发未保存的当前界面副本。
+    pet::Config previewCfg;
+    int previewCount = 0;
+    QObject::connect(&dialog, &pet::SettingsDialog::chimePreviewRequested,
+                     [&](const pet::Config &cfg) { previewCfg = cfg; ++previewCount; });
+    previewBtn->click();
+    QCOMPARE(previewCount, 1);
+    QCOMPARE(previewCfg.chimeVolume, 42);
+    QVERIFY(previewCfg.chimeCustomQuotesZh.contains(QStringLiteral("自定义中文台词一")));
+    QCOMPARE(previewCfg.edgeTtsRate, 25);
+    QCOMPARE(previewCfg.edgeTtsVoice, QStringLiteral("zh-CN-XiaoyiNeural"));
+
+    // 保存后写回配置副本（edge 参数经双向同步写回主控件）。
+    pet::Config captured;
+    bool called = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     [&](const pet::Config &cfg) { captured = cfg; called = true; });
+    dialog.accept();
+    QVERIFY(called);
+    QCOMPARE(captured.chimeVolume, 42);
+    QVERIFY(captured.chimeCustomQuotesZh.contains(QStringLiteral("自定义中文台词二")));
+    QCOMPARE(captured.chimeCustomQuotesEn, QStringLiteral("Custom English line"));
+    QCOMPARE(captured.edgeTtsRate, 25);
+    QCOMPARE(captured.edgeTtsPitch, -15);
+    QCOMPARE(captured.edgeTtsVoice, QStringLiteral("zh-CN-XiaoyiNeural"));
+
+    // previewChime：无视总开关播报，音量取 chimeVolume，气泡/信号齐全。
+    pet::ProactiveScheduler sched;
+    sched.setNowProvider([]() { return QDateTime(QDate(2026, 12, 25), QTime(9, 0)); });
+    QString bubbleText;
+    int bubbleCount = 0;
+    sched.setBubbleHandler([&](const QString &text, int) {
+        bubbleText = text;
+        ++bubbleCount;
+    });
+    pet::Config preview = pet::Config::defaults();
+    preview.chimeEnabled = false;
+    preview.chimeVolume = 42;
+    preview.chimeShowBubble = true;
+    preview.chimeShowQuote = true;
+    preview.chimeCustomQuotesZh = QStringLiteral("自定义报时台词甲");
+    preview.chimeCustomQuotesEn = QStringLiteral("CustomQuoteAlpha");
+    preview.edgeTtsVoice = QStringLiteral("zh-CN-XiaoxiaoNeural");
+    sched.setConfig(preview);
+    QSignalSpy spokenSpy(&sched, &pet::ProactiveScheduler::chimeSpoken);
+    sched.previewChime(preview);
+    QCOMPARE(bubbleCount, 1);
+    QVERIFY(bubbleText.contains(QStringLiteral("自定义报时台词甲")));
+    QCOMPARE(spokenSpy.count(), 1);
+    const QString spoken = spokenSpy.at(0).at(0).toString();
+    QVERIFY(spoken.contains(QStringLiteral("自定义报时台词甲")));
+    QCOMPARE(sched.lastSpeechVolume(), 42);
+
+    // 英文音色用英文自定义库；回复朗读默认音量不受报时音量影响（VoiceChannel 默认音量未改）。
+    preview.edgeTtsVoice = QStringLiteral("en-US-AriaNeural");
+    preview.chimeVolume = 66;
+    preview.chimeEnabled = true;
+    sched.previewChime(preview);
+    QCOMPARE(spokenSpy.count(), 2);
+    QVERIFY(spokenSpy.at(1).at(0).toString().contains(QStringLiteral("CustomQuoteAlpha")));
+    QCOMPARE(sched.lastSpeechVolume(), 66);
 }
 
 QTEST_MAIN(TestCore)

@@ -56,6 +56,11 @@ public:
     /// 设置页「立即试听」（M4-T30）：用界面里当前（未保存）的节日配置演示一次，
     /// 不写调度状态、无视总开关（旧版 remind_now 口径）。
     void previewFestival(const Config &cfg);
+    /// 设置页「立即试听」报时（M4-T47，对齐旧版 voice_chime_preview → say_now）：
+    /// 按界面当前（未保存）配置演示一次报时+台词，不写调度状态、无视总开关。
+    void previewChime(const Config &cfg);
+    /// 最近一次播报请求的音量（测试观察 `chimeVolume` 是否真正传到播放链）。
+    int lastSpeechVolume() const { return m_lastSpeechVolume; }
     void drawDivinationNow();
     /// 点击桌宠：当天没看签时冒一行提示（一天只提示一次）；返回是否真的提示了。
     bool hintOnInteraction();
@@ -100,7 +105,7 @@ private:
     void catchUpFestival();
     void rollFestivalDay(const QDate &day);
     void emitFestivalAnimation(const QDate &day, const FestivalConfig &cfg);
-    void speak(const QString &text, const QString &logTag);
+    void speak(const QString &text, const QString &logTag, int volume = -1);
     void flushPendingSpeech();
     void scheduleClaim(int delayMs);
     void startRevealWait();
@@ -133,8 +138,10 @@ private:
         bool active = false;
         QString text;
         QString logTag;
+        int volume = -1;
     };
     PendingSpeech m_pending;
+    int m_lastSpeechVolume = -1;
 
     bool m_claimDshEnabled = false;
     bool m_claimPluginEnabled = false;

@@ -46,13 +46,14 @@ void VoiceChannel::setVolume(int percent) {
 }
 
 bool VoiceChannel::speak(const QString &text, const QString &sessionId, const QString &entry,
-                         const QString &logTag) {
+                         const QString &logTag, int volumePercent) {
     if (m_state != State::Idle || m_player == nullptr)
         return false;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty())
         return false;
 
+    m_onceVolume = (volumePercent >= 0 && volumePercent <= 100) ? volumePercent : -1;
     m_text = trimmed;
     m_sessionId = sessionId.trimmed();
     m_entry = entry.trimmed();
@@ -118,7 +119,9 @@ void VoiceChannel::startPlayback(const QString &audioPath) {
     const QString text = m_text;
     m_state = State::Playing;
     m_watchdog->start(clip.durationMs() + kPlaybackGraceMs);
-    if (!m_player->play(clip, m_volume, &error)) {
+    const int volume = m_onceVolume >= 0 ? m_onceVolume : m_volume;
+    m_onceVolume = -1;
+    if (!m_player->play(clip, volume, &error)) {
         m_watchdog->stop();
         setIdle();
         qWarning().noquote() << QStringLiteral("%1播放失败：%2").arg(m_logTag, error);
@@ -207,6 +210,7 @@ void VoiceChannel::stop() {
 
 void VoiceChannel::setIdle() {
     const bool wasSpeaking = m_state == State::Playing;
+    m_onceVolume = -1;
     m_state = State::Idle;
     m_watchdog->stop();
     m_text.clear();

@@ -246,19 +246,38 @@ void ProactiveScheduler::emitFestivalAnimation(const QDate &day, const FestivalC
                                     first->id == QLatin1String("birthday"));
 }
 
-void ProactiveScheduler::speak(const QString &text, const QString &logTag) {
+void ProactiveScheduler::previewChime(const Config &cfg) {
+    const QDateTime when = now();
+    const ChimeConfig chimeCfg = chimeConfigFrom(cfg);
+    const QString sentence = buildChimeSentence(when, chimeCfg);
+    const QString bubbleText = buildChimeBubbleSentence(when, chimeCfg);
+    ++m_chimeFires;
+    if (chimeCfg.showBubble && m_bubble)
+        m_bubble(bubbleText, 12000);
+    speak(sentence, QStringLiteral("报时"), chimeCfg.volume);
+    emit chimeSpoken(sentence);
+}
+
+void ProactiveScheduler::speak(const QString &text, const QString &logTag, int volume) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty())
         return;
+    // 报时/节日/抽签复用报时语音通道，音量统一取 `voice_chime_volume`（旧版口径），
+    // 不动 VoiceChannel 默认音量（回复朗读仍用 chat_reply_voice_volume）。
+    const int vol = volume >= 0 ? qBound(0, volume, 100)
+                                : (m_chimeCfg.volume >= 0 ? m_chimeCfg.volume : 80);
+    m_lastSpeechVolume = vol;
     if (m_voice == nullptr) {
         qWarning().noquote() << QStringLiteral("%1：语音通道不可用，本次只出文字").arg(logTag);
         return;
     }
-    if (m_voice->isBusy() || !m_voice->speak(trimmed, QString(), QString(), logTag)) {
+    if (m_voice->isBusy()
+        || !m_voice->speak(trimmed, QString(), QString(), logTag, vol)) {
         // 通道忙：只留最新一条待播（后来的覆盖前面的），每 500ms 重试。
         m_pending.active = true;
         m_pending.text = trimmed;
         m_pending.logTag = logTag;
+        m_pending.volume = vol;
         m_speechRetryTimer.start();
         return;
     }
@@ -278,7 +297,7 @@ void ProactiveScheduler::flushPendingSpeech() {
     const PendingSpeech next = m_pending;
     m_pending.active = false;
     m_speechRetryTimer.stop();
-    if (!m_voice->speak(next.text, QString(), QString(), next.logTag)) {
+    if (!m_voice->speak(next.text, QString(), QString(), next.logTag, next.volume)) {
         m_pending = next;
         m_speechRetryTimer.start();
         return;

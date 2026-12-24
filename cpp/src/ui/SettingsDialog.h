@@ -67,6 +67,8 @@ signals:
     /// 节日设置「立即试听」（M4-T30）：携带界面当前（未保存）节日配置，
     /// 控制器据此立即演示一次提醒（气泡 + 可选朗读/动画），不写调度状态。
     void festivalPreviewRequested(const Config &cfg);
+    /// 报时「立即试听」（M4-T47）：携带界面当前（未保存）报时配置，立即播报一句。
+    void chimePreviewRequested(const Config &cfg);
     /// 重置/导入已直接写盘（M4-T36）：控制器应重新加载配置并应用，且不要再回写控件值。
     void externalConfigWritten();
     /// 更新页操作（M4-T41）：检查更新 / 下载并安装 / 打开下载页（控制器转给 Updater）。
@@ -269,6 +271,14 @@ private:
     QLineEdit *m_chimeCustomTimes = nullptr;
     QCheckBox *m_chimeShowBubble = nullptr;
     QCheckBox *m_chimeShowQuote = nullptr;
+    // 报时设置行补全（M4-T47）：音量 / 音色·语速·音调 / 立即试听 / 中英文自定义台词。
+    QSpinBox *m_chimeVolume = nullptr;
+    QComboBox *m_chimeEdgeVoice = nullptr;
+    QSpinBox *m_chimeEdgeRate = nullptr;
+    QSpinBox *m_chimeEdgePitch = nullptr;
+    QPushButton *m_chimePreviewBtn = nullptr;
+    QPlainTextEdit *m_chimeCustomZh = nullptr;
+    QPlainTextEdit *m_chimeCustomEn = nullptr;
     QCheckBox *m_festivalEnabled = nullptr;
     QCheckBox *m_festivalCn = nullptr;
     QCheckBox *m_festivalSolarTerms = nullptr;

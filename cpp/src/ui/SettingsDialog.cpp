@@ -1337,16 +1337,20 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         QWidget *chimeHost = formHost(this);
         auto *chimeForm = new QFormLayout(chimeHost);
         chimeForm->addRow(makeHint(
-            QStringLiteral("报时、节日提醒与每日一签共用语音通道（音色/语速/音调同「DSH 连接 → 回复朗读」）；"
-                           "报时与节日到点自动播报，抽签与「今日节日」可从托盘/右键菜单手动触发。")));
+            QStringLiteral("报时、节日提醒与每日一签共用语音通道；音色/语速/音调与「DSH 连接 → 回复朗读」"
+                           "同源同步（两边改哪边都一样）。报时与节日到点自动播报，抽签与「今日节日」"
+                           "可从托盘/右键菜单手动触发。")));
 
-        // 语音报时
+        // 语音报时（M4-T47 补齐旧版 chime_settings.py 报时行：音量 / 音色·语速·音调 /
+        // 立即试听 / 中英文自定义台词；自定义时间点仅在 custom 模式可编辑）。
         auto *chimeRow = new QWidget(chimeHost);
         auto *chimeLayout = new QHBoxLayout(chimeRow);
         chimeLayout->setContentsMargins(0, 0, 0, 0);
         m_chimeEnabled = new QCheckBox(QStringLiteral("语音报时"), chimeRow);
+        m_chimeEnabled->setObjectName(QStringLiteral("chimeEnabled"));
         m_chimeEnabled->setChecked(current.chimeEnabled);
         m_chimeSchedule = new QComboBox(chimeRow);
+        m_chimeSchedule->setObjectName(QStringLiteral("chimeSchedule"));
         for (const QString &key : chimeScheduleKeys())
             m_chimeSchedule->addItem(chimeScheduleLabel(key), key);
         const int scheduleIndex = m_chimeSchedule->findData(cleanChimeSchedule(current.chimeSchedule));
@@ -1358,21 +1362,171 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         chimeForm->addRow(QStringLiteral("报时节奏"), chimeRow);
 
         m_chimeCustomTimes = new QLineEdit(chimeHost);
-        m_chimeCustomTimes->setPlaceholderText(QStringLiteral("自定义时间点（HH:MM，逗号分隔，如 09:00,12:30）"));
+        m_chimeCustomTimes->setObjectName(QStringLiteral("chimeCustomTimes"));
+        m_chimeCustomTimes->setPlaceholderText(QStringLiteral("如 08:30, 12:00, 23:59（逗号分隔）"));
         m_chimeCustomTimes->setText(current.chimeCustomTimes);
         chimeForm->addRow(QStringLiteral("自定义时间点"), m_chimeCustomTimes);
+        auto syncChimeCustomEnabled = [this]() {
+            if (m_chimeCustomTimes == nullptr || m_chimeSchedule == nullptr)
+                return;
+            m_chimeCustomTimes->setEnabled(
+                m_chimeSchedule->currentData().toString() == QLatin1String("custom"));
+        };
+        connect(m_chimeSchedule, &QComboBox::currentIndexChanged,
+                this, [syncChimeCustomEnabled](int) { syncChimeCustomEnabled(); });
+        syncChimeCustomEnabled();
+
+        m_chimeVolume = new QSpinBox(chimeHost);
+        m_chimeVolume->setObjectName(QStringLiteral("chimeVolume"));
+        m_chimeVolume->setRange(0, 100);
+        m_chimeVolume->setSuffix(QStringLiteral(" %"));
+        m_chimeVolume->setValue(cleanChimeVolume(current.chimeVolume));
+        chimeForm->addRow(QStringLiteral("音量"), m_chimeVolume);
 
         auto *chimeFlagsRow = new QWidget(chimeHost);
         auto *chimeFlagsLayout = new QHBoxLayout(chimeFlagsRow);
         chimeFlagsLayout->setContentsMargins(0, 0, 0, 0);
-        m_chimeShowBubble = new QCheckBox(QStringLiteral("弹气泡"), chimeFlagsRow);
+        m_chimeShowBubble = new QCheckBox(QStringLiteral("报时气泡"), chimeFlagsRow);
+        m_chimeShowBubble->setObjectName(QStringLiteral("chimeShowBubble"));
         m_chimeShowBubble->setChecked(current.chimeShowBubble);
-        m_chimeShowQuote = new QCheckBox(QStringLiteral("附台词/歌词"), chimeFlagsRow);
+        m_chimeShowQuote = new QCheckBox(QStringLiteral("台词/歌词"), chimeFlagsRow);
+        m_chimeShowQuote->setObjectName(QStringLiteral("chimeShowQuote"));
         m_chimeShowQuote->setChecked(current.chimeShowQuote);
         chimeFlagsLayout->addWidget(m_chimeShowBubble);
         chimeFlagsLayout->addWidget(m_chimeShowQuote);
         chimeFlagsLayout->addStretch(1);
         chimeForm->addRow(chimeFlagsRow);
+
+        // 音色 / 语速 / 音调：与「DSH 连接 → 回复朗读」卡同一配置键（voice_chime_*），双向同步。
+        m_chimeEdgeVoice = new QComboBox(chimeHost);
+        m_chimeEdgeVoice->setObjectName(QStringLiteral("chimeEdgeVoice"));
+        for (const auto &option : EdgeTts::voiceOptions())
+            m_chimeEdgeVoice->addItem(option.second, option.first);
+        const QString chimeVoiceId = EdgeTts::normalizeVoice(current.edgeTtsVoice);
+        int chimeVoiceIdx = m_chimeEdgeVoice->findData(chimeVoiceId);
+        if (chimeVoiceIdx < 0) {
+            m_chimeEdgeVoice->addItem(chimeVoiceId, chimeVoiceId);
+            chimeVoiceIdx = m_chimeEdgeVoice->count() - 1;
+        }
+        m_chimeEdgeVoice->setCurrentIndex(chimeVoiceIdx);
+        chimeForm->addRow(QStringLiteral("音色"), m_chimeEdgeVoice);
+
+        auto *chimeEdgeParamsRow = new QWidget(chimeHost);
+        auto *chimeEdgeParamsLayout = new QHBoxLayout(chimeEdgeParamsRow);
+        chimeEdgeParamsLayout->setContentsMargins(0, 0, 0, 0);
+        m_chimeEdgeRate = new QSpinBox(chimeEdgeParamsRow);
+        m_chimeEdgeRate->setObjectName(QStringLiteral("chimeEdgeRate"));
+        m_chimeEdgeRate->setRange(-100, 100);
+        m_chimeEdgeRate->setSingleStep(5);
+        m_chimeEdgeRate->setSuffix(QStringLiteral(" %"));
+        m_chimeEdgeRate->setValue(qBound(-100, current.edgeTtsRate, 100));
+        m_chimeEdgePitch = new QSpinBox(chimeEdgeParamsRow);
+        m_chimeEdgePitch->setObjectName(QStringLiteral("chimeEdgePitch"));
+        m_chimeEdgePitch->setRange(-50, 50);
+        m_chimeEdgePitch->setSingleStep(5);
+        m_chimeEdgePitch->setSuffix(QStringLiteral(" Hz"));
+        m_chimeEdgePitch->setValue(qBound(-50, current.edgeTtsPitch, 50));
+        chimeEdgeParamsLayout->addWidget(new QLabel(QStringLiteral("语速"), chimeEdgeParamsRow));
+        chimeEdgeParamsLayout->addWidget(m_chimeEdgeRate);
+        chimeEdgeParamsLayout->addSpacing(12);
+        chimeEdgeParamsLayout->addWidget(new QLabel(QStringLiteral("音调"), chimeEdgeParamsRow));
+        chimeEdgeParamsLayout->addWidget(m_chimeEdgePitch);
+        chimeEdgeParamsLayout->addStretch(1);
+        chimeForm->addRow(QStringLiteral("语速 / 音调"), chimeEdgeParamsRow);
+
+        if (m_edgeVoice != nullptr) {
+            m_edgeVoice->blockSignals(true);
+            if (m_edgeVoice->findData(chimeVoiceId) < 0)
+                m_edgeVoice->addItem(chimeVoiceId, chimeVoiceId);
+            m_edgeVoice->setCurrentIndex(m_edgeVoice->findData(chimeVoiceId));
+            m_edgeVoice->blockSignals(false);
+        }
+        if (m_edgeRate != nullptr) {
+            m_edgeRate->setValue(m_chimeEdgeRate->value());
+        }
+        if (m_edgePitch != nullptr) {
+            m_edgePitch->setValue(m_chimeEdgePitch->value());
+        }
+        connect(m_chimeEdgeVoice, &QComboBox::currentIndexChanged, this, [this](int) {
+            if (m_edgeVoice == nullptr || m_chimeEdgeVoice == nullptr) return;
+            const QString id = m_chimeEdgeVoice->currentData().toString();
+            m_edgeVoice->blockSignals(true);
+            int idx = m_edgeVoice->findData(id);
+            if (idx < 0) {
+                m_edgeVoice->addItem(id, id);
+                idx = m_edgeVoice->findData(id);
+            }
+            m_edgeVoice->setCurrentIndex(idx);
+            m_edgeVoice->blockSignals(false);
+        });
+        if (m_edgeVoice != nullptr) {
+            connect(m_edgeVoice, &QComboBox::currentIndexChanged, this, [this](int) {
+                if (m_chimeEdgeVoice == nullptr || m_edgeVoice == nullptr) return;
+                const QString id = m_edgeVoice->currentData().toString();
+                m_chimeEdgeVoice->blockSignals(true);
+                int idx = m_chimeEdgeVoice->findData(id);
+                if (idx < 0) {
+                    m_chimeEdgeVoice->addItem(id, id);
+                    idx = m_chimeEdgeVoice->findData(id);
+                }
+                m_chimeEdgeVoice->setCurrentIndex(idx);
+                m_chimeEdgeVoice->blockSignals(false);
+            });
+        }
+        connect(m_chimeEdgeRate, &QSpinBox::valueChanged, this, [this](int value) {
+            if (m_edgeRate == nullptr) return;
+            m_edgeRate->blockSignals(true);
+            m_edgeRate->setValue(value);
+            m_edgeRate->blockSignals(false);
+        });
+        connect(m_chimeEdgePitch, &QSpinBox::valueChanged, this, [this](int value) {
+            if (m_edgePitch == nullptr) return;
+            m_edgePitch->blockSignals(true);
+            m_edgePitch->setValue(value);
+            m_edgePitch->blockSignals(false);
+        });
+        if (m_edgeRate != nullptr) {
+            connect(m_edgeRate, &QSpinBox::valueChanged, this, [this](int value) {
+                if (m_chimeEdgeRate == nullptr) return;
+                m_chimeEdgeRate->blockSignals(true);
+                m_chimeEdgeRate->setValue(value);
+                m_chimeEdgeRate->blockSignals(false);
+            });
+        }
+        if (m_edgePitch != nullptr) {
+            connect(m_edgePitch, &QSpinBox::valueChanged, this, [this](int value) {
+                if (m_chimeEdgePitch == nullptr) return;
+                m_chimeEdgePitch->blockSignals(true);
+                m_chimeEdgePitch->setValue(value);
+                m_chimeEdgePitch->blockSignals(false);
+            });
+        }
+
+        m_chimePreviewBtn = new QPushButton(QStringLiteral("立即试听"), chimeHost);
+        m_chimePreviewBtn->setObjectName(QStringLiteral("chimePreviewButton"));
+        m_chimePreviewBtn->setToolTip(
+            QStringLiteral("按当前配置立即播报一句报时+台词（无需等待报时点，无需先保存）"));
+        connect(m_chimePreviewBtn, &QPushButton::clicked, this,
+                [this]() { emit chimePreviewRequested(festivalPreviewConfig()); });
+        chimeForm->addRow(m_chimePreviewBtn);
+
+        m_chimeCustomZh = new QPlainTextEdit(chimeHost);
+        m_chimeCustomZh->setObjectName(QStringLiteral("chimeCustomQuotesZh"));
+        m_chimeCustomZh->setMinimumHeight(56);
+        m_chimeCustomZh->setMaximumHeight(90);
+        m_chimeCustomZh->setPlaceholderText(
+            QStringLiteral("每行一条，例如：\n又是元气满满的一天～\n该起来喝口水、动一动啦。"));
+        m_chimeCustomZh->setPlainText(current.chimeCustomQuotesZh);
+        chimeForm->addRow(QStringLiteral("自定义台词/歌词（中文）"), m_chimeCustomZh);
+
+        m_chimeCustomEn = new QPlainTextEdit(chimeHost);
+        m_chimeCustomEn->setObjectName(QStringLiteral("chimeCustomQuotesEn"));
+        m_chimeCustomEn->setMinimumHeight(56);
+        m_chimeCustomEn->setMaximumHeight(90);
+        m_chimeCustomEn->setPlaceholderText(
+            QStringLiteral("One quote per line, e.g.\nTake a short break and stretch.\nYou've got this!"));
+        m_chimeCustomEn->setPlainText(current.chimeCustomQuotesEn);
+        chimeForm->addRow(QStringLiteral("自定义台词/歌词（英文）"), m_chimeCustomEn);
 
         // 节日提醒
         QWidget *festivalHost = formHost(this);
@@ -2216,6 +2370,25 @@ Config SettingsDialog::festivalPreviewConfig() const {
     cfg.festivalBirthday = cleanFestivalBirthday(m_festivalBirthday->text());
     cfg.festivalCustomQuotesCn = m_festivalCustomCn->toPlainText();
     cfg.festivalCustomQuotesWest = m_festivalCustomWest->toPlainText();
+    // 报时「立即试听」共用同一界面副本（M4-T47）。
+    if (m_chimeVolume != nullptr)
+        cfg.chimeVolume = m_chimeVolume->value();
+    if (m_chimeCustomZh != nullptr)
+        cfg.chimeCustomQuotesZh = m_chimeCustomZh->toPlainText();
+    if (m_chimeCustomEn != nullptr)
+        cfg.chimeCustomQuotesEn = m_chimeCustomEn->toPlainText();
+    if (m_chimeShowBubble != nullptr)
+        cfg.chimeShowBubble = m_chimeShowBubble->isChecked();
+    if (m_chimeShowQuote != nullptr)
+        cfg.chimeShowQuote = m_chimeShowQuote->isChecked();
+    if (m_chimeCustomTimes != nullptr)
+        cfg.chimeCustomTimes = m_chimeCustomTimes->text().trimmed();
+    if (m_chimeEdgeVoice != nullptr)
+        cfg.edgeTtsVoice = EdgeTts::normalizeVoice(m_chimeEdgeVoice->currentData().toString());
+    if (m_chimeEdgeRate != nullptr)
+        cfg.edgeTtsRate = m_chimeEdgeRate->value();
+    if (m_chimeEdgePitch != nullptr)
+        cfg.edgeTtsPitch = m_chimeEdgePitch->value();
     return cfg;
 }
 
@@ -2390,6 +2563,9 @@ void SettingsDialog::accept() {
     out.chimeCustomTimes = m_chimeCustomTimes->text().trimmed();
     out.chimeShowBubble = m_chimeShowBubble->isChecked();
     out.chimeShowQuote = m_chimeShowQuote->isChecked();
+    out.chimeVolume = qBound(0, m_chimeVolume->value(), 100);
+    out.chimeCustomQuotesZh = m_chimeCustomZh->toPlainText();
+    out.chimeCustomQuotesEn = m_chimeCustomEn->toPlainText();
     out.festivalReminderEnabled = m_festivalEnabled->isChecked();
     out.festivalReminderCn = m_festivalCn->isChecked();
     out.festivalReminderSolarTerms = m_festivalSolarTerms->isChecked();

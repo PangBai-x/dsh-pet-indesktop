@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 306 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 307 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -319,6 +319,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T44——对话窗 classic / modern 双样式（4.4.139） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.139 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T45——无损帧序列播放地基（4.4.140） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.140 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T46——在线角色包清单与分件下载安装（4.4.141） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.141 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T47——语音报时设置行补全与音量透传（4.4.142） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.142 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2432,6 +2433,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core` 新增 `packRegistryParseAndTrust` / `packZipStoredValidationAndUnpack` / `packInstallDownloadVerifyAndUse` / `settingsPacksPageAndUseThis`（清单信任链/净化/版本、zip 穿越/类型/符号链接拒绝、Range 续传+sha256、完整 core 闭环角色包安装→usePack→坏包拒绝、设置页「使用这套」）；test_core 75→79 passed。
 - **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **79/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.41 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.140`→`4.4.141`（C++ `0.15.40`→`0.15.41`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.141。**已知限制**：zip 仅支持 ZIP_STORED（旧版发行口径；deflate 明确拒绝），非 ZIP64；多步安装事务以 `.__old__` 回滚为主，未逐 sidecar 记 journal（启动期 `recoverInstalls` 兜底）；无断点续传/多源下载的实机网络验收，在线清单与真机安装观感未人工验收；首跑自动供给帧序列不移植。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T47——语音报时设置行补全与音量透传（4.4.142）**。用户口径：「继续」（清单第 9 项：语音报时设置行补全）。对齐旧版 `pet/voice/chime_settings.py` 的 `chime_rows`（基础设置 / 报时音与气泡 / 台词歌词）与 `pet/tts/edge.py` 字段。
+
+- **现状核对**：C++ 此前已有 `voice_chime_volume` / `voice_chime_custom_quotes_zh` / `voice_chime_custom_quotes_en` 配置字段、落盘、导入白名单与 `Chime` 纯逻辑（`pickChimeQuote` 已按音色语言选自定义库），但**设置页没有这些行**，且**运行时播报从未把 `chimeVolume` 传给播放链**（共用 `VoiceChannel` 音量被设为回复朗读音量 `chatReplyVoiceVolume`）；edge 音色/语速/音调控件只在「DSH 连接 → 回复朗读」卡。
+- **设置页（`ui/SettingsDialog`「功能 → 语音报时」卡）**：新增 `chimeVolume` 音量 spin（0–100，默认 80）、`chimeEdgeVoice` 音色下拉 + `chimeEdgeRate`/`chimeEdgePitch` 语速/音调 spin（与「回复朗读」卡 `m_edgeVoice/m_edgeRate/m_edgePitch` 双向 blockSignals 同步，同一 `voice_chime_voice/rate/pitch` 键）、`chimePreviewButton` 立即试听（发 `chimePreviewRequested(const Config &)` 携带界面未保存副本）、`chimeCustomQuotesZh` / `chimeCustomQuotesEn` 两个多行自定义台词框（旧版 placeholder 与高 56–90）；`chimeCustomTimes` 仅 `schedule == custom` 可编辑；保存 `settingsApplied` 写入新字段，预览副本同步携带报时字段。
+- **播放链音量透传**：`core/VoiceChannel::speak` 增加默认参数 `volumePercent = -1`（≥0 时仅本次播放覆盖，不改 `m_volume` 默认音量，`startPlayback` 消费、`setIdle` 复位，含本地 edge 兜底回调路径）；`core/ProactiveScheduler::speak` 统一以报时音量（`voice_chime_volume`）播报报时/节日/抽签，`PendingSpeech` 记录 volume 供忙时重试沿用；新增 `previewChime(const Config &)`（无视总开关、不写调度状态，按界面配置生成口播与气泡并以 `chimeVolume` 播报）与观察点 `lastSpeechVolume()`；`AppController` 待办播报也传 `chimeVolume`（旧版明确待办复用报时音量）。
+- **试听接线**：`AppController` 响应 `chimePreviewRequested`——临时把预览的 edge 音色/语速/音调套到 `m_edgeTts`，调 `previewChime`；未进入播放立即恢复已保存参数，进入播放则由 `m_voice->speakingChanged(false)` 恢复，不污染后续默认配置。
+- **测试**：`test_core` 新增 `voiceChimeSettingsRowsAndPreview`（新控件存在、custom 时间点启用联动、立即试听携带未保存副本、保存写回与双向同步、previewChime 中文/英文自定义台词与音量 42/66 透传）；test_core 79→80 passed。
+- **验证**：全量 Release 编译零错（仅既有 HdrCapture / MenuLayoutEditor 警告）；十一套测试 **80/9/12/11/13/16/12/15/21/9/11** 全绿（0.15.42 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.141`→`4.4.142`（C++ `0.15.41`→`0.15.42`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.142。**已知限制**：试听 DSH 合成音色由插件档决定（本地 edge 参数只影响本地兜底路径），真机试听声音与音量听感未人工验收；`chimeVolume` 现在同时控制报时/节日/抽签/待办音量（与旧版共用报时通道一致），回复朗读仍用 `chat_reply_voice_volume`。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

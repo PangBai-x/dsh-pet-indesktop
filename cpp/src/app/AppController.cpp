@@ -556,6 +556,18 @@ bool AppController::start() {
     m_replyReader->setIdle([this]() { return m_voice != nullptr && !m_voice->isBusy(); });
     m_replyReader->setEnabled([this]() { return m_config.config().chatReplyVoiceEnabled; });
     connect(m_voice, &VoiceChannel::speakingChanged, m_window, &PetWindow::setAudioDuck);
+    connect(m_voice, &VoiceChannel::speakingChanged, this, [this](bool speaking) {
+        if (speaking || !m_edgePreviewTemporary)
+            return;
+        m_edgePreviewTemporary = false;
+        if (m_edgeTts != nullptr) {
+            EdgeTtsOptions restore;
+            restore.voice = m_config.config().edgeTtsVoice;
+            restore.rate = m_config.config().edgeTtsRate;
+            restore.pitch = m_config.config().edgeTtsPitch;
+            m_edgeTts->setOptions(restore);
+        }
+    });
     connect(m_voice, &VoiceChannel::speechFailed, this, [this](const QString &, const QString &message) {
         qWarning().noquote() << "语音没念出来：" << message;
         if (m_chat != nullptr)
@@ -1204,6 +1216,33 @@ void AppController::openSettings() {
             [this](const Config &preview) {
                 if (m_proactive != nullptr)
                     m_proactive->previewFestival(preview);
+            });
+    // 报时「立即试听」（M4-T47）：按界面未保存的音色/语速/音调与报时音量试听一句，
+    // 临时套 edge 参数到本地兜底，播报结束（或未进入播放）后恢复已保存配置。
+    connect(m_settings, &SettingsDialog::chimePreviewRequested, this,
+            [this](const Config &preview) {
+                if (m_proactive == nullptr)
+                    return;
+                const Config saved = m_config.config();
+                if (m_edgeTts != nullptr) {
+                    EdgeTtsOptions options;
+                    options.voice = preview.edgeTtsVoice;
+                    options.rate = preview.edgeTtsRate;
+                    options.pitch = preview.edgeTtsPitch;
+                    m_edgeTts->setOptions(options);
+                    m_edgePreviewTemporary = true;
+                }
+                m_proactive->previewChime(preview);
+                if ((m_voice == nullptr || !m_voice->isBusy()) && m_edgePreviewTemporary) {
+                    m_edgePreviewTemporary = false;
+                    if (m_edgeTts != nullptr) {
+                        EdgeTtsOptions restore;
+                        restore.voice = saved.edgeTtsVoice;
+                        restore.rate = saved.edgeTtsRate;
+                        restore.pitch = saved.edgeTtsPitch;
+                        m_edgeTts->setOptions(restore);
+                    }
+                }
             });
     // 更新页操作（M4-T41，旧版 UpdatePage）：检查更新 / 下载并安装 / 打开下载页。
     connect(m_settings, &SettingsDialog::updateCheckRequested, this, [this]() {
@@ -2124,7 +2163,7 @@ void AppController::onTodoTick() {
         qInfo().noquote() << "待办提醒：" << fire.title << fire.phase;
         if (cfg.todoReminderSpeak && m_voice != nullptr)
             m_voice->speak(text, QString(), QStringLiteral("pet-ai"),
-                           QStringLiteral("待办提醒"));
+                           QStringLiteral("待办提醒"), cfg.chimeVolume);
     }
 }
 

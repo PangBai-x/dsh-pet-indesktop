@@ -212,6 +212,7 @@ private:
     VoicePlayer *m_player = nullptr;
     VoiceChannel *m_voice = nullptr;
     EdgeTts *m_edgeTts = nullptr;
+    bool m_edgePreviewTemporary = false;  ///< 报时试听后临时 edge 音色，播完恢复已保存配置
     ProactiveScheduler *m_proactive = nullptr;
     QuietService *m_quiet = nullptr;  ///< 手动免打扰（M4-T18，进程级运行态）
     MemoryTrimService *m_memTrim = nullptr;  ///< 回收内存（M4-T19，仅 Windows）
