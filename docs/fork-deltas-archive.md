@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 320 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 321 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -333,6 +333,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T58——录音上限可调（4.4.153） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.153 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T59——关机 / 注销 / 锁屏 / 挂起保护（4.4.154） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.154 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T60——Agent 模型可用性追踪（4.4.155） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.155 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T61——Agent 台词分层编辑与模板导入导出（4.4.156） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.156 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2571,6 +2572,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **事件接线**：`BuiltinAgentMonitors` 与 `AgentEventMonitor` 新增 `recordObserved(source, record)` 原始统一事件信号（不回放历史，沿用现有 tail），`AppController::onAgentRecordObserved` 消费并按 `persona::phraseForMode` 出气泡 15s；关闭联动时 `m_modelAccessTracker.clear()`。
 - **验证**：全量 Release 编译零错零新警告；十一套测试 **92/9/12/11/13/16/12/15/21/9/11**（agent_link 21→22，新增 `modelAccessStreakAndAlerts`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.55-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.154`→`4.4.155`（C++ `0.15.55`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.155。**已知限制**：提醒以 15s 气泡呈现，未做旧版「知道了」按钮的 sticky 交互气泡与按 session 名注入模板；真机上游限流事件未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T61——Agent 台词分层编辑与模板导入导出（4.4.156）**。用户口径：「继续」→ 选择「先做 9–11 项」（差距清单第 10 项）。对齐旧版 `pet/persona_template.py` 与 `pet/settings_pet_controls.py`（「专属文案对象」「弹窗文案模板（JSON）」）。
+
+- **`core/PersonaTemplate.{h,cpp}`**：`kVersion="persona-phrases/v1"`、`eventKeys()`（内置 legacy 预设全部事件键）、`buildTemplate()`（导出 template/mode/name/phrases/entries/variables 说明与 agents 脚手架，不含运行时配置泄漏）、`parseTemplate()`（校验 template 前缀、兼容 `phrases` / `dialogue_phrases` 与 `entries[].phrases` 兜底、规范化 `agents` 层）。
+- **`ui/SettingsDialog`「表达风格」卡**：新增「专属文案对象(仅在自定义模式生效)」下拉（global + 内置四 Agent + 自定义 Agent key），切换层时缓存/载入当前 JSON；「弹窗文案模板（JSON）」区含粘贴框 +「一键复制模板」（导出到剪贴板）+「导入模板」（解析并回填 global / 各 Agent 层）；保存时 `mergedDialoguePhrases()` 合并各层并清洗成 `{global, agents}` 规范形态。
+- **验证**：全量 Release 编译零错零新警告；十一套测试 **93/9/12/11/13/16/12/15/22/9/11** 全绿（core 92→93，新增 `personaTemplateAndScopedPhrases`）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.56-setup.exe` 112.5 MB。
+- **版本/文档**：`4.4.155`→`4.4.156`（C++ `0.15.56`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.156。**已知限制**：模板的 `variables` / `upstream` 详细字段说明表未逐项展开（仅保留顶层说明与 entries）；真机剪贴板导入导出未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

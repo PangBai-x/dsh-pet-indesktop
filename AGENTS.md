@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.155` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.156` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T60) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T61) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.156: C++ M4-T61 - scoped Agent phrase editing & persona-phrases/v1 template import/export (user: 继续; chose 9-11 first; gap list item 10): new core/PersonaTemplate.{h,cpp} (eventKeys, buildTemplate with global/agents scaffold and entries, parseTemplate with phrases/dialogue_phrases + entries[].phrases fallback); SettingsDialog 表达风格 dialogueScopeSelect (global + 4 builtins + custom agents) with per-layer JSON cache, mergedDialoguePhrases, dialogueTemplateImportEdit + 一键复制模板/导入模板 buttons; test_core +1 personaTemplateAndScopedPhrases (93 passed, eleven suites 93/9/12/11/13/16/12/15/22/9/11, 0.15.56 assert); deploy self-test 99 PASS; known limits: variables/upstream field detail tables not expanded, real-device clipboard unverified; see ledger R32 T61;
   (a000000000) 4.4.155: C++ M4-T60 - Agent model-access availability tracking (user: 继续; chose 9-11 first; gap list item 9): new core/ModelAccessTracker.{h,cpp} (isModelAccessCode/Message, per-(source,sessionId) llm/retry streak, lifecycle resets, 15s cooldown + 30s hard-cap alerts, clear on disable); BuiltinAgentMonitors/AgentEventMonitor recordObserved raw record signal; AppController onAgentRecordObserved with persona::phraseForMode; test_agent_link +1 modelAccessStreakAndAlerts (22 passed, eleven suites 92/9/12/11/13/16/12/15/21/9/11, 0.15.55 assert); deploy self-test 99 PASS; known limits: 15s bubble instead of sticky knowledge button, no sessionName template injection; see ledger R32 T60;
   (a000000000) 4.4.154: C++ M4-T59 - shutdown / logoff / lock / suspend guard (user: 继续; gap list item 8): new core/SessionGuard.{h,cpp} (atomic session-ending gate, narrow Windows MSG read for WM_QUERYENDSESSION/WM_ENDSESSION/WM_WTSSESSION_CHANGE/WM_POWERBROADCAST, QObject+QAbstractNativeEventFilter watcher, commitDataRequest/aboutToQuit fallback, dynamic wtsapi32 WTS registration); WebmClip::open/decodeNext refuse when session ending; PetWindow::setSuspended T3 downshift without hiding; AppController wires full shutdown chain + WTS register on show + uninstall on destroy; test_core +1 sessionEndingAndSuspendGuard (92 passed, eleven suites 92/9/12/11/13/16/12/15/21/9/11, 0.15.54 assert); deploy self-test 99 PASS; known limits: real Windows shutdown/lock events not manually verified, POSIX only Qt signals + gate; see ledger R32 T59;
   (a000000000) 4.4.153: C++ M4-T58 - configurable voice input max seconds (user: 继续; gap list item 7; item 6 voice engine dropdown verified obsolete: legacy 4.4.64 keeps only edge in settings, C++ DSH-first+Edge-fallback chain already covers): Config voiceInputMaxSeconds (voice_input_max_seconds, 10-240, default 60) + legacy import; AppController startRecording timer / onRecordLimit message use config; SettingsDialog voiceMaxSecondsSpin (10-240) + SettingsSearch aliases 录音上限/录音时长; test_core +1 voiceInputMaxSecondsSetting (91 passed, eleven suites 91/9/12/11/13/16/12/15/21/9/11, 0.15.53 assert); deploy self-test 99 PASS; known limits: applies to next recording; real-device timeout unverified; see ledger R32 T58;

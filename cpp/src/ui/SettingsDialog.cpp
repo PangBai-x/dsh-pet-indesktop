@@ -2,6 +2,8 @@
 
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -49,6 +51,7 @@
 #include "core/DshBridge.h"
 #include "core/Chime.h"
 #include "core/AgentLink.h"
+#include "core/PersonaTemplate.h"
 #include "core/AgentLinkMonitors.h"
 #include "core/CharacterLibrary.h"
 #include "core/ClickSound.h"
@@ -1958,6 +1961,25 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_dialogueMode->setCurrentIndex(
             qMax(0, m_dialogueMode->findData(current.dialogueMode)));
         styleForm->addRow(QStringLiteral("表达风格"), m_dialogueMode);
+        // 专属文案对象分层（M4-T61，旧版 dialogue_scope）：默认全局或某 Agent 专属。
+        m_dialogueAgentKeys = {QStringLiteral("dsh"), QStringLiteral("claude"),
+                               QStringLiteral("cursor"), QStringLiteral("opencode")};
+        for (const agentlink::CustomAgent &agent :
+             agentlink::customAgents(current.agentLink)) {
+            if (!m_dialogueAgentKeys.contains(agent.key))
+                m_dialogueAgentKeys.append(agent.key);
+        }
+        m_dialogueScope = new QComboBox(styleHost);
+        m_dialogueScope->setObjectName(QStringLiteral("dialogueScopeSelect"));
+        m_dialogueScope->addItem(QStringLiteral("默认（全局文案）"), QStringLiteral("global"));
+        const QStringList agentLabels{QStringLiteral("DSH"), QStringLiteral("Claude Code"),
+                                      QStringLiteral("Cursor"), QStringLiteral("OpenCode")};
+        for (int i = 0; i < 4 && i < m_dialogueAgentKeys.size(); ++i)
+            m_dialogueScope->addItem(agentLabels.at(i), m_dialogueAgentKeys.at(i));
+        for (int i = 4; i < m_dialogueAgentKeys.size(); ++i)
+            m_dialogueScope->addItem(m_dialogueAgentKeys.at(i), m_dialogueAgentKeys.at(i));
+        m_dialogueScope->setEnabled(current.dialogueMode == QLatin1String("custom"));
+        styleForm->addRow(QStringLiteral("专属文案对象(仅在自定义模式生效)"), m_dialogueScope);
         styleForm->addRow(makeHint(QStringLiteral(
             "控制桌宠 Agent 联动气泡的说话方式：内置「默认模式」与「鲸鱼娘女仆模式」不可编辑；"
             "选「自定义台词」后使用下面 JSON 里的文案（未填的事件回落默认模式文案）。")));
@@ -1972,7 +1994,36 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
                 : QString::fromUtf8(
                       QJsonDocument(current.dialoguePhrases).toJson(QJsonDocument::Indented));
         m_dialoguePhrasesEdit->setPlainText(m_dialoguePhrasesInitial);
+        m_dialogueLayers.insert(QStringLiteral("global"), m_dialoguePhrasesInitial);
+        connect(m_dialogueScope, &QComboBox::currentIndexChanged, this,
+                &SettingsDialog::onDialogueScopeChanged);
+        connect(m_dialogueMode, &QComboBox::currentIndexChanged, this, [this](int) {
+            if (m_dialogueScope != nullptr)
+                m_dialogueScope->setEnabled(m_dialogueMode->currentData().toString()
+                                            == QLatin1String("custom"));
+        });
         styleForm->addRow(QStringLiteral("自定义台词 JSON"), m_dialoguePhrasesEdit);
+        // 弹窗文案模板（JSON）导入导出（M4-T61，旧版 persona-phrases/v1）。
+        m_templateImportEdit = new QPlainTextEdit(styleHost);
+        m_templateImportEdit->setObjectName(QStringLiteral("dialogueTemplateImportEdit"));
+        m_templateImportEdit->setMinimumHeight(72);
+        m_templateImportEdit->setMaximumHeight(150);
+        m_templateImportEdit->setPlaceholderText(
+            QStringLiteral("粘贴 persona-phrases/v1 JSON 模板到这里，然后点击「导入模板」"));
+        styleForm->addRow(QStringLiteral("弹窗文案模板（JSON）"), m_templateImportEdit);
+        auto *templateButtons = new QHBoxLayout();
+        m_templateExportBtn = new QPushButton(QStringLiteral("一键复制模板"), styleHost);
+        m_templateExportBtn->setObjectName(QStringLiteral("dialogueTemplateExportButton"));
+        m_templateImportBtn = new QPushButton(QStringLiteral("导入模板"), styleHost);
+        m_templateImportBtn->setObjectName(QStringLiteral("dialogueTemplateImportButton"));
+        connect(m_templateExportBtn, &QPushButton::clicked, this,
+                &SettingsDialog::onExportPersonaTemplate);
+        connect(m_templateImportBtn, &QPushButton::clicked, this,
+                &SettingsDialog::onImportPersonaTemplate);
+        templateButtons->addWidget(m_templateExportBtn);
+        templateButtons->addWidget(m_templateImportBtn);
+        templateButtons->addStretch(1);
+        styleForm->addRow(templateButtons);
         styleForm->addRow(makeHint(QStringLiteral(
             "格式：{ \"global\": { \"事件\": [\"文案\"] }, \"agents\": { \"dsh\": { … } } }，"
             "也兼容旧扁平 { \"事件\": [\"文案\"] }。可用占位符 {name}（Agent 名）/{tool}；"
@@ -2566,6 +2617,111 @@ void SettingsDialog::syncDshBridgeCheck(bool on) {
     m_agentDsh->blockSignals(false);
 }
 
+QJsonObject SettingsDialog::mergedDialoguePhrases(QString *error) const {
+    QHash<QString, QString> layers = m_dialogueLayers;
+    if (m_dialoguePhrasesEdit != nullptr)
+        layers.insert(m_currentDialogueScope, m_dialoguePhrasesEdit->toPlainText());
+    const QString globalText = layers.value(QStringLiteral("global")).trimmed();
+    QJsonObject result;
+    if (!globalText.isEmpty()) {
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(globalText.toUtf8(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+            if (error != nullptr)
+                *error = QStringLiteral("自定义台词不是有效的 JSON 对象：\n%1")
+                             .arg(err.errorString());
+            return {};
+        }
+        result = persona::normalizeDialoguePhrases(doc.object());
+    }
+    QJsonObject agents = result.value(QStringLiteral("agents")).toObject();
+    for (auto it = layers.constBegin(); it != layers.constEnd(); ++it) {
+        if (it.key() == QLatin1String("global"))
+            continue;
+        const QString text = it.value().trimmed();
+        if (text.isEmpty() || text == QLatin1String("{}"))
+            continue;
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+            if (error != nullptr)
+                *error = QStringLiteral("Agent「%1」的专属台词不是有效的 JSON 对象")
+                             .arg(it.key());
+            return {};
+        }
+        agents.insert(it.key(), persona::normalizeDialoguePhrases(doc.object()));
+    }
+    const bool alreadyLayered = result.contains(QStringLiteral("global"))
+                                || result.contains(QStringLiteral("agents"));
+    QJsonObject layered;
+    layered.insert(QStringLiteral("global"),
+                   alreadyLayered ? result.value(QStringLiteral("global")).toObject() : result);
+    layered.insert(QStringLiteral("agents"), agents);
+    persona::migrateDialoguePhrases(layered);
+    return layered;
+}
+
+void SettingsDialog::onDialogueScopeChanged() {
+    if (m_dialogueScope == nullptr || m_dialoguePhrasesEdit == nullptr)
+        return;
+    m_dialogueLayers.insert(m_currentDialogueScope, m_dialoguePhrasesEdit->toPlainText());
+    m_currentDialogueScope = m_dialogueScope->currentData().toString();
+    m_dialoguePhrasesEdit->setPlainText(
+        m_dialogueLayers.value(m_currentDialogueScope,
+                               m_currentDialogueScope == QLatin1String("global")
+                                   ? QString()
+                                   : QStringLiteral("{}")));
+    m_dialoguePhrasesEdit->setPlaceholderText(
+        m_currentDialogueScope == QLatin1String("global")
+            ? QStringLiteral("{ \"global\": { \"thinking\": [\"...\"] }, \"agents\": {} }")
+            : QStringLiteral("{ \"thinking\": [\"专属 %1 的台词…\"] }")
+                  .arg(m_currentDialogueScope));
+}
+
+void SettingsDialog::onExportPersonaTemplate() {
+    QString error;
+    const QJsonObject merged = mergedDialoguePhrases(&error);
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("导出失败"), error);
+        return;
+    }
+    const QJsonObject doc = personatemplate::buildTemplate(
+        merged, m_dialogueMode->currentData().toString(), m_dialogueAgentKeys);
+    QApplication::clipboard()->setText(
+        QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Indented))
+        + QStringLiteral("\n"));
+    QMessageBox::information(
+        this, QStringLiteral("导出成功"),
+        QStringLiteral("模板已复制到剪贴板（%1）：可直接粘贴给 AI 依角色卡改写，"
+                       "或粘贴回「导入模板」一键导回。")
+            .arg(QString::fromLatin1(personatemplate::kVersion)));
+}
+
+void SettingsDialog::onImportPersonaTemplate() {
+    if (m_templateImportEdit == nullptr)
+        return;
+    const personatemplate::ImportResult parsed =
+        personatemplate::parseTemplate(m_templateImportEdit->toPlainText());
+    if (!parsed.ok) {
+        QMessageBox::warning(this, QStringLiteral("导入失败"), parsed.error);
+        return;
+    }
+    const QJsonObject merged = parsed.phrases;
+    m_dialogueLayers.insert(
+        QStringLiteral("global"),
+        QString::fromUtf8(QJsonDocument(merged).toJson(QJsonDocument::Indented)));
+    const QJsonObject agents = merged.value(QStringLiteral("agents")).toObject();
+    for (auto it = agents.constBegin(); it != agents.constEnd(); ++it) {
+        m_dialogueLayers.insert(
+            it.key(),
+            QString::fromUtf8(QJsonDocument(it.value().toObject()).toJson(QJsonDocument::Indented)));
+    }
+    if (m_dialoguePhrasesEdit != nullptr)
+        m_dialoguePhrasesEdit->setPlainText(m_dialogueLayers.value(m_currentDialogueScope));
+    QMessageBox::information(this, QStringLiteral("导入成功"),
+                             QStringLiteral("已导入弹窗文案模板，保存设置后生效。"));
+}
+
 void SettingsDialog::updateChatBgRows() {
     if (m_chatBgSelect == nullptr)
         return;
@@ -2830,29 +2986,22 @@ void SettingsDialog::accept() {
         m_removedTranslationIds.clear();
     }
 
-    // 表达风格 + 自定义台词（M4-T22）：文本没动就保留原值；改动且非空时校验 JSON。
+    // 表达风格 + 分层自定义台词（M4-T61）：global + 专属对象层合并后清洗。
     out.dialogueMode = persona::cleanMode(m_dialogueMode->currentData().toString());
     {
-        const QString text = m_dialoguePhrasesEdit->toPlainText().trimmed();
-        if (text != m_dialoguePhrasesInitial.trimmed()) {
-            if (text.isEmpty()) {
-                out.dialoguePhrases = QJsonObject();
-            } else {
-                QJsonParseError error{};
-                const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &error);
-                if (error.error != QJsonParseError::NoError || !doc.isObject()) {
-                    QMessageBox::warning(
-                        this, QStringLiteral("鲸鱼娘 · 设置"),
-                        QStringLiteral("自定义台词不是有效的 JSON 对象：\n%1")
-                            .arg(error.errorString()));
-                    return;
-                }
-                out.dialoguePhrases = persona::normalizeDialoguePhrases(doc.object());
-                persona::migrateDialoguePhrases(out.dialoguePhrases);
-            }
-        } else {
-            out.dialoguePhrases = m_base.dialoguePhrases;
+        QString error;
+        const QJsonObject merged = mergedDialoguePhrases(&error);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("鲸鱼娘 · 设置"), error);
+            return;
         }
+        const QString canonical =
+            QString::fromUtf8(QJsonDocument(merged).toJson(QJsonDocument::Compact));
+        out.dialoguePhrases =
+            canonical == QString::fromUtf8(
+                             QJsonDocument(m_base.dialoguePhrases).toJson(QJsonDocument::Compact))
+                ? m_base.dialoguePhrases
+                : merged;
     }
     // Agent 联动（M4-T35）：四内置开关 + 自定义 Agent 列表；
     // Claude hooks 写入外部配置前必须弹窗征得同意，拒绝/失败则回滚开关。

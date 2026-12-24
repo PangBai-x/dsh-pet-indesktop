@@ -7,6 +7,7 @@
 #include "core/Config.h"
 #include "core/SettingsSearch.h"
 #include "core/FeatureActivation.h"
+#include "core/PersonaTemplate.h"
 #include "ui/UiTheme.h"
 
 class QCheckBox;
@@ -146,6 +147,13 @@ private:
     void addAgentRow(const QString &key, const QString &name, const QString &path);
     QComboBox *m_dialogueMode = nullptr;
     QPlainTextEdit *m_dialoguePhrasesEdit = nullptr;
+    QComboBox *m_dialogueScope = nullptr;
+    QPlainTextEdit *m_templateImportEdit = nullptr;
+    QPushButton *m_templateExportBtn = nullptr;
+    QPushButton *m_templateImportBtn = nullptr;
+    QHash<QString, QString> m_dialogueLayers;
+    QString m_currentDialogueScope = QStringLiteral("global");
+    QStringList m_dialogueAgentKeys;
     QString m_dialoguePhrasesInitial;
     QCheckBox *m_agentDsh = nullptr;
     QLineEdit *m_pnpmBin = nullptr;
@@ -348,6 +356,10 @@ private:
     void onExportConfig();
     void onImportConfig();
     void closeAfterExternalWrite();
+    void onDialogueScopeChanged();
+    void onExportPersonaTemplate();
+    void onImportPersonaTemplate();
+    QJsonObject mergedDialoguePhrases(QString *error = nullptr) const;
 };
 
 }  // namespace pet

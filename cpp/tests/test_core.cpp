@@ -53,6 +53,7 @@
 #include "core/PackRegistry.h"
 #include "core/PackZip.h"
 #include "core/PackInstall.h"
+#include "core/PersonaTemplate.h"
 #include "core/ClipPlayer.h"
 #include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
@@ -335,6 +336,7 @@ private slots:
     void dshBridgeInstallAndUninstall();
     void voiceInputMaxSecondsSetting();
     void sessionEndingAndSuspendGuard();
+    void personaTemplateAndScopedPhrases();
     void mouseThroughAndTrayCompat();
     void fileInterpretPromptAndProgressInterval();
     void chatUiStyleDualWindow();
@@ -1252,7 +1254,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.55"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.56"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7859,6 +7861,96 @@ void TestCore::sessionEndingAndSuspendGuard() {
     QVERIFY(window.isSuspended());
     window.setSuspended(false);
     QVERIFY(!window.isSuspended());
+}
+
+void TestCore::personaTemplateAndScopedPhrases() {
+    using namespace pet;
+    const QStringList keys = personatemplate::eventKeys();
+    QVERIFY(keys.size() > 20);
+    QVERIFY(keys.contains(QStringLiteral("thinking")));
+    QVERIFY(keys.contains(QStringLiteral("done.success")));
+    QJsonObject phrases;
+    QJsonObject global;
+    global.insert(QStringLiteral("thinking"),
+                  QJsonArray{QStringLiteral("自定义：{name} 正在想…")});
+    phrases.insert(QStringLiteral("global"), global);
+    QJsonObject agents;
+    QJsonObject dsh;
+    dsh.insert(QStringLiteral("start"), QJsonArray{QStringLiteral("DSH 专属开工")});
+    agents.insert(QStringLiteral("dsh"), dsh);
+    phrases.insert(QStringLiteral("agents"), agents);
+    const QJsonObject doc = personatemplate::buildTemplate(
+        phrases, QStringLiteral("custom"), {QStringLiteral("dsh"), QStringLiteral("claude")});
+    QCOMPARE(doc.value(QStringLiteral("template")).toString(),
+             QString::fromLatin1(personatemplate::kVersion));
+    QCOMPARE(doc.value(QStringLiteral("mode")).toString(), QStringLiteral("custom"));
+    QCOMPARE(doc.value(QStringLiteral("phrases")).toObject()
+                 .value(QStringLiteral("thinking")).toArray().at(0).toString(),
+             QStringLiteral("自定义：{name} 正在想…"));
+    QVERIFY(doc.value(QStringLiteral("agents")).toObject().contains(QStringLiteral("dsh")));
+    QVERIFY(doc.value(QStringLiteral("agents")).toObject().contains(QStringLiteral("claude")));
+    QVERIFY(doc.value(QStringLiteral("entries")).toArray().size() > 20);
+
+    const QString exported =
+        QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Indented));
+    const personatemplate::ImportResult ok = personatemplate::parseTemplate(exported);
+    QVERIFY(ok.ok);
+    QVERIFY(ok.phrases.contains(QStringLiteral("global")));
+    QVERIFY(ok.phrases.contains(QStringLiteral("agents")));
+    QJsonObject fallbackDoc;
+    fallbackDoc.insert(QStringLiteral("template"), QStringLiteral("persona-phrases/v1"));
+    QJsonArray entries;
+    QJsonObject entry;
+    entry.insert(QStringLiteral("key"), QStringLiteral("start"));
+    entry.insert(QStringLiteral("phrases"), QJsonArray{QStringLiteral("从 entries 补回")});
+    entries.append(entry);
+    fallbackDoc.insert(QStringLiteral("entries"), entries);
+    const personatemplate::ImportResult fromEntries =
+        personatemplate::parseTemplate(QString::fromUtf8(QJsonDocument(fallbackDoc).toJson()));
+    QVERIFY(fromEntries.ok);
+    QCOMPARE(fromEntries.phrases.value(QStringLiteral("start")).toArray().at(0).toString(),
+             QStringLiteral("从 entries 补回"));
+    QVERIFY(!personatemplate::parseTemplate(QStringLiteral("{bad")).ok);
+    QVERIFY(!personatemplate::parseTemplate(QStringLiteral("[]")).ok);
+    QJsonObject wrongVersion;
+    wrongVersion.insert(QStringLiteral("template"), QStringLiteral("other/v9"));
+    QVERIFY(!personatemplate::parseTemplate(
+                QString::fromUtf8(QJsonDocument(wrongVersion).toJson())).ok);
+
+    Config cfg;
+    cfg.dialogueMode = QStringLiteral("custom");
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT))
+                               .filePath(QStringLiteral("assets"));
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          assets, cfg);
+    auto *scope = dialog.findChild<QComboBox *>(QStringLiteral("dialogueScopeSelect"));
+    auto *edit = dialog.findChild<QPlainTextEdit *>(QStringLiteral("dialoguePhrasesEdit"));
+    auto *importEdit = dialog.findChild<QPlainTextEdit *>(QStringLiteral("dialogueTemplateImportEdit"));
+    auto *exportBtn = dialog.findChild<QPushButton *>(QStringLiteral("dialogueTemplateExportButton"));
+    auto *importBtn = dialog.findChild<QPushButton *>(QStringLiteral("dialogueTemplateImportButton"));
+    QVERIFY(scope != nullptr && edit != nullptr && importEdit != nullptr);
+    QVERIFY(exportBtn != nullptr && importBtn != nullptr);
+    QVERIFY(scope->isEnabled());
+    QCOMPARE(scope->count(), 5);
+    QCOMPARE(scope->currentData().toString(), QStringLiteral("global"));
+    edit->setPlainText(QStringLiteral(R"({"global":{"thinking":["全局台词"]}})"));
+    scope->setCurrentIndex(scope->findData(QStringLiteral("dsh")));
+    QCOMPARE(edit->toPlainText().trimmed(), QStringLiteral("{}"));
+    edit->setPlainText(QStringLiteral(R"({"thinking":["DSH 专属"]})"));
+    Config captured;
+    bool applied = false;
+    QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                     [&](const Config &c) { captured = c; applied = true; });
+    dialog.accept();
+    QVERIFY(applied);
+    QVERIFY(captured.dialoguePhrases.value(QStringLiteral("global")).isObject());
+    QCOMPARE(captured.dialoguePhrases.value(QStringLiteral("global")).toObject()
+                 .value(QStringLiteral("thinking")).toArray().at(0).toString(),
+             QStringLiteral("全局台词"));
+    QCOMPARE(captured.dialoguePhrases.value(QStringLiteral("agents")).toObject()
+                 .value(QStringLiteral("dsh")).toObject()
+                 .value(QStringLiteral("thinking")).toArray().at(0).toString(),
+             QStringLiteral("DSH 专属"));
 }
 
 QTEST_MAIN(TestCore)
