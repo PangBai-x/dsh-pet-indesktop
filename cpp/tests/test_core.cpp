@@ -1104,6 +1104,10 @@ void TestCore::dshClientFakeServerResolveAndStream() {
         }
         if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions/sess-1/messages"))
             return httpResponse(200, "text/event-stream", sse);
+        if (method == QLatin1String("POST") && path == QLatin1String("/pet/v1/sessions/sess-2/messages"))
+            return httpResponse(200, "text/event-stream",
+                                QByteArray("event: token\ndata: {\"text\":\"钉住\"}\n\n"
+                                           "event: done\ndata: {\"reason\":\"completed\"}\n\n"));
         if (method == QLatin1String("GET") && path == QLatin1String("/pet/v1/sessions/sess-1/messages?limit=50")) {
             return httpResponse(200, "application/json",
                 QByteArray(R"({"ok":true,"messages":[{"role":"assistant","text":"在的","seq":2,"time":1700},{"role":"user","text":"你好","seq":1,"time":1600},{"role":"tool","text":"x","seq":3}],"hasMore":true,"nextBefore":2})"));
@@ -1147,7 +1151,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.33"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.34"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -1192,6 +1196,25 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     QCOMPARE(srv.requests.size(), 5);
     QCOMPARE(srv.requests.at(4).second,
              QStringLiteral("/pet/v1/sessions/sess-1/messages?limit=50&before=2"));
+
+    // M4-T39：pinSession 把入口钉到侧栏选中的会话——发送直接进 sess-2，不再解析入口。
+    client.pinSession(QStringLiteral("pet-ai"), QStringLiteral("sess-2"),
+                      QStringLiteral("另一条"), QStringLiteral("副档"));
+    QCOMPARE(client.cachedSession(QStringLiteral("pet-ai")), QStringLiteral("sess-2"));
+    resolved.clear();
+    finished.clear();
+    tokens.clear();
+    QVERIFY(client.sendMessage(QStringLiteral("钉住")));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+    QCOMPARE(finished.at(0).at(0).toString(), QStringLiteral("completed"));
+    QCOMPARE(tokens.count(), 1);
+    QCOMPARE(tokens.at(0).at(0).toString(), QStringLiteral("钉住"));
+    QCOMPARE(srv.requests.size(), 6);
+    QCOMPARE(srv.requests.at(5).second, QStringLiteral("/pet/v1/sessions/sess-2/messages"));
+    QCOMPARE(resolved.count(), 1);
+    QCOMPARE(resolved.at(0).at(1).toString(), QStringLiteral("sess-2"));
+    QCOMPARE(resolved.at(0).at(2).toString(), QStringLiteral("另一条"));
+    QCOMPARE(resolved.at(0).at(3).toString(), QStringLiteral("副档"));
 }
 
 void TestCore::dshClientErrorPathsAndDuplicate() {
@@ -1398,6 +1421,57 @@ void TestCore::chatWindowStreamsAndDisplays() {
     window.clearTranscript();
     window.showOfflineFallback(QStringLiteral("HTTP 502"));
     QVERIFY(window.transcriptPlainText().contains(QStringLiteral("⚠ HTTP 502")));
+
+    // M4-T39：侧栏投影按档分组（档名头 + 每 (入口, 档) 一条会话）；可聊性不按入口区分，
+    // 点开「看看屏幕」也能发消息，sessionSelected 带出 (entry, sessionId)。
+    {
+        pet::ChatWindow projected(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+        QSignalSpy selectedSpy(&projected, &pet::ChatWindow::sessionSelected);
+        QSignalSpy projSendSpy(&projected, &pet::ChatWindow::sendRequested);
+        projected.setProjectedSessions({
+            {QStringLiteral("pet-ai"), QStringLiteral("s-ai"),
+             QStringLiteral("鲸鱼娘｜主档｜桌宠·AI 对话"), QStringLiteral("主档")},
+            {QStringLiteral("pet-screen"), QStringLiteral("s-screen"),
+             QStringLiteral("鲸鱼娘｜主档｜桌宠·看看屏幕"), QStringLiteral("主档")},
+            {QStringLiteral("pet-ai"), QStringLiteral("s-ai-old"),
+             QStringLiteral("鲸鱼娘｜旧档｜桌宠·AI 对话"), QStringLiteral("旧档")},
+        });
+        auto *list = projected.findChild<QListWidget *>(QStringLiteral("chatSessionList"));
+        QVERIFY(list != nullptr);
+        QCOMPARE(list->count(), 5);  // 2 个档名分组头 + 3 条会话行
+        QVERIFY(!(list->item(0)->flags() & Qt::ItemIsSelectable));
+        QCOMPARE(projected.activeEntry(), QStringLiteral("pet-ai"));
+        QCOMPARE(projected.activeSessionId(), QStringLiteral("s-ai"));
+        QCOMPARE(projected.activeSession(), QStringLiteral("s-ai"));
+        selectedSpy.clear();
+        for (int row = 0; row < list->count(); ++row) {
+            if (list->item(row)->data(Qt::UserRole).toString() == QLatin1String("pet-screen")) {
+                list->setCurrentRow(row);
+                break;
+            }
+        }
+        QCOMPARE(projected.activeEntry(), QStringLiteral("pet-screen"));
+        QCOMPARE(projected.activeSessionId(), QStringLiteral("s-screen"));
+        QCOMPARE(projected.activeSession(), QStringLiteral("s-screen"));
+        QCOMPARE(selectedSpy.count(), 1);
+        QCOMPARE(selectedSpy.at(0).at(0).toString(), QStringLiteral("pet-screen"));
+        QCOMPARE(selectedSpy.at(0).at(1).toString(), QStringLiteral("s-screen"));
+        QVERIFY(projected.sendEnabled());  // 旧版 D103 修正：非 pet-ai 会话也可聊
+        projected.restoreInput(QStringLiteral("接着聊"));
+        projected.submitInput();
+        QCOMPARE(projSendSpy.count(), 1);
+        QCOMPARE(projSendSpy.at(0).at(0).toString(), QStringLiteral("接着聊"));
+        // 解析对齐：静默选中同入口另一档的会话；switchToSession 同理。
+        QVERIFY(projected.selectProjectedSession(QStringLiteral("pet-ai"),
+                                                 QStringLiteral("s-ai-old")));
+        QCOMPARE(projected.activeSession(), QStringLiteral("s-ai-old"));
+        projected.switchToSession(QStringLiteral("pet-ai"), QStringLiteral("s-ai"));
+        QCOMPARE(projected.activeSession(), QStringLiteral("s-ai"));
+        // 空投影：侧栏空态，composer 禁用、无活跃会话键。
+        projected.setProjectedSessions({}, QStringLiteral("DSH 拉不到"));
+        QVERIFY(!projected.sendEnabled());
+        QVERIFY(projected.activeSession().isEmpty());
+    }
 }
 
 void TestCore::selectionOverlayUsabilityAndActions() {

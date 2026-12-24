@@ -18,6 +18,14 @@ class QVBoxLayout;
 
 namespace pet {
 
+/// 侧栏投影行（M4-T39 / D103：DSH 会话总览按 (入口, 档) 一条真会话投影）。
+struct ProjectedSession {
+    QString entry;
+    QString sessionId;
+    QString title;     ///< DSH 会话标题（行 tooltip）
+    QString slotName;  ///< 档名（侧栏分组头）
+};
+
 /// 对话窗（M2b）：展示 DSH 历史与流式回复、工具活动行、错误提示；
 /// 输入框发送/停止由控制器转给 DshClient。
 ///
@@ -28,10 +36,11 @@ namespace pet {
 /// （pet-ai「AI 对话」/ pet-files「文件识别」/ pet-screen「看看屏幕」/
 /// pet-shot「截图提问」），各会话独立气泡区，左侧切换；控制器在发送/回复
 /// 前后用 `switchSession(entry)` 把回合写进对应会话。
-/// 4.4.95 对齐旧版 D103：侧栏 = DSH 里真实存在的会话投影（`setSessionEntries`
-/// 由控制器拉总览后重建），不写死入口清单；只有 pet-ai 可以继续聊，
-/// 其余入口只读（旧版 `_DSH_CHAT_ENTRY` 口径）。打开窗口 / 切会话自动滚到
-/// 最新一条（旧版 rangeChanged 贴底跟随口径）。
+/// 4.4.95 对齐旧版 D103：侧栏 = DSH 里真实存在的会话投影（按档分组，每
+/// (入口, 档) 一条会话；`setProjectedSessions` 由控制器拉总览后重建），不写死
+/// 入口清单。M4-T39 对齐旧版 D103 修正：**可聊性不按入口区分**——点开哪条会话
+/// 都能接着聊，消息发进那条会话本身（`activeEntry` + `activeSessionId`）。
+/// 打开窗口 / 切会话自动滚到最新一条（旧版 rangeChanged 贴底跟随口径）。
 /// 本窗只做界面：不联网、不持有配置；连接状态与结果由 AppController 驱动。
 class ChatWindow : public QDialog {
     Q_OBJECT
@@ -47,14 +56,25 @@ public:
     /// 半透明面板 QSS（深色主题自动换亮字）。
     void setBackground(const chatbg::Background &background, int cardOpacity = 84);
 
-    /// 切换当前会话（未知入口先建视图并补进侧栏）；列表选中同步。
+    /// 切换当前会话（未知入口先建占位视图并补进侧栏）；列表选中同步。
     void switchSession(const QString &entry);
-    QString activeSession() const { return m_activeEntry; }
+    /// 切到指定会话（M4-T39：侧栏点开哪条/回合归属哪条）；找不到行回退按入口切。
+    void switchToSession(const QString &entry, const QString &sessionId);
+    /// 静默选中投影里的 (entry, sessionId) 行（会话解析完成后对齐当前绑定档）；
+    /// 返回是否找到并选中。
+    bool selectProjectedSession(const QString &entry, const QString &sessionId);
+    /// 当前会话键（投影行 = sessionId，占位行 = entry）。
+    QString activeSession() const { return m_activeKey; }
+    QString activeEntry() const { return m_activeEntry; }
+    QString activeSessionId() const { return m_activeSessionId; }
 
     /// 4.4.95：重建侧栏 = DSH 会话投影（入口显示顺序对齐旧版）；空列表 +
     /// `emptyHint` 显示空态（DSH 拉不到 / 没有会话时显式说明，不静默）。
     void setSessionEntries(const QStringList &entries,
                            const QString &emptyHint = QString());
+    /// M4-T39：按 DSH 会话总览重建侧栏（按档分组：档名头 + 每 (入口, 档) 一条会话）。
+    void setProjectedSessions(const QList<ProjectedSession> &sessions,
+                              const QString &emptyHint = QString());
 
     /// 头部连接信息：未启用显示提示；启用显示「入口 @ 地址」。
     void setConnectionState(bool enabled, const QString &baseUrl, const QString &entry);
@@ -124,10 +144,10 @@ signals:
     void interpretFilesRequested(const QStringList &paths);
     void readAloudRequested();
     void stopReadRequested();
-    /// 4.4.95：侧栏选中变化（控制器据此拉该入口的 DSH 历史）。
-    void sessionSelected(const QString &entry);
-    /// M4-T16 翻页：点击「加载更早的消息」（控制器据此带 before 游标拉上一页）。
-    void loadEarlierRequested(const QString &entry, qint64 before);
+    /// 4.4.95：侧栏选中变化（控制器据此钉会话并拉 DSH 历史；sessionId 空 = 占位行）。
+    void sessionSelected(const QString &entry, const QString &sessionId);
+    /// M4-T16 翻页：点击「加载更早的消息」（参数为会话键，控制器据此带 before 拉上一页）。
+    void loadEarlierRequested(const QString &sessionKey, qint64 before);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -148,7 +168,10 @@ private:
         bool hasMore = false;
         qint64 nextBefore = 0;
     };
-    SessionView &sessionView(const QString &entry);
+    SessionView &sessionView(const QString &key);
+    /// 选中侧栏第 row 行并切视图/活跃键（档名分组头返回 false；notify=true 且选中
+    /// 变化时发 sessionSelected）。
+    bool activateRow(int row, bool notify);
     /// 消息区加一行 widget（空态提示随之隐藏，并滚到底部）。
     void addRow(SessionView &view, QWidget *row);
     /// 组一个气泡行 widget（不加进布局、不滚动；prepend 与 addRow 共用）。
@@ -159,12 +182,12 @@ private:
     void addBubble(SessionView &view, const QString &metaText, const QString &escapedBody,
                    const QString &transcriptRow, bool userSide);
     /// M4-T16：维护「加载更早的消息」行（hasMore 时插在行区顶部）。
-    void applyPaging(SessionView &view, const QString &entry);
+    void applyPaging(SessionView &view, const QString &sessionKey);
     void appendNoticeWithColor(const QString &text, const QString &color);
     void updateAttachLabel();
     void updateReadButtons();
     void scrollToBottom();
-    /// composer 可用性 = 不忙且当前会话是 pet-ai（4.4.95：其余入口只读）。
+    /// composer 可用性 = 不忙且有可聊会话（M4-T39：不按入口区分，投影里任一会话都可聊）。
     void updateComposerLock();
 
     QLabel *m_connLabel = nullptr;
@@ -175,6 +198,8 @@ private:
     QLabel *m_sessionEmpty = nullptr;
     QStackedWidget *m_sessionStack = nullptr;
     QString m_activeEntry;
+    QString m_activeSessionId;  ///< 投影行的 DSH 会话 id（占位行为空）
+    QString m_activeKey;        ///< 视图键：投影行 = sessionId，占位行 = entry
     QMap<QString, SessionView> m_views;
     QLabel *m_streamingMeta = nullptr;
     QLabel *m_streamingBubble = nullptr;

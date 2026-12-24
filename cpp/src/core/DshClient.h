@@ -74,6 +74,10 @@ public:
 
     /// 已解析的入口会话 id；未解析为空串（只读缓存，不联网）。
     QString cachedSession(const QString &entry = QString()) const;
+    /// 把入口钉到指定会话（M4-T39 / D103：侧栏点开哪条会话，历史与发送就进哪条；
+    /// 空 sessionId 忽略；不联网、不发信号；清掉该入口旧会话的角色卡缓存）。
+    void pinSession(const QString &entry, const QString &sessionId,
+                    const QString &title = QString(), const QString &slotName = QString());
     /// 最近一次解析到的会话元数据（供对话窗标题栏显示「档 / 角色卡 / 会话标题」）。
     QString sessionTitle() const { return m_sessionTitle; }
     QString sessionSlotName() const { return m_sessionSlotName; }

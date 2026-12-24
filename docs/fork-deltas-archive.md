@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 298 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 299 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -311,6 +311,7 @@
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T36——设置页搜索 / 重置 / 导入导出（4.4.131） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.131 |
 | R32 / 12-24 · C++（Qt 6.12）重构 M4-T37——网络信息弹窗 + 功能模块激活（4.4.132） | 2026-12-24 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.132 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T38——功能模块激活运行期门控（4.4.133） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.133 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T39——对话窗 D103 会话投影修正：按档分组 + 侧栏会话即发送目标（4.4.134） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.134 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2333,6 +2334,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **测试**：`test_core.cpp::featureActivationAndNetworkInfo` 追加第 6 段运行期门控断言（纯核心冻结五模块全关 + 热键过滤只留 pinned 语音键 + live 不轮询；vision/live 冻结热键保留与 DSH 双闸；proactive/file_interpret/agent_link 闭包与门控；收尾恢复全可停用模块激活）。test_core 仍 71 passed。
 - **验证**：全量 Release 编译零错；十一套测试 **71/9/12/11/13/16/12/15/20/9/11** 全绿（0.15.33 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
 - **版本/文档**：`4.4.132`→`4.4.133`（C++ `0.15.32`→`0.15.33`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.133。**已知限制**：模块激活快照重启生效（旧版同口径，运行中切换不热生效）；`live` 轮询随 DSH 启用双闸收敛只在启动与保存设置时触发；真机停用各模块后的零活动观感未人工验收。
+
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T39——对话窗 D103 会话投影修正：按档分组 + 侧栏会话即发送目标（4.4.134）**。用户口径：「逐个开始做吧」（本轮复核清单第 5 项 / 推荐优先级第 2：侧栏切了会话发送仍硬编码回 `dshEntry`；只重构桌宠，旧 Python 版与插件未动，主仓零改动）。对齐旧版 `pet/chat/widgets.py` D103 修正口径（`_apply_session_controls`：可聊性不按入口区分，点开哪条会话都能接着聊，消息发进那条会话本身；`_pin_current_session`）。
+
+- **`core/DshClient`**：新增 `pinSession(entry, sessionId, title, slotName)`（本地缓存钉会话，不联网、不发信号；清该入口旧角色卡缓存）；`sendMessage` / `fetchHistory` / `fetchOlderHistory` 走已钉会话，会话缺失自愈仍走原重置链。
+- **`ui/ChatWindow`**：新增 `ProjectedSession`（entry/sessionId/title/slotName）与 `setProjectedSessions`：按档分组（档名分组头不可选 + 每 (入口, 档) 一条真会话，行上显示功能名、完整标题进 tooltip，组内按旧版入口顺序）；视图键改为会话键（投影行 = sessionId，占位行 = entry）；`activeEntry()` / `activeSessionId()` / `activeSession()` 与 `switchToSession`、`selectProjectedSession`（解析完成后静默对齐当前绑定档）；**解除 composer 只锁 `pet-ai`**（`updateComposerLock` 改为不忙且有活跃会话即可聊；空投影禁用）；`sessionSelected(entry, sessionId)`、`loadEarlierRequested(sessionKey, before)` 带会话键；`setSessionEntries` 保留为占位行兼容包装。
+- **`AppController`**：总览 → `setProjectedSessions`；侧栏选中先 `pinSession`（补标题/档名）再拉该会话历史；`onChatSend` 用当前 `activeEntry` / `activeSessionId`（不再强制 `dshEntry`）；`streamStarted` 记录本轮真实 sessionId 并静默对齐视图，token/activity/识屏回合记录用 `switchToSession(entry, sessionId)`；历史/翻页返回按会话键对账（同入口多档不串视图）；快捷对话固定走配置入口（`onChatSend(..., fromQuickChat=true)`）。
+- **测试**：`test_core.cpp` 扩展两处：`dshClientFakeServerResolveAndStream` 追加 `pinSession` 后发送直接进 `sess-2`、不重新解析入口（请求序号/标题档名断言）；`chatWindowStreamsAndDisplays` 追加投影分组（2 档名头 + 3 行）、点开 pet-screen 可聊且 `sessionSelected(entry, sessionId)`、静默对齐/切换、空投影禁用等断言。test_core 仍 71 passed。
+- **验证**：全量 Release 编译零错；十一套测试 **71/9/12/11/13/16/12/15/20/9/11** 全绿（0.15.34 断言同步）；`cpp/build/deploy` 更新（自检 **99 PASS**）。
+- **版本/文档**：`4.4.133`→`4.4.134`（C++ `0.15.33`→`0.15.34`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.134。**已知限制**：投影置顶（pin 排序）与逐行「…」会话操作菜单未做（旧版投影下改名/删除本就提示去 DSH 操作）；切档后旧档会话仍留在侧栏直到下次总览；真机 DSH 多档会话端到端未人工验收。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

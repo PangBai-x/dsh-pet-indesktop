@@ -103,6 +103,20 @@ QString DshClient::cachedSession(const QString &entry) const {
     return m_sessions.value(dsh::normalizeEntry(entry.isEmpty() ? m_conn.entry : entry));
 }
 
+void DshClient::pinSession(const QString &entryRaw, const QString &sessionId,
+                           const QString &title, const QString &slotName) {
+    const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
+    const QString sid = sessionId.trimmed();
+    if (sid.isEmpty())
+        return;
+    m_sessions.insert(entry, sid);
+    if (!title.isEmpty())
+        m_titles.insert(entry, title);
+    if (!slotName.isEmpty())
+        m_slots.insert(entry, slotName);
+    m_cards.remove(entry);  // 总览行只带 cardId，角色卡名未知：不沿用旧会话缓存
+}
+
 QNetworkRequest DshClient::makeRequest(const QString &path, const QByteArray &accept,
                                        bool withJsonBody, const QByteArray &body,
                                        int timeoutMs) const {

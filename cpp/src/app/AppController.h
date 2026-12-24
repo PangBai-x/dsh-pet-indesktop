@@ -86,7 +86,8 @@ private:
     void openQuickChat();
     void onQuickChatSend(const QString &text);
     void showChatWindow(bool syncHistory);
-    void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images);
+    void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
+                    bool fromQuickChat = false);
     void onChatReadAloud();
     void onChatStopRead();
     void updateReadingState();
@@ -219,12 +220,17 @@ private:
     /// 当前轮回复的流式正文（tokenReceived 累积）与归属（M3a 自动朗读用）。
     QString m_replyText;
     QString m_replyEntry;
+    QString m_replySessionId;  ///< M4-T39：当前轮回复所属 DSH 会话 id（侧栏点哪条进哪条）
     /// 当前轮回复来自语音输入（M3b）：完成时强制朗读（不受自动朗读开关限制）。
     bool m_replyFromVoice = false;
     /// 当前轮回复来自识屏请求（气泡 + 朗读；回合记录写进 pet-screen/pet-shot 会话）。
     bool m_replyFromVision = false;
     /// 4.4.95：进行中的历史拉取目标入口（返回时与会话比对，用户切走了就丢弃）。
     QString m_pendingHistoryEntry;
+    /// M4-T39：进行中的历史拉取会话键（投影行 = sessionId，占位行 = entry）。
+    QString m_pendingHistoryKey;
+    /// 最近一次 DSH 会话总览（钉会话时补标题/档名；M4-T39）。
+    QList<PetSessionRow> m_petSessions;
     OcrService *m_ocr = nullptr;
     WeatherService *m_weather = nullptr;
     QString m_pendingCityAdd;  ///< 添加城市：检索中的名字（回调对账用）
