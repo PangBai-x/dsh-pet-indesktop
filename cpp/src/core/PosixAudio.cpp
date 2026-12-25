@@ -172,4 +172,24 @@ QString findCommand(const QStringList &candidates) {
     return {};
 }
 
+MacAudioFormat macInputFormat(int sampleRate, int channels) {
+    MacAudioFormat fmt;
+    fmt.sampleRate = double(std::clamp(sampleRate, 1000, 192000));
+    fmt.channels = unsigned(std::clamp(channels, 1, 8));
+    fmt.bytesPerFrame = fmt.channels * 2;
+    fmt.bytesPerPacket = fmt.bytesPerFrame;
+    return fmt;
+}
+
+bool isSupportedMacInputFormat(const MacAudioFormat &format) {
+    return format.formatId == 0x6C70636Du &&
+           format.formatFlags == 0x0Cu &&
+           format.sampleRate >= 1000.0 && format.sampleRate <= 192000.0 &&
+           format.channels >= 1 && format.channels <= 8 &&
+           format.bitsPerChannel == 16 &&
+           format.bytesPerFrame == format.channels * 2 &&
+           format.framesPerPacket == 1 &&
+           format.bytesPerPacket == format.bytesPerFrame;
+}
+
 }  // namespace pet::posixaudio

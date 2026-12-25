@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.60
+    VERSION 0.15.61
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -53,10 +53,11 @@ if(NOT PET_ONNXRUNTIME_ROOT OR NOT EXISTS "${PET_ONNXRUNTIME_ROOT}/include/onnxr
 endif()
 message(STATUS "ONNXRuntime root: ${PET_ONNXRUNTIME_ROOT}")
 
-# 平台层（M4-T7 / M4-T64）：公共头在 src/platform/，实现按平台分目录，CMake 只编译
-# 当前平台目录。Windows = winmm waveOut/waveIn + Raw Input 热键；Linux = XDG autostart
-# + aplay/arecord，macOS = LaunchAgent + afplay（共享纯逻辑在 core/AutoStartSpec 与
-# core/PosixAudio，Windows 侧可编译单测）；全局热键 / 前台窗口等仍为显式失败桩。
+# 平台层（M4-T7 / M4-T64 / M4-T68~T70）：公共头在 src/platform/，实现按平台分目录，
+# CMake 只编译当前平台目录。Windows = winmm waveOut/waveIn + Raw Input 热键 +
+# Credential Manager；Linux = XDG autostart + aplay/arecord + X11 XGrabKey + libsecret；
+# macOS = LaunchAgent + afplay + AudioQueue + CGEventTap + Keychain（共享纯逻辑在
+# core/AutoStartSpec / core/PosixAudio / core/PosixHotkeys，Windows 侧可编译单测）。
 if(WIN32)
     set(PET_PLATFORM_SOURCES
         src/platform/win/AudioOut.cpp
@@ -206,6 +207,10 @@ add_library(pet_cpp_core STATIC
     src/core/AutoStartSpec.h
     src/core/PosixAudio.cpp
     src/core/PosixAudio.h
+    src/core/PosixHotkeys.cpp
+    src/core/PosixHotkeys.h
+    src/core/PosixSecrets.cpp
+    src/core/PosixSecrets.h
     src/core/FeatureActivation.cpp
     src/core/FeatureActivation.h
     src/core/NetworkInfo.cpp
@@ -344,6 +349,18 @@ if(WIN32)
 else()
     target_link_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/lib ${PET_ONNXRUNTIME_ROOT}/lib)
     target_link_libraries(pet_cpp_core PRIVATE avformat avcodec avutil swscale swresample onnxruntime)
+    if(APPLE)
+        # M4-T68~T70：CGEventTap / Keychain / AudioQueue 所需系统框架。
+        target_link_libraries(pet_cpp_core PRIVATE
+            "-framework ApplicationServices"
+            "-framework CoreFoundation"
+            "-framework Security"
+            "-framework AudioToolbox"
+            "-framework CoreAudio")
+    else()
+        # M4-T68/T70：libX11 / libsecret 走 dlopen 动态解析，链接 dl。
+        target_link_libraries(pet_cpp_core PRIVATE dl)
+    endif()
 endif()
 target_compile_definitions(pet_cpp_core PUBLIC PET_CPP_VERSION="${PROJECT_VERSION}")
 if(MSVC)

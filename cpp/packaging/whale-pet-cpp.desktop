@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=whale-pet-cpp
+GenericName=Desktop Pet
+Comment=Whale Pet C++ (Qt 6)
+Exec=whale-pet-cpp
+Icon=whale-pet-cpp
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=false

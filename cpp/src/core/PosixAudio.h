@@ -37,4 +37,20 @@ QStringList afplayArgs(const QString &absolutePath);
 /// 把命令行可执行名解析为候选路径（优先 PATH 查找；绝对路径直接用）。
 QString findCommand(const QStringList &candidates);
 
+/// macOS CoreAudio AudioQueue 输入格式（M4-T69，16k 单声道 s16le 小端packed）。
+/// 字段与 AudioStreamBasicDescription 一一对应；纯结构供 Windows 侧单测。
+struct MacAudioFormat {
+    unsigned int formatId = 0x6C70636Du;   // 'lpcm'
+    unsigned int formatFlags = 0x0Cu;      // kAudioFormatFlagIsSignedInteger | IsPacked
+    double sampleRate = 16000.0;
+    unsigned int channels = 1;
+    unsigned int bitsPerChannel = 16;
+    unsigned int bytesPerFrame = 2;
+    unsigned int framesPerPacket = 1;
+    unsigned int bytesPerPacket = 2;
+};
+
+MacAudioFormat macInputFormat(int sampleRate = 16000, int channels = 1);
+bool isSupportedMacInputFormat(const MacAudioFormat &format);
+
 }  // namespace pet::posixaudio

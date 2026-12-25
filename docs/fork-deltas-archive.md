@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 327 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 331 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -340,6 +340,10 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T65——卸载清理与安装/卸载前停进程保护（4.4.160） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.160 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T66——天气设置行、菜单运行时置灰与切城即查（4.4.160） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.160 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T67——会话置顶与批量多选管理（4.4.160） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.160 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T68——Linux X11 / macOS CGEventTap 全局热键（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T69——macOS CoreAudio 麦克风录音（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T70——Linux libsecret / macOS Keychain 持久化（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T71——Linux/macOS 打包脚本与构建 CI（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2633,6 +2637,33 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`ui/ChatWindow`**：侧栏会话右键「置顶 / 取消置顶」（`togglePinForRow` + `sessionPinToggled` 信号），「批量管理」多选模式（`chatBatchManageButton` / `chatBatchPinButton` / `chatBatchExitButton`，批量置顶后退出并清空勾选），置顶优先排序（含置顶会话的档组排前、组内置顶优先），行前缀 `[置顶] ` 与 tooltip「已置顶」标记；批量模式下点击只切换勾选、不切会话。
 - **`AppController`**：启动加载置顶集合、DSH 总览投影刷新前下发、收到 `sessionPinToggled` 后更新并落盘。
 - **验证**：`test_core.cpp` +1 `chatSessionPinsAndBatchMultiSelect` → 97 passed（持久化/排序/单条与批量信号）；十二套测试 **97/9/12/11/13/18/12/15/22/9/11/10** 全绿（0 failed），deploy 自检 exit 0；安装包 `whale-pet-cpp-0.15.60-setup.exe`。**已知限制**：classic 紧凑样式隐藏侧栏，置顶入口仅在 modern 宽屏侧栏提供；真机 DSH 多档会话投影下置顶观感未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T68——Linux X11 / macOS CGEventTap 全局热键（4.4.161）**。用户口径「做吧」（补齐跨平台 4 项差距）。对齐旧版 Windows/macOS 全局热键能力，替换两端 `isSupportedPlatform()=false` 空桩。
+
+- **`core/PosixHotkeys.{h,cpp}`**：纯映射层（Win32 vk/修饰位 ↔ X11 KeySym 与修饰掩码、macOS Carbon/CGEvent 虚拟键码与 CGEventFlags，精确匹配 + 250ms 去重 + Wayland/辅助功能权限诊断文案），Windows 侧可编译单测。
+- **`platform/linux/RawInputHotkeys.cpp`**：`QLibrary` 动态解析 `libX11.so.6`（无 X11 开发包编译期依赖），`XGrabKey` 全覆盖 CapsLock/NumLock 四种锁定组合，`QSocketNotifier` 监听 X 连接 fd 回到事件循环后派发；注销时 `XUngrabKey` 全量释放；无 X11/无 DISPLAY 显式报「需要 X11」，绝不静默。
+- **`platform/macos/RawInputHotkeys.cpp`**：`CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly, kCGEventKeyDown)` + 主 RunLoop 源，超时被系统禁用时自动重启；未授予辅助功能权限时显式提示去系统设置开启；只监听不吞键。
+- **验证**：`test_core.cpp` +1 `posixPlatformMapping`（X11 F1–F24/修饰/锁定掩码、Carbon 全 26 字母 + 10 数字键码、精确匹配、AudioQueue 结构与凭据口径）；Windows 侧 98 passed。Linux/macOS 目标机真机热键未验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T69——macOS CoreAudio 麦克风录音（4.4.161）**。补齐 `macos/AudioIn.cpp` 原「待补 CoreAudio」桩，与 Windows winmm / Linux arecord 同口径（16k 单声道 s16le，stop 返回 44 字节头 WAV）。
+
+- **`core/PosixAudio`**：增 `MacAudioFormat` / `macInputFormat` / `isSupportedMacInputFormat`（`kAudioFormatLinearPCM` + SignedInteger|Packed，与 `AudioStreamBasicDescription` 一一对应，Windows 侧单测）。
+- **`platform/macos/AudioIn.cpp`**：`AudioQueueNewInput` + 3×3200B 缓冲 + `QMutex` 保护 PCM 累积，25ms 定时搬到 `m_pcm` 以支撑 `capturedBytes()`；`stop()` 先 `AudioQueueStop(true)` 再 `AudioQueueDispose(true)` 并 `wrapWav`；设备/权限失败返回含错误码的人话提示。
+- **验证**：`posixPlatformMapping` 覆盖格式校验；macOS 真机录音/TCC 授权未验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T70——Linux libsecret / macOS Keychain 持久化（4.4.161）**。替换两端 `writeSecret` 恒 false 的内存兜底桩，密钥仍绝不进 `config.json`。
+
+- **`core/PosixSecrets.{h,cpp}`**：统一 `serviceName = whale-pet-standalone` + `keyringTarget` + libsecret schema 双属性 `service/ref` + D-Bus 会话总线探测，Windows 侧可单测。
+- **`platform/linux/SecretStore.cpp`**：`QLibrary` 动态解析 `libsecret-1.so.0`（`secret_schema_new` / `secret_password_{store,lookup,clear}_sync` / `secret_password_free` / `g_error_free`），无编译期开发包依赖；无 D-Bus / 无 libsecret / 锁失败如实返回 false 并保留内存兜底。
+- **`platform/macos/SecretStore.cpp`**：`Security.framework` `SecItemAdd`/`SecItemCopyMatching`/`SecItemDelete`，`kSecClassGenericPassword` + service/account，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`，重复项先删后写。
+- **CMake**：`if(APPLE)` 链 ApplicationServices/CoreFoundation/Security/AudioToolbox/CoreAudio；`else()` 链 `dl`。
+- **验证**：`posixPlatformMapping` 覆盖 service/target/schema 口径；两端真机钥匙串读写未验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T71——Linux/macOS 打包脚本与构建 CI（4.4.161）**。
+
+- **`cpp/scripts/package_posix.py`**：复用 `package_windows.py` 的版本读取、模型 SHA256 校验与素材随包；Release 构建 + 12 套测试 + `ctest` + 部署目录 `--self-test` 冒烟；Linux 发 `whale-pet-cpp-<ver>-linux-<arch>.tar.gz`（含 `run.sh`、Qt/FFmpeg/ONNX 运行库与插件）和可选 AppImage（`linuxdeploy`/`appimagetool`），macOS 发 `.app` + `.zip` + `.dmg`（`macdeployqt` / `hdiutil`）；附 `cpp/packaging/whale-pet-cpp.desktop`。
+- **`.github/workflows/cpp-build-platforms.yml`**：手动触发的 `ubuntu-22.04` + `macos-14` 矩阵，安装 Qt 6.12.1、FFmpeg/ONNXRuntime 开发包、X11/libsecret 运行库，跑打包并上传产物；与旧版 Python 的三条 `build-*.yml` 隔离，不增加 tag 推送开销。
+- **验证**：Python 语法、`--help` 导入与 YAML 解析通过；目标机实际构建、打包与 CI run 尚未执行（需 Linux/macOS 环境）。**已知限制**：Wayland 原生会话无全局热键（需 X11/XWayland）；两端新代码未做目标机编译与真机验收；⑤单宠生命周期仍按用户此前决定暂缓。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

@@ -26,8 +26,10 @@ struct HotkeyFailure {
 ///   不经过钩子链/窗口消息权限判定，管理员权限全屏游戏里也能收到；只监听、不吞键。
 /// - Raw Input 不可用/注册失败 → 自动回退旧通道（`RegisterHotKey` + `WH_KEYBOARD_LL`）。
 /// - 同一次按键经多路到达时短窗口去重；回调不在原生消息里直接跑，统一排队回事件循环。
-/// - 非 Windows 平台为显式失败桩（`platform/linux|macos/RawInputHotkeys.cpp`，M4-T7）：
-///   `isSupportedPlatform()` 为 false，apply 返回空。
+/// - Linux（M4-T68）：X11 XGrabKey 全局抓键（动态解析 libX11.so.6，无编译期
+///   强依赖）；Wayland / 无 DISPLAY 时显式报告不可用原因，不静默失败。
+/// - macOS（M4-T68）：CGEventTap 全局监听（kCGSessionEventTap + listen-only），
+///   未授予辅助功能权限时显式报告原因。
 class RawInputHotkeys : public QObject {
     Q_OBJECT
 
@@ -76,7 +78,11 @@ private:
     void clearDedupeForVk(int vk);
     void fire(const QString &action);
     void dispatch(const QString &action);
+    /// macOS CGEventTap 原生句柄（仅回调重启用 tap 时使用；其它平台返回空）。
+    void *eventTapHandle() const;
 
+    struct Impl;
+    Impl *m_impl = nullptr;
     QList<Binding> m_bindings;
     QMap<QString, QString> m_active;
     QMap<int, QString> m_idToAction;

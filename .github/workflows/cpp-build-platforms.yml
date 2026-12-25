@@ -1,0 +1,89 @@
+name: C++ Pet Build (Linux/macOS)
+
+# C++ 重构版跨平台构建门禁（M4-T71）：与旧版 Python 的 build-linux.yml /
+# build-macos.yml 独立，仅由手动触发，避免私有仓 tag 推送重复扣分钟。
+# 需要 FFMPEG_ROOT / ONNXRUNTIME_ROOT（CMake 硬要求），由各平台依赖步骤提供。
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: '要构建的 ref/SHA（留空 = 当前触发 ref）'
+        required: false
+        type: string
+        default: ''
+      upload_artifacts:
+        description: '把构建产物上传为 Actions artifact'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux
+          - os: macos-14
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.source_ref || github.sha }}
+
+      - name: Install Qt 6.12.1
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          cache: 'true'
+          install-deps: 'true'
+          set-env: 'true'
+
+      - name: Linux deps (FFmpeg / ONNXRuntime / X11 / libsecret)
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libx11-6 libsecret-1-0 libgl1 libegl1 libxkbcommon-x11-0 libdbus-1-3 libfuse2
+          echo "FFMPEG_ROOT=/usr" >> "$GITHUB_ENV"
+          curl -fsSL \
+            https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz \
+            -o "$RUNNER_TEMP/onnxruntime.tgz"
+          mkdir -p "$RUNNER_TEMP/ort"
+          tar -xzf "$RUNNER_TEMP/onnxruntime.tgz" -C "$RUNNER_TEMP/ort" --strip-components=1
+          echo "ONNXRUNTIME_ROOT=$RUNNER_TEMP/ort" >> "$GITHUB_ENV"
+
+      - name: macOS deps (FFmpeg / ONNXRuntime)
+        if: matrix.platform == 'macos'
+        run: |
+          brew install ffmpeg onnxruntime
+          echo "FFMPEG_ROOT=$(brew --prefix ffmpeg)" >> "$GITHUB_ENV"
+          echo "ONNXRUNTIME_ROOT=$(brew --prefix onnxruntime)" >> "$GITHUB_ENV"
+
+      - name: Build, test and bundle
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 cpp/scripts/package_posix.py \
+            --platform "${{ matrix.platform }}" \
+            --qt-bin "$QT_ROOT_DIR/bin" \
+            --skip-appimage
+
+      - name: Upload artifacts
+        if: ${{ inputs.upload_artifacts }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: whale-pet-cpp-${{ matrix.platform }}
+          path: |
+            cpp/build/package/whale-pet-cpp-*.tar.gz
+            cpp/build/package/whale-pet-cpp-*.zip
+            cpp/build/package/whale-pet-cpp-*.dmg
+            cpp/build/package/whale-pet-cpp-*.AppImage
+          if-no-files-found: error

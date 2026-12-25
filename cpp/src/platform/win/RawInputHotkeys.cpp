@@ -19,6 +19,8 @@
 
 namespace pet {
 
+struct RawInputHotkeys::Impl {};
+
 namespace {
 constexpr int kBaseHotkeyId = 0xA5D0;
 constexpr qint64 kDedupeMs = 250;
@@ -436,5 +438,7 @@ void RawInputHotkeys::dispatch(const QString &action) {
     QMetaObject::invokeMethod(
         this, [this, action]() { emit activated(action); }, Qt::QueuedConnection);
 }
+
+void *RawInputHotkeys::eventTapHandle() const { return nullptr; }
 
 }  // namespace pet

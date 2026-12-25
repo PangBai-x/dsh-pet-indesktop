@@ -45,6 +45,9 @@
 #include <limits>
 #include <memory>
 
+#include "core/PosixAudio.h"
+#include "core/PosixHotkeys.h"
+#include "core/PosixSecrets.h"
 #include "core/AnimationMenu.h"
 #include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
@@ -59,7 +62,7 @@
 #include "core/ConfigWatcher.h"
 #include "core/CollisionSettings.h"
 #include "core/AutoStartSpec.h"
-#include "core/PosixAudio.h"
+#include "core/HotkeySpec.h"
 #include "core/ClipPlayer.h"
 #include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
@@ -363,6 +366,7 @@ private slots:
     void networkInfoMenuLayout();
     void showDockIconConfigAndPlatform();
     void chatSessionPinsAndBatchMultiSelect();
+    void posixPlatformMapping();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1264,7 +1268,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.60"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.61"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8306,6 +8310,86 @@ void TestCore::chatSessionPinsAndBatchMultiSelect() {
     batchPin->click();
     QCOMPARE(spy.size(), 2);
     QVERIFY(!manage->isChecked());
+}
+
+void TestCore::posixPlatformMapping() {
+    using namespace pet;
+    // X11 KeySym 映射：字母小写、数字、功能键与常用命名键。
+    QCOMPARE(posixhotkeys::x11KeySym('A'), 0x61UL);
+    QCOMPARE(posixhotkeys::x11KeySym('7'), 0x37UL);
+    QCOMPARE(posixhotkeys::x11KeySym(0x70), 0xffbeUL);  // F1
+    QCOMPARE(posixhotkeys::x11KeySym(0x7B), 0xffc9UL);  // F12
+    QCOMPARE(posixhotkeys::x11KeySym(0x7C), 0xffd0UL);  // F13
+    QCOMPARE(posixhotkeys::x11KeySym(0x87), 0xffdbUL);  // F24
+    QCOMPARE(posixhotkeys::x11KeySym(0x0D), 0xff0dUL);  // Enter
+    QCOMPARE(posixhotkeys::x11KeySym(0x6B), 0xffabUL);  // numplus
+    QCOMPARE(posixhotkeys::x11KeySym(0x2E), 0xffffUL);  // Delete
+    QCOMPARE(posixhotkeys::x11KeySym(0xFF), 0UL);
+
+    // X11 修饰位与锁定键掩码（CapsLock/NumLock 不参与组合判定）。
+    const unsigned int all = posixhotkeys::x11ModMask(
+        hotkey::kModControl | hotkey::kModAlt | hotkey::kModShift | hotkey::kModWin);
+    QCOMPARE(all, (1u << 4) | (1u << 3) | (1u << 0) | (1u << 6));
+    QCOMPARE(posixhotkeys::x11LockMasks(), (1u << 1) | (1u << 5));
+    QCOMPARE(posixhotkeys::x11ModsFromState(all | posixhotkeys::x11LockMasks()),
+             hotkey::kModControl | hotkey::kModAlt | hotkey::kModShift | hotkey::kModWin);
+
+    // Carbon/CGEvent 虚拟键码与修饰位。
+    QCOMPARE(posixhotkeys::carbonKeyCode('A'), 0x00);
+    QCOMPARE(posixhotkeys::carbonKeyCode('S'), 0x01);
+    QCOMPARE(posixhotkeys::carbonKeyCode('0'), 0x1D);
+    // 全字母/数字表逐项核对（防键码表错位）。
+    static const int kCarbonLetters[26] = {
+        0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E,
+        0x2D, 0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
+    };
+    static const int kCarbonDigits[10] = {0x1D, 0x12, 0x13, 0x14, 0x15,
+                                          0x17, 0x16, 0x1A, 0x1C, 0x19};
+    for (int i = 0; i < 26; ++i)
+        QCOMPARE(posixhotkeys::carbonKeyCode('A' + i), kCarbonLetters[i]);
+    for (int i = 0; i < 10; ++i)
+        QCOMPARE(posixhotkeys::carbonKeyCode('0' + i), kCarbonDigits[i]);
+    QCOMPARE(posixhotkeys::carbonKeyCode(0x70), 0x7A);  // F1
+    QCOMPARE(posixhotkeys::carbonKeyCode(0x7B), 0x6F);  // F12
+    QCOMPARE(posixhotkeys::carbonKeyCode(0x1B), 0x35);  // Esc
+    QCOMPARE(posixhotkeys::carbonKeyCode(0xFF), 0);
+    const unsigned int cgAll = posixhotkeys::carbonModMask(
+        hotkey::kModControl | hotkey::kModAlt | hotkey::kModShift | hotkey::kModWin);
+    QCOMPARE(cgAll, (1u << 12) | (1u << 10) | (1u << 9) | (1u << 8));
+    QCOMPARE(posixhotkeys::carbonModsFromFlags(cgAll),
+             hotkey::kModControl | hotkey::kModAlt | hotkey::kModShift | hotkey::kModWin);
+
+    // 精确匹配：多修饰键不能被少修饰键误触发。
+    QVERIFY(posixhotkeys::matches(hotkey::kModControl | hotkey::kModAlt, 'P',
+                                  hotkey::kModControl | hotkey::kModAlt, 'P'));
+    QVERIFY(!posixhotkeys::matches(hotkey::kModControl | hotkey::kModAlt, 'P',
+                                   hotkey::kModAlt, 'P'));
+    QVERIFY(!posixhotkeys::matches(hotkey::kModControl | hotkey::kModAlt, 'P',
+                                   hotkey::kModControl | hotkey::kModAlt, 'Q'));
+    QVERIFY(!posixhotkeys::matches(0, 0, 0, 0));
+    QVERIFY(posixhotkeys::unavailableReason().contains(QStringLiteral("X11")));
+    QVERIFY(posixhotkeys::accessibilityReason().contains(QStringLiteral("辅助功能")));
+
+    // macOS AudioQueue 输入格式纯结构。
+    const posixaudio::MacAudioFormat fmt = posixaudio::macInputFormat();
+    QVERIFY(posixaudio::isSupportedMacInputFormat(fmt));
+    QCOMPARE(fmt.formatId, 0x6C70636Du);
+    QCOMPARE(fmt.formatFlags, 0x0Cu);
+    QCOMPARE(fmt.sampleRate, 16000.0);
+    QCOMPARE(fmt.bytesPerFrame, 2u);
+    posixaudio::MacAudioFormat bad = fmt;
+    bad.bitsPerChannel = 8;
+    QVERIFY(!posixaudio::isSupportedMacInputFormat(bad));
+    QCOMPARE(posixaudio::macInputFormat(8000, 2).bytesPerFrame, 4u);
+
+    // POSIX 凭据 service/target 与 Windows 同口径。
+    QCOMPARE(posixsecret::serviceName(), QStringLiteral("whale-pet-standalone"));
+    QCOMPARE(posixsecret::keyringTarget(QStringLiteral("translate.demo.secret")),
+             QStringLiteral("whale-pet-standalone:translate.demo.secret"));
+    QVERIFY(posixsecret::keyringTarget(QString{}).isEmpty());
+    QCOMPARE(posixsecret::schemaAttributePairs(QStringLiteral("r")),
+             QStringList({QStringLiteral("service"), QStringLiteral("whale-pet-standalone"),
+                          QStringLiteral("ref"), QStringLiteral("r")}));
 }
 
 QTEST_MAIN(TestCore)

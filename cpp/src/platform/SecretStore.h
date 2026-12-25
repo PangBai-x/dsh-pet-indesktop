@@ -8,8 +8,11 @@
 /// - Windows：Credential Manager（CredWriteW/CredReadW/CredDeleteW，advapi32），
 ///   条目名 `whale-pet-standalone:<ref>`（与旧 Python keyring 的
 ///   `service:username` 形态一致，旧版存过的密钥可以直接读出来）；
-/// - Linux/macOS：进程内内存兜底桩（`writeSecret` 恒返回 false = 未持久化，
-///   由设置页如实显示「仅在本次运行有效」；真实钥匙串实现随 T9-3 补）。
+/// - Linux：libsecret / Secret Service（动态解析 libsecret-1.so.0，无 D-Bus 时
+///   退化为内存兜底）；
+/// - macOS：Keychain Services（Security.framework，kSecClassGenericPassword）；
+/// - 两端若系统钥匙串不可用均退回进程内内存兜底，writeSecret 返回 false =
+///   仅本次运行有效，设置页如实提示。
 ///
 /// `ref` 是 `translate.<供应商实例 id>.secret`（见 `secretRefFor`）。
 namespace pet::secret {
