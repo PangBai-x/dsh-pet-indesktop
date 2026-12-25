@@ -1408,19 +1408,20 @@ SpeechBubble *PetWindow::bubble() {
     return ensureBubble();
 }
 
-void PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs) {
+bool PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs) {
     // 桌宠已关闭/挂起时不弹孤儿气泡（M4-T72；关闭走 setSuspended(true)）。
     if (m_suspended)
-        return;
+        return false;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty())
-        return;
+        return false;
     SpeechBubble *speech = ensureBubble();
     const int ms = durationMs > 0 ? durationMs
                                   : qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
     speech->showText(trimmed, bubbleAnchorGlobal(), ms);
     if (hold)
         speech->holdAutoHide();
+    return true;
 }
 
 void PetWindow::releaseBubbleHold() {

@@ -91,6 +91,9 @@ public:
                      const QList<dsh::ImageAttachment> &images = {});
     /// 停止当前流或上传/解析（进 streamFinished("cancelled")，不算故障）。
     void cancelStream();
+    /// 取消在飞的历史请求（含其 resolve/reset 分支）：切换会话时先取消旧请求，
+    /// 避免旧响应晚到后倒灌进新会话视图（M4-T77）。
+    void cancelPendingHistory();
     /// 拉取入口会话历史（GET messages；未解析会先解析；会话缺失自愈一次）。
     /// 结果 = 最新一页（页内升序）+ `historyMetaLoaded` 分页元数据。
     void fetchHistory(const QString &entry = QString(), int limit = 50);

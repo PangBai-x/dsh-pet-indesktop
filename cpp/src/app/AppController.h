@@ -143,7 +143,12 @@ private:
     QByteArray captureScreenshotPng(QString *error);
     QImage capturePrimaryScreen(QString *error);
     void showBubble(const QString &text, bool hold = false);
-    void showBubbleFor(const QString &text, int durationMs);
+    bool showBubbleFor(const QString &text, int durationMs);
+    /// 气泡让路/桌宠隐藏时改道桌面通知（M4-T77，对齐旧版交付确认制）。
+    bool showBubbleOrNotify(const QString &text, int durationMs,
+                            const QString &notifyTitle,
+                            const QString &notifyMessage = QString(),
+                            const std::function<void()> &onClick = {});
     void releaseBubbleHold();
     // 识屏（M3c-2）：看看屏幕（pet-screen）/ 截图提问（pet-shot）= 截屏 → 本地 OCR →
     // 附 OCR 文本与截图发 DSH → 气泡回复 + 投喂朗读。主动识屏（M4-T12d）复用
@@ -187,7 +192,7 @@ private:
     // 主动播报与唤醒（M3c-1）：主动唤醒取件呈现（气泡 + 按「念出回复」投喂朗读）。
     void onProactiveItems(const QList<pet::ProactiveItem> &items);
     // 桌面通知（M4-T10-2）：右下角自绘气泡（自启失效清理 / 更新提示等）。
-    void systemNotify(const QString &title, const QString &message,
+    bool systemNotify(const QString &title, const QString &message,
                       const std::function<void()> &onClick = {},
                       int durationMs = 5000);
     // 全屏行为（M4-T27，旧版 window_screen.on_fullscreen_changed / overlay_peripherals）：
@@ -298,6 +303,8 @@ private:
     bool m_replyFromVoice = false;
     /// 当前轮回复来自识屏请求（气泡 + 朗读；回合记录写进 pet-screen/pet-shot 会话）。
     bool m_replyFromVision = false;
+    /// 当前轮回复来自快捷对话气泡（M4-T77）：与主聊天窗视图完全隔离，不串流不强切会话。
+    bool m_replyFromQuickChat = false;
     /// 4.4.95：进行中的历史拉取目标入口（返回时与会话比对，用户切走了就丢弃）。
     QString m_pendingHistoryEntry;
     /// M4-T39：进行中的历史拉取会话键（投影行 = sessionId，占位行 = entry）。

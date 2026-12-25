@@ -46,6 +46,13 @@ void ProactiveScheduler::setVoiceChannel(VoiceChannel *voice) {
 }
 
 void ProactiveScheduler::setBubbleHandler(BubbleFn fn) {
+    m_bubble = [fn = std::move(fn)](const QString &text, int durationMs, const QString &) {
+        if (fn)
+            fn(text, durationMs);
+    };
+}
+
+void ProactiveScheduler::setTaggedBubbleHandler(BubbleTaggedFn fn) {
     m_bubble = std::move(fn);
 }
 
@@ -128,7 +135,7 @@ void ProactiveScheduler::tickChime(const QDateTime &when) {
     if (m_quietDefer && m_quietDefer(bubbleText.isEmpty() ? sentence : bubbleText))
         return;
     if (m_chimeCfg.showBubble && m_bubble)
-        m_bubble(bubbleText, 8000);
+        m_bubble(bubbleText, 8000, QStringLiteral("语音报时"));
     speak(sentence, QStringLiteral("报时"));
     emit chimeSpoken(sentence);
 }
@@ -149,7 +156,7 @@ void ProactiveScheduler::tickFestival(const QDateTime &when) {
     if (m_quietDefer && m_quietDefer(text))
         return;
     if (m_bubble)
-        m_bubble(text, 12000);
+        m_bubble(text, 12000, QStringLiteral("节日提醒"));
     if (m_festivalCfg.speak)
         speak(text, QStringLiteral("节日提醒"));
     emit festivalSpoken(text);
@@ -172,7 +179,7 @@ void ProactiveScheduler::catchUpFestival() {
     if (m_quietDefer && m_quietDefer(text))
         return;
     if (m_bubble)
-        m_bubble(text, 12000);
+        m_bubble(text, 12000, QStringLiteral("节日提醒"));
     if (m_festivalCfg.speak)
         speak(text, QStringLiteral("节日提醒"));
     emit festivalSpoken(text);
@@ -199,7 +206,7 @@ void ProactiveScheduler::sayChimeNow() {
     if (m_quietDefer && m_quietDefer(bubbleText.isEmpty() ? sentence : bubbleText))
         return;
     if (m_chimeCfg.showBubble && m_bubble)
-        m_bubble(bubbleText, 8000);
+        m_bubble(bubbleText, 8000, QStringLiteral("语音报时"));
     speak(sentence, QStringLiteral("报时"));
     emit chimeSpoken(sentence);
 }
@@ -213,7 +220,7 @@ void ProactiveScheduler::remindFestivalNow() {
     if (m_quietDefer && m_quietDefer(text))
         return;
     if (m_bubble)
-        m_bubble(text, 12000);
+        m_bubble(text, 12000, QStringLiteral("节日提醒"));
     if (m_festivalCfg.speak)
         speak(text, QStringLiteral("节日提醒"));
     emit festivalSpoken(text);
@@ -228,7 +235,7 @@ void ProactiveScheduler::previewFestival(const Config &cfg) {
         text = noFestivalText();
     ++m_festivalFires;
     if (m_bubble)
-        m_bubble(text, 12000);
+        m_bubble(text, 12000, QStringLiteral("节日提醒"));
     if (festCfg.speak)
         speak(text, QStringLiteral("节日提醒"));
     emit festivalSpoken(text);
@@ -253,7 +260,7 @@ void ProactiveScheduler::previewChime(const Config &cfg) {
     const QString bubbleText = buildChimeBubbleSentence(when, chimeCfg);
     ++m_chimeFires;
     if (chimeCfg.showBubble && m_bubble)
-        m_bubble(bubbleText, 12000);
+        m_bubble(bubbleText, 12000, QStringLiteral("语音报时"));
     speak(sentence, QStringLiteral("报时"), chimeCfg.volume);
     emit chimeSpoken(sentence);
 }
@@ -327,7 +334,7 @@ bool ProactiveScheduler::hintOnInteraction() {
         return false;
     const QString text = divinationHintText();
     if (m_bubble)
-        m_bubble(text, bubbleMsForText(text));
+        m_bubble(text, bubbleMsForText(text), QStringLiteral("每日一签"));
     state.hintDate = today;
     saveDivinationState(state);
     return true;
@@ -371,7 +378,7 @@ void ProactiveScheduler::drawDivinationNow() {
     m_divDeadline = when.addMSecs(m_divMaxWaitMs);
     const QString waiting = divinationWaitingText();
     if (m_bubble)
-        m_bubble(waiting, bubbleMsForText(waiting));
+        m_bubble(waiting, bubbleMsForText(waiting), QStringLiteral("每日一签"));
     if (m_divinationCfg.speak)
         speak(waiting, QStringLiteral("抽签"));
     qInfo().noquote() << QStringLiteral("[抽签] 签号 %1（%2）· %3").arg(m_divQuote.id).arg(
@@ -408,7 +415,7 @@ void ProactiveScheduler::revealDivination() {
     const DivinationQuote quote = m_divQuote;
     const QString detail = divinationCardLines(quote).join(QStringLiteral("\n"));
     if (m_bubble)
-        m_bubble(detail, bubbleMsForText(detail));
+        m_bubble(detail, bubbleMsForText(detail), QStringLiteral("每日一签"));
     if (m_divinationCfg.speak)
         speak(divinationSpeechText(quote), QStringLiteral("抽签"));
     emit divinationDrawn(quote.id);

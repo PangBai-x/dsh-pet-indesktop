@@ -97,7 +97,7 @@ public:
 
     /// 在头顶气泡显示一条提示（语音输入/热键反馈用）；`hold=true` 暂停自动隐藏
     /// （录音/识别期间常驻，调用 `releaseBubbleHold()` 或新内容替换收尾）。
-    void showBubbleNotice(const QString &text, bool hold = false, int durationMs = 0);
+    bool showBubbleNotice(const QString &text, bool hold = false, int durationMs = 0);
     /// 释放 `showBubbleNotice(..., hold=true)` 的暂停，让剩余倒计时走完。
     void releaseBubbleHold();
 

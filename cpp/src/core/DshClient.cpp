@@ -764,12 +764,34 @@ void DshClient::onStreamFinished() {
 
 // ── 历史 ─────────────────────────────────────────────────────────────────
 
+void DshClient::cancelPendingHistory() {
+    // 三个分支的 on*Finished 都以 reply != m_*Reply 丢弃过期响应，
+    // 因此先清空 QPointer 再 abort 可确保旧响应不会发信号或误报离线兜底。
+    if (!m_historyReply.isNull()) {
+        QPointer<QNetworkReply> stale = m_historyReply;
+        m_historyReply.clear();
+        stale->abort();
+    }
+    if (!m_resolveReply.isNull() && m_resolvePurpose == ResolvePurpose::History) {
+        QPointer<QNetworkReply> stale = m_resolveReply;
+        m_resolveReply.clear();
+        stale->abort();
+    }
+    if (!m_resetReply.isNull() && m_resetPurpose == ResetPurpose::History) {
+        QPointer<QNetworkReply> stale = m_resetReply;
+        m_resetReply.clear();
+        stale->abort();
+    }
+    m_cancelRequested = false;
+}
+
 void DshClient::fetchHistory(const QString &entryRaw, int limit) {
     if (!m_conn.enabled) {
         emit operationFailed(QStringLiteral("history"), dshNotEnabledMessage());
         return;
     }
-    if (!m_historyReply.isNull() || isBusy())
+    cancelPendingHistory();
+    if (isBusy())
         return;
     const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
     const int clamped = qBound(1, limit, 200);
@@ -796,7 +818,8 @@ void DshClient::fetchOlderHistory(const QString &entryRaw, qint64 before, int li
         emit operationFailed(QStringLiteral("history"), dshNotEnabledMessage());
         return;
     }
-    if (!m_historyReply.isNull() || isBusy())
+    cancelPendingHistory();
+    if (isBusy())
         return;
     const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
     const int clamped = qBound(1, limit, 200);

@@ -397,7 +397,8 @@ bool AppController::start() {
     connect(m_dsh, &DshClient::streamStarted, this,
             [this](const QString &entry, const QString &sessionId) {
                 // M4-T39：流开始时记下本轮真实会话 id，后续 token/activity 都写进那条会话视图。
-                if (m_chat == nullptr || entry != m_replyEntry || m_screenAskReply)
+                if (m_chat == nullptr || entry != m_replyEntry || m_screenAskReply
+                    || m_replyFromQuickChat)
                     return;
                 m_replySessionId = sessionId;
                 if (!m_replyFromVision && !sessionId.isEmpty()
@@ -407,10 +408,14 @@ bool AppController::start() {
     connect(m_dsh, &DshClient::tokenReceived, m_chat, [this](const QString &text) {
         if (m_replyFromVision || m_screenAskReply)
             return;
+        // M4-T77：快捷对话只写自己的气泡，绝不把主聊天窗切走或灌入流式正文。
+        if (m_replyFromQuickChat) {
+            if (m_quickChat != nullptr)
+                m_quickChat->appendDelta(text);
+            return;
+        }
         m_chat->switchToSession(m_replyEntry, m_replySessionId);  // 回复写进回合所属会话
         m_chat->appendAssistantDelta(text);
-        if (m_quickChat != nullptr && m_quickChat->isVisible())
-            m_quickChat->appendDelta(text);
     });
     connect(m_dsh, &DshClient::tokenReceived, this, [this](const QString &text) {
         m_replyText += text;
@@ -418,7 +423,7 @@ bool AppController::start() {
             m_fileInterpretChars += text.size();
     });
     connect(m_dsh, &DshClient::activityReceived, m_chat, [this](const QString &label) {
-        if (m_replyFromVision || m_screenAskReply)
+        if (m_replyFromVision || m_screenAskReply || m_replyFromQuickChat)
             return;
         m_chat->switchToSession(m_replyEntry, m_replySessionId);
         m_chat->appendActivity(label);
@@ -519,10 +524,22 @@ bool AppController::start() {
             qInfo().noquote() << "识屏：回合结束 reason=" << reason << "kind=" << kind;
             return;
         }
+        if (m_replyFromQuickChat) {
+            m_replyFromQuickChat = false;
+            if (m_quickChat != nullptr)
+                m_quickChat->finishReply(reason);
+            qInfo().noquote() << "快捷对话回合结束：reason=" << reason;
+            if (reason == QLatin1String("completed") && m_replyReader != nullptr &&
+                !m_replyText.trimmed().isEmpty()) {
+                const QString sessionId =
+                    m_dsh != nullptr ? m_dsh->cachedSession(m_replyEntry) : QString();
+                m_replyReader->feed(m_replyText, sessionId, m_replyEntry);
+            }
+            m_replyText.clear();
+            return;
+        }
         m_chat->finishAssistantReply(reason);
         m_chat->setBusy(false);
-        if (m_quickChat != nullptr && m_quickChat->isVisible())
-            m_quickChat->finishReply(reason);
         qInfo().noquote() << "DSH 回合结束：reason=" << reason;
         if (reason == QLatin1String("completed") && m_replyReader != nullptr &&
             !m_replyText.trimmed().isEmpty()) {
@@ -578,6 +595,13 @@ bool AppController::start() {
         }
         m_replyText.clear();
         m_replyFromVoice = false;
+        if (m_replyFromQuickChat) {
+            m_replyFromQuickChat = false;
+            if (m_quickChat != nullptr)
+                m_quickChat->showError(message);
+            qWarning().noquote() << "快捷对话失败：" << message;
+            return;
+        }
         m_chat->showError(message);
         m_chat->setBusy(false);
         if (m_quickChat != nullptr && m_quickChat->isVisible())
@@ -591,34 +615,43 @@ bool AppController::start() {
     connect(m_dsh, &DshClient::transcribed, this, &AppController::onTranscribed);
     connect(m_dsh, &DshClient::transcriptionFailed, this,
             &AppController::onTranscriptionFailed);
+    // 历史代次守卫（M4-T77）：一律用响应自带的 sessionId 对齐当前视图/待加载键，
+    // 即使底层取消失败也不会把 A 的历史倒灌进 B 的会话视图。
+    const auto historySessionMatches = [this](const QString &sessionId) {
+        const QString expected = m_pendingHistoryKey.isEmpty()
+                                     ? m_chat->activeSessionId()
+                                     : m_pendingHistoryKey;
+        return sessionId.isEmpty() || expected.isEmpty() || expected == sessionId;
+    };
     connect(m_dsh, &DshClient::historyLoaded, this,
-            [this](const QString &, const QList<dsh::HistoryRow> &rows) {
+            [this, historySessionMatches](const QString &sessionId,
+                                          const QList<dsh::HistoryRow> &rows) {
                 if (m_chat->isBusy())
                     return;  // 用户在历史返回前已开始新一轮：不覆盖正在进行的对话
-                // 4.4.95/M4-T39：用户在历史返回前又切了会话 → 丢弃（倒错视图）。
-                if (!m_pendingHistoryKey.isEmpty()
-                    && m_pendingHistoryKey != m_chat->activeSession())
+                // 4.4.95/M4-T39 + M4-T77：切会话/旧响应晚到 → 丢弃（倒错视图）。
+                if (!historySessionMatches(sessionId))
                     return;
                 m_chat->appendHistory(rows);
             });
     // M4-T16 翻页：最新一页的分页元数据（hasMore → 顶部「加载更早」行）。
     connect(m_dsh, &DshClient::historyMetaLoaded, this,
-            [this](const QString &, bool hasMore, qint64 nextBefore) {
+            [this, historySessionMatches](const QString &sessionId, bool hasMore,
+                                          qint64 nextBefore) {
                 if (m_chat->isBusy())
                     return;
-                if (!m_pendingHistoryKey.isEmpty()
-                    && m_pendingHistoryKey != m_chat->activeSession())
+                if (!historySessionMatches(sessionId))
                     return;
                 m_chat->setHistoryPaging(hasMore, nextBefore);
             });
     // M4-T16 翻页：更早一页 → 顶部插入对应会话视图（用户中途切了会话则丢弃）。
     connect(m_dsh, &DshClient::olderHistoryLoaded, this,
-            [this](const QString &, const QList<dsh::HistoryRow> &rows,
-                   bool hasMore, qint64 nextBefore) {
-                if (!m_pendingHistoryKey.isEmpty()
-                    && m_pendingHistoryKey != m_chat->activeSession())
+            [this, historySessionMatches](const QString &sessionId,
+                                          const QList<dsh::HistoryRow> &rows,
+                                          bool hasMore, qint64 nextBefore) {
+                if (!historySessionMatches(sessionId))
                     return;
-                m_chat->prependHistory(m_chat->activeSession(), rows, hasMore, nextBefore);
+                m_chat->prependHistory(sessionId.isEmpty() ? m_chat->activeSession() : sessionId,
+                                       rows, hasMore, nextBefore);
             });
     // 4.4.95：侧栏 = DSH 会话投影（D103 口径）——打开窗口拉总览重建；
     // 拉不到（HTTP 失败/非 JSON）显式空态，不静默留旧内容。
@@ -819,10 +852,11 @@ bool AppController::start() {
     // 主动播报与唤醒（M3c-1）：报时 / 节日提醒 / 每日一签 / 主动唤醒取件。
     m_proactive = new ProactiveScheduler(this);
     m_proactive->setVoiceChannel(m_voice);
-    m_proactive->setBubbleHandler([this](const QString &text, int durationMs) {
-        if (m_window != nullptr)
-            m_window->showBubbleNotice(text, false, durationMs);
-    });
+    m_proactive->setTaggedBubbleHandler(
+        [this](const QString &text, int durationMs, const QString &source) {
+            showBubbleOrNotify(text, durationMs,
+                               source.isEmpty() ? QStringLiteral("鲸鱼娘 · 提醒") : source);
+        });
     // 免打扰门（M4-T18）：报时/节日提醒属普通提醒——被拦则进暂存并吞掉本次呈现。
     m_proactive->setQuietDeferHandler([this](const QString &text) {
         if (m_quiet != nullptr && m_quiet->blocked()) {
@@ -1726,7 +1760,7 @@ void AppController::onQuickChatSend(const QString &text) {
         m_quickChat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
         return;
     }
-    m_quickChat->beginReply(content);
+    m_replyFromQuickChat = true;
     onChatSend(content, {}, true);
 }
 
@@ -1778,33 +1812,39 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
         m_chat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
         return;
     }
-    m_chat->clearInput();
-    m_chat->setBusy(true);
-    // M4-T39（旧版 D103 修正）：在哪条会话里打字，消息就进哪条（不再强制回 dshEntry）；
-    // 快捷对话固定走配置入口会话（旧版口径）。
+    m_replyFromQuickChat = fromQuickChat;
+    // M4-T77：快捷对话与主聊天窗彻底隔离——不碰 m_chat 视图/输入锁/会话选中态，
+    // 也不钉侧栏会话（由 DshClient 按配置入口自行解析当前绑定档，对齐旧版独立 ChatService）。
     QString entry = cfg.dshEntry;
     QString sessionId;
     if (fromQuickChat) {
-        m_chat->switchSession(cfg.dshEntry);
-        sessionId = m_dsh->cachedSession(cfg.dshEntry);
+        m_quickChat->beginReply(content);
     } else {
+        m_chat->clearInput();
+        m_chat->setBusy(true);
+        // M4-T39（旧版 D103 修正）：在哪条会话里打字，消息就进哪条（不再强制回 dshEntry）。
         entry = m_chat->activeEntry().isEmpty() ? cfg.dshEntry : m_chat->activeEntry();
         sessionId = m_chat->activeSessionId();
         if (!sessionId.isEmpty())
             m_dsh->pinSession(entry, sessionId);  // 已由 sessionSelected 钉过；兜底
+        m_chat->appendUserMessage(images.isEmpty()
+                                      ? content
+                                      : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()));
+        m_chat->beginAssistantReply();
     }
-    m_chat->appendUserMessage(images.isEmpty()
-                                  ? content
-                                  : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()));
-    m_chat->beginAssistantReply();
     m_replyText.clear();
     m_replyFromVoice = false;
     m_replyEntry = entry;
     m_replySessionId = sessionId;
     m_dsh->setConnection(dshConnection());
     if (!m_dsh->sendMessage(content, entry, images)) {
-        m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
-        m_chat->setBusy(false);
+        if (fromQuickChat) {
+            m_replyFromQuickChat = false;
+            m_quickChat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
+        } else {
+            m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
+            m_chat->setBusy(false);
+        }
     }
 }
 
@@ -2448,12 +2488,12 @@ void AppController::applyFullscreenBehavior() {
         m_quiet->setFullscreen(m_fsPolicy.fullscreen());
 }
 
-void AppController::systemNotify(const QString &title, const QString &message,
+bool AppController::systemNotify(const QString &title, const QString &message,
                                  const std::function<void()> &onClick, int durationMs) {
     // 桌面通知开关（M4-T27，旧键 system_notifications_enabled，默认开）。
     if (!m_config.config().systemNotificationsEnabled) {
         qInfo().noquote() << "桌面通知已关闭，忽略：" << title << "|" << message;
-        return;
+        return false;
     }
     // 摘除已关闭的旧通知（旧版 _prune_toasts 口径），再按序堆叠定位。
     m_toasts.removeAll(QPointer<NotificationPopup>());
@@ -2475,6 +2515,7 @@ void AppController::systemNotify(const QString &title, const QString &message,
     toast->positionBottomRight(m_toasts.size() - 1);
     toast->show();
     toast->raise();
+    return true;
 }
 
 // ── 趣图彩蛋（M4-T10-3）─────────────────────────────────────────────────
@@ -2676,7 +2717,11 @@ void AppController::onTodoTick() {
             qInfo().noquote() << "待办提醒：免打扰暂存" << fire.title << fire.phase;
             continue;
         }
-        showBubbleFor(text, 8000);
+        // 交付确认制（M4-T77）：审批/提问占着气泡位或桌宠关闭到托盘时改道桌面通知，
+        // 点击通知直达待办面板；盖戳已落盘，绝不静默吞掉这条提醒。
+        showBubbleOrNotify(text, 8000, QStringLiteral("待办提醒"),
+                           QStringLiteral("%1（%2）").arg(fire.title, fire.time),
+                           [this]() { openTodoPanel(); });
         qInfo().noquote() << "待办提醒：" << fire.title << fire.phase;
         if (cfg.todoReminderSpeak && m_voice != nullptr)
             m_voice->speak(text, QString(), QStringLiteral("pet-ai"),
@@ -3067,10 +3112,24 @@ QByteArray AppController::captureScreenshotPng(QString *error) {
 
 // ── 识屏（M3c-2）：看看屏幕 / 截图提问 ───────────────────────────────────
 
-void AppController::showBubbleFor(const QString &text, int durationMs) {
+bool AppController::showBubbleFor(const QString &text, int durationMs) {
     // 旧版 _show_link_bubble：提醒队列非空时其它气泡一律让路，不覆盖常驻提醒。
-    if (m_window != nullptr && !m_alertQueue.hasActive())
-        m_window->showBubbleNotice(text, false, durationMs);
+    if (m_window == nullptr || m_alertQueue.hasActive())
+        return false;
+    return m_window->showBubbleNotice(text, false, durationMs);
+}
+
+bool AppController::showBubbleOrNotify(const QString &text, int durationMs,
+                                       const QString &notifyTitle,
+                                       const QString &notifyMessage,
+                                       const std::function<void()> &onClick) {
+    if (showBubbleFor(text, durationMs))
+        return true;
+    const QString msg = notifyMessage.isEmpty() ? text : notifyMessage;
+    if (systemNotify(notifyTitle, msg, onClick, durationMs))
+        return true;
+    qWarning().noquote() << notifyTitle << "既未上屏也未发出桌面通知：" << msg;
+    return false;
 }
 
 void AppController::showAlert(const AlertItem &item) {

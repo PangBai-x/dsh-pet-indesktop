@@ -35,6 +35,8 @@ class ProactiveScheduler : public QObject {
 
 public:
     using BubbleFn = std::function<void(const QString &text, int durationMs)>;
+    using BubbleTaggedFn =
+        std::function<void(const QString &text, int durationMs, const QString &source)>;
 
     explicit ProactiveScheduler(QObject *parent = nullptr);
 
@@ -42,6 +44,9 @@ public:
     const Config &config() const { return m_cfg; }
     void setVoiceChannel(VoiceChannel *voice);
     void setBubbleHandler(BubbleFn fn);
+    /// 带来源标签的冒泡回调（M4-T77）：source ∈ 语音报时 / 节日提醒 / 每日一签，
+    /// 气泡让路时据此发出对应的桌面通知；设置后覆盖旧的两参回调。
+    void setTaggedBubbleHandler(BubbleTaggedFn fn);
     /// 免打扰门（M4-T18）：参数为本次普通提醒文案；返回 true 表示正处于免打扰
     /// （回调里已把文案转存暂存队列），调度器跳过冒泡与语音播报。未设置则不拦。
     void setQuietDeferHandler(std::function<bool(const QString &text)> fn);
@@ -119,7 +124,7 @@ private:
     FestivalConfig m_festivalCfg;
     DivinationConfig m_divinationCfg;
     VoiceChannel *m_voice = nullptr;
-    BubbleFn m_bubble;
+    BubbleTaggedFn m_bubble;
     std::function<bool(const QString &)> m_quietDefer;
     std::function<QDateTime()> m_now;
 

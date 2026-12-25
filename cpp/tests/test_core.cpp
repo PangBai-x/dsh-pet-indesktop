@@ -258,6 +258,8 @@ class TestCore : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase();
+    void cleanupTestCase();
     void configDefaultsWhenMissing();
     void configRoundTrip();
     void configCorruptFallsBackToDefaults();
@@ -374,7 +376,21 @@ private slots:
     void petLifecycleStartupAndRecovery();
     void macWindowNativeHints();
     void characterMigrationShenshenToDafeiyu();
+    void dshHistorySwitchCancelsStaleResponse();
+    void alertBubbleDeliveryAndTaggedNotifications();
+    void dshTokenKeyringMigrationAndLegacyImport();
 };
+
+void TestCore::initTestCase() {
+    // 测试隔离：绝不读写真机 Windows 凭据管理器里的用户 DSH 口令。
+    qputenv("PET_CPP_DSH_TOKEN_REF", "test/dsh/token/cpp-tests");
+    pet::secret::removeSecret(pet::secret::dshTokenRef());
+}
+
+void TestCore::cleanupTestCase() {
+    pet::secret::removeSecret(pet::secret::dshTokenRef());
+    qunsetenv("PET_CPP_DSH_TOKEN_REF");
+}
 
 void TestCore::configDefaultsWhenMissing() {
     QTemporaryDir tmp;
@@ -1192,11 +1208,13 @@ void TestCore::dshConfigFieldsRoundTripAndLegacyUrl() {
     const QJsonObject dsh = chat.value(QStringLiteral("dsh")).toObject();
     QCOMPARE(dsh.value(QStringLiteral("enabled")).toBool(false), true);
     QCOMPARE(dsh.value(QStringLiteral("base_url")).toString(), QStringLiteral("http://127.0.0.1:3001"));
-    QCOMPARE(dsh.value(QStringLiteral("token")).toString(), QStringLiteral("abc"));
+    QVERIFY(!dsh.contains(QStringLiteral("token")));  // 口令只存系统钥匙串
+    QCOMPARE(pet::secret::readSecret(pet::secret::dshTokenRef()), QStringLiteral("abc"));
     QCOMPARE(dsh.value(QStringLiteral("entry")).toString(), QStringLiteral("pet-files"));
     QCOMPARE(root.value(QStringLiteral("file_interpret")).toObject().value(QStringLiteral("enabled")).toBool(true), false);
 
-    // 脏值：类型不对取默认，不崩整份配置。
+    // 脏值：类型不对取默认，不崩整份配置（先清掉上一段迁入钥匙串的口令）。
+    pet::secret::removeSecret(pet::secret::dshTokenRef());
     QTemporaryDir dirtyDir;
     QVERIFY(dirtyDir.isValid());
     const QByteArray dirty = R"({"chat":{"enabled":"yes","dsh":{"enabled":1,"base_url":5,"token":1,"entry":[]}}})";
@@ -8546,6 +8564,105 @@ void TestCore::characterMigrationShenshenToDafeiyu() {
     QVERIFY(kept.open(QIODevice::ReadOnly));
     QCOMPARE(kept.readAll(), QByteArray("DATA"));
     QVERIFY(QFileInfo::exists(QDir(oldDir).filePath(QStringLiteral("videos/act.webm"))));
+}
+
+void TestCore::dshHistorySwitchCancelsStaleResponse() {
+    FakeHttpServer srv;
+    srv.handler = [](const QString &method, const QString &path, const QByteArray &) -> QByteArray {
+        if (method == QLatin1String("GET") &&
+            path == QLatin1String("/pet/v1/sessions/sess-A/messages?limit=50")) {
+            return httpResponse(200, "application/json",
+                QByteArray(R"({"ok":true,"messages":[{"role":"assistant","text":"会话A","seq":1,"time":1}],"hasMore":false})"));
+        }
+        if (method == QLatin1String("GET") &&
+            path == QLatin1String("/pet/v1/sessions/sess-B/messages?limit=50")) {
+            return httpResponse(200, "application/json",
+                QByteArray(R"({"ok":true,"messages":[{"role":"assistant","text":"会话B","seq":1,"time":1}],"hasMore":false})"));
+        }
+        return httpResponse(404, "application/json", QByteArray("{}"));
+    };
+    QVERIFY(srv.listen());
+
+    pet::DshClient client;
+    client.setConnection({true, srv.baseUrl() + QStringLiteral("/"), QStringLiteral("tok"),
+                          QStringLiteral("PET-AI")});
+    client.pinSession(QStringLiteral("pet-ai"), QStringLiteral("sess-A"));
+    QStringList loadedSessions;
+    QStringList loadedTexts;
+    connect(&client, &pet::DshClient::historyLoaded, this,
+            [&](const QString &sid, const QList<pet::dsh::HistoryRow> &rows) {
+                loadedSessions.append(sid);
+                for (const auto &row : rows)
+                    loadedTexts.append(row.text);
+            });
+    QSignalSpy failed(&client, &pet::DshClient::operationFailed);
+    client.fetchHistory(QStringLiteral("pet-ai"), 50);
+    client.pinSession(QStringLiteral("pet-ai"), QStringLiteral("sess-B"));
+    client.fetchHistory(QStringLiteral("pet-ai"), 50);
+    QTRY_COMPARE_WITH_TIMEOUT(loadedSessions.size(), 1, 5000);
+    QCOMPARE(loadedSessions.value(0), QStringLiteral("sess-B"));
+    QCOMPARE(loadedTexts, QStringList{QStringLiteral("会话B")});
+    QCOMPARE(failed.count(), 0);
+    QVERIFY(!client.isBusy());
+}
+
+void TestCore::alertBubbleDeliveryAndTaggedNotifications() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    window.applyConfig(pet::Config::defaults());
+    QVERIFY(window.showBubbleNotice(QStringLiteral("交付确认"), false, 2000));
+    window.setSuspended(true);
+    QVERIFY(!window.showBubbleNotice(QStringLiteral("关闭态不弹孤儿气泡"), false, 2000));
+    window.setSuspended(false);
+
+    pet::ProactiveScheduler sched;
+    QStringList sources;
+    sched.setTaggedBubbleHandler([&](const QString &, int, const QString &source) {
+        sources.append(source);
+    });
+    pet::Config cfg = pet::Config::defaults();
+    cfg.chimeEnabled = true;
+    cfg.chimeSchedule = QStringLiteral("hourly");
+    cfg.chimeShowBubble = true;
+    cfg.festivalReminderEnabled = false;
+    cfg.divinationEnabled = true;
+    sched.setConfig(cfg);
+    sched.sayChimeNow();
+    QVERIFY(sources.contains(QStringLiteral("语音报时")));
+    sched.drawDivinationNow();
+    QVERIFY(sources.contains(QStringLiteral("每日一签")));
+    sched.stop();
+}
+
+void TestCore::dshTokenKeyringMigrationAndLegacyImport() {
+    pet::secret::removeSecret(pet::secret::dshTokenRef());
+    QCOMPARE(pet::secret::dshTokenRef(), QStringLiteral("test/dsh/token/cpp-tests"));
+
+    // 旧 Python 已把口令迁进钥匙串 dsh/token（JSON 中不再有 token 字段）。
+    QVERIFY(pet::secret::writeSecret(pet::secret::dshTokenRef(),
+                                     QStringLiteral("py-keyring-token")));
+    const QJsonObject legacy = QJsonDocument::fromJson(
+        R"({"chat":{"enabled":true,"dsh":{"enabled":true,"base_url":"http://127.0.0.1:3080/","entry":"pet-ai"}}})").object();
+    const pet::Config imported = pet::legacy::importConfig(legacy);
+    QCOMPARE(imported.dshToken, QStringLiteral("py-keyring-token"));
+
+    // 保存不含明文；重新加载从钥匙串补回；修改口令后同步钥匙串。
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    pet::ConfigStore store(tmp.path());
+    QVERIFY(store.load());
+    QCOMPARE(store.config().dshToken, QStringLiteral("py-keyring-token"));
+    store.config().dshToken = QStringLiteral("new-token");
+    QVERIFY(store.save());
+    QFile file(QDir(tmp.path()).filePath(QStringLiteral("cpp-config.json")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray raw = file.readAll();
+    QVERIFY(!raw.contains("new-token"));
+    QVERIFY(!raw.contains("\"token\""));
+    pet::ConfigStore reread(tmp.path());
+    QVERIFY(reread.load());
+    QCOMPARE(reread.config().dshToken, QStringLiteral("new-token"));
+    pet::secret::removeSecret(pet::secret::dshTokenRef());
 }
 
 QTEST_MAIN(TestCore)

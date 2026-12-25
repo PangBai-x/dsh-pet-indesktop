@@ -1228,11 +1228,28 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_dshBaseUrl->setText(current.dshBaseUrl);
         dshForm->addRow(QStringLiteral("DSH 地址"), m_dshBaseUrl);
 
-        m_dshToken = new QLineEdit(dshHost);
+        auto *tokenRow = new QWidget(dshHost);
+        auto *tokenLayout = new QHBoxLayout(tokenRow);
+        tokenLayout->setContentsMargins(0, 0, 0, 0);
+        tokenLayout->setSpacing(8);
+        m_dshToken = new QLineEdit(tokenRow);
         m_dshToken->setEchoMode(QLineEdit::Password);
-        m_dshToken->setPlaceholderText(QStringLiteral("连接口令（可留空）"));
+        m_dshToken->setPlaceholderText(QStringLiteral("连接口令（可留空，存系统钥匙串）"));
         m_dshToken->setText(current.dshToken);
-        dshForm->addRow(QStringLiteral("口令"), m_dshToken);
+        auto *tokenReveal = new QPushButton(QStringLiteral("显示"), tokenRow);
+        tokenReveal->setAutoDefault(false);
+        tokenReveal->setDefault(false);
+        tokenReveal->setCheckable(true);
+        connect(tokenReveal, &QPushButton::toggled, this,
+                [this, tokenReveal](bool shown) {
+                    m_dshToken->setEchoMode(shown ? QLineEdit::Normal
+                                                  : QLineEdit::Password);
+                    tokenReveal->setText(shown ? QStringLiteral("隐藏")
+                                               : QStringLiteral("显示"));
+                });
+        tokenLayout->addWidget(m_dshToken, 1);
+        tokenLayout->addWidget(tokenReveal);
+        dshForm->addRow(QStringLiteral("口令"), tokenRow);
 
         m_dshEntry = new QLineEdit(dshHost);
         m_dshEntry->setPlaceholderText(QStringLiteral("pet-ai"));

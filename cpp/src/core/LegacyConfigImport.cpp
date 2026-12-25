@@ -1,4 +1,5 @@
 #include "core/LegacyConfigImport.h"
+#include "platform/SecretStore.h"
 
 #include <QDir>
 #include <QFile>
@@ -272,7 +273,12 @@ Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignor
         }
     }
     // 同一套容错解析：键名同形（M0 起约定），缺键保默认、脏值夹取、未知键忽略。
-    return Config::fromJson(root);
+    Config out = Config::fromJson(root);
+    // M4-T77：旧 Python 已把口令迁进钥匙串 dsh/token（JSON 里不再有 token 字段），
+    // 导入时从同一系统凭据条目补回，避免「导配置后连不上 DSH 要重输口令」。
+    if (out.dshToken.isEmpty())
+        out.dshToken = secret::readSecret(secret::dshTokenRef());
+    return out;
 }
 
 }  // namespace legacy

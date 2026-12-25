@@ -81,7 +81,9 @@ Config applyImported(const Config &current, const QJsonObject &known)
     QJsonObject merged = current.toJson();
     for (auto it = known.constBegin(); it != known.constEnd(); ++it)
         merged.insert(it.key(), it.value());
-    return Config::fromJson(merged);
+    Config out = Config::fromJson(merged);
+    out.dshToken = current.dshToken;  // 口令只存钥匙串，导入设置不得清空内存口令
+    return out;
 }
 
 bool writeDefaults(const QString &path)

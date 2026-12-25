@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QByteArray>
 #include <QString>
+#include <QtGlobal>
 
 /// 截图翻译凭据的存取（移植自旧 Python `pet/screen_capture/translation_secrets.py`）。
 ///
@@ -19,6 +21,16 @@ namespace pet::secret {
 
 /// 该条目的钥匙串引用名；空 id 返回空串（按「没有凭据」处理）。
 QString secretRefFor(const QString &instanceId);
+
+/// DSH 连接口令的钥匙串引用名（M4-T77）：与旧 Python
+/// `pet/chat/models.py::DSH_TOKEN_REF = "dsh/token"` 一致，两版共用
+/// Windows 凭据管理器条目 `whale-pet-standalone:dsh/token`（旧版已迁进钥匙串的
+/// 口令可被 C++ 直接读出，不再明文落 cpp-config.json）。
+/// 测试可用 PET_CPP_DSH_TOKEN_REF 隔离到临时条目。
+inline QString dshTokenRef() {
+    const QByteArray override = qgetenv("PET_CPP_DSH_TOKEN_REF");
+    return override.isEmpty() ? QStringLiteral("dsh/token") : QString::fromUtf8(override);
+}
 
 /// 读凭据：钥匙串优先，其次进程内存兜底；没有返回空串。
 QString readSecret(const QString &ref);

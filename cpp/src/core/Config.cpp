@@ -16,6 +16,7 @@
 #include "core/PersonaPhrases.h"
 #include "core/QuietMode.h"
 #include "core/Weather.h"
+#include "platform/SecretStore.h"
 
 #include <QDir>
 #include <QtGlobal>
@@ -145,7 +146,7 @@ QJsonObject Config::toJson() const {
     QJsonObject dsh;
     dsh.insert(QStringLiteral("enabled"), dshEnabled);
     dsh.insert(QStringLiteral("base_url"), dshBaseUrl);
-    dsh.insert(QStringLiteral("token"), dshToken);
+    // M4-T77：连接口令只存系统钥匙串（secret::dshTokenRef），不落 cpp-config.json。
     dsh.insert(QStringLiteral("entry"), dshEntry);
     QJsonObject chat;
     chat.insert(QStringLiteral("enabled"), chatEnabled);
@@ -806,9 +807,21 @@ bool ConfigStore::load() {
     m_config = Config::defaults();
     m_lastError.clear();
 
+    // 口令水合（M4-T77）：优先读钥匙串（旧 Python 已把 dsh/token 迁进同一条目）；
+    // 若配置里仍残留旧明文，则一次性迁入钥匙串，随后保存不再落明文。
+    const auto hydrateDshToken = [this]() {
+        const QString ref = secret::dshTokenRef();
+        if (m_config.dshToken.isEmpty()) {
+            m_config.dshToken = secret::readSecret(ref);
+        } else if (!secret::writeSecret(ref, m_config.dshToken)) {
+            qWarning().noquote() << "DSH 连接口令无法持久化到系统钥匙串，本次仅内存有效";
+        }
+    };
     QFile file(m_filePath);
-    if (!file.exists())
+    if (!file.exists()) {
+        hydrateDshToken();
         return true;  // 首次启动：默认值
+    }
     if (!file.open(QIODevice::ReadOnly)) {
         m_lastError = QStringLiteral("无法打开配置文件 %1：%2").arg(m_filePath, file.errorString());
         return false;
@@ -821,6 +834,7 @@ bool ConfigStore::load() {
         return false;
     }
     m_config = Config::fromJson(doc.object());
+    hydrateDshToken();
     return true;
 }
 
@@ -860,6 +874,12 @@ bool ConfigStore::importLegacyFrom(const QStringList &candidatePaths, QString *s
 
 bool ConfigStore::save() const {
     m_lastError.clear();
+    // 口令写入系统钥匙串（空值=清除）；写盘 JSON 不含明文。
+    const QString ref = secret::dshTokenRef();
+    if (!m_config.dshToken.isEmpty() && !secret::writeSecret(ref, m_config.dshToken))
+        qWarning().noquote() << "DSH 连接口令无法持久化到系统钥匙串，本次仅内存有效";
+    else if (m_config.dshToken.isEmpty())
+        secret::removeSecret(ref);
     if (!QDir().mkpath(m_dataDir)) {
         m_lastError = QStringLiteral("无法创建数据目录 %1").arg(m_dataDir);
         return false;
