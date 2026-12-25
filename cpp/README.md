@@ -5,7 +5,7 @@
 本目录独立 CMake 工程，构建与运行期数据/配置/日志/单实例锁全部分开，互不干扰；
 等 C++ 版验收通过后再替换旧版（最后一步，尚未发生）。
 
-## 现状（M4-T76：Agent 联动完成确认/动作链/提醒队列与 28 个预设模板键全覆盖（4.4.164）——M4-T74 800ms/5s 完成确认与在线/死写者探活、M4-T75 联动动作链与优先级提醒队列、M4-T76 桥事件模板与设置/迁移小项；M4-T73：macOS 原生窗口行为（4.4.163）——`core/MacWindowSpec` + `platform/macos/WindowBehavior` 补齐无阴影/失活可见/浮动层级/全 Spaces；M4-T72：单宠生命周期（4.4.162）——新装默认无宠、托盘「生成 / 恢复桌宠」起名与「关闭这只桌宠」不退出、配置损坏不覆盖并弹恢复诊断窗；M4-T71：Linux/macOS 打包脚本与跨平台 CI（4.4.161）——`package_posix.py` + `cpp-build-platforms.yml`；M4-T70：Linux libsecret / macOS Keychain 持久化（4.4.161）——`core/PosixSecrets`、两端 `SecretStore`；M4-T69：macOS CoreAudio AudioQueue 录音（4.4.161）——`MacAudioFormat` + `macos/AudioIn`；M4-T68：Linux X11 XGrabKey / macOS CGEventTap 全局热键（4.4.161）——`core/PosixHotkeys` + 两端 `RawInputHotkeys`；M4-T67：会话置顶与批量多选（4.4.160）——`core/ChatSessionPins` 本地置顶持久化、侧栏右键置顶与批量管理、置顶优先排序；M4-T66：天气设置三行与菜单运行时置灰（4.4.160）——`SettingsDialog` 天气卡片、`PetWindow::runtimeDisabledReason` 天气/网络信息置灰保留、切城即查，并修 `CharacterAlias.cpp` 临时对象迭代器崩溃；M4-T65：卸载清理与安装/卸载前停进程（4.4.160）——`core/UninstallCleanup` `--uninstall-cleanup [--purge]`、Inno `[Code]` 停进程与保留/彻底清理询问；M4-T64：Linux / macOS 平台层可移植部分（4.4.159）——core/AutoStartSpec + core/PosixAudio 纯逻辑下沉与 Windows 侧单测，Linux XDG autostart/aplay/arecord、macOS LaunchAgent/afplay 真实实现；M4-T63：碰撞设置组与直播捕获兼容（4.4.158）——core/CollisionSettings 旧版 collision_* 7 键清洗与两体冲量纯函数、stream_capture_mode 切普通顶层窗+「dsh-pet 桌宠」标题；M4-T62：外部配置热重载与比例位置记忆（4.4.157）——`core/ConfigWatcher` 目录+文件监听/300ms去抖/SHA1签名、`core/WindowPlacement` + `screen_name`/`rx`/`ry` 跨屏比例恢复；M4-T61：Agent 台词分层编辑与模板导入导出（4.4.156）——`core/PersonaTemplate` persona-phrases/v1 模板生成/解析、专属文案对象下拉与一键复制/导入模板；M4-T60：Agent 模型可用性追踪（4.4.155）——`core/ModelAccessTracker` 限流/超时连续失败计数与 15s 冷却/30s 硬上限提醒、`recordObserved` 事件接线；M4-T59：关机 / 注销 / 锁屏 / 挂起保护（4.4.154）——`core/SessionGuard` 原生消息窄读 + 原子解码闸门 + WTS 通知，`PetWindow::setSuspended` 降档，`AppController` 会话结束全链收口；M4-T58：录音上限可调（4.4.153）——`voice_input_max_seconds` 10–240s 配置/导入/设置页与搜索别名、AppController 录音计时改用配置值；M4-T57：DSH 桥接插件一键安装 / 卸载（4.4.152）——`core/DshBridge` pnpm 解析/多 profile 安装与 bundles 维护/纯 JSON 卸载/陈旧 link 刷新，授权弹窗与后台安装，`pnpm_bin` 配置与桥接插件随包；M4-T56：气泡方案预设（4.4.151）——`core/BubbleStyle` 五套预设与避让定位、`self_talk_bubble_style` 配置与设置页下拉、SpeechBubble 配色/阴影/水泡形状；M4-T55：对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150）——`chat_always_on_top` / `chat_follow_pet` 配置与工具按钮、输入栏麦克风转写填输入框不自动发送、错误「重试」按钮重发上一条；M4-T54：截图问答浮窗（4.4.149）——`core/ScreenAskSession` 内存 JPEG 与首轮带图/后续纯文本、`ui/ScreenAskDialog` 图在输入栏上方由用户打字点「发送」才出网、多轮追问与会话代号隔离，提取文字/翻译面板「继续提问…」；M4-T53：macOS「显示 Dock 图标」show_dock_icon（4.4.148）——`platform/DockIcon` 经 objc runtime 切 NSApplicationActivationPolicy，启动与设置保存即时生效，仅 macOS；network_info 纳入菜单布局编排（M4-T52）、角色显示名别名与「重命名当前角色…」（M4-T51）、以管理员权限运行 run_elevated（M4-T50）、动作间隔与闲置省电降帧（M4-T49）、主动识屏设置细项与陪伴记忆按钮（M4-T48）、语音报时设置行补全与音量透传（M4-T47）、在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——platform/DockIcon + Config show_dock_icon + SettingsDialog/AppController
+## 现状（M4-T77：旧版差距全量修复（4.4.165）——历史竞态/提醒交付/快捷对话隔离/口令钥匙串/选区记忆/气泡级动作/离线缓存等 20 余项；M4-T76：Agent 联动完成确认/动作链/提醒队列与 28 个预设模板键全覆盖（4.4.164）——M4-T74 800ms/5s 完成确认与在线/死写者探活、M4-T75 联动动作链与优先级提醒队列、M4-T76 桥事件模板与设置/迁移小项；M4-T73：macOS 原生窗口行为（4.4.163）——`core/MacWindowSpec` + `platform/macos/WindowBehavior` 补齐无阴影/失活可见/浮动层级/全 Spaces；M4-T72：单宠生命周期（4.4.162）——新装默认无宠、托盘「生成 / 恢复桌宠」起名与「关闭这只桌宠」不退出、配置损坏不覆盖并弹恢复诊断窗；M4-T71：Linux/macOS 打包脚本与跨平台 CI（4.4.161）——`package_posix.py` + `cpp-build-platforms.yml`；M4-T70：Linux libsecret / macOS Keychain 持久化（4.4.161）——`core/PosixSecrets`、两端 `SecretStore`；M4-T69：macOS CoreAudio AudioQueue 录音（4.4.161）——`MacAudioFormat` + `macos/AudioIn`；M4-T68：Linux X11 XGrabKey / macOS CGEventTap 全局热键（4.4.161）——`core/PosixHotkeys` + 两端 `RawInputHotkeys`；M4-T67：会话置顶与批量多选（4.4.160）——`core/ChatSessionPins` 本地置顶持久化、侧栏右键置顶与批量管理、置顶优先排序；M4-T66：天气设置三行与菜单运行时置灰（4.4.160）——`SettingsDialog` 天气卡片、`PetWindow::runtimeDisabledReason` 天气/网络信息置灰保留、切城即查，并修 `CharacterAlias.cpp` 临时对象迭代器崩溃；M4-T65：卸载清理与安装/卸载前停进程（4.4.160）——`core/UninstallCleanup` `--uninstall-cleanup [--purge]`、Inno `[Code]` 停进程与保留/彻底清理询问；M4-T64：Linux / macOS 平台层可移植部分（4.4.159）——core/AutoStartSpec + core/PosixAudio 纯逻辑下沉与 Windows 侧单测，Linux XDG autostart/aplay/arecord、macOS LaunchAgent/afplay 真实实现；M4-T63：碰撞设置组与直播捕获兼容（4.4.158）——core/CollisionSettings 旧版 collision_* 7 键清洗与两体冲量纯函数、stream_capture_mode 切普通顶层窗+「dsh-pet 桌宠」标题；M4-T62：外部配置热重载与比例位置记忆（4.4.157）——`core/ConfigWatcher` 目录+文件监听/300ms去抖/SHA1签名、`core/WindowPlacement` + `screen_name`/`rx`/`ry` 跨屏比例恢复；M4-T61：Agent 台词分层编辑与模板导入导出（4.4.156）——`core/PersonaTemplate` persona-phrases/v1 模板生成/解析、专属文案对象下拉与一键复制/导入模板；M4-T60：Agent 模型可用性追踪（4.4.155）——`core/ModelAccessTracker` 限流/超时连续失败计数与 15s 冷却/30s 硬上限提醒、`recordObserved` 事件接线；M4-T59：关机 / 注销 / 锁屏 / 挂起保护（4.4.154）——`core/SessionGuard` 原生消息窄读 + 原子解码闸门 + WTS 通知，`PetWindow::setSuspended` 降档，`AppController` 会话结束全链收口；M4-T58：录音上限可调（4.4.153）——`voice_input_max_seconds` 10–240s 配置/导入/设置页与搜索别名、AppController 录音计时改用配置值；M4-T57：DSH 桥接插件一键安装 / 卸载（4.4.152）——`core/DshBridge` pnpm 解析/多 profile 安装与 bundles 维护/纯 JSON 卸载/陈旧 link 刷新，授权弹窗与后台安装，`pnpm_bin` 配置与桥接插件随包；M4-T56：气泡方案预设（4.4.151）——`core/BubbleStyle` 五套预设与避让定位、`self_talk_bubble_style` 配置与设置页下拉、SpeechBubble 配色/阴影/水泡形状；M4-T55：对话窗置顶 / 跟随 / 麦克风 / 重试（4.4.150）——`chat_always_on_top` / `chat_follow_pet` 配置与工具按钮、输入栏麦克风转写填输入框不自动发送、错误「重试」按钮重发上一条；M4-T54：截图问答浮窗（4.4.149）——`core/ScreenAskSession` 内存 JPEG 与首轮带图/后续纯文本、`ui/ScreenAskDialog` 图在输入栏上方由用户打字点「发送」才出网、多轮追问与会话代号隔离，提取文字/翻译面板「继续提问…」；M4-T53：macOS「显示 Dock 图标」show_dock_icon（4.4.148）——`platform/DockIcon` 经 objc runtime 切 NSApplicationActivationPolicy，启动与设置保存即时生效，仅 macOS；network_info 纳入菜单布局编排（M4-T52）、角色显示名别名与「重命名当前角色…」（M4-T51）、以管理员权限运行 run_elevated（M4-T50）、动作间隔与闲置省电降帧（M4-T49）、主动识屏设置细项与陪伴记忆按钮（M4-T48）、语音报时设置行补全与音量透传（M4-T47）、在线角色包清单与分件下载安装（M4-T46）、无损帧序列播放地基（M4-T45）、对话窗 classic / modern 双样式、文件解读「先询问再解读」+ 进度心跳与进度汇报间隔、托盘菜单 6 组补全与鼠标穿透开关、一键更新下载安装与设置在线更新页、Agent 联动 G2.5 识屏避让、对话窗 D103 会话投影修正、功能模块激活运行期门控、网络信息弹窗、设置搜索/重置/导入导出、Agent 联动三内置监视器、动画菜单缩略图、点击台词绑定与 TTS 预缓存、对话窗背景外观与 Markdown 渲染均已就位，2026-12-25）——platform/DockIcon + Config show_dock_icon + SettingsDialog/AppController
 
 - **角色动画**：直接解 `assets/characters/dafeiyu/videos/<分类>/*.webm`（VP9 + alpha，
   640×360 @24 fps），保留透明通道；默认按 0.72 缩放绘制（窗口 461×259，旧版键
@@ -399,8 +399,8 @@ cpp/
 │  │  ├─ RawInputHotkeys.h# 全局热键 API（win= Raw Input 主通道 + RegisterHotKey/低级钩子回退；其余显式失败）
 │  │  ├─ ScreenCapture.h  # 主屏截图 API（三平台均为 Qt grabWindow；win DXGI 为可选优化）
 │  │  ├─ win/             # Windows 实现（AudioOut/AudioIn/SoundPlayer/RawInputHotkeys/ScreenCapture.cpp）
-│  │  ├─ linux/           # Linux 显式失败桩（待补 ALSA/PulseAudio、X11/Wayland 热键）
-│  │  └─ macos/           # macOS 显式失败桩（待补 CoreAudio、CGEventTap、ScreenCaptureKit）
+│  │  ├─ linux/           # X11 XGrabKey 热键、aplay/arecord、XDG autostart、libsecret（T68/T64/T70）
+│  │  └─ macos/           # CGEventTap、AudioQueue 录音、LaunchAgent、Keychain、原生窗口行为（T68/T69/T73）
 │  ├─ ui/
 │  │  ├─ PetWindow.*       # 透明置顶无边框主窗：动画/命中/点击/拖拽物理/待机动作池/自言自语
 │  │  ├─ SpeechBubble.*    # 头顶气泡：自动隐藏 + hold/release 暂停恢复
@@ -514,9 +514,10 @@ cpp/
 | M4-T74 | Agent 完成确认与在线/写者存活：`core/AgentCompletionGuard` + `core/WriterLiveness` + `AgentEventMonitor` setDshOnline/retireScope/userMessageObserved；test_agent_link 27 passed | ✅ 4.4.164 |
 | M4-T75 | 联动动作链与统一提醒队列：`core/AgentLinkAnim` + `core/AlertQueue` + `SpeechBubble` 按钮 + 审批/提问常驻 | ✅ 4.4.164 |
 | M4-T76 | 28 个预设模板键全覆盖、待办三行、台词层记忆、翻译 Esc、OCR 复制不关窗与角色目录迁移；test_core 101 passed | ✅ 4.4.164 |
-| M4-T9-3 | Linux / macOS 打包与 CI（前置：平台层真实实现 ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap） | 待做 |
+| M4-T77 | 旧版差距全量修复：历史竞态、提醒交付/通知兜底、快捷对话隔离、口令进钥匙串、选区记忆、设置页气泡抑制、气泡级朗读复制、鸭子成对音效、更新器多镜像、离线历史缓存、流式贴底闸与工具活动折叠；test_core 109 passed | ✅ 4.4.165 |
+| M4-T9-3 | Linux / macOS 打包与 CI（T68–T71 已实现 `package_posix.py` + `cpp-build-platforms.yml`，目标机实跑待验） | ✅ 4.4.161 |
 
-> M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；下一步 M4-T9-3 Linux/macOS 打包与 CI（前置：平台层真实实现 + 自启桩）+ M4-T12 余项（Agent 联动+系统工具 / DXGI 截屏 / 对话窗翻页 / 截图框选动作条）。
+> M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；当前收尾：Windows 0.15.65 真机交互验收 + Linux/macOS 目标机编译与 `package_posix.py` 实跑。
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
 > （看看屏幕、截图提问、语音录音/发送/截图发送）全部依赖 M3 的语音与 OCR/截图能力，
@@ -527,16 +528,16 @@ cpp/
 
 - 热键「看看屏幕 / 截图提问」已由 M3c-2 接上本地 OCR + DSH 识屏（见 M3c-2 已知限制）；「截图并发送」当前用 Qt 主屏 `grabWindow(0)`（M4-T7 起经 `platform/ScreenCapture` 下沉，DXGI 为可选优化）。
 - 语音输入依赖 DSH 插件配置的 STT 链；录音设备/占用/无麦克风显式报错；非 Windows 平台录音与热键为显式失败桩（M4-T7，T9 前补真实实现）。
-- 自动朗读只覆盖对话窗回复（`chat_reply_voice_enabled`，默认关）+ 手动「朗读」最近一条回复；语音输入触发的回复强制朗读；语音输入回答气泡 / 主动消息 / 直播回复未接。
-- 播放仅 Windows winmm `waveOut`；语音音量设置 0–100（默认 100，点击音效语音期间 duck 到 30%）；录音上限 60 秒（到上限取消丢弃）。
-- 设置页仍是 Qt 原生控件表单（无分页/主题/搜索）；口令明文存 `cpp-config.json`（尚未接系统钥匙串）；对话窗只拉最近 50 条历史（未做上拉分页）。
+- 自动朗读覆盖对话窗回复（`chat_reply_voice_enabled`，默认关）+ 手动「朗读」最近一条回复；M4-T77 起每条助手气泡可单独「朗读这条 / 再点停止」并一键复制原文；语音输入触发的回复强制朗读。
+- 播放仅 Windows winmm `waveOut`（4 路池，连点/鸭子成对音效不互相顶掉）；语音音量设置 0–100（默认 100，点击音效语音期间 duck 到 30%）；录音上限默认 60 秒、10–240 秒可调（到上限取消丢弃）。
+- 设置页为 Qt 原生控件表单（含搜索/重置/导入导出与菜单外观）；DSH 连接口令只存系统钥匙串 `whale-pet-standalone:dsh/token`（与旧 Python 同条目，不落 `cpp-config.json`）；对话窗只拉最近 50 条历史（带「加载更早」游标分页 + 最近 50 行只读离线缓存）。
 - 本机 DSH 若只监听局域网地址（如 `192.168.1.170:3001`），设置里的 DSH 地址要填该地址而不是默认 `127.0.0.1:3001`。
-- 抛掷边界按整窗矩形；`events/` 不进主宠；点击音效仅支持 PCM WAV；`assets/sounds/duck/*.mp3` 未接。
+- 抛掷边界按整窗矩形；`events/` 不进主宠；点击音效支持 WAV/MP3/OGG/FLAC/M4A（FFmpeg 解码），小黄鸭 `Ya1`/`Ya2` 按按压/松开成对衔接播放。
 - 包体 178 MB 中 FFmpeg 占 126 MB、ONNXRuntime 约 20.6 MB，M4 打包前评估精简自编译或换 libvpx 直连。
 
 ### M3c-1 已知限制
 
-- 未接「免打扰 / quiet_mode」与系统通知降级（旧 Python 版有）：到点直接冒气泡 + 走语音通道。
+- 免打扰（T18）与系统通知降级（T27/T77）已接：气泡被常驻提醒占用或桌宠关闭到托盘时，待办/报时/节日/抽签改道桌面通知并留痕。
 - 报时/节日/抽签语音走 `VoiceChannel` 的 DSH TTS 主链 + 本地 edge 兜底（沿用 M3a/M3b-2），未按「所属档」单独绑定 TTS（C++ 版尚无档绑定概念）。
 - 抽签气泡用换行展示详版（旧 Python 版有卡片样式）；抽签期间重入被拒绝，跨天自动解锁。
 - 农历/节气查表范围 1900–2100，越界返回无效/空（不崩）；节日表不含感恩节、小年（与旧 Python `festival/data.py` 一致）。
@@ -548,7 +549,7 @@ cpp/
 - **进程内内存**：每次识别在栈上重建三模型会话并在结束后析构（`DisableCpuMemArena()` + 1–2 线程 + 关自旋），尽力归还内存，但 ONNXRuntime 进程内分配不保证 RSS 回到识别前（旧 Python 子进程可完全归还）；未做常驻会话优化。
 - 每次识别重新加载三模型（百毫秒级），首次识屏有加载开销；`--self-test` 全量 385 ms 含一次 `probe` 加载。
 - 只截主屏 `grabWindow(0)` 整屏：多屏、指定屏、Win32 DXGI 截屏归 M4 平台层。
-- 「截图提问」简化为整屏截图 + OCR + 问答：旧 Python 的覆盖层框选与动作条（提取文字/翻译/问答/复制）未做；OCR 文本只随提示词发给 DSH，不在本地展示/落盘、不复制到剪贴板。
+- 框选覆盖层与动作条已接（T17/T20/T77）：提取文字/翻译/问问肥鱼/复制图像/取消 + 上次选区记忆，OCR 结果可复制原文并「继续提问…」；结果框仍是模态居中 `QDialog`（旧版为选区旁非模态可缩放浮层）。
 - 模型目录：开发期靠从可执行文件向上查找仓库 `resources/rapidocr_models`；`cpp/build/deploy` 未复制模型，三端打包须随包携带模型（含 sha256 校验）与许可文件（M4）。
 - 识屏回复不进对话窗（红线 6）；未连 DSH 显式提示先到设置页启用。
 - 真实桌面「看看屏幕 / 截图提问」、物理热键与右键/托盘点击待用户真机确认。
@@ -556,9 +557,9 @@ cpp/
 ### M3b-2 已知限制
 
 - 本地 edge 兜底走 `QNetworkProxy::NoProxy` 强制直连（绕系统代理；旧 Python 版踩过本机代理导致全部失败的坑）；机器需要能直连公网 `speech.platform.bing.com`。
-- 未做 403 校时重试（旧 Python 版遇 403 会校时再试）；本机时钟偏差过大时令牌会被拒，表现为「本地 edge 语音合成失败：被服务拒绝（403）」，需手动校时。
+- 现役旧 Python 已无 403 校时重试，C++ 同口径；本机时钟偏差过大时令牌会被拒，表现为「本地 edge 语音合成失败：被服务拒绝（403）」，需手动校时。
 - 单次合成看门狗 12 秒、最多重试 2 次 + 1 次默认音色回落（累计最多 6 次尝试）；长文本按 4096 字节切分逐片连接，片数多时耗时线性增加。
-- 音色列表为内置静态 36 项（与旧 Python `VOICE_OPTIONS` 同表），未在线拉取；未知音色按默认音色处理。
+- 音色列表内置 36 项兜底，M4-T77 起后台刷新微软在线音色表（TTL 6h），所选音色被下架时改用默认音色并给出中文提示。
 
 ## 约束
 

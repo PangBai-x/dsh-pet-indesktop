@@ -736,8 +736,9 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             {makeCard(QStringLiteral("显示"), displayHost),
              makeCard(QStringLiteral("动画与移动"), animHost),
              makeCard(QStringLiteral("拖拽与弹射"), dragHost),
-             makeCard(QStringLiteral("边缘探头"), probeHost),
-             makeCard(QStringLiteral("多开碰撞"), collisionHost)}));
+             makeCard(QStringLiteral("边缘探头"), probeHost)}));
+    // M4-T77：多开碰撞 7 键在单宠 C++ 拓扑下无执行面，设置页不再摆出这组假开关；
+    // 控件与 Config::collision 仍保留，配置导入/导出与旧版一一对应。
     }
 
     // ════ 互动：点击与音效 + 自言自语（含配图）+ 全局快捷键 ════
