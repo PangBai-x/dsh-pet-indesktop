@@ -105,6 +105,8 @@ private:
     void showChatWindow(bool syncHistory);
     void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
                     bool fromQuickChat = false);
+    /// D97：停止气泡级朗读并复位按钮高亮。
+    void stopBubbleSpeak();
     void onChatReadAloud();
     void onChatStopRead();
     void updateReadingState();
@@ -305,6 +307,9 @@ private:
     bool m_replyFromVision = false;
     /// 当前轮回复来自快捷对话气泡（M4-T77）：与主聊天窗视图完全隔离，不串流不强切会话。
     bool m_replyFromQuickChat = false;
+    QString m_bubbleSpeakText;      ///< D97：当前正在朗读的气泡原文（空 = 未在气泡朗读）
+    QTimer m_bubbleSpeakWatch;      ///< 400ms 双拍空闲检测，念完自动复位 🔊 图标
+    int m_bubbleSpeakIdleTicks = 0;
     /// 4.4.95：进行中的历史拉取目标入口（返回时与会话比对，用户切走了就丢弃）。
     QString m_pendingHistoryEntry;
     /// M4-T39：进行中的历史拉取会话键（投影行 = sessionId，占位行 = entry）。

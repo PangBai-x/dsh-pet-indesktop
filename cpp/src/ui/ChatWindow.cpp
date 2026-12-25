@@ -631,9 +631,47 @@ void ChatWindow::addRow(SessionView &view, QWidget *row) {
     QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
 }
 
+QWidget *ChatWindow::makeBubbleActions(QWidget *parent, const QString &rawText,
+                                       bool userSide) {
+    auto *actions = new QWidget(parent);
+    actions->setObjectName(QStringLiteral("message-tools"));
+    auto *layout = new QHBoxLayout(actions);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    auto *copyBtn = new QPushButton(QStringLiteral("复制"), actions);
+    copyBtn->setObjectName(QStringLiteral("message-copy-button"));
+    copyBtn->setFlat(true);
+    copyBtn->setToolTip(QStringLiteral("复制原文（Markdown）"));
+    copyBtn->setProperty("bubbleText", rawText);
+    connect(copyBtn, &QPushButton::clicked, this, [this]() {
+        if (auto *btn = qobject_cast<QPushButton *>(sender())) {
+            if (QClipboard *clipboard = QGuiApplication::clipboard())
+                clipboard->setText(btn->property("bubbleText").toString());
+        }
+    });
+    layout->addWidget(copyBtn);
+    if (!userSide) {
+        auto *speakBtn = new QPushButton(QStringLiteral("朗读"), actions);
+        speakBtn->setObjectName(QStringLiteral("message-speak-button"));
+        speakBtn->setFlat(true);
+        speakBtn->setCheckable(true);
+        speakBtn->setVisible(m_speakAvailable);
+        speakBtn->setToolTip(QStringLiteral("朗读这条回复，再点停止"));
+        speakBtn->setProperty("bubbleText", rawText);
+        connect(speakBtn, &QPushButton::clicked, this, [this]() {
+            if (auto *btn = qobject_cast<QPushButton *>(sender()))
+                emit bubbleSpeakToggled(btn->property("bubbleText").toString());
+        });
+        layout->addWidget(speakBtn);
+        m_bubbleSpeakButtons.append(speakBtn);
+    }
+    layout->addStretch(1);
+    return actions;
+}
+
 QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
-                                   const QString &escapedBody, const QString &transcriptRow,
-                                   bool userSide) {
+                                   const QString &escapedBody, const QString &rawText,
+                                   const QString &transcriptRow, bool userSide) {
     auto *column = new QWidget(view.host);
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -659,6 +697,8 @@ QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
     }
     bubble->setProperty("transcriptRow", transcriptRow);
     layout->addWidget(bubble);
+    if (!rawText.isEmpty())
+        layout->addWidget(makeBubbleActions(column, rawText, userSide));
     auto *row = new QWidget(view.host);
     auto *rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
@@ -670,9 +710,9 @@ QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
 }
 
 void ChatWindow::addBubble(SessionView &view, const QString &metaText,
-                           const QString &escapedBody, const QString &transcriptRow,
-                           bool userSide) {
-    addRow(view, makeBubbleRow(view, metaText, escapedBody, transcriptRow, userSide));
+                           const QString &escapedBody, const QString &rawText,
+                           const QString &transcriptRow, bool userSide) {
+    addRow(view, makeBubbleRow(view, metaText, escapedBody, rawText, transcriptRow, userSide));
 }
 
 void ChatWindow::showEvent(QShowEvent *event) {
@@ -880,7 +920,7 @@ void ChatWindow::appendUserMessage(const QString &text) {
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
     m_streamingText.clear();
-    addBubble(sessionView(m_activeKey), QString(), bubbleBodyHtml(text),
+    addBubble(sessionView(m_activeKey), QString(), bubbleBodyHtml(text), text,
               QStringLiteral("你：") + text, true);
 }
 
@@ -891,7 +931,7 @@ void ChatWindow::appendAssistantMessage(const QString &text) {
     m_lastAssistantText = text;
     updateReadButtons();
     // 转写行固定「鲸鱼娘：」前缀（测试契约与旧版口径一致）；气泡署名用角色名。
-    addBubble(sessionView(m_activeKey), m_theme.displayName, assistantBodyHtml(text),
+    addBubble(sessionView(m_activeKey), m_theme.displayName, assistantBodyHtml(text), text,
               QStringLiteral("鲸鱼娘：") + text, false);
 }
 
@@ -963,9 +1003,9 @@ void ChatWindow::prependHistory(const QString &entry, const QList<dsh::HistoryRo
     int inserted = 0;
     for (const dsh::HistoryRow &row : rows) {
         QWidget *rowWidget = row.role == QLatin1String("user")
-            ? makeBubbleRow(view, QString(), bubbleBodyHtml(row.text),
+            ? makeBubbleRow(view, QString(), bubbleBodyHtml(row.text), row.text,
                             QStringLiteral("你：") + row.text, true)
-            : makeBubbleRow(view, m_theme.displayName, assistantBodyHtml(row.text),
+            : makeBubbleRow(view, m_theme.displayName, assistantBodyHtml(row.text), row.text,
                             QStringLiteral("鲸鱼娘：") + row.text, false);
         view.layout->insertWidget(insertAt + inserted, rowWidget);
         ++inserted;
@@ -1030,6 +1070,10 @@ void ChatWindow::beginAssistantReply() {
     m_streamingBubble->setText(QStringLiteral("…"));
     m_streamingBubble->setProperty("transcriptRow", QStringLiteral("鲸鱼娘："));
     layout->addWidget(m_streamingBubble);
+    // D97：流式期间动作行隐藏，回合结束后亮出复制/朗读（同旧版 MessageBubble.tools）。
+    m_streamingActions = makeBubbleActions(column, QString(), false);
+    m_streamingActions->hide();
+    layout->addWidget(m_streamingActions);
     auto *row = new QWidget(view.host);
     auto *rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
@@ -1076,7 +1120,45 @@ void ChatWindow::appendNotice(const QString &text) {
     appendNoticeWithColor(text, QStringLiteral("#6e7781"));
 }
 
+void ChatWindow::setSpeakAvailable(bool available) {
+    m_speakAvailable = available;
+    for (const QPointer<QPushButton> &btn : m_bubbleSpeakButtons) {
+        if (btn != nullptr)
+            btn->setVisible(available);
+    }
+}
+
+void ChatWindow::setSpeakingBubbleText(const QString &text) {
+    m_speakingBubbleText = text;
+    for (const QPointer<QPushButton> &btn : m_bubbleSpeakButtons) {
+        if (btn == nullptr)
+            continue;
+        const bool active = !text.isEmpty() &&
+                            btn->property("bubbleText").toString() == text;
+        btn->setChecked(active);
+        btn->setText(active ? QStringLiteral("停止朗读") : QStringLiteral("朗读"));
+    }
+}
+
 void ChatWindow::finishAssistantReply(const QString &reason) {
+    if (m_streamingActions != nullptr) {
+        const QString full = m_streamingText.trimmed();
+        m_streamingActions->setProperty("bubbleText", full);
+        if (QPushButton *speakBtn =
+                m_streamingActions->findChild<QPushButton *>(
+                    QStringLiteral("message-speak-button"))) {
+            speakBtn->setProperty("bubbleText", full);
+            speakBtn->setVisible(m_speakAvailable);
+            m_bubbleSpeakButtons.append(speakBtn);
+        }
+        if (QPushButton *copyBtn =
+                m_streamingActions->findChild<QPushButton *>(
+                    QStringLiteral("message-copy-button"))) {
+            copyBtn->setProperty("bubbleText", full);
+        }
+        m_streamingActions->setVisible(!full.isEmpty());
+        m_streamingActions = nullptr;
+    }
     updateReadButtons();  // 流式结束：按最终 lastAssistantText 刷新「朗读」可用性
     if (m_streamingMeta != nullptr)
         m_streamingMeta->setText(m_theme.displayName);
@@ -1100,7 +1182,9 @@ void ChatWindow::finishAssistantReply(const QString &reason) {
 void ChatWindow::showError(const QString &message) {
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
+    m_streamingActions = nullptr;
     m_streamingText.clear();
+    setSpeakingBubbleText(QString());
     appendNoticeWithColor(QStringLiteral("⚠ ").append(message), QStringLiteral("#cf222e"));
     m_status->setText(QStringLiteral("出错"));
     if (m_retryButton != nullptr)

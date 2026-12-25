@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFrame>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QCheckBox>
 #include <QAction>
@@ -379,6 +380,9 @@ private slots:
     void dshHistorySwitchCancelsStaleResponse();
     void alertBubbleDeliveryAndTaggedNotifications();
     void dshTokenKeyringMigrationAndLegacyImport();
+    void selectionOverlayRemembersLastSelection();
+    void chatBubbleCopyAndSpeakActions();
+    void edgeVoiceListDeprecation();
 };
 
 void TestCore::initTestCase() {
@@ -1617,6 +1621,7 @@ void TestCore::chatWindowStreamsAndDisplays() {
 }
 
 void TestCore::selectionOverlayUsabilityAndActions() {
+    pet::SelectionOverlay::clearSelectionMemory();
     QImage frame(800, 600, QImage::Format_RGB32);
     frame.fill(QColor(30, 60, 90));
     auto *overlay = new pet::SelectionOverlay(frame);  // offscreen 平台可直接测交互
@@ -8611,6 +8616,10 @@ void TestCore::alertBubbleDeliveryAndTaggedNotifications() {
     pet::PetWindow window(assets);
     window.applyConfig(pet::Config::defaults());
     QVERIFY(window.showBubbleNotice(QStringLiteral("交付确认"), false, 2000));
+    window.setBubbleSuppressed(true);
+    QVERIFY(!window.showBubbleNotice(QStringLiteral("设置页抑制期"), false, 2000));
+    window.setBubbleSuppressed(false);
+    QVERIFY(window.showBubbleNotice(QStringLiteral("恢复后"), false, 2000));
     window.setSuspended(true);
     QVERIFY(!window.showBubbleNotice(QStringLiteral("关闭态不弹孤儿气泡"), false, 2000));
     window.setSuspended(false);
@@ -8663,6 +8672,92 @@ void TestCore::dshTokenKeyringMigrationAndLegacyImport() {
     QVERIFY(reread.load());
     QCOMPARE(reread.config().dshToken, QStringLiteral("new-token"));
     pet::secret::removeSecret(pet::secret::dshTokenRef());
+}
+
+void TestCore::selectionOverlayRemembersLastSelection() {
+    pet::SelectionOverlay::clearSelectionMemory();
+    QImage frame(800, 600, QImage::Format_RGB32);
+    frame.fill(QColor(30, 60, 90));
+    const QRect expected(10, 10, 190, 140);
+
+    auto *first = new pet::SelectionOverlay(frame);
+    first->setGeometry(0, 0, 800, 600);
+    QTest::mousePress(first, Qt::LeftButton, Qt::NoModifier, QPoint(10, 10));
+    QTest::mouseMove(first, QPoint(200, 150));
+    QTest::mouseRelease(first, Qt::LeftButton, Qt::NoModifier, QPoint(200, 150));
+    QTest::keyClick(first, Qt::Key_Return);
+    QCOMPARE(first->selection(), expected);
+
+    // 下次打开预选上次确认过的选区，动作条直接待命（不用再拖一次）。
+    pet::SelectionOverlay second(frame);
+    second.setGeometry(0, 0, 800, 600);
+    QCOMPARE(second.selection(), expected);
+    QWidget *bar = second.findChild<QWidget *>(QStringLiteral("screen-capture-action-bar"));
+    QVERIFY(bar != nullptr);
+    QVERIFY(bar->isVisibleTo(&second));
+
+    // 拖拽但点「取消」不更新记忆（旧版 _confirm_with：用过的才配当默认值）。
+    QTest::mousePress(&second, Qt::LeftButton, Qt::NoModifier, QPoint(50, 50));
+    QTest::mouseMove(&second, QPoint(120, 120));
+    QTest::mouseRelease(&second, Qt::LeftButton, Qt::NoModifier, QPoint(120, 120));
+    QTest::keyClick(&second, Qt::Key_Escape);
+    pet::SelectionOverlay third(frame);
+    third.setGeometry(0, 0, 800, 600);
+    QCOMPARE(third.selection(), expected);
+    pet::SelectionOverlay::clearSelectionMemory();
+    first->close();
+    first->deleteLater();
+}
+
+void TestCore::chatBubbleCopyAndSpeakActions() {
+    pet::ChatWindow chat(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+    chat.setSpeakAvailable(true);
+    chat.appendAssistantMessage(QStringLiteral("第一条 **回复**"));
+    chat.appendAssistantMessage(QStringLiteral("第二条回复"));
+    QSignalSpy speakSpy(&chat, &pet::ChatWindow::bubbleSpeakToggled);
+    const QList<QPushButton *> speakBtns =
+        chat.findChildren<QPushButton *>(QStringLiteral("message-speak-button"));
+    const QList<QPushButton *> copyBtns =
+        chat.findChildren<QPushButton *>(QStringLiteral("message-copy-button"));
+    QCOMPARE(speakBtns.size(), 2);
+    QCOMPARE(copyBtns.size(), 2);
+    QVERIFY(speakBtns.at(0)->isVisibleTo(&chat));
+    QTest::mouseClick(speakBtns.at(0), Qt::LeftButton);
+    QCOMPARE(speakSpy.count(), 1);
+    QCOMPARE(speakSpy.at(0).at(0).toString(), QStringLiteral("第一条 **回复**"));
+    chat.setSpeakingBubbleText(QStringLiteral("第一条 **回复**"));
+    QCOMPARE(speakBtns.at(0)->text(), QStringLiteral("停止朗读"));
+    QVERIFY(speakBtns.at(0)->isChecked());
+    QCOMPARE(speakBtns.at(1)->text(), QStringLiteral("朗读"));
+    chat.setSpeakingBubbleText(QString());
+    QCOMPARE(speakBtns.at(0)->text(), QStringLiteral("朗读"));
+    if (QClipboard *clipboard = QGuiApplication::clipboard()) {
+        QTest::mouseClick(copyBtns.at(0), Qt::LeftButton);
+        QCOMPARE(clipboard->text(), QStringLiteral("第一条 **回复**"));
+    }
+}
+
+void TestCore::edgeVoiceListDeprecation() {
+    QString note;
+    QCOMPARE(pet::EdgeTts::resolveDeprecatedVoice(
+                 QStringLiteral("zh-CN-DeprecatedNeural"),
+                 {QStringLiteral("zh-CN-XiaoxiaoNeural")}, &note),
+             pet::EdgeTts::defaultVoice());
+    QVERIFY(note.contains(QStringLiteral("下架")));
+    QCOMPARE(pet::EdgeTts::resolveDeprecatedVoice(
+                 pet::EdgeTts::defaultVoice(),
+                 {QStringLiteral("zh-CN-XiaoxiaoNeural")}, &note),
+             pet::EdgeTts::defaultVoice());
+    QVERIFY(note.isEmpty());
+    QCOMPARE(pet::EdgeTts::resolveDeprecatedVoice(
+                 QStringLiteral("zh-CN-CustomNeural"), {}, &note),
+             QStringLiteral("zh-CN-CustomNeural"));
+    QVERIFY(note.isEmpty());
+    QVERIFY(pet::EdgeTts::builtinVoiceIds().contains(pet::EdgeTts::defaultVoice()));
+    pet::EdgeTts engine;
+    engine.setOnlineVoices({QStringLiteral("zh-CN-XiaoxiaoNeural"),
+                            QStringLiteral("en-US-JennyNeural")});
+    QCOMPARE(engine.onlineVoices().size(), 2);
 }
 
 QTEST_MAIN(TestCore)

@@ -3,6 +3,7 @@
 #include <QDialog>
 #include <QList>
 #include <QMap>
+#include <QPointer>
 #include <QSet>
 
 #include "core/ChatBackground.h"
@@ -154,6 +155,10 @@ public:
     QString lastAssistantText() const { return m_lastAssistantText; }
     /// 朗读状态（按钮可用性由控制器经 speakingChanged / 朗读队列驱动）。
     void setReadingState(bool reading);
+    /// D97：每条助手气泡的朗读按钮有没有语音能力；无朗读能力则不摆。
+    void setSpeakAvailable(bool available);
+    /// 高亮正在朗读的那条气泡（text 为空 = 复位所有按钮）。
+    void setSpeakingBubbleText(const QString &text);
     bool readAloudEnabled() const;
     bool stopReadEnabled() const;
 
@@ -172,6 +177,8 @@ signals:
     void interpretFilesRequested(const QStringList &paths);
     void readAloudRequested();
     void stopReadRequested();
+    /// D97：气泡级「朗读这条 / 再点停止」；控制器负责停旧念新并回写高亮。
+    void bubbleSpeakToggled(const QString &text);
     void pinToggled(bool on);
     void followToggled(bool on);
     void micToggleRequested();
@@ -210,11 +217,13 @@ private:
     void addRow(SessionView &view, QWidget *row);
     /// 组一个气泡行 widget（不加进布局、不滚动；prepend 与 addRow 共用）。
     QWidget *makeBubbleRow(SessionView &view, const QString &metaText,
-                           const QString &escapedBody, const QString &transcriptRow,
-                           bool userSide);
+                           const QString &escapedBody, const QString &rawText,
+                           const QString &transcriptRow, bool userSide);
+    /// 气泡动作行（一键复制原文 + 助手气泡的朗读这条；返回动作行供流式气泡先藏后显）。
+    QWidget *makeBubbleActions(QWidget *parent, const QString &rawText, bool userSide);
     /// 气泡行：署名（可空）+ 圆角气泡文本；transcriptRow 存「署名：正文」行。
     void addBubble(SessionView &view, const QString &metaText, const QString &escapedBody,
-                   const QString &transcriptRow, bool userSide);
+                   const QString &rawText, const QString &transcriptRow, bool userSide);
     /// M4-T16：维护「加载更早的消息」行（hasMore 时插在行区顶部）。
     void applyPaging(SessionView &view, const QString &sessionKey);
     void appendNoticeWithColor(const QString &text, const QString &color);
@@ -223,6 +232,11 @@ private:
     void scrollToBottom();
     /// composer 可用性 = 不忙且有可聊会话（M4-T39：不按入口区分，投影里任一会话都可聊）。
     void updateComposerLock();
+
+    bool m_speakAvailable = false;
+    QString m_speakingBubbleText;
+    QList<QPointer<QPushButton>> m_bubbleSpeakButtons;
+    QWidget *m_streamingActions = nullptr;
 
     QLabel *m_connLabel = nullptr;
     QLabel *m_statusDot = nullptr;

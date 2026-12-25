@@ -98,6 +98,10 @@ public:
     /// 在头顶气泡显示一条提示（语音输入/热键反馈用）；`hold=true` 暂停自动隐藏
     /// （录音/识别期间常驻，调用 `releaseBubbleHold()` 或新内容替换收尾）。
     bool showBubbleNotice(const QString &text, bool hold = false, int durationMs = 0);
+    /// 设置窗口打开期间暂停普通气泡并立即隐藏当前气泡（旧版
+    /// `window_alerts.set_bubble_suppressed`）；点击回应是唯一例外（4.4.73）。
+    void setBubbleSuppressed(bool suppressed);
+    bool bubbleSuppressed() const { return m_bubbleSuppressed; }
     /// 释放 `showBubbleNotice(..., hold=true)` 的暂停，让剩余倒计时走完。
     void releaseBubbleHold();
 
@@ -345,6 +349,7 @@ private:
     bool m_audioDuck = false;
     bool m_streamCaptureMode = false;
     bool m_suspended = false;
+    bool m_bubbleSuppressed = false;
     bool m_dragMoved = false;
     /// 锁定位置（M4-T23）：按下只记点击候选，不进入拖动；松手走点击回应。
     bool m_clickOnlyPress = false;

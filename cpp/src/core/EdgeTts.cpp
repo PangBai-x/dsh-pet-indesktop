@@ -7,7 +7,12 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QMap>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QNetworkProxy>
+#include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSaveFile>
 #include <QTimer>
@@ -470,6 +475,80 @@ QString EdgeTts::defaultEndpoint() {
                           "edge/v1?TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4");
 }
 
+QString voiceLabel(const QString &id) {
+    for (const auto &item : EdgeTts::voiceOptions()) {
+        if (item.first == id)
+            return item.second;
+    }
+    return id;
+}
+
+QStringList EdgeTts::builtinVoiceIds() {
+    QStringList ids;
+    for (const auto &item : voiceOptions())
+        ids.append(item.first);
+    return ids;
+}
+
+QString EdgeTts::resolveDeprecatedVoice(const QString &voice,
+                                        const QStringList &onlineVoices, QString *note) {
+    if (note != nullptr)
+        note->clear();
+    if (onlineVoices.isEmpty())
+        return voice;
+    const QString normalized = normalizeVoice(voice);
+    if (normalized.isEmpty() || onlineVoices.contains(normalized))
+        return normalized;
+    if (note != nullptr) {
+        *note = QStringLiteral("音色「%1」已不在微软在线音色表里（多半被下架了），"
+                               "本次改用默认音色「%2」；可在设置里换一个可用的。")
+                    .arg(normalized, voiceLabel(defaultVoice()));
+    }
+    return defaultVoice();
+}
+
+void EdgeTts::setOnlineVoices(const QStringList &voices) {
+    m_onlineVoices.clear();
+    for (const QString &v : voices) {
+        const QString id = v.trimmed();
+        if (!id.isEmpty() && !m_onlineVoices.contains(id))
+            m_onlineVoices.append(id);
+    }
+    m_onlineVoicesFetchedAt = QDateTime::currentSecsSinceEpoch();
+}
+
+void EdgeTts::refreshVoiceList() {
+    constexpr qint64 kVoiceListTtlSec = 6 * 3600;  // 旧版 VOICE_LIST_TTL_S
+    if (!m_onlineVoices.isEmpty() &&
+        QDateTime::currentSecsSinceEpoch() - m_onlineVoicesFetchedAt < kVoiceListTtlSec)
+        return;
+    if (m_voiceListNam == nullptr) {
+        m_voiceListNam = new QNetworkAccessManager(this);
+        m_voiceListNam->setTransferTimeout(10000);
+    }
+    const QString url = QStringLiteral(
+        "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list"
+        "?trustedclienttoken=%1").arg(QLatin1String(kTrustedClientToken));
+    QNetworkRequest req{QUrl(url)};
+    req.setRawHeader("Origin", kOrigin);
+    req.setRawHeader("User-Agent", kUserAgent);
+    QNetworkReply *reply = m_voiceListNam->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError)
+            return;  // 拉不到不是错误，沿用内置/旧表
+        const QJsonArray array = QJsonDocument::fromJson(reply->readAll()).array();
+        QStringList ids;
+        for (const QJsonValue &v : array) {
+            const QString id = v.toObject().value(QStringLiteral("ShortName")).toString().trimmed();
+            if (!id.isEmpty())
+                ids.append(id);
+        }
+        if (!ids.isEmpty())
+            setOnlineVoices(ids);
+    });
+}
+
 bool EdgeTts::synthesize(const QString &text, const QString &cacheDir) {
     if (m_phase != Phase::Idle)
         return false;
@@ -482,7 +561,12 @@ bool EdgeTts::synthesize(const QString &text, const QString &cacheDir) {
 
     ++m_generation;
     m_active = m_options;
-    m_active.voice = normalizeVoice(m_active.voice);
+    m_lastVoiceNote.clear();
+    m_active.voice = resolveDeprecatedVoice(normalizeVoice(m_active.voice),
+                                            m_onlineVoices, &m_lastVoiceNote);
+    if (!m_lastVoiceNote.isEmpty())
+        qWarning().noquote() << m_lastVoiceNote;
+    refreshVoiceList();
     m_text = trimmed;
     m_cacheDir = cacheDir;
     m_chunks = splitForSsml(trimmed);

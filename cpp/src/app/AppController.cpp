@@ -785,6 +785,40 @@ bool AppController::start() {
     });
     m_replyReader->setIdle([this]() { return m_voice != nullptr && !m_voice->isBusy(); });
     m_replyReader->setEnabled([this]() { return m_config.config().chatReplyVoiceEnabled; });
+    // D97：每条助手气泡的「朗读这条 / 再点停止」与一键复制原文。
+    m_chat->setSpeakAvailable(true);
+    connect(m_chat, &ChatWindow::bubbleSpeakToggled, this, [this](const QString &text) {
+        if (text.isEmpty())
+            return;
+        if (m_bubbleSpeakText == text) {
+            stopBubbleSpeak();  // 同一条再点 = 停止
+            return;
+        }
+        stopBubbleSpeak();  // 换一条 = 先停旧的，再念新的
+        const QString entry = m_chat->activeEntry();
+        const QString sessionId =
+            m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
+        m_bubbleSpeakText = text;
+        m_bubbleSpeakIdleTicks = 0;
+        m_chat->setSpeakingBubbleText(text);
+        if (m_replyReader != nullptr)
+            m_replyReader->speakNow(text, sessionId, entry);
+        m_bubbleSpeakWatch.start();
+    });
+    m_bubbleSpeakWatch.setInterval(400);
+    connect(&m_bubbleSpeakWatch, &QTimer::timeout, this, [this]() {
+        if (m_bubbleSpeakText.isEmpty() || m_replyReader == nullptr ||
+            m_voice == nullptr) {
+            m_bubbleSpeakWatch.stop();
+            return;
+        }
+        if (m_replyReader->pending() == 0 && !m_voice->isBusy()) {
+            if (++m_bubbleSpeakIdleTicks >= 2)
+                stopBubbleSpeak();
+        } else {
+            m_bubbleSpeakIdleTicks = 0;
+        }
+    });
     connect(m_voice, &VoiceChannel::speakingChanged, m_window, &PetWindow::setAudioDuck);
     connect(m_voice, &VoiceChannel::speakingChanged, this, [this](bool speaking) {
         if (speaking || !m_edgePreviewTemporary)
@@ -1595,6 +1629,8 @@ void AppController::openSettings() {
                                     m_config.config(), m_paths.dataDir);
     m_settings->setConfigFilePath(m_config.filePath());
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
+    if (m_window != nullptr)
+        m_window->setBubbleSuppressed(true);  // 设置窗开着时暂停普通气泡（M4-T77）
     connect(m_settings, &SettingsDialog::settingsApplied, this, &AppController::applySettings);
     connect(m_settings, &SettingsDialog::dshBridgeToggleRequested, this,
             &AppController::onDshBridgeToggle);
@@ -1666,7 +1702,12 @@ void AppController::openSettings() {
         showBubbleFor(QStringLiteral("角色包已安装或已选择，重启鲸鱼娘后生效～"), 3600);
     });
     syncUpdatePageFromPendingRelease();
-    connect(m_settings, &QObject::destroyed, this, [this]() { m_settings = nullptr; });
+    connect(m_settings, &QObject::destroyed, this, [this]() {
+        m_settings = nullptr;
+        if (m_window != nullptr)
+            m_window->setBubbleSuppressed(false);
+        pumpAlerts();  // 抑制解除后恢复粘滞/排队提醒（旧版 restore_after_suppression）
+    });
     m_settings->show();
     m_settings->raise();
     m_settings->activateWindow();
@@ -1788,6 +1829,18 @@ void AppController::showChatWindow(bool syncHistory) {
         // 4.4.95：侧栏 = DSH 会话投影（真实存在的会话才列出来）。
         m_dsh->fetchPetOverview();
     }
+}
+
+void AppController::stopBubbleSpeak() {
+    m_bubbleSpeakWatch.stop();
+    m_bubbleSpeakIdleTicks = 0;
+    m_bubbleSpeakText.clear();
+    if (m_replyReader != nullptr)
+        m_replyReader->stop();
+    if (m_voice != nullptr)
+        m_voice->stop();
+    if (m_chat != nullptr)
+        m_chat->setSpeakingBubbleText(QString());
 }
 
 void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,

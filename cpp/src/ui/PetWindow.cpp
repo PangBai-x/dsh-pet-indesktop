@@ -1409,8 +1409,8 @@ SpeechBubble *PetWindow::bubble() {
 }
 
 bool PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs) {
-    // 桌宠已关闭/挂起时不弹孤儿气泡（M4-T72；关闭走 setSuspended(true)）。
-    if (m_suspended)
+    // 桌宠已关闭/挂起时不弹孤儿气泡（M4-T72）；设置页打开期间暂停普通气泡（M4-T77）。
+    if (m_suspended || m_bubbleSuppressed)
         return false;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty())
@@ -1422,6 +1422,12 @@ bool PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs)
     if (hold)
         speech->holdAutoHide();
     return true;
+}
+
+void PetWindow::setBubbleSuppressed(bool suppressed) {
+    m_bubbleSuppressed = suppressed;
+    if (suppressed && m_bubble != nullptr && m_bubble->isVisible())
+        m_bubble->hide();
 }
 
 void PetWindow::releaseBubbleHold() {
@@ -1526,7 +1532,8 @@ bool PetWindow::maybeShowSelfTalkImage(int durationMs) {
 void PetWindow::onSelfTalkTimeout() {
     bool displayed = false;
     const bool blocked = m_dragging || m_mode == Mode::Click || m_mode == Mode::Drag ||
-                         m_mode == Mode::Thrown || m_clickReactionActive;
+                         m_mode == Mode::Thrown || m_clickReactionActive ||
+                         m_bubbleSuppressed;
     if (m_cfg.selfTalkEnabled && isVisible() && !blocked) {
         const int durationMs = qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
         // 掷骰配图（二选一）：出图就不出文本（旧 pick_self_talk_choice 口径）。

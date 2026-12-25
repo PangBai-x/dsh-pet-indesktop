@@ -2,6 +2,7 @@
 
 #include <QImage>
 #include <QRect>
+#include <QSize>
 #include <QWidget>
 
 class QPushButton;
@@ -43,6 +44,9 @@ public:
     static constexpr int kMinSelectionSide = 8;  // 旧版 MIN_SELECTION_SIDE
     static constexpr int kDimAlpha = 80;         // 旧版 DIM_ALPHA
 
+    /// 清空进程内「上次选区记忆」（按屏幕逻辑尺寸分槽；测试/重置用）。
+    static void clearSelectionMemory();
+
 signals:
     /// 动作条点击 / Enter（默认提取文字）。`selection` 为组件逻辑坐标。
     void actionTriggered(pet::SelectionOverlay::Action action, const QRect &selection);
@@ -59,6 +63,7 @@ protected:
 private:
     void buildActionBar();
     void positionActionBar();
+    void confirmAction(Action action);
     QRectF selectionPhysicalRect() const;
 
     QImage m_frame;        // 冻结帧（物理像素，dpr 随图携带）

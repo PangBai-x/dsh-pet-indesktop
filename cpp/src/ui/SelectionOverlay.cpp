@@ -4,11 +4,12 @@
 // 与旧版的差异：动作条图标不搬（旧版走 context_menus.icons，C++ 无对应模块）。
 // 「翻译」动作（M4-T20 补齐）：引擎在 core/TranslateService.h；没配好翻译服务时
 // 按钮置灰并写原因 tooltip（旧版盲审 m10 口径）。
-// 选区记忆（SelectionMemory 按 screen 尺寸分槽复用上次选区）不移植——旧版
-// 依赖多屏枚举与会话生命周期，C++ 首轮先做单屏最小闭环。
+// 选区记忆（M4-T77）：按屏幕逻辑尺寸分槽记住最近一次**确认使用**的选区，
+// 下次打开覆盖层直接预选并亮出动作条（对齐旧版 SelectionMemory）。
 #include "ui/SelectionOverlay.h"
 
 #include <QGuiApplication>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -32,6 +33,13 @@ QRect normalizedSelection(int x1, int y1, int x2, int y2) {
     return QRect(left, top, qAbs(x2 - x1), qAbs(y2 - y1));
 }
 
+/// 进程内共享的选区记忆：键 = 屏幕逻辑宽高（对齐旧版 SelectionMemory 的
+/// (width, height) 分槽口径；换分辨率后旧坐标越界自动作废，不偷偷挪进屏内）。
+QHash<QSize, QRect> &selectionMemory() {
+    static QHash<QSize, QRect> memory;
+    return memory;
+}
+
 /// 动作条 pill 视觉令牌（旧版同款：浅底深字、圆角 8）。
 const char *kActionBarStyle =
     "#screen-capture-action-bar { background: rgba(250, 250, 252, 245);"
@@ -53,6 +61,31 @@ SelectionOverlay::SelectionOverlay(const QImage &freezeFrame, QWidget *parent)
     if (screen != nullptr)
         setGeometry(screen->geometry());
     buildActionBar();
+    // 预选上次用过的那块（同尺寸屏幕才命中；命中即待选状态，动作条直接摆出来）。
+    if (screen != nullptr) {
+        const QRect remembered = selectionMemory().value(screen->size());
+        if (remembered.width() >= kMinSelectionSide &&
+            remembered.height() >= kMinSelectionSide && rect().contains(remembered)) {
+            m_selection = remembered;
+            positionActionBar();
+            m_actionBar->show();
+            m_actionBar->raise();
+        }
+    }
+}
+
+void SelectionOverlay::clearSelectionMemory() {
+    selectionMemory().clear();
+}
+
+void SelectionOverlay::confirmAction(Action action) {
+    if (!selectionUsable())
+        return;
+    // 用过的才配当默认值（旧版 _confirm_with：仅确认动作时记忆，取消不记）。
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        selectionMemory().insert(screen->size(), m_selection);
+    emit actionTriggered(action, m_selection);
+    close();
 }
 
 void SelectionOverlay::buildActionBar() {
@@ -77,12 +110,8 @@ void SelectionOverlay::buildActionBar() {
         button->setObjectName(QString::fromLatin1(name));
         button->setCursor(Qt::PointingHandCursor);
         button->setFlat(true);
-        connect(button, &QPushButton::clicked, this, [this, action]() {
-            if (!selectionUsable())
-                return;  // 没框住东西时动作条不会出现，防守 Enter 之外的路径
-            emit actionTriggered(action, m_selection);
-            close();  // WA_DeleteOnClose：动作已带选区交给调用方
-        });
+        connect(button, &QPushButton::clicked, this,
+                [this, action]() { confirmAction(action); });
         layout->addWidget(button);
         *slot = button;
     }
@@ -234,8 +263,7 @@ void SelectionOverlay::keyPressEvent(QKeyEvent *event) {
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
         && selectionUsable()) {
         // Enter = 默认动作（提取文字，旧版口径）；没框住东西时 Enter 无效。
-        emit actionTriggered(Action::Ocr, m_selection);
-        close();
+        confirmAction(Action::Ocr);
         return;
     }
     QWidget::keyPressEvent(event);

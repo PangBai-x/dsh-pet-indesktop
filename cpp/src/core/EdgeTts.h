@@ -8,6 +8,7 @@
 #include <QString>
 #include <QStringList>
 
+class QNetworkAccessManager;
 class QTimer;
 class QWebSocket;
 
@@ -76,6 +77,18 @@ public:
     static QString defaultVoice();
     /// 内置音色表（id, 中文标签），与旧 Python `pet/tts/edge.py` 的 VOICE_OPTIONS 同口径。
     static QList<QPair<QString, QString>> voiceOptions();
+    static QStringList builtinVoiceIds();
+    /// 在线音色表下架校验（M4-T77，旧版 edge.py::preflight）：拿到在线表后若请求音色
+    /// 已不在表内，返回默认音色并给出中文说明；无在线表时不误判（保留内置表口径）。
+    static QString resolveDeprecatedVoice(const QString &voice,
+                                          const QStringList &onlineVoices,
+                                          QString *note = nullptr);
+    /// 注入/读取在线音色表（异步刷新结果与单测入口）。
+    void setOnlineVoices(const QStringList &voices);
+    QStringList onlineVoices() const { return m_onlineVoices; }
+    QString lastVoiceNote() const { return m_lastVoiceNote; }
+    /// 后台刷新微软在线音色表（TTL 6h；失败静默沿用内置表，不阻塞合成）。
+    void refreshVoiceList();
     static QString normalizeVoice(const QString &voice);
     static QString rateArg(int rate);
     static QString pitchArg(int pitch);
@@ -143,6 +156,10 @@ private:
     int m_retryDelayMs = 1500;
     QString m_lastError;
     QString m_lastCategory;
+    QStringList m_onlineVoices;
+    qint64 m_onlineVoicesFetchedAt = 0;
+    QNetworkAccessManager *m_voiceListNam = nullptr;
+    QString m_lastVoiceNote;
 };
 
 }  // namespace pet
