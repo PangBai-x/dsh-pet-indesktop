@@ -3,12 +3,16 @@
 
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QTimer>
 #include <QScreen>
 #include <QVBoxLayout>
 
@@ -229,6 +233,26 @@ void QuickChatBubble::paintEvent(QPaintEvent *event) {
         painter.drawRoundedRect(card, 14.0, 14.0);
     }
     QFrame::paintEvent(event);
+}
+
+bool QuickChatBubble::event(QEvent *event) {
+    // 旧版 quick_chat._close_if_still_inactive：焦点切走后下一轮确认确实不是活跃窗再收起，
+    // 避免 Cocoa 首次 show/activate 的过渡性 WindowDeactivate 误关空白窗。
+    if (event->type() == QEvent::WindowDeactivate && isVisible()) {
+        QTimer::singleShot(0, this, [this]() {
+            if (isVisible() && QApplication::activeWindow() != this)
+                close();
+        });
+    }
+    return QWidget::event(event);
+}
+
+void QuickChatBubble::closeEvent(QCloseEvent *event) {
+    if (m_busy) {
+        emit stopRequested();  // 关窗即停当前请求（旧版 closeEvent）
+        setBusy(false);
+    }
+    QWidget::closeEvent(event);
 }
 
 void QuickChatBubble::keyPressEvent(QKeyEvent *event) {

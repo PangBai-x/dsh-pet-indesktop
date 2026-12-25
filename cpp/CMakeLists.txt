@@ -136,6 +136,8 @@ add_library(pet_cpp_core STATIC
     src/core/DshProtocol.h
     src/core/DshClient.cpp
     src/core/DshClient.h
+    src/core/ChatHistoryCache.cpp
+    src/core/ChatHistoryCache.h
     src/core/FileInterpret.cpp
     src/core/FileInterpret.h
     src/core/SpeechText.cpp

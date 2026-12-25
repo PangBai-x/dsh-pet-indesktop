@@ -115,7 +115,8 @@ QByteArray scalePcm16(const QByteArray &pcm, int volumePercent) {
     return out;
 }
 
-/// 进程级单路 waveOut（GUI 线程调用；同一时刻只播一声，新声顶掉旧声）。
+/// 进程级 4 路 waveOut 池（GUI 线程调用；轮转分配槽位，连点/鸭子 press+release
+/// 可叠音而不互相 reset 顶掉，对齐旧版 sound_winmm 的多路池）。
 struct WaveOutState {
     HWAVEOUT device = nullptr;
     WAVEHDR header{};
@@ -142,14 +143,22 @@ struct WaveOutState {
     }
 };
 
-WaveOutState &waveState() {
-    static WaveOutState state;
-    return state;
-}
-
-struct WaveOutCleanup {
-    ~WaveOutCleanup() { waveState().close(); }
+struct WaveOutPool {
+    static constexpr int kEntries = 4;
+    WaveOutState entries[kEntries];  // 不能用 slots：Qt 的 slots 宏会吃掉标识符
+    int next = 0;
+    WaveOutState &nextSlot() { return entries[(next++) % kEntries]; }
+    void closeAll() {
+        for (WaveOutState &entry : entries)
+            entry.close();
+    }
+    ~WaveOutPool() { closeAll(); }
 };
+
+WaveOutPool &waveState() {
+    static WaveOutPool pool;
+    return pool;
+}
 
 /// 播放一段 16-bit 小端交错 PCM（采样率/声道与设备当前格式不同会重开设备）。
 bool playPcm16Win(const QByteArray &pcm, int sampleRate, int channels, int volumePercent) {
@@ -157,10 +166,7 @@ bool playPcm16Win(const QByteArray &pcm, int sampleRate, int channels, int volum
         (pcm.size() % 2) != 0)
         return false;
 
-    static WaveOutCleanup cleanup;  // 进程退出时释放设备
-    Q_UNUSED(cleanup);
-
-    WaveOutState &state = waveState();
+    WaveOutState &state = waveState().nextSlot();
     if (state.device != nullptr &&
         (state.sampleRate != sampleRate || state.channels != channels)) {
         // 切换音源（如 内置默认包 ↔ 小黄鸭包）采样格式不同：关掉旧设备重开。
@@ -261,7 +267,7 @@ bool SoundPlayer::playPcm(const QByteArray &pcm16, int sampleRate, int channels,
 
 void SoundPlayer::shutdown() {
 #ifdef Q_OS_WIN
-    waveState().close();
+    waveState().closeAll();
 #endif
 }
 

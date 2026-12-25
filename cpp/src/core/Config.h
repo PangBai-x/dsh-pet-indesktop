@@ -77,6 +77,9 @@ struct Config {
     /// 以管理员权限运行（M4-T50，旧键 run_elevated，默认关、重启生效；仅 Windows
     /// 生效：启动早期经 UAC 分流，拒绝授权则取消本次启动，D56/D57）。
     bool runElevated = false;
+    /// 用户曾开启过开机自启（旧键 autostart_wanted，仅用于启动自检提醒：
+    /// 自启注册表/登录项是否被系统或安全软件清理；系统配置仍是唯一真相）。
+    bool autostartWanted = false;
     /// 窗口置顶（旧版键 on_top，默认开；右键「桌宠控制」子菜单切换）。
     bool onTop = true;
     /// 全屏应用出现时自动隐藏桌宠（M4-T27，旧版键 auto_hide_fullscreen，默认开；

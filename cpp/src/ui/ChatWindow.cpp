@@ -373,6 +373,9 @@ ChatWindow::SessionView &ChatWindow::sessionView(const QString &entry) {
     // 底部（或刚创建），就一路追平到底；用户往上翻阅时不再打扰。
     QScrollBar *bar = scroll->verticalScrollBar();
     bar->setProperty("lastMax", 0);
+    connect(bar, &QScrollBar::valueChanged, view.host, [this, bar](int value) {
+        m_followOutput = (bar->maximum() - value) <= 24;
+    });
     connect(bar, &QScrollBar::rangeChanged, view.host,
             [bar](int, int maxV) {
                 const int lastMax = bar->property("lastMax").toInt();
@@ -431,7 +434,7 @@ void ChatWindow::switchSession(const QString &entry) {
         QListWidgetItem *item = m_sessionList->item(row);
         if (item != nullptr && item->data(Qt::UserRole).toString() == entry) {
             activateRow(row, true);
-            QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
+            QTimer::singleShot(0, this, [this]() { scrollToBottom(true); });
             return;
         }
     }
@@ -445,7 +448,7 @@ void ChatWindow::switchSession(const QString &entry) {
     m_sessionEmpty->setVisible(false);
     activateRow(m_sessionList->count() - 1, true);
     // 切会话看最新一条（旧版加载历史后 _bottom 口径）。
-    QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
+    QTimer::singleShot(0, this, [this]() { scrollToBottom(true); });
 }
 
 void ChatWindow::switchToSession(const QString &entry, const QString &sessionId) {
@@ -617,7 +620,9 @@ void ChatWindow::setProjectedSessions(const QList<ProjectedSession> &sessions,
     QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
 }
 
-void ChatWindow::scrollToBottom() {
+void ChatWindow::scrollToBottom(bool force) {
+    if (!force && !m_followOutput)
+        return;
     SessionView &view = sessionView(m_activeKey);
     QScrollArea *scroll = qobject_cast<QScrollArea *>(view.scrollHost);
     if (scroll != nullptr)
@@ -720,8 +725,8 @@ void ChatWindow::showEvent(QShowEvent *event) {
     m_input->setFocus();
     // 4.4.95：打开窗口落在最新一条（此前停在第一条）——立即 + 布局后再补一次
     //（富文本气泡高度延迟计算，rangeChanged 贴底跟随会接住后续变化）。
-    scrollToBottom();
-    QTimer::singleShot(0, this, [this]() { scrollToBottom(); });
+    scrollToBottom(true);
+    QTimer::singleShot(0, this, [this]() { scrollToBottom(true); });
 }
 
 void ChatWindow::setConnectionState(bool enabled, const QString &baseUrl, const QString &entry) {
@@ -919,6 +924,9 @@ bool ChatWindow::stopReadEnabled() const {
 void ChatWindow::appendUserMessage(const QString &text) {
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
+    m_streamingActivityToggle = nullptr;
+    m_streamingActivityPanel = nullptr;
+    m_streamingActivityLayout = nullptr;
     m_streamingText.clear();
     addBubble(sessionView(m_activeKey), QString(), bubbleBodyHtml(text), text,
               QStringLiteral("你：") + text, true);
@@ -927,6 +935,9 @@ void ChatWindow::appendUserMessage(const QString &text) {
 void ChatWindow::appendAssistantMessage(const QString &text) {
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
+    m_streamingActivityToggle = nullptr;
+    m_streamingActivityPanel = nullptr;
+    m_streamingActivityLayout = nullptr;
     m_streamingText.clear();
     m_lastAssistantText = text;
     updateReadButtons();
@@ -1059,6 +1070,26 @@ void ChatWindow::beginAssistantReply() {
     m_streamingMeta = new QLabel(m_theme.displayName + QStringLiteral(" · 正在输入"), column);
     m_streamingMeta->setObjectName(QStringLiteral("bubbleMeta"));
     layout->addWidget(m_streamingMeta);
+    // 工具过程折叠面板（M4-T77）：不往正文里插永久灰行，而是收在气泡顶部可展开。
+    m_streamingActivityToggle = new QPushButton(QStringLiteral("工具过程"), column);
+    m_streamingActivityToggle->setObjectName(QStringLiteral("bubbleActivityToggle"));
+    m_streamingActivityToggle->setCheckable(true);
+    m_streamingActivityToggle->setFlat(true);
+    m_streamingActivityToggle->hide();
+    m_streamingActivityPanel = new QWidget(column);
+    m_streamingActivityPanel->setObjectName(QStringLiteral("bubbleActivityPanel"));
+    m_streamingActivityLayout = new QVBoxLayout(m_streamingActivityPanel);
+    m_streamingActivityLayout->setContentsMargins(8, 2, 8, 2);
+    m_streamingActivityLayout->setSpacing(2);
+    m_streamingActivityPanel->hide();
+    connect(m_streamingActivityToggle, &QPushButton::toggled, this,
+            [this](bool on) {
+                if (m_streamingActivityPanel != nullptr)
+                    m_streamingActivityPanel->setVisible(on);
+            });
+    layout->addWidget(m_streamingActivityToggle);
+    layout->addWidget(m_streamingActivityPanel);
+    m_streamingActivityCount = 0;
     m_streamingBubble = new QLabel(column);
     m_streamingBubble->setObjectName(QStringLiteral("assistantBubble"));
     m_streamingBubble->setTextFormat(Qt::RichText);
@@ -1095,7 +1126,22 @@ void ChatWindow::appendAssistantDelta(const QString &text) {
 }
 
 void ChatWindow::appendActivity(const QString &label) {
-    appendNoticeWithColor(label, QStringLiteral("#6e7781"));
+    if (m_streamingActivityLayout == nullptr || m_streamingActivityToggle == nullptr) {
+        appendNoticeWithColor(label, QStringLiteral("#6e7781"));
+        return;
+    }
+    ++m_streamingActivityCount;
+    auto *line = new QLabel(label, m_streamingActivityPanel);
+    line->setObjectName(QStringLiteral("bubbleActivityLine"));
+    line->setProperty("transcriptRow", label);
+    line->setWordWrap(true);
+    line->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_streamingActivityLayout->addWidget(line);
+    m_streamingActivityToggle->setText(
+        QStringLiteral("工具过程（%1）").arg(m_streamingActivityCount));
+    m_streamingActivityToggle->show();
+    if (m_streamingActivityPanel->isVisible())
+        scrollToBottom();
 }
 
 void ChatWindow::appendNoticeWithColor(const QString &text, const QString &color) {
@@ -1141,6 +1187,9 @@ void ChatWindow::setSpeakingBubbleText(const QString &text) {
 }
 
 void ChatWindow::finishAssistantReply(const QString &reason) {
+    m_streamingActivityToggle = nullptr;
+    m_streamingActivityPanel = nullptr;
+    m_streamingActivityLayout = nullptr;
     if (m_streamingActions != nullptr) {
         const QString full = m_streamingText.trimmed();
         m_streamingActions->setProperty("bubbleText", full);
@@ -1183,6 +1232,9 @@ void ChatWindow::showError(const QString &message) {
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
     m_streamingActions = nullptr;
+    m_streamingActivityToggle = nullptr;
+    m_streamingActivityPanel = nullptr;
+    m_streamingActivityLayout = nullptr;
     m_streamingText.clear();
     setSpeakingBubbleText(QString());
     appendNoticeWithColor(QStringLiteral("⚠ ").append(message), QStringLiteral("#cf222e"));

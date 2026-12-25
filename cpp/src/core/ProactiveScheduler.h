@@ -67,6 +67,9 @@ public:
     /// 最近一次播报请求的音量（测试观察 `chimeVolume` 是否真正传到播放链）。
     int lastSpeechVolume() const { return m_lastSpeechVolume; }
     void drawDivinationNow();
+    /// 设置页「试听今天的签」（M4-T77）：按界面当前（未保存）配置重播今天那支签，
+    /// 不改已抽签号/状态（已抽过就是当天重现）。
+    void previewDivination(const Config &cfg);
     /// 点击桌宠：当天没看签时冒一行提示（一天只提示一次）；返回是否真的提示了。
     bool hintOnInteraction();
 

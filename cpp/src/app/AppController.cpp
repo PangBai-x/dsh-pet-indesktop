@@ -83,6 +83,7 @@
 #include "ui/ScreenAskDialog.h"
 #include "core/ChatBackground.h"
 #include "core/ChatSessionPins.h"
+#include "core/ChatHistoryCache.h"
 #include "core/SelfTalkVoice.h"
 #include "ui/FunImageWindow.h"
 #include "ui/NotificationPopup.h"
@@ -414,7 +415,8 @@ bool AppController::start() {
                 m_quickChat->appendDelta(text);
             return;
         }
-        m_chat->switchToSession(m_replyEntry, m_replySessionId);  // 回复写进回合所属会话
+        // 流式气泡已归属发起回合的会话视图；不再每 token 强切回回复会话，
+        // 让用户可以在流式期间切去别的会话阅读（旧版 _stream_follow_output 口径）。
         m_chat->appendAssistantDelta(text);
     });
     connect(m_dsh, &DshClient::tokenReceived, this, [this](const QString &text) {
@@ -632,6 +634,8 @@ bool AppController::start() {
                 if (!historySessionMatches(sessionId))
                     return;
                 m_chat->appendHistory(rows);
+                // 只读离线缓存（红线 6：绝不回写 DSH）：供下次冷启动/断线降级展示。
+                chathistory::save(m_paths.dataDir, sessionId, rows);
             });
     // M4-T16 翻页：最新一页的分页元数据（hasMore → 顶部「加载更早」行）。
     connect(m_dsh, &DshClient::historyMetaLoaded, this,
@@ -708,6 +712,10 @@ bool AppController::start() {
                     return;
                 m_pendingHistoryEntry = entry;
                 m_pendingHistoryKey = m_chat->activeSession();
+                // 先展示本会话离线缓存（换会话立即可见），随后 DSH 成功覆盖；真相仍在 DSH。
+                const auto cached = chathistory::load(m_paths.dataDir, sessionId);
+                if (!cached.isEmpty())
+                    m_chat->appendHistory(cached);
                 m_dsh->fetchHistory(entry);
             });
     // M4-T16 翻页：点击「加载更早的消息」→ 带 before 游标拉上一页。
@@ -722,8 +730,14 @@ bool AppController::start() {
             });
     connect(m_dsh, &DshClient::operationFailed, this,
             [this](const QString &operation, const QString &message) {
-                if (operation == QLatin1String("history"))
+                if (operation == QLatin1String("history")) {
+                    // M4-T77：冷启动/断线时按会话载入上次缓存；没有缓存才直接报错。
+                    const QList<dsh::HistoryRow> cached =
+                        chathistory::load(m_paths.dataDir, m_chat->activeSessionId());
+                    if (!cached.isEmpty())
+                        m_chat->appendHistory(cached);
                     m_chat->showOfflineFallback(message);  // M4-T16：离线兜底（展示上次对话）
+                }
                 else if (operation != QLatin1String("resolve"))
                     qWarning().noquote() << "DSH 操作失败：" << operation << message;
             });
@@ -1123,6 +1137,13 @@ bool AppController::start() {
     connect(m_todoTimer, &QTimer::timeout, this, &AppController::onTodoTick);
     m_todoTimer->start();
     onTodoTick();
+    // 开机自启自检（M4-T77，旧版 app.py::_check_autostart_wanted）：
+    // 曾开过自启但被系统/安全软件清掉时，启动 3.5s 冒一条明确提示。
+    QTimer::singleShot(3500, this, [this]() {
+        if (m_config.config().autostartWanted && !AutoStart::isEnabled())
+            showBubbleFor(QStringLiteral("检测到开机自启已被系统或安全软件关闭，可在设置中重新启用。"),
+                          7000);
+    });
     m_ocr = new OcrService(this);
     connect(m_ocr, &OcrService::recognized, this, &AppController::onOcrRecognized);
     // 截图翻译（M4-T20）：官方翻译 API 异步引擎（语言行重翻也走它）。
@@ -1272,6 +1293,9 @@ bool AppController::start() {
     connect(m_window, &PetWindow::clickReactionStarted, this, [this](const QString &) {
         if (m_proactive != nullptr)
             m_proactive->hintOnInteraction();
+        // 点击桌宠把已打开的趣图卡片唤回前台（旧版 on_restore_fun_windows）。
+        if (m_funWindows != nullptr)
+            m_funWindows->restoreAll();
     });
     m_proactive->setClaimEnabled(m_config.config().dshEnabled && m_config.config().chatEnabled);
     m_proactive->start();
@@ -1393,6 +1417,7 @@ void AppController::setupTray() {
     autostartAct->setChecked(AutoStart::isEnabled());
     menu->addSeparator();
     QAction *openDshAct = menu->addAction(QStringLiteral("打开 DSH 界面"));
+    QAction *deepseekWebAct = menu->addAction(QStringLiteral("打开网页版 DeepSeek"));
     QAction *updateAct = menu->addAction(QStringLiteral("检查更新"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
@@ -1449,6 +1474,9 @@ void AppController::setupTray() {
             url.prepend(QStringLiteral("http://"));
         if (!QDesktopServices::openUrl(QUrl(url)))
             showBubbleFor(QStringLiteral("打不开浏览器：%1").arg(url), 6000);
+    });
+    connect(deepseekWebAct, &QAction::triggered, this, []() {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://chat.deepseek.com/")));
     });
     connect(updateAct, &QAction::triggered, this, [this]() {
         if (m_updater != nullptr)
@@ -1648,6 +1676,11 @@ void AppController::openSettings() {
             });
     // 报时「立即试听」（M4-T47）：按界面未保存的音色/语速/音调与报时音量试听一句，
     // 临时套 edge 参数到本地兜底，播报结束（或未进入播放）后恢复已保存配置。
+    connect(m_settings, &SettingsDialog::divinationPreviewRequested, this,
+            [this](const Config &preview) {
+                if (m_proactive != nullptr)
+                    m_proactive->previewDivination(preview);
+            });
     connect(m_settings, &SettingsDialog::chimePreviewRequested, this,
             [this](const Config &preview) {
                 if (m_proactive == nullptr)
@@ -2274,6 +2307,12 @@ void AppController::onConfigToggled(const QString &key, bool value) {
     // 开机自启例外（系统注册表是唯一真相，不走 Config）。
     if (key == QLatin1String("autostart")) {
         const bool ok = value ? AutoStart::enable() : AutoStart::disable();
+        if (ok) {
+            Config next = m_config.config();
+            next.autostartWanted = value;
+            m_config.config() = next;
+            m_config.save();
+        }
         showBubbleFor(ok ? (value ? QStringLiteral("开机自启已打开")
                                   : QStringLiteral("开机自启已关闭"))
                          : QStringLiteral("开机自启设置未生效（可能被安全软件拦截）"), 3000);
@@ -3417,12 +3456,12 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
     }
     const QImage crop = m_overlayFrame.copy(phys);
     m_overlayFrame = QImage();
-    m_overlayCrop = crop;
     // 平移翻译定位：选区逻辑坐标 + 覆盖层窗口原点 = 全局屏幕坐标。
     QRect globalSelection = selection;
     if (m_selectionOverlay != nullptr)
         globalSelection.translate(m_selectionOverlay->pos());
-    m_translateAnchor = globalSelection;
+    // M4-T77：只给进入 OCR/翻译管线的动作记快照；「复制图像」「问问肥鱼」不得覆盖
+    // 还摆在屏上的结果卡片的图/锚点（旧版按卡片 _OpContext/_continue_image 快照）。
     switch (action) {
     case SelectionOverlay::Action::Ask:
         // 截图问答浮窗（M4-T54）：图进输入栏上方，用户自己打字点「发送」才出网。
@@ -3437,6 +3476,8 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
             showBubbleFor(QStringLiteral("本地 OCR 不可用或正忙"), 4000);
             return;
         }
+        m_overlayCrop = crop;
+        m_overlayAnchor = globalSelection;
         m_overlayOcrPending = true;
         if (!m_ocr->recognizeAsync(crop)) {
             m_overlayOcrPending = false;
@@ -3449,6 +3490,8 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
             showBubbleFor(QStringLiteral("本地 OCR 不可用或正忙"), 4000);
             return;
         }
+        m_translateCrop = crop;
+        m_translateAnchor = globalSelection;
         if (m_translate != nullptr)
             m_translate->cancel();
         m_translateOcrPending = true;
@@ -3481,7 +3524,7 @@ void AppController::startTranslateFromSource(const QString &source) {
         connect(m_translatePanel, &TranslatePanel::languageChanged, this,
                 &AppController::retranslate);
         connect(m_translatePanel, &TranslatePanel::askRequested, this, [this]() {
-            openScreenAsk(m_overlayCrop, m_translateSource, m_translateAnchor);
+            openScreenAsk(m_translateCrop, m_translateSource, m_translateAnchor);
         });
     }
     if (m_translate != nullptr)
@@ -3555,14 +3598,21 @@ void AppController::showOcrResultDialog(const QString &text) {
     auto *copyButton = new QPushButton(QStringLiteral("复制全文"), &dialog);
     auto *askButton = new QPushButton(QStringLiteral("继续提问…"), &dialog);
     auto *closeButton = new QPushButton(QStringLiteral("关闭"), &dialog);
-    QObject::connect(askButton, &QPushButton::clicked, &dialog, [this, &dialog, text]() {
-        dialog.reject();
-        openScreenAsk(m_overlayCrop, text, m_translateAnchor);
-    });
+    const QImage askCrop = m_overlayCrop;
+    const QRect askAnchor = m_overlayAnchor;
+    QObject::connect(askButton, &QPushButton::clicked, &dialog,
+                     [this, &dialog, text, askCrop, askAnchor]() {
+                         dialog.reject();
+                         openScreenAsk(askCrop, text, askAnchor);
+                     });
+    // M4-T77（修正 T76 台账虚报）：「复制全文」只改文案不关窗，1.8s 后复原。
     QObject::connect(copyButton, &QPushButton::clicked, &dialog,
-                     [text, &dialog]() {
+                     [text, copyButton]() {
                          QApplication::clipboard()->setText(text);
-                         dialog.accept();
+                         copyButton->setText(QStringLiteral("已复制"));
+                         QTimer::singleShot(1800, copyButton, [copyButton]() {
+                             copyButton->setText(QStringLiteral("复制全文"));
+                         });
                      });
     QObject::connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::reject);
     buttons->addStretch(1);

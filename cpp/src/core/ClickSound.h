@@ -52,6 +52,17 @@ QString pickCandidate(const QStringList &candidates, int randomIndex = -1);
 bool play(const ClickSoundPack &pack, const QString &assetsDir, const QString &dataDir,
           int volumePercent, QString *usedPath = nullptr);
 
+/// 解析小黄鸭包的 press/release 成对音效（ya1 / ya2，mp3 解码为 WAV 缓存并给出
+/// press 时长，秒）；非 duck 包或文件不齐返回 false（对齐旧版 resolve_click_sound_pair）。
+bool resolvePair(const ClickSoundPack &pack, const QString &assetsDir,
+                 const QString &dataDir, QString *pressPath, QString *releasePath,
+                 double *pressDurationSec = nullptr);
+
+/// 播放点击音效：duck 包走 press(ya1) + 在末尾前 100ms 衔接 release(ya2)，
+/// 连点以代次作废旧 release；其它包退化到 play() 单条随机。
+bool playPair(const ClickSoundPack &pack, const QString &assetsDir,
+              const QString &dataDir, int volumePercent, QString *usedPath = nullptr);
+
 /// 测试用：清空解码缓存。
 void clearDecodeCache();
 

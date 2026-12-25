@@ -1579,8 +1579,8 @@ bool PetWindow::triggerClickReaction() {
     if (m_cfg.clickSoundEnabled) {
         const int volume = m_audioDuck ? m_cfg.clickSoundVolume * 30 / 100 : m_cfg.clickSoundVolume;
         QString usedSoundPath;
-        if (!clicksound::play(m_cfg.clickSoundPack, m_assetsDir, m_userDataDir, volume,
-                              &usedSoundPath))
+        if (!clicksound::playPair(m_cfg.clickSoundPack, m_assetsDir, m_userDataDir, volume,
+                                  &usedSoundPath))
             qWarning().noquote() << "点击音效播放失败：" << usedSoundPath;
     }
 

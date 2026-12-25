@@ -1873,6 +1873,15 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         });
         m_divinationHint->setEnabled(current.divinationEnabled);
         m_divinationSpeak->setEnabled(current.divinationEnabled);
+        auto *divinationPreview = new QPushButton(QStringLiteral("试听今天的签"), divinationHost);
+        divinationPreview->setToolTip(QStringLiteral(
+            "按当前配置立刻走一遍抽签（含「抽签中...」与念签文），不改今天已抽的签号"));
+        connect(divinationPreview, &QPushButton::clicked, this, [this, current]() {
+            Config preview = current;
+            preview.divinationSpeak = m_divinationSpeak->isChecked();
+            emit divinationPreviewRequested(preview);
+        });
+        divinationForm->addRow(divinationPreview);
 
         // 待办提醒（旧版 todo_reminder_* 三行；业务逻辑已接线，设置面补齐）
         QWidget *todoHost = formHost(this);
@@ -3259,6 +3268,7 @@ void SettingsDialog::accept() {
 
     // 开机自启（M4-T10-1）：即时写系统（注册表），不走 Config。失败显式提示。
     const bool wantAutostart = m_autostart->isChecked();
+    out.autostartWanted = wantAutostart;
     if (wantAutostart != AutoStart::isEnabled()) {
         const bool ok = wantAutostart ? AutoStart::enable() : AutoStart::disable();
         if (!ok) {

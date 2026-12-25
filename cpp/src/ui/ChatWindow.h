@@ -229,7 +229,7 @@ private:
     void appendNoticeWithColor(const QString &text, const QString &color);
     void updateAttachLabel();
     void updateReadButtons();
-    void scrollToBottom();
+    void scrollToBottom(bool force = false);
     /// composer 可用性 = 不忙且有可聊会话（M4-T39：不按入口区分，投影里任一会话都可聊）。
     void updateComposerLock();
 
@@ -237,6 +237,11 @@ private:
     QString m_speakingBubbleText;
     QList<QPointer<QPushButton>> m_bubbleSpeakButtons;
     QWidget *m_streamingActions = nullptr;
+    QPushButton *m_streamingActivityToggle = nullptr;  ///< 工具过程折叠开关（D97）
+    QWidget *m_streamingActivityPanel = nullptr;
+    QVBoxLayout *m_streamingActivityLayout = nullptr;
+    int m_streamingActivityCount = 0;
+    bool m_followOutput = true;  ///< 用户上翻后暂停贴底跟随（旧版 _stream_follow_output）
 
     QLabel *m_connLabel = nullptr;
     QLabel *m_statusDot = nullptr;

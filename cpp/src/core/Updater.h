@@ -18,7 +18,8 @@ struct ReleaseInfo {
     QString htmlUrl;       ///< Releases 页（归属校验后；CDN 旧清单一律回本仓库页）
     QString notes;         ///< body 摘要（前 200 字）
     QString assetName;     ///< Windows 安装包资产名
-    QString assetUrl;      ///< 下载地址（https + 本仓库路径才放行）
+    QString assetUrl;      ///< 首选下载地址（https + 本仓库路径才放行）
+    QStringList assetUrls; ///< 全部镜像地址（M4-T77：url/urls/mirrors，逐个故障转移）
     qint64 assetSize = -1; ///< <0 = 清单未提供（停止自动安装）
     QString assetSha256;   ///< 空 = 清单未提供（停止自动安装）
     bool hasAsset() const { return !assetUrl.isEmpty(); }
@@ -58,6 +59,8 @@ public:
     /// 版本比较：v 前缀剥离、按段转数字逐段比（旧 version_parts 口径）。
     static bool isNewer(const QString &latestTag, const QString &current);
     static bool isTrustedAssetUrl(const QString &url);
+    /// 从资产对象归一出镜像候选列表（url / urls / mirrors / browser_download_url）。
+    static QStringList parseAssetUrls(const QJsonObject &asset);
     /// M4-T41：发布页归属校验（https + github.com + 本仓库路径）。
     static bool isTrustedPageUrl(const QString &url);
 

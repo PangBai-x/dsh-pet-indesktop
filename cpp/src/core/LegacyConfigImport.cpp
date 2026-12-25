@@ -76,6 +76,7 @@ QStringList knownKeys() {
         QStringLiteral("anim_menu_stay_open"),
         QStringLiteral("auto_update_enabled"),
         QStringLiteral("run_elevated"),
+        QStringLiteral("autostart_wanted"),
         QStringLiteral("on_top"),
         QStringLiteral("auto_hide_fullscreen"),
         QStringLiteral("show_dock_icon"),

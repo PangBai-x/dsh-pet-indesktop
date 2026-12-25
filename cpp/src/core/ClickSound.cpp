@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QTimer>
 #include <QRandomGenerator>
 
 namespace pet {
@@ -149,36 +150,103 @@ QString pickCandidate(const QStringList &candidates, int randomIndex) {
     return candidates.at(index);
 }
 
+namespace {
+/// 解码结果常驻缓存（含 PCM 时长），供成对播放与随机播放共用。
+const PcmClip *decodedClip(const QString &path) {
+    QHash<QString, PcmClip> &cache = decodeCache();
+    const auto it = cache.constFind(path);
+    if (it != cache.constEnd())
+        return &it.value();
+    PcmClip clip;
+    QString error;
+    if (!decodeAudioFile(path, &clip, &error) || clip.isEmpty()) {
+        qWarning().noquote() << "点击音效解码失败：" << path << error;
+        return nullptr;
+    }
+    if (cache.size() >= kMaxDecodedCache)
+        cache.clear();
+    cache.insert(path, clip);
+    return &cache.constFind(path).value();
+}
+
+bool playOne(const QString &path, int volumePercent) {
+    if (path.isEmpty())
+        return false;
+    if (QFileInfo(path).suffix().compare(QStringLiteral("wav"), Qt::CaseInsensitive) == 0)
+        return SoundPlayer::playWav(path, volumePercent);
+    const PcmClip *clip = decodedClip(path);
+    if (clip == nullptr)
+        return false;
+    return SoundPlayer::playPcm(clip->pcm, clip->sampleRate, clip->channels, volumePercent);
+}
+
+int &pairGeneration() {
+    static int generation = 0;
+    return generation;
+}
+}  // namespace
+
 bool play(const ClickSoundPack &pack, const QString &assetsDir, const QString &dataDir,
           int volumePercent, QString *usedPath) {
-    const QStringList candidates = resolveCandidates(pack, assetsDir, dataDir);
-    const QString chosen = pickCandidate(candidates);
+    const QString chosen = pickCandidate(resolveCandidates(pack, assetsDir, dataDir));
     if (usedPath != nullptr)
         *usedPath = chosen;
-    if (chosen.isEmpty())
+    return playOne(chosen, volumePercent);
+}
+
+bool resolvePair(const ClickSoundPack &pack, const QString &assetsDir,
+                 const QString &dataDir, QString *pressPath, QString *releasePath,
+                 double *pressDurationSec) {
+    if (pressPath != nullptr)
+        pressPath->clear();
+    if (releasePath != nullptr)
+        releasePath->clear();
+    if (pressDurationSec != nullptr)
+        *pressDurationSec = 0.0;
+    if (pack.kind != QLatin1String("builtin") || pack.id != QLatin1String("duck"))
         return false;
-
-    if (QFileInfo(chosen).suffix().compare(QStringLiteral("wav"), Qt::CaseInsensitive) == 0)
-        return SoundPlayer::playWav(chosen, volumePercent);
-
-    QHash<QString, PcmClip> &cache = decodeCache();
-    PcmClip clip;
-    const auto it = cache.constFind(chosen);
-    if (it != cache.constEnd()) {
-        clip = it.value();
-    } else {
-        QString error;
-        if (!decodeAudioFile(chosen, &clip, &error)) {
-            qWarning().noquote() << "点击音效解码失败：" << chosen << error;
-            return false;
-        }
-        if (clip.isEmpty())
-            return false;
-        if (cache.size() >= kMaxDecodedCache)
-            cache.clear();
-        cache.insert(chosen, clip);
+    QString press, release;
+    for (const QString &path : resolveCandidates(pack, assetsDir, dataDir)) {
+        const QString stem = QFileInfo(path).baseName().toLower();
+        if (stem == QLatin1String("ya1"))
+            press = path;
+        else if (stem == QLatin1String("ya2"))
+            release = path;
     }
-    return SoundPlayer::playPcm(clip.pcm, clip.sampleRate, clip.channels, volumePercent);
+    if (press.isEmpty() || release.isEmpty())
+        return false;
+    if (pressDurationSec != nullptr) {
+        const PcmClip *clip = decodedClip(press);
+        if (clip != nullptr && clip->sampleRate > 0 && clip->channels > 0)
+            *pressDurationSec = double(clip->pcm.size()) /
+                                double(clip->sampleRate * clip->channels * 2);
+    }
+    if (pressPath != nullptr)
+        *pressPath = press;
+    if (releasePath != nullptr)
+        *releasePath = release;
+    return true;
+}
+
+bool playPair(const ClickSoundPack &pack, const QString &assetsDir,
+              const QString &dataDir, int volumePercent, QString *usedPath) {
+    QString press, release;
+    double pressDuration = 0.0;
+    if (!resolvePair(pack, assetsDir, dataDir, &press, &release, &pressDuration))
+        return play(pack, assetsDir, dataDir, volumePercent, usedPath);
+    if (usedPath != nullptr)
+        *usedPath = press;
+    const int generation = ++pairGeneration();
+    if (!playOne(press, volumePercent))
+        return false;
+    // 末尾前 100ms 接 ya2（旧版 play_release_sound 的同款衔接），
+    // 期间再次点击会递增代次并让旧 release 作废（不叠出上一轮的尾巴）。
+    const int delayMs = qMax(0, static_cast<int>(qRound((pressDuration - 0.1) * 1000.0)));
+    QTimer::singleShot(delayMs, [release, volumePercent, generation]() {
+        if (generation == pairGeneration())
+            playOne(release, volumePercent);
+    });
+    return true;
 }
 
 void clearDecodeCache() {

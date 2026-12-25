@@ -76,6 +76,7 @@ signals:
     void dshBridgeToggleRequested(bool on);
     /// 报时「立即试听」（M4-T47）：携带界面当前（未保存）报时配置，立即播报一句。
     void chimePreviewRequested(const Config &cfg);
+    void divinationPreviewRequested(const Config &cfg);
     /// 重置/导入已直接写盘（M4-T36）：控制器应重新加载配置并应用，且不要再回写控件值。
     void externalConfigWritten();
     /// 更新页操作（M4-T41）：检查更新 / 下载并安装 / 打开下载页（控制器转给 Updater）。

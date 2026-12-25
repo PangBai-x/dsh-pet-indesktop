@@ -366,8 +366,10 @@ private:
     QPointer<TranslatePanel> m_translatePanel;
     bool m_translateOcrPending = false;
     QString m_translateSource;
-    QRect m_translateAnchor;  ///< 选区全局矩形（面板摆在其正下方）
-    QImage m_overlayCrop;  ///< 最近一次框选的选区图（提取文字/翻译「继续提问…」用）
+    QRect m_translateAnchor;  ///< 翻译卡片的选区全局矩形（面板摆在其正下方）
+    QImage m_translateCrop;   ///< 翻译卡片绑定的选区图（M4-T77：按卡片快照，不随新框选串图）
+    QRect m_overlayAnchor;    ///< 提取文字卡片的选区全局矩形
+    QImage m_overlayCrop;     ///< 提取文字卡片绑定的选区图
 };
 
 }  // namespace pet

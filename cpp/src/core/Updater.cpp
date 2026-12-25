@@ -33,7 +33,7 @@ const QString kReleaseApi =
 // C++ 变体安装包资产名优先，旧 Python 变体名兼容一版（未发布时显式「没有可用安装包」）。
 const QStringList kInstallerNames = {
     QStringLiteral("whale-pet-cpp-setup.exe"),
-    QStringLiteral("dsh-pet-standalone-setup.exe"),
+    // M4-T77：不再兜底旧 Python 安装包名，避免把 Python 版静默装进 C++ 目录。
 };
 constexpr int kNotesLimit = 200;
 constexpr int kDownloadTimeoutMs = 60000;
@@ -44,23 +44,15 @@ QString notesExcerpt(const QString &body) {
     return text.size() > kNotesLimit ? text.left(kNotesLimit) : text;
 }
 
-/// asset 归一：{name, url(字符串或数组), size, sha256}（旧 _asset_details 口径）。
+/// asset 归一：{name, url/urls/mirrors, size, sha256}（旧 _asset_details 口径）。
 bool parseAsset(const QJsonObject &asset, ReleaseInfo &out) {
     const QString name = asset.value(QStringLiteral("name")).toString();
     if (!kInstallerNames.contains(name))
         return false;
-    QString url;
-    const QJsonValue urlValue = asset.value(QStringLiteral("url"));
-    if (urlValue.isArray()) {
-        const QJsonArray urls = urlValue.toArray();
-        url = urls.isEmpty() ? QString() : urls.first().toString();
-    } else if (urlValue.isString()) {
-        url = urlValue.toString();
-    } else if (!asset.value(QStringLiteral("browser_download_url")).toString().isEmpty()) {
-        url = asset.value(QStringLiteral("browser_download_url")).toString();
-    }
+    const QStringList urls = Updater::parseAssetUrls(asset);
     out.assetName = name;
-    out.assetUrl = url;
+    out.assetUrl = urls.isEmpty() ? QString() : urls.first();
+    out.assetUrls = urls;
     if (asset.value(QStringLiteral("size")).isDouble())
         out.assetSize = static_cast<qint64>(asset.value(QStringLiteral("size")).toDouble());
     QString digest = asset.value(QStringLiteral("sha256")).toString().toLower();
@@ -104,6 +96,28 @@ bool Updater::isNewer(const QString &latestTag, const QString &current) {
         return out;
     };
     return parts(latestTag) > parts(current);
+}
+
+QStringList Updater::parseAssetUrls(const QJsonObject &asset) {
+    QStringList urls;
+    const auto append = [&urls](const QJsonValue &value) {
+        if (value.isString()) {
+            const QString s = value.toString().trimmed();
+            if (!s.isEmpty() && !urls.contains(s))
+                urls.append(s);
+        } else if (value.isArray()) {
+            for (const QJsonValue &item : value.toArray()) {
+                const QString s = item.toString().trimmed();
+                if (!s.isEmpty() && !urls.contains(s))
+                    urls.append(s);
+            }
+        }
+    };
+    append(asset.value(QStringLiteral("url")));
+    append(asset.value(QStringLiteral("urls")));
+    append(asset.value(QStringLiteral("mirrors")));
+    append(asset.value(QStringLiteral("browser_download_url")));
+    return urls;
 }
 
 bool Updater::isTrustedAssetUrl(const QString &url) {
@@ -296,8 +310,6 @@ void Updater::openDownloadPage(const ReleaseInfo &release) const {
 }
 
 void Updater::downloadAndInstall(const ReleaseInfo &release) {
-    // 红线（旧 updater.download_asset 口径）：缺 size 或 SHA-256 / 地址不可信
-    // → 显式停机不静默（「更新资产缺少 size 或 SHA-256，已停止自动安装」）。
     if (isDownloading()) {
         emit checkFailed(QStringLiteral("已有更新正在下载，请稍候"));
         return;
@@ -306,89 +318,110 @@ void Updater::downloadAndInstall(const ReleaseInfo &release) {
         emit checkFailed(QStringLiteral("更新资产缺少 size 或 SHA-256，已停止自动安装"));
         return;
     }
-    if (!isTrustedAssetUrl(release.assetUrl)) {
+    QStringList urls = release.assetUrls.isEmpty() ? QStringList{release.assetUrl}
+                                                   : release.assetUrls;
+    QStringList trusted;
+    for (const QString &url : urls) {
+        if (isTrustedAssetUrl(url))
+            trusted.append(url);
+    }
+    if (trusted.isEmpty()) {
         emit checkFailed(QStringLiteral("untrusted URL：") + release.assetUrl);
         return;
     }
+    urls = trusted;
+
     const QString fileName = QStringLiteral("whale-pet-cpp-update.exe");
     const QString target = QDir(QDir::temp().absoluteFilePath(QStringLiteral("whale-pet-update")))
                                .absoluteFilePath(fileName);
     QDir().mkpath(QFileInfo(target).absolutePath());
-    QNetworkRequest request(QUrl(release.assetUrl));
-    request.setTransferTimeout(kDownloadTimeoutMs);
-    auto *reply = m_nam.get(request);
-    m_downloadReply = reply;
-    auto *hash = new QCryptographicHash(QCryptographicHash::Sha256);
-    auto *file = new QSaveFile(target, this);
-    if (!file->open(QIODevice::WriteOnly)) {
-        const QString error = file->errorString();
-        delete hash;
-        delete file;
-        m_downloadReply = nullptr;
-        reply->abort();
-        reply->deleteLater();
-        emit checkFailed(QStringLiteral("无法写入更新临时目录：") + error);
-        return;
-    }
-    // 共享计数：readyRead/finished 两个 lambda 都可能晚于本函数返回后触发（修复旧实现
-    // 以栈局部变量引用捕获导致悬垂读写的缺陷）。
-    auto received = std::make_shared<qint64>(0);
-    emit downloadProgress(0, release.assetSize);
-    connect(reply, &QNetworkReply::downloadProgress, this,
-            [this, release](qint64 got, qint64 total) {
-                emit downloadProgress(got, total > 0 ? total : release.assetSize);
-            });
-    connect(reply, &QNetworkReply::readyRead, this, [reply, file, hash, received]() {
-        const QByteArray chunk = reply->readAll();
-        hash->addData(chunk);
-        file->write(chunk);
-        *received += chunk.size();
-    });
-    connect(reply, &QNetworkReply::finished, this,
-            [this, reply, file, hash, received, release, target, fileName]() {
-                reply->deleteLater();
-                if (m_downloadReply == reply)
-                    m_downloadReply = nullptr;
-                const QString error = reply->error() == QNetworkReply::NoError
-                                          ? QString()
-                                          : reply->errorString();
-                const bool sizeOk = release.assetSize < 0 || *received == release.assetSize;
-                if (!error.isEmpty() || !sizeOk) {
-                    file->cancelWriting();
-                    delete hash;
+    auto failures = std::make_shared<QStringList>();
+    const auto tryMirror = [this, release, urls, target, fileName, failures](int index,
+                                                                             auto &&self) -> void {
+        if (index >= urls.size()) {
+            emit checkFailed(QStringLiteral("全部镜像下载均失败：") +
+                             failures->join(QStringLiteral("；")));
+            return;
+        }
+        const QString url = urls.at(index);
+        emit downloadProgress(0, release.assetSize);
+        QNetworkRequest request{QUrl(url)};
+        request.setTransferTimeout(kDownloadTimeoutMs);
+        auto *reply = m_nam.get(request);
+        m_downloadReply = reply;
+        auto *hash = new QCryptographicHash(QCryptographicHash::Sha256);
+        auto *file = new QSaveFile(target, this);
+        if (!file->open(QIODevice::WriteOnly)) {
+            const QString error = file->errorString();
+            delete hash;
+            delete file;
+            m_downloadReply = nullptr;
+            reply->abort();
+            reply->deleteLater();
+            emit checkFailed(QStringLiteral("无法写入更新临时目录：") + error);
+            return;
+        }
+        auto received = std::make_shared<qint64>(0);
+        connect(reply, &QNetworkReply::downloadProgress, this,
+                [this, release](qint64 got, qint64 total) {
+                    emit downloadProgress(got, total > 0 ? total : release.assetSize);
+                });
+        connect(reply, &QNetworkReply::readyRead, this, [reply, file, hash, received]() {
+            const QByteArray chunk = reply->readAll();
+            hash->addData(chunk);
+            file->write(chunk);
+            *received += chunk.size();
+        });
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, file, hash, received, release, target, fileName, urls,
+                 failures, index, self]() {
+                    reply->deleteLater();
+                    if (m_downloadReply == reply)
+                        m_downloadReply = nullptr;
+                    const auto failAndNext = [&](const QString &reason) {
+                        failures->append(QStringLiteral("%1: %2").arg(urls.at(index), reason));
+                        file->cancelWriting();
+                        delete hash;
+                        file->deleteLater();
+                        QFile::remove(target);
+                        qWarning().noquote() << "更新镜像失败，尝试下一个：" << reason;
+                        self(index + 1, self);
+                    };
+                    const QString error = reply->error() == QNetworkReply::NoError
+                                              ? QString()
+                                              : reply->errorString();
+                    const bool sizeOk = release.assetSize < 0 || *received == release.assetSize;
+                    if (!error.isEmpty() || !sizeOk) {
+                        failAndNext(sizeOk ? error
+                                           : QStringLiteral("下载体积与清单不符"));
+                        return;
+                    }
+                    if (!file->commit()) {
+                        failAndNext(QStringLiteral("写入更新文件失败：") + file->errorString());
+                        return;
+                    }
                     file->deleteLater();
-                    emit checkFailed(sizeOk ? QStringLiteral("下载失败：") + error
-                                            : QStringLiteral("下载体积与清单不符，已停止安装"));
-                    return;
-                }
-                if (!file->commit()) {
-                    const QString commitError = file->errorString();
-                    file->deleteLater();
+                    const QByteArray digest = hash->result().toHex();
                     delete hash;
-                    QFile::remove(target);
-                    emit checkFailed(QStringLiteral("写入更新文件失败：") + commitError);
-                    return;
-                }
-                file->deleteLater();
-                const QByteArray digest = hash->result().toHex();
-                delete hash;
-                if (release.assetSha256.compare(QString::fromLatin1(digest), Qt::CaseInsensitive) != 0) {
-                    QFile::remove(target);
-                    emit checkFailed(QStringLiteral("SHA-256 校验失败，已删除下载内容"));
-                    return;
-                }
-                qInfo().noquote() << QStringLiteral("更新安装包校验通过：%1").arg(target);
-                // 静默 Inno：装回当前 exe 目录（C++ 版 exe 所在目录即安装根），完成后退出桌宠。
-                const QString exeDir = QCoreApplication::applicationDirPath();
-                const bool started = QProcess::startDetached(
-                    target, {QStringLiteral("/VERYSILENT"), QStringLiteral("/SUPPRESSMSGBOXES"),
-                             QStringLiteral("/NORESTART"), QStringLiteral("/DIR=") + exeDir});
-                if (!started) {
-                    emit checkFailed(QStringLiteral("安装程序启动失败"));
-                    return;
-                }
-                emit installReady(target);
-            });
+                    if (release.assetSha256.compare(QString::fromLatin1(digest),
+                                                    Qt::CaseInsensitive) != 0) {
+                        QFile::remove(target);
+                        failAndNext(QStringLiteral("SHA-256 校验失败"));
+                        return;
+                    }
+                    qInfo().noquote() << QStringLiteral("更新安装包校验通过：%1").arg(target);
+                    const QString exeDir = QCoreApplication::applicationDirPath();
+                    const bool started = QProcess::startDetached(
+                        target, {QStringLiteral("/VERYSILENT"), QStringLiteral("/SUPPRESSMSGBOXES"),
+                                 QStringLiteral("/NORESTART"), QStringLiteral("/DIR=") + exeDir});
+                    if (!started) {
+                        emit checkFailed(QStringLiteral("安装程序启动失败"));
+                        return;
+                    }
+                    emit installReady(target);
+                });
+    };
+    tryMirror(0, tryMirror);
 }
 
 }  // namespace pet

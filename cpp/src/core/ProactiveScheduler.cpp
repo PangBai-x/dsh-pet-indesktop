@@ -386,6 +386,12 @@ void ProactiveScheduler::drawDivinationNow() {
     startRevealWait();
 }
 
+void ProactiveScheduler::previewDivination(const Config &cfg) {
+    m_divinationCfg = divinationConfigFrom(cfg);
+    m_divinationCfg.enabled = true;  // 试听按钮即使在停用态也应走一遍
+    drawDivinationNow();
+}
+
 void ProactiveScheduler::startRevealWait() {
     m_revealGapTimer.stop();
     pollRevealChannel();

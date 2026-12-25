@@ -89,6 +89,7 @@
 #include "platform/DockIcon.h"
 #include "platform/ForegroundWindow.h"
 #include "core/DshClient.h"
+#include "core/ChatHistoryCache.h"
 #include "core/DshProtocol.h"
 #include "core/Feeding.h"
 #include "core/FileInterpret.h"
@@ -383,6 +384,8 @@ private slots:
     void selectionOverlayRemembersLastSelection();
     void chatBubbleCopyAndSpeakActions();
     void edgeVoiceListDeprecation();
+    void chatHistoryCacheRoundTrip();
+    void chatStreamFollowAndActivityPanel();
 };
 
 void TestCore::initTestCase() {
@@ -2153,6 +2156,16 @@ void TestCore::updaterVersionAndTrust() {
     QVERIFY(!pet::Updater::isTrustedPageUrl(QStringLiteral(
         "http://github.com/PangBai-x/dsh-pet-indesktop/releases")));
     QVERIFY(!pet::Updater::isTrustedPageUrl(QString()));
+
+    // M4-T77：多镜像解析（url / urls / mirrors / browser_download_url）。
+    const QJsonObject mirrors = QJsonDocument::fromJson(
+        R"({"url":"https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v1/a.exe",
+            "urls":["https://mirror.example/a.exe","https://github.com/PangBai-x/dsh-pet-indesktop/releases/download/v1/a.exe"],
+            "mirrors":["https://mirror2.example/a.exe"]})").object();
+    const QStringList gotUrls = pet::Updater::parseAssetUrls(mirrors);
+    QCOMPARE(gotUrls.size(), 3);
+    QVERIFY(pet::Updater::isTrustedAssetUrl(gotUrls.at(0)));
+    QVERIFY(!pet::Updater::isTrustedAssetUrl(gotUrls.at(1)));
 
     // M4-T41：更新器初始态 + 设置「在线更新」页控件与状态机（旧版 UpdatePage 口径）。
     pet::Updater updater;
@@ -4111,6 +4124,11 @@ void TestCore::clickSoundPackAndPreview() {
     duck.id = QStringLiteral("duck");
     got = pet::clicksound::resolveCandidates(duck, assets.path(), userData.path());
     QCOMPARE(got, QStringList({duck1, duck2}));  // 按名排序，非音频被排除
+    QString press, release;
+    QVERIFY(pet::clicksound::resolvePair(duck, assets.path(), userData.path(),
+                                         &press, &release));
+    QCOMPARE(press, duck1);
+    QCOMPARE(release, duck2);
 
     ClickSoundPack file;
     file.kind = QStringLiteral("file");
@@ -8758,6 +8776,54 @@ void TestCore::edgeVoiceListDeprecation() {
     engine.setOnlineVoices({QStringLiteral("zh-CN-XiaoxiaoNeural"),
                             QStringLiteral("en-US-JennyNeural")});
     QCOMPARE(engine.onlineVoices().size(), 2);
+}
+
+void TestCore::chatHistoryCacheRoundTrip() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QList<pet::dsh::HistoryRow> rows;
+    rows.append({QStringLiteral("user"), QStringLiteral("你好"), 1700, 1});
+    rows.append({QStringLiteral("assistant"), QStringLiteral("在的"), 1710, 2});
+    QVERIFY(pet::chathistory::save(tmp.path(), QStringLiteral("sess-1"), rows));
+    const QList<pet::dsh::HistoryRow> loaded =
+        pet::chathistory::load(tmp.path(), QStringLiteral("sess-1"));
+    QCOMPARE(loaded.size(), 2);
+    QCOMPARE(loaded.at(0).text, QStringLiteral("你好"));
+    QCOMPARE(loaded.at(1).role, QStringLiteral("assistant"));
+    QCOMPARE(loaded.at(1).seq, 2);
+    QVERIFY(pet::chathistory::load(tmp.path(), QStringLiteral("sess-2")).isEmpty());
+    // 上限 50 行（只留最后 50 行）
+    QList<pet::dsh::HistoryRow> many;
+    for (int i = 0; i < 60; ++i)
+        many.append({QStringLiteral("user"), QString::number(i), 1000 + i, i});
+    QVERIFY(pet::chathistory::save(tmp.path(), QStringLiteral("sess-1"), many));
+    const auto trimmed = pet::chathistory::load(tmp.path(), QStringLiteral("sess-1"));
+    QCOMPARE(trimmed.size(), 50);
+    QCOMPARE(trimmed.first().text, QStringLiteral("10"));
+    pet::chathistory::clear(tmp.path(), QStringLiteral("sess-1"));
+    QVERIFY(pet::chathistory::load(tmp.path(), QStringLiteral("sess-1")).isEmpty());
+}
+
+void TestCore::chatStreamFollowAndActivityPanel() {
+    pet::ChatWindow chat(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+    chat.beginAssistantReply();
+    chat.appendActivity(QStringLiteral("🔧 调用工具 foo"));
+    chat.appendActivity(QStringLiteral("🔧 工具返回 foo"));
+    QPushButton *toggle =
+        chat.findChild<QPushButton *>(QStringLiteral("bubbleActivityToggle"));
+    QWidget *panel =
+        chat.findChild<QWidget *>(QStringLiteral("bubbleActivityPanel"));
+    QVERIFY(toggle != nullptr);
+    QVERIFY(panel != nullptr);
+    QVERIFY(toggle->isVisibleTo(&chat));
+    QVERIFY(!panel->isVisibleTo(&chat));
+    QCOMPARE(toggle->text(), QStringLiteral("工具过程（2）"));
+    QCOMPARE(chat.findChildren<QLabel *>(QStringLiteral("bubbleActivityLine")).size(), 2);
+    toggle->click();
+    QVERIFY(panel->isVisibleTo(&chat));
+    chat.appendAssistantDelta(QStringLiteral("正文"));
+    chat.finishAssistantReply(QStringLiteral("completed"));
+    QVERIFY(toggle->isVisibleTo(&chat));
 }
 
 QTEST_MAIN(TestCore)
