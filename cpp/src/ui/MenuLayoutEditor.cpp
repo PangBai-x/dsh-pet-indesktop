@@ -1,15 +1,21 @@
 #include "ui/MenuLayoutEditor.h"
 
+#include <QAction>
 #include <QBrush>
 #include <QGridLayout>
 #include <QColor>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QInputDialog>
 #include <QJsonValue>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
@@ -20,9 +26,21 @@
 
 #include <functional>
 
+#include "core/MenuIcons.h"
+
 namespace pet {
 
 namespace {
+
+/// 编辑器树 / 预览里的图标槽位（设置窗是浅色底：固定浅色描边灰）。
+constexpr int kEditorIconSize = 16;
+constexpr const char *kImageNameFilter =
+    "图片文件 (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)";
+
+QColor editorStroke()
+{
+    return QColor(QStringLiteral("#595959"));
+}
 
 QJsonObject dataOf(const menulayout::Node &node)
 {
@@ -33,6 +51,8 @@ QJsonObject dataOf(const menulayout::Node &node)
     obj.insert(QStringLiteral("visible"), node.visible);
     obj.insert(QStringLiteral("alias"), node.alias);
     obj.insert(QStringLiteral("section"), node.section);
+    if (node.hasIcon)
+        obj.insert(QStringLiteral("icon"), menulayout::iconToJson(node.icon));
     return obj;
 }
 
@@ -45,7 +65,20 @@ menulayout::Node nodeFromData(const QJsonObject &data)
     node.visible = data.value(QStringLiteral("visible")).toBool(true);
     node.alias = data.value(QStringLiteral("alias")).toString();
     node.section = data.value(QStringLiteral("section")).toString();
+    if (data.contains(QStringLiteral("icon"))) {
+        node.hasIcon = true;
+        node.icon = menulayout::iconFromJson(data.value(QStringLiteral("icon")));
+    }
     return node;
+}
+
+/// 本地图片路径规整（旧版 `Path(path).expanduser().resolve()`）：存进布局的是绝对路径。
+QString normalizedIconPath(const QString &path)
+{
+    QString expanded = path;
+    if (expanded.startsWith(QLatin1String("~/")))
+        expanded = QDir::homePath() + expanded.mid(1);
+    return QDir::cleanPath(QFileInfo(expanded).absoluteFilePath());
 }
 
 QString displayNameOf(const menulayout::Node &node)
@@ -136,6 +169,9 @@ MenuLayoutEditor::MenuLayoutEditor(QWidget *parent) : QWidget(parent)
                           QStringLiteral("切换选中项是否出现在右键菜单里"));
     m_rename = makeButton(QStringLiteral("改名…"),
                           QStringLiteral("给选中项换个别名（留空恢复默认名）"));
+    m_icon = makeButton(QStringLiteral("图标…"),
+                        QStringLiteral("给选中的菜单项或子菜单换图标：内置图标、本地图片"
+                                       "（最大 5 MB），或恢复默认名称与图标"));
     m_separator = makeButton(QStringLiteral("加分割线"),
                              QStringLiteral("在选中项后面插入一条分割线"));
     m_submenu = makeButton(QStringLiteral("新建子菜单…"),
@@ -148,8 +184,41 @@ MenuLayoutEditor::MenuLayoutEditor(QWidget *parent) : QWidget(parent)
         bar->setColumnStretch(column, 1);
     root->addLayout(bar);
 
+    // 「图标…」弹出菜单（旧版「自定义」菜单里与图标有关的四项）
+    m_iconMenu = new QMenu(this);
+    m_iconMenu->setObjectName(QStringLiteral("menuIconMenu"));
+    m_builtinIconAction = m_iconMenu->addAction(QStringLiteral("选择内置图标…"));
+    m_builtinIconAction->setObjectName(QStringLiteral("menuIconBuiltin"));
+    m_fileIconAction = m_iconMenu->addAction(QStringLiteral("选择图片文件…（最大 5 MB）"));
+    m_fileIconAction->setObjectName(QStringLiteral("menuIconFile"));
+    m_fileIconAction->setToolTip(
+        QStringLiteral("支持 PNG、JPG、WebP、BMP、GIF、TIFF；作为静态方形菜单图标显示"));
+    m_displayMenu = m_iconMenu->addMenu(QStringLiteral("图片显示方式"));
+    m_displayMenu->setObjectName(QStringLiteral("menuIconDisplayMenu"));
+    m_containAction = m_displayMenu->addAction(QStringLiteral("完整显示"));
+    m_containAction->setObjectName(QStringLiteral("menuIconContain"));
+    m_containAction->setCheckable(true);
+    m_coverAction = m_displayMenu->addAction(QStringLiteral("裁切填满"));
+    m_coverAction->setObjectName(QStringLiteral("menuIconCover"));
+    m_coverAction->setCheckable(true);
+    m_iconMenu->addSeparator();
+    m_restoreAction = m_iconMenu->addAction(QStringLiteral("恢复默认名称与图标"));
+    m_restoreAction->setObjectName(QStringLiteral("menuIconRestore"));
+    connect(m_builtinIconAction, &QAction::triggered, this, &MenuLayoutEditor::chooseBuiltinIcon);
+    connect(m_fileIconAction, &QAction::triggered, this, &MenuLayoutEditor::chooseFileIcon);
+    connect(m_containAction, &QAction::triggered, this,
+            [this]() { setSelectedFileDisplay(QStringLiteral("contain")); });
+    connect(m_coverAction, &QAction::triggered, this,
+            [this]() { setSelectedFileDisplay(QStringLiteral("cover")); });
+    connect(m_restoreAction, &QAction::triggered, this,
+            &MenuLayoutEditor::restoreSelectedPresentation);
+    connect(m_icon, &QPushButton::clicked, this, [this]() {
+        m_iconMenu->popup(m_icon->mapToGlobal(QPoint(0, m_icon->height())));
+    });
+
     m_hint = new QLabel(QStringLiteral("拖拽菜单项调整顺序；把菜单项拖到子菜单上即可移入。"
-                                       "「隐藏」的项不会出现在右键菜单里，随时可以再显示。"),
+                                       "「隐藏」的项不会出现在右键菜单里，随时可以再显示。"
+                                       "选中一项后点「图标…」可以换内置图标或本地图片。"),
                         this);
     m_hint->setObjectName(QStringLiteral("settingHint"));
     m_hint->setWordWrap(true);
@@ -247,6 +316,8 @@ QTreeWidgetItem *MenuLayoutEditor::addItem(QTreeWidgetItem *parent, const menula
     auto *item = new QTreeWidgetItem();
     item->setText(0, displayNameOf(node));
     item->setData(0, Qt::UserRole, dataOf(node));
+    if (node.type != QLatin1String(menulayout::kTypeSeparator))
+        item->setIcon(0, itemIcon(node));
     item->setText(1, node.visible ? QStringLiteral("显示") : QStringLiteral("隐藏"));
     if (!node.visible)
         item->setForeground(0, QBrush(QColor(150, 156, 168)));
@@ -331,6 +402,8 @@ void MenuLayoutEditor::rebuildPreview()
                     out = new QTreeWidgetItem({displayNameOf(node)});
                 }
                 out->setFlags(Qt::NoItemFlags);
+                if (node.type != QLatin1String(menulayout::kTypeSeparator))
+                    out->setIcon(0, itemIcon(node));
                 if (parent != nullptr)
                     parent->addChild(out);
                 else
@@ -346,9 +419,9 @@ void MenuLayoutEditor::rebuildPreview()
 void MenuLayoutEditor::updateButtons()
 {
     const QTreeWidgetItem *item = m_tree->currentItem();
-    const QJsonObject data =
+    const QJsonObject itemData =
         item != nullptr ? item->data(0, Qt::UserRole).toJsonObject() : QJsonObject();
-    const QString type = data.value(QStringLiteral("type")).toString();
+    const QString type = itemData.value(QStringLiteral("type")).toString();
     const bool has = item != nullptr;
     const bool isAction = type == QLatin1String(menulayout::kTypeAction);
     const bool isSubmenu = type == QLatin1String(menulayout::kTypeSubmenu);
@@ -359,6 +432,171 @@ void MenuLayoutEditor::updateButtons()
     m_rename->setEnabled(isAction || isSubmenu);
     m_delete->setEnabled(isSubmenu || isSeparator);
     m_separator->setEnabled(true);
+    updateIconMenu();
+}
+
+void MenuLayoutEditor::updateIconMenu()
+{
+    const QTreeWidgetItem *item = m_tree->currentItem();
+    const QJsonObject itemData =
+        item != nullptr ? item->data(0, Qt::UserRole).toJsonObject() : QJsonObject();
+    const QString type = itemData.value(QStringLiteral("type")).toString();
+    const bool iconable = item != nullptr
+                          && (type == QLatin1String(menulayout::kTypeAction)
+                              || type == QLatin1String(menulayout::kTypeSubmenu));
+    const menulayout::Node node = nodeFromData(itemData);
+    const bool isFile = iconable && node.hasIcon
+                        && node.icon.kind == menulayout::IconOverride::Kind::File;
+    m_icon->setEnabled(iconable);
+    m_restoreAction->setEnabled(iconable);
+    // 显示方式只对本地图片图标有意义
+    m_displayMenu->setEnabled(isFile);
+    m_containAction->setEnabled(isFile);
+    m_coverAction->setEnabled(isFile);
+    m_containAction->setChecked(isFile && node.icon.display != QLatin1String("cover"));
+    m_coverAction->setChecked(isFile && node.icon.display == QLatin1String("cover"));
+}
+
+QIcon MenuLayoutEditor::itemIcon(const menulayout::Node &node) const
+{
+    return menuicons::resolveIcon(node.id, node.icon, editorStroke(),
+                                  m_tree->devicePixelRatioF(), kEditorIconSize);
+}
+
+bool MenuLayoutEditor::selectedNode(menulayout::Node **nodeOut)
+{
+    QList<menulayout::Node> *list = nullptr;
+    int index = -1;
+    if (!locate(m_selectionPath, &list, &index))
+        return false;
+    if ((*list)[index].type == QLatin1String(menulayout::kTypeSeparator))
+        return false;  // 分割线没有图标
+    *nodeOut = &(*list)[index];
+    return true;
+}
+
+bool MenuLayoutEditor::selectNode(const QString &id)
+{
+    std::function<bool(QList<menulayout::Node> &, QList<int> &)> find =
+        [&](QList<menulayout::Node> &list, QList<int> &path) -> bool {
+        for (int i = 0; i < list.size(); ++i) {
+            if (list.at(i).type == QLatin1String(menulayout::kTypeSeparator))
+                continue;
+            path.append(i);
+            if (list.at(i).id == id || find(list[i].children, path))
+                return true;
+            path.removeLast();
+        }
+        return false;
+    };
+    QList<int> path;
+    if (!find(m_nodes, path))
+        return false;
+    m_selectionPath = path;
+    // 同步树上的当前项（按路径选中；重建后会按 m_selectionPath 恢复）。
+    restoreIndexPath();
+    return true;
+}
+
+bool MenuLayoutEditor::setSelectedIcon(const QString &iconName)
+{
+    menulayout::Node *node = nullptr;
+    if (!selectedNode(&node))
+        return false;
+    node->hasIcon = iconName != QLatin1String("default");
+    node->icon = node->hasIcon ? menulayout::iconFromJson(QJsonValue(iconName))
+                               : menulayout::IconOverride();
+    afterChange();
+    return true;
+}
+
+bool MenuLayoutEditor::setSelectedFileIcon(const QString &path, const QString &display)
+{
+    menulayout::Node *node = nullptr;
+    if (!selectedNode(&node))
+        return false;
+    const QString absolute = normalizedIconPath(path);
+    if (!menuicons::customIconFileError(absolute).isEmpty())
+        return false;
+    node->hasIcon = true;
+    node->icon.kind = menulayout::IconOverride::Kind::File;
+    node->icon.path = absolute;
+    node->icon.display = display == QLatin1String("cover") ? QStringLiteral("cover")
+                                                           : QStringLiteral("contain");
+    afterChange();
+    return true;
+}
+
+void MenuLayoutEditor::setSelectedFileDisplay(const QString &display)
+{
+    menulayout::Node *node = nullptr;
+    if (!selectedNode(&node) || !node->hasIcon
+        || node->icon.kind != menulayout::IconOverride::Kind::File)
+        return;
+    setSelectedFileIcon(node->icon.path, display);
+}
+
+void MenuLayoutEditor::restoreSelectedPresentation()
+{
+    menulayout::Node *node = nullptr;
+    if (!selectedNode(&node))
+        return;
+    node->alias.clear();
+    node->hasIcon = false;
+    node->icon = menulayout::IconOverride();
+    afterChange();
+}
+
+bool MenuLayoutEditor::setItemIcon(const QString &id, const QString &iconName)
+{
+    return selectNode(id) && setSelectedIcon(iconName);
+}
+
+bool MenuLayoutEditor::setItemFileIcon(const QString &id, const QString &path,
+                                       const QString &display)
+{
+    return selectNode(id) && setSelectedFileIcon(path, display);
+}
+
+void MenuLayoutEditor::chooseBuiltinIcon()
+{
+    menulayout::Node *node = nullptr;
+    if (!selectedNode(&node))
+        return;
+    const QList<menulayout::IconChoice> &choices = menulayout::builtinIconChoices();
+    QStringList labels;
+    int current = 0;  // 默认落在「默认图标」
+    for (int i = 0; i < choices.size(); ++i) {
+        labels.append(choices.at(i).label);
+        if (node->hasIcon && node->icon.kind == menulayout::IconOverride::Kind::Builtin
+            && node->icon.name == choices.at(i).name)
+            current = i;
+    }
+    bool ok = false;
+    const QString selected = QInputDialog::getItem(
+        this, QStringLiteral("更换菜单图标"), QStringLiteral("图标"), labels, current, false, &ok);
+    if (!ok)
+        return;
+    for (const menulayout::IconChoice &choice : choices) {
+        if (choice.label == selected) {
+            setSelectedIcon(choice.name);
+            return;
+        }
+    }
+}
+
+void MenuLayoutEditor::chooseFileIcon()
+{
+    const QString selected = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择菜单图标"), QDir::homePath(), QLatin1String(kImageNameFilter));
+    if (selected.isEmpty())
+        return;
+    const QString error = menuicons::customIconFileError(normalizedIconPath(selected));
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("无法使用此图标"), error);
+        return;
+    }
+    setSelectedFileIcon(selected, QStringLiteral("contain"));
 }
 
 void MenuLayoutEditor::afterChange()

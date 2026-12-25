@@ -60,6 +60,8 @@
 #include "ui/OjingjingMenuEntry.h"
 #include "ui/SpeechBubble.h"
 #include "core/AgentLinkAnim.h"
+#include "core/MenuIcons.h"
+#include "ui/MenuCheckLayer.h"
 #include "ui/UiTheme.h"
 #include "core/MacWindowSpec.h"
 #include "platform/WindowBehavior.h"
@@ -2224,11 +2226,14 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     // 右键菜单（M4-T21）：布局由 core/MenuLayout 解析（默认布局 = 旧版
     // modern-default-v1 的 C++ 能力交集；用户可在 设置 → 菜单 调整显隐/顺序/
     // 别名/子菜单/分割线），外观由 core/MenuAppearance 驱动（角色主题 / 浅 /
-    // 深 / 跟随系统 + 圆角/密度/字体/字号/半透明）。
+    // 深 / 跟随系统 + 圆角/密度/字体/字号/半透明）。图标取 core/MenuIcons
+    // （动作默认矢量图标，节点可覆写），勾选状态画在每行右侧（M4-T86）。
     const uitheme::Theme theme = this->theme();
     const MenuAppearance appearance = m_cfg.menuAppearance;
     const bool systemDark =
         QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+    const bool dark = appearance.theme == QLatin1String("dark")
+                      || (appearance.theme == QLatin1String("system") && systemDark);
 
     QMenu menu(this);
     menu.setAttribute(Qt::WA_TranslucentBackground, true);
@@ -2255,6 +2260,16 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
 
     auto displayText = [](const menulayout::Node &node, const QString &fallback) {
         return node.alias.isEmpty() ? fallback : node.alias;
+    };
+
+    // 图标（M4-T86）：节点覆写 > 动作默认；描边色随菜单深浅（旧版 modern 菜单的固定灰）。
+    const qreal iconDpr = menu.devicePixelRatioF();
+    const QColor stroke = menuicons::strokeColor(dark);
+    auto applyIcon = [stroke, iconDpr](QAction *action, const menulayout::Node &node) {
+        // 彩蛋入口是自带头像的 QWidgetAction，不另加图标。
+        if (action == nullptr || qobject_cast<QWidgetAction *>(action) != nullptr)
+            return;
+        action->setIcon(menuicons::resolveIcon(node.id, node.icon, stroke, iconDpr));
     };
 
     auto attachSubmenu = [](QAction *action, QMenu *sub) {
@@ -2286,8 +2301,6 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                 funentry::builtinAvatarPath(m_assetsDir));
             const QString title =
                 node.alias.isEmpty() ? m_cfg.menuEasterEggTitle : node.alias;
-            const bool dark = appearance.theme == QLatin1String("dark") ||
-                              (appearance.theme == QLatin1String("system") && systemDark);
             QColor foreground;
             QColor hover;
             if (appearance.theme == QLatin1String("theme")) {
@@ -2748,12 +2761,15 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                 QMenu *sub = target->addMenu(node.alias.isEmpty() ? node.label : node.alias);
                 sub->setFont(target->font());
                 fill(sub, node.children);
+                applyIcon(sub->menuAction(), node);
                 continue;
             }
-            buildAction(target, node);
+            applyIcon(buildAction(target, node), node);
         }
     };
     fill(&menu, resolved.nodes);
+    // 勾选状态画在每行右侧（菜单及其全部子菜单），图标槽位只放图标。
+    menucheck::installRecursive(&menu);
     menu.exec(globalPos);
 }
 

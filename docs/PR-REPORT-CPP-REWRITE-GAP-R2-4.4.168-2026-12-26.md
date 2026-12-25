@@ -723,3 +723,145 @@ pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 black
 钳制（`clampDragTarget` 按窗口矩形算），桌宠暂时拖不到贴顶位置——按代码推断，未单写用例。
 
 **未打包、未发 Release**。
+---
+
+## 十一、第二轮追加 · M4-T86（4.4.174）· 菜单项图标 + 编辑器自定义图标
+
+> **基线**：`f54ab2f0`（M4-T85，4.4.173）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：审计 A3 项——新模块 2、实现 5（布局域 / 右键菜单 / 托盘 / 菜单 QSS / 编辑器）、自检 1、测试 1、版本 2、文档 6
+
+### 11.1 核心特性
+
+**解决什么**：旧版右键菜单每一行都有单色描边的小图标，布局里每个节点还能单独换图标；
+C++ 版此前只有「播放动画」的叶子有缩略图，动作行、子菜单标题全是纯文字，布局里的 `icon`
+字段读进来就丢，编辑器也没有换图标的入口。
+
+**用户看到的变化**：右键菜单的「AI 对话」「退出」「拖动物理」等按旧版默认图标显示；开关项
+（语音报时、节日提醒、拖动物理…）的勾选状态变成右侧的蓝底白勾——图标占左侧槽位。设置 →
+菜单 → 菜单编排里选中一项后点「图标…」：换内置图标（20 选 1）、选一张本地图片（≤5 MB，
+完整显示 / 裁切填满）、或恢复默认名称与图标；左侧树和右侧预览立刻跟着变。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 动作默认图标 | 按旧版建造器那张表；没画图标的三项（彩蛋入口 / Agent 联动 / 主动识屏）保持没有 |
+| 2 | 节点图标覆写 | `none` / 内置图标名 / 本地图片（`contain` / `cover`）；图片失效回落默认 |
+| 3 | 右侧勾选圈 | 原生勾选框压成 1px，蓝底白勾画在每行右侧；右键菜单全树 + 托盘菜单 |
+| 4 | 编辑器换图标 | 「图标…」弹出菜单四项；树与预览同步上图标；按节点 id 直接改的接口 |
+
+**红线 / 不变量**：没写 `icon` 的节点序列化后不长出这个键（默认布局 JSON 逐字不变）；
+图标覆写不同 = 布局不同（`nodesEqual`）；回默认后与内置布局等价 → 不写覆写；分割线不能
+设图标；不合规的本地图片不改动布局。
+
+### 11.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/core/MenuIcons.h/.cpp` | +340（新） | 25 枚内置矢量图标 + 兜底圆圈；本地图片校验 / 出图；`resolveIcon` |
+| `cpp/src/core/MenuLayout.h/.cpp` | +201 / −35 | `IconOverride`、`Node::hasIcon/icon`、JSON 清洗、`nodesEqual` 比图标、默认图标表、候选表 |
+| `cpp/src/ui/MenuCheckLayer.h/.cpp` | +99（新） | 右侧勾选圈图层；`install` / `installRecursive` |
+| `cpp/src/ui/MenuLayoutEditor.h/.cpp` | +279 / −4 | 「图标…」弹出菜单与六项接口；树 / 预览上图标；局部变量 `data` 改名（C4458） |
+| `cpp/src/ui/PetWindow.cpp` | +20 / −4 | 构建菜单时给动作与子菜单标题上图标；exec 前装勾选圈 |
+| `cpp/src/app/AppController.cpp` | +3 / −0 | 托盘菜单装勾选圈（QSS 压掉原生勾选框后它也需要） |
+| `cpp/src/ui/UiTheme.cpp` | +6 / −3 | 角色主题 QSS 补 `icon-size: 18px` 与 indicator 压制 |
+| `cpp/src/main.cpp` | +38 / −0 | `--self-test` 增 2 条（图标画得出 + 校验文案 / 图标覆写往返） |
+| `cpp/tests/test_core.cpp` | +627 / −1 | 新增四条用例；版本断言 `0.15.74` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +5 / −1、+1 / −1 | 新源文件入构建；`0.15.73 → 0.15.74`、`4.4.173 → 4.4.174` |
+| `AGENTS.md` | +2 / −2 | 版本快照 `v4.4.174`、C++ 重构行补 `M4-T86` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T86 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异 / 口径更正
+
+- **「切换角色用桌宠头像」写错了**：旧版 `build_character_menu` 用的是通用「角色」线稿；
+  `icons.py` 里的 `pet_avatar_menu_icon` 没有任何调用方（死代码），桌宠头像只用在「播放动画」
+  叶子的缩略图上（C++ M4-T29 / M4-T34 已有）。本次按旧版实际行为实现，审计条目的描述作废。
+- **两张默认表**：旧版建造器各自写死一枚图标，`ACTION_ICONS` 另有一张且三处不一致
+  （`quit` 建造器画叉、注册表写 `quit` 落到兜底圆圈；`agent_link` / `proactive_screen` 建造器
+  不画、注册表画）。用户平时看到的是建造器那张，C++ 只留它，「回默认图标」也回到它。
+- **`"default"`**：旧版把这个字符串当图标名 → 未知名 → 兜底圆圈；C++ 按字面回默认图标。
+- **未移植**：候选表里的「余额」（功能已删）；`icons.py` 其余设置窗 / 聊天窗图标（不在范围）。
+
+### 11.3 实现要点
+
+- **图标一次出图、挂在 QAction 上**：`showContextMenu` 里 `buildAction` 返回后统一
+  `setIcon`，子菜单标题在 `fill` 里给 `menuAction()` 上；彩蛋入口是 `QWidgetAction`、自带
+  头像，跳过。本地图片每次现读现解码，失败回落默认图标（旧版 `MenuActionRegistry.icon` 口径）。
+- **勾选圈为什么要跟着来**：图标和原生勾选框抢的是同一列。旧版的办法是 QSS 把 indicator 压成
+  1px、另画一层 `ModernCheckLayer` 在右侧。C++ 照搬：图层是菜单的子控件、对鼠标透明，
+  `aboutToShow` 后下一帧按菜单几何显示，`aboutToHide` 收起；开关项的 `toggled` 触发重画。
+  这顺带补上一个既有缺口——浅 / 深 / 跟随系统三支早已压掉原生勾选框，却没有任何东西画勾。
+- **勾选圈要装到托盘菜单**：托盘菜单用的是同一份 QSS。只改 QSS 不装图层 = 托盘里的
+  当前角色 / 鼠标穿透 / 开机自启全部看不到勾选状态，所以 `AppController` 也调一次
+  `installRecursive`。
+- **编辑器接口分成两层**：弹出的对话框（`QInputDialog` / `QFileDialog`）只负责收集输入，
+  校验与写入在 `setSelectedFileIcon` 等不弹窗的方法里；校验失败返回 false 且不改动布局，
+  错误文案由调用方取 `customIconFileError` 再弹。自动化因此可以覆盖到底。
+- **像素比**：矢量图标按 `menu.devicePixelRatioF()` 出图并设 `setDevicePixelRatio`；
+  `QIcon::pixmap(size)` 不带像素比时按屏幕像素比取图（测试里显式传 2.0 才拿得到 2 倍图元）。
+
+### 11.4 性能分析
+
+**方法**：没有微基准框架；用同一 Qt 光栅引擎在 PySide6 里按同参数量了绘制耗时作为**上界**
+（C++ 不会比它慢），结论以量级为准。
+
+| 指标 | 实测 / 归属 |
+|---|---|
+| 一整张菜单的矢量图标（33 枚） | ≈0.24 ms（PySide6 上界） | 每次右键打开菜单，同步 |
+| 一枚本地图片图标（1000×1000 PNG） | ≈6 ms（读 + 解码 + 缩放） | 仅配了本地图片的项，不缓存 |
+| 稳态开销 | 零：无计时器 / 线程；勾选圈图层随菜单存在，菜单隐藏时不画 | — |
+
+逐条回答：
+
+- **稳态开销**：零。图标只在 `showContextMenu` 构建菜单时画。
+- **新增路径成本与触发频率**：每次右键 ≈30 枚 18px 矢量图标（亚毫秒级）+ 每枚本地图片
+  图标数毫秒。用户动作触发，不在任何循环里。
+- **系统调用 / 网络 / 磁盘 / 线程**：矢量图标无；本地图片图标每次打开菜单读一次文件。无网络、无线程。
+- **内存**：每枚图标一张 18×18（高 DPI 按像素比平方）ARGB 位图，挂在 QAction 上，随菜单销毁。
+
+### 11.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 126 passed, 0 failed, 1 skipped, 0 blacklisted, 25464ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1796ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 883ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4942ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1992ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 7196ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 154ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 9ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 165ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 161ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 6ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 110ms
+```
+
+十二套合计 273 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+
+- **实现缺陷（测试抓到）**：`memory_trim` 的默认图标「清除」漏画——默认表里有这个名字、
+  `drawGlyph` 里没有对应分支，`hasGlyph` 断言直接失败；补上垃圾桶图形。
+- **勾选圈反证**：右键菜单那条像素断言是一次通过的，所以临时注掉 `installRecursive` 重跑——
+  「勾选的开关行右侧应出现蓝底白勾」变红（exit 1），还原后变绿。断言确实咬得住。
+- **测试自身的错（三处）**：把规整前的值拿去比「写出去不变」；抗锯齿边缘的 8 位预乘量化偏差
+  （实测 ±6，三个通道相等）被阈值 4 误判，改成「实心处贴色、边缘三通道相等 + ±12」；
+  `QIcon::pixmap(size)` 不带像素比时按屏幕像素比取图（offscreen = 1），显式传 2.0。
+- **编译期**：`MenuLayoutEditor.cpp` 局部变量 `data` 遮住 `QWidget::data`（C4458，两处，
+  其中一处是旧代码）→ 改名 `itemData`。构建零警告。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：114 条
+PASS / 0 FAIL，新增「菜单图标：内置矢量图标画得出、本地图片不合规会报原因」「菜单布局：
+图标覆写写入再读回保持不变」。版本 `whale-pet-cpp 0.15.74`。
+
+**未能自动验证的**：高像素比屏幕上的观感（测试在 offscreen 像素比 1 下跑，自检只验「画得出」）；
+编辑器「选择内置图标…」「选择图片文件…」两个模态对话框本身的交互（自动化止于底层接口）；
+托盘菜单的勾选圈（代码路径与右键菜单同一个 `install`，但测试只打开了右键菜单）。
+
+**已知限制**：本地图片图标每次打开菜单重新解码、不缓存（旧版同），配多了耗时线性叠加；
+「播放动画」叶子的缩略图沿用 M4-T34 的绑定器（≤20px、不随像素比出图），本次未动；
+勾选圈在菜单显示后的下一帧才出现（旧版同）。
+
+**未打包、未发 Release**。

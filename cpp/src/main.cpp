@@ -38,6 +38,8 @@
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
 #include "core/Logging.h"
+#include "core/MenuIcons.h"
+#include "core/MenuLayout.h"
 #include "core/PackInstall.h"
 #include "core/Movement.h"
 #include "core/OcrService.h"
@@ -287,6 +289,42 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
         check(childKept && captured.isWindow() && captured.parentWidget() == nullptr,
               QStringLiteral("直播捕获兼容：头顶气泡成为主窗子控件，关闭后恢复独立窗口"));
         captured.dismiss();
+    }
+
+    // ---- M4-T86：菜单图标——内置矢量图标 / 本地图片校验 / 图标覆写往返 ----
+    {
+        const QImage chat = pet::menuicons::vectorIcon(
+                                QStringLiteral("chat"), pet::menuicons::strokeColor(false))
+                                .pixmap(pet::menuicons::kIconSize, pet::menuicons::kIconSize)
+                                .toImage();
+        bool painted = false;
+        for (int y = 0; y < chat.height() && !painted; ++y) {
+            for (int x = 0; x < chat.width(); ++x) {
+                if (chat.pixelColor(x, y).alpha() > 100) {
+                    painted = true;
+                    break;
+                }
+            }
+        }
+        const bool tableOk =
+            pet::menuicons::hasGlyph(pet::menulayout::defaultIconName(QStringLiteral("quit")));
+        const QString missing =
+            pet::menuicons::customIconFileError(QDir::tempPath() + QStringLiteral("/没有这个图标.png"));
+        check(painted && tableOk && missing == QStringLiteral("请选择存在的图片文件"),
+              QStringLiteral("菜单图标：内置矢量图标画得出、本地图片不合规会报原因"));
+
+        pet::menulayout::Node node;
+        node.type = QString::fromLatin1(pet::menulayout::kTypeAction);
+        node.id = QStringLiteral("chat");
+        node.hasIcon = true;
+        node.icon.kind = pet::menulayout::IconOverride::Kind::File;
+        node.icon.path = QStringLiteral("D:/pics/a.png");
+        node.icon.display = QStringLiteral("cover");
+        const pet::menulayout::Node back = pet::menulayout::nodesFromJson(
+                                               QJsonArray{pet::menulayout::nodeToJson(node)})
+                                               .constFirst();
+        check(back.hasIcon && back.icon == node.icon,
+              QStringLiteral("菜单布局：图标覆写写入再读回保持不变"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

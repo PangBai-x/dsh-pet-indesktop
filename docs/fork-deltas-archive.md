@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 345 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 346 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -358,6 +358,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T83——关于页「作者账号」分区 + 框选识屏前隐藏自家窗口（4.4.171） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.171 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T84——进程关停安全：角色包后台线程归面板所有 + 阻塞抓取可取消 + 清单改为页面露面才拉（4.4.172） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.172 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T85——直播捕获兼容：气泡 / 快速对话并入主窗一起被捕获 + 头顶透明余量（4.4.173） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.173 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T86——菜单项图标：动作默认矢量图标 + 布局编辑器逐项换图标 / 本地图片（≤5 MB）（4.4.174） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.174 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2797,6 +2798,16 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`ui/PetWindow`**：`setCaptureHeadroom(px)`——窗口向上长 / 收、角色脚底不动，探头姿态期间不收（进入探头先收回）；`contentRect()` / `framePos()` = 角色画布的全局矩形（与余量无关），气泡锚点与位置落盘都改用它；帧绘制 / 像素命中 / 头顶锚点以帧原点为准（帧贴窗口底部）；`setStreamCaptureMode` 同时切换头顶气泡形态、捕获模式下不再拒绝焦点（快速对话要在子控件里敲字；旧版本就不带这个标志）、关闭时收回余量，并发 `streamCaptureModeChanged` 让控制器同步快速对话。
 - **`app/AppController`**：快速对话创建时接上余量申请出口与当前形态，`showNear` 以角色画布为锚；位置落盘统一用 `framePos()`。
 - **验证**：`test_core` 122 passed / 0 failed / 1 skipped（新增 `petWindowCaptureHeadroomKeepsFeet`：加 120px 余量后窗口上沿上移、帧内容原地不动、头顶气泡仍锚在角色头顶、收回复原；`speechBubbleCaptureCompatChildOfHost`：子控件形态 / 同锚点同全局位置 / 可用区收窄后被夹回主窗 / 关闭恢复 Tool 窗口旗标 / 没内容不冒出；`quickChatCaptureCompatRequestsHeadroom`：独立形态不申请、子控件形态申请后气泡落在主窗内且在桌宠上方、主窗脚底不动、隐藏即收回、贴屏幕上沿申请不到则落桌宠下方；`collisionSettingsAndStreamCaptureMode` 扩到气泡形态与焦点旗标）。先红后绿一处：隐藏的气泡换形态时曾去申请余量，新断言 `requests.isEmpty()` 先失败、改成「原本可见才重落位」后通过。十二套 269 passed / 0 failed / 3 skipped，进程退出码全部为 0，build 目录自检 112 PASS。**已知限制**：OBS / 直播姬真机捕获效果未实跑；捕获模式下点桌宠会抢前台焦点；快速对话卡片 360px 宽，主窗更窄时右侧会被裁（旧版同）；余量在位时透明头顶受屏幕上沿钳制、桌宠暂时拖不到贴顶位置（按代码推断，未单写用例）。未打包。
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T86——菜单项图标：动作默认矢量图标 + 布局编辑器逐项换图标 / 本地图片（≤5 MB）（4.4.174）**。承接 R36 审计 A3 项（旧版 `context_menus/icons.py` / `registry.py` / `settings_menu_layout_editor.py` 的图标部分）。C++ 右键菜单此前只有「播放动画」叶子有缩略图，动作行与子菜单标题都没有图标，布局里的 `icon` 字段读入即丢。
+
+- **`core/MenuIcons`（新）**：内置矢量图标（16 单位网格、1.35 宽圆头单色描边；默认表与候选表用到的 25 枚图形，未知名画兜底圆圈）；本地图片校验 `customIconFileError`（旧版四条文案：不是文件 / 后缀不对 / 超 5 MB / 内容解不开）与 `customFileIcon`（`contain` 完整显示 / `cover` 裁切填满，居中）；`resolveIcon`（节点覆写 > 动作默认，本地图片失效回落默认）。描边色沿用旧版 modern 菜单的固定灰（深色底 `#d6d6d6`、浅色底 `#595959`）。
+- **`core/MenuLayout`**：`Node` 增 `hasIcon` / `icon`（`IconOverride`：Default / None / Builtin / File），`iconFromJson` / `iconToJson` 按旧版 `resolve_menu_layout` 清洗（路径 ≤2048 字、显示方式归一到 contain / cover、名字 ≤40 字、`null` 归「无图标」、`"default"` 回默认），`nodesEqual` 比图标；`ActionInfo` 增默认图标名，`defaultIconName()` 与候选表 `builtinIconChoices()`（旧版 `CUSTOM_ICON_CHOICES` 去掉已删功能「余额」）。
+- **`ui/PetWindow`**：右键菜单构建时给动作与子菜单标题上图标（彩蛋入口自带头像，不另加）。
+- **`ui/MenuCheckLayer`（新）**：旧版 `ModernCheckLayer`——原生勾选框由 QSS 压成 1px，勾选状态画在每行右侧固定槽位（蓝底白勾），菜单显示后下一帧显示、隐藏即收起。图标占着左侧槽位，开关状态不再和它抢地方；右键菜单整棵菜单树在 exec 前一次装好，托盘菜单（`app/AppController`）同样装上。
+- **`ui/UiTheme`**：角色主题那支 QSS 补 `icon-size: 18px` 与 indicator 压制，三种外观同一套口径（此前浅 / 深 / 跟随系统三支已压制原生勾选框却没有画勾，开关状态看不见）。
+- **`ui/MenuLayoutEditor`**：工具条加「图标…」弹出菜单（选择内置图标… / 选择图片文件…（最大 5 MB）/ 图片显示方式：完整显示·裁切填满 / 恢复默认名称与图标），左侧树与右侧实时预览按解析结果上图标；新增 `setSelectedIcon` / `setSelectedFileIcon` / `setSelectedFileDisplay` / `restoreSelectedPresentation` / `setItemIcon` / `setItemFileIcon`。
+- **与旧版的差异 / 口径更正**：(1) 旧版「切换角色」用的是通用「角色」线稿，不是桌宠头像——头像只用在「播放动画」叶子的缩略图上（C++ M4-T29 / M4-T34 已有）；审计清单里写的「切换角色用桌宠头像」不准确，按旧版实际行为实现。(2) 旧版两张默认表互相矛盾（建造器与 `ACTION_ICONS`：`quit` 一处是叉一处落到圆圈；`agent_link` / `proactive_screen` 建造器不画、注册表画），C++ 只留建造器那张——用户平时看到的。(3) 手写的 `"icon": "default"` 在旧版落到兜底圆圈，C++ 按字面回默认图标。(4) 候选表去掉「余额」。未移植：设置窗 / 聊天窗表面用的其余图标（不在右键菜单范围）。
+- **验证**：`test_core` 126 passed / 0 failed / 1 skipped（新增 `menuIconOverrideRoundTrip`、`menuIconsRenderAndValidate`、`menuLayoutEditorIcons`、`contextMenuIconsAndCheckLayer`）。勾选圈做了反证：临时去掉安装 → 断言「勾选的开关行右侧应出现蓝底白勾」变红 → 还原变绿。首轮两条红是测试抓到的真问题：`memory_trim` 的默认图标「清除」漏画，补上。十二套 273 passed / 0 failed / 3 skipped，进程退出码全部为 0，build 目录自检 114 PASS。**已知限制**：真机高像素比下的观感未实跑（测试在 offscreen 像素比 1 下跑）；本地图片图标每次打开菜单重新解码，不缓存（旧版同）；编辑器两个选择对话框是模态，自动化只覆盖到底层 API；托盘菜单只装勾选圈、不加图标（旧版托盘菜单也没有图标）。未打包。
 ## ▌语音与视觉（桌宠 + 插件）
 
 

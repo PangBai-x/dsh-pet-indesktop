@@ -113,6 +113,7 @@
 #include "core/Paths.h"
 #include "core/AgentLink.h"
 #include "core/MenuLayout.h"
+#include "core/MenuIcons.h"
 #include "core/PersonaPhrases.h"
 #include "core/MenuAppearance.h"
 #include "core/MarkdownView.h"
@@ -300,6 +301,11 @@ private slots:
     void petWindowCaptureHeadroomKeepsFeet();
     void speechBubbleCaptureCompatChildOfHost();
     void quickChatCaptureCompatRequestsHeadroom();
+    // M4-T86 菜单项图标：矢量图标 / 本地图片 / 右侧勾选圈 / 编辑器换图标
+    void menuIconOverrideRoundTrip();
+    void menuIconsRenderAndValidate();
+    void menuLayoutEditorIcons();
+    void contextMenuIconsAndCheckLayer();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -2156,7 +2162,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.73"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.74"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -4675,6 +4681,626 @@ void TestCore::animationSpeedScaleAndDragSwitches() {
     QVERIFY(captured.shiftDrag);
     QVERIFY(captured.dropGravity);
     QVERIFY(!captured.slingshotEnabled);
+}
+
+void TestCore::menuIconOverrideRoundTrip() {
+    using namespace pet::menulayout;
+    using Kind = IconOverride::Kind;
+
+    // 1) 默认表 = 旧版各建造器实际画的那一枚；没画的三项与未知 id 为空
+    QCOMPARE(defaultIconName(QStringLiteral("chat")), QStringLiteral("chat"));
+    QCOMPARE(defaultIconName(QStringLiteral("quit")), QStringLiteral("exit"));
+    QCOMPARE(defaultIconName(QStringLiteral("screen_capture")), QStringLiteral("size"));
+    QCOMPARE(defaultIconName(QStringLiteral("weather")), QStringLiteral("weather"));
+    QCOMPARE(defaultIconName(QStringLiteral("voice_chime_toggle")), QStringLiteral("chat"));
+    QVERIFY(defaultIconName(QStringLiteral("ojingjing")).isEmpty());  // 入口自带头像
+    QVERIFY(defaultIconName(QStringLiteral("agent_link")).isEmpty());
+    QVERIFY(defaultIconName(QStringLiteral("proactive_screen")).isEmpty());
+    QVERIFY(defaultIconName(QStringLiteral("nope")).isEmpty());
+    for (const ActionInfo &info : registeredActions()) {
+        QVERIFY2(info.icon.isEmpty() || pet::menuicons::hasGlyph(info.icon),
+                 qPrintable(info.id));
+    }
+
+    // 候选表：默认 / 无图标 + 18 枚内置图标；已删功能「余额」不在列
+    const QList<IconChoice> choices = builtinIconChoices();
+    QCOMPARE(choices.size(), 20);
+    QCOMPARE(choices.first().name, QStringLiteral("default"));
+    QCOMPARE(choices.at(1).name, QStringLiteral("none"));
+    for (const IconChoice &choice : choices.mid(2)) {
+        QVERIFY2(pet::menuicons::hasGlyph(choice.name), qPrintable(choice.name));
+        QVERIFY(choice.name != QLatin1String("balance"));
+    }
+
+    // 2) JSON 清洗（旧版 resolve_menu_layout 口径）
+    QCOMPARE(iconFromJson(QJsonValue()).kind, Kind::None);  // 显式 null = 不显示
+    QCOMPARE(iconFromJson(QJsonValue(QString())).kind, Kind::None);
+    QCOMPARE(iconFromJson(QJsonValue(7)).kind, Kind::None);
+    QCOMPARE(iconFromJson(QJsonValue(QStringLiteral("default"))).kind, Kind::Default);
+    QCOMPARE(iconFromJson(QJsonValue(QStringLiteral("none"))).kind, Kind::None);
+    const IconOverride builtin = iconFromJson(QJsonValue(QStringLiteral("web")));
+    QCOMPARE(builtin.kind, Kind::Builtin);
+    QCOMPARE(builtin.name, QStringLiteral("web"));
+    QCOMPARE(iconFromJson(QJsonValue(QString(60, QLatin1Char('x')))).name.size(), 40);
+    QJsonObject fileJson;
+    fileJson.insert(QStringLiteral("kind"), QStringLiteral("file"));
+    fileJson.insert(QStringLiteral("path"), QString(3000, QLatin1Char('p')));
+    fileJson.insert(QStringLiteral("display"), QStringLiteral("cover"));
+    const IconOverride file = iconFromJson(fileJson);
+    QCOMPARE(file.kind, Kind::File);
+    QCOMPARE(file.path.size(), 2048);
+    QCOMPARE(file.display, QStringLiteral("cover"));
+    fileJson.insert(QStringLiteral("display"), QStringLiteral("zoom"));
+    QCOMPARE(iconFromJson(fileJson).display, QStringLiteral("contain"));  // 未知显示方式归一
+    QJsonObject odd;
+    odd.insert(QStringLiteral("kind"), QStringLiteral("weird"));
+    const IconOverride unknown = iconFromJson(odd);
+    QCOMPARE(unknown.kind, Kind::Builtin);  // 形状不对的对象 → 未知名（兜底圆圈）
+    QVERIFY(unknown.name.isEmpty());
+    // 清洗过的值写出去再读回不变；规整前后的值读 → 写 → 读收敛（幂等）
+    QJsonObject zoomed = fileJson;
+    zoomed.insert(QStringLiteral("display"), QStringLiteral("zoom"));
+    fileJson.insert(QStringLiteral("path"), file.path);
+    fileJson.insert(QStringLiteral("display"), QStringLiteral("cover"));
+    for (const QJsonValue &value : {QJsonValue(QStringLiteral("default")),
+                                    QJsonValue(QStringLiteral("none")),
+                                    QJsonValue(QStringLiteral("web")),
+                                    QJsonValue(fileJson)}) {
+        const IconOverride parsed = iconFromJson(value);
+        QCOMPARE(iconToJson(parsed), value);
+        QCOMPARE(iconFromJson(iconToJson(parsed)), parsed);
+    }
+    const IconOverride once = iconFromJson(zoomed);
+    QCOMPARE(iconFromJson(iconToJson(once)), once);
+    QCOMPARE(iconToJson(once).toObject().value(QStringLiteral("display")).toString(),
+             QStringLiteral("contain"));
+
+    // 3) 节点：没写 icon 的不凭空长出这个键；写了的往返保真；图标不同 = 布局不同
+    for (const QJsonValue &value :
+         defaultLayout().value(QStringLiteral("nodes")).toArray()) {
+        QVERIFY(!value.toObject().contains(QStringLiteral("icon")));
+    }
+    Node node;
+    node.type = QString::fromLatin1(kTypeAction);
+    node.id = QStringLiteral("chat");
+    node.hasIcon = true;
+    node.icon = builtin;
+    const Node back = nodesFromJson(QJsonArray{nodeToJson(node)}).constFirst();
+    QVERIFY(back.hasIcon);
+    QCOMPARE(back.icon, builtin);
+    QVERIFY(nodesEqual(QList<Node>{node}, QList<Node>{back}));
+    Node none = node;
+    none.icon.kind = Kind::None;
+    QVERIFY(!nodesEqual(QList<Node>{node}, QList<Node>{none}));
+    Node plain = node;
+    plain.hasIcon = false;
+    plain.icon = IconOverride();
+    QVERIFY(!nodeToJson(plain).contains(QStringLiteral("icon")));
+    QVERIFY(!nodesEqual(QList<Node>{node}, QList<Node>{plain}));
+
+    // 4) 解析 / 配置往返都带着图标；图标覆写不算「规范化」
+    QList<Node> nodes = defaultNodes();
+    for (Node &item : nodes) {
+        if (item.id == QLatin1String("quit")) {
+            item.hasIcon = true;
+            item.icon.kind = Kind::File;
+            item.icon.path = QStringLiteral("D:/pics/bye.png");
+            item.icon.display = QStringLiteral("cover");
+        }
+        if (item.id == QLatin1String("pet_controls")) {
+            item.hasIcon = true;
+            item.icon.kind = Kind::Builtin;
+            item.icon.name = QStringLiteral("settings");
+        }
+    }
+    const Resolved resolved = resolve(toOverrideLayout(nodes), registeredIds());
+    QCOMPARE(resolved.source, QStringLiteral("user"));
+    bool sawFile = false, sawSubmenuIcon = false;
+    for (const Node &item : resolved.nodes) {
+        if (item.id == QLatin1String("quit")) {
+            sawFile = item.hasIcon && item.icon.path == QStringLiteral("D:/pics/bye.png")
+                      && item.icon.display == QStringLiteral("cover");
+        }
+        if (item.id == QLatin1String("pet_controls")) {
+            sawSubmenuIcon = item.hasIcon && item.icon.kind == Kind::Builtin
+                             && item.icon.name == QStringLiteral("settings");
+        }
+    }
+    QVERIFY(sawFile);
+    QVERIFY(sawSubmenuIcon);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.menuLayout = toOverrideLayout(nodes);
+    bool configKept = false;
+    for (const Node &item : parseNodes(pet::Config::fromJson(cfg.toJson()).menuLayout)) {
+        if (item.id == QLatin1String("quit"))
+            configKept = item.hasIcon && item.icon.path == QStringLiteral("D:/pics/bye.png");
+    }
+    QVERIFY(configKept);
+}
+
+void TestCore::menuIconsRenderAndValidate() {
+    using namespace pet::menuicons;
+    using pet::menulayout::IconOverride;
+    using Kind = IconOverride::Kind;
+    const QSize slot(kIconSize, kIconSize);
+    QCOMPARE(strokeColor(false), QColor(QStringLiteral("#595959")));
+    QCOMPARE(strokeColor(true), QColor(QStringLiteral("#d6d6d6")));
+
+    // 1) 每个图形名都画得出：18×18、有落笔、落笔处就是给的描边色
+    QSet<QString> names;
+    for (const pet::menulayout::ActionInfo &info : pet::menulayout::registeredActions()) {
+        if (!info.icon.isEmpty())
+            names.insert(info.icon);
+    }
+    for (const pet::menulayout::IconChoice &choice : pet::menulayout::builtinIconChoices())
+        names.insert(choice.name);
+    names.insert(QStringLiteral("search"));
+    names.remove(QStringLiteral("default"));
+    names.remove(QStringLiteral("none"));
+    QCOMPARE(names.size(), 25);  // 默认表 19 枚 + 候选表另有 5 枚 + 搜索
+    for (const QString &name : names) {
+        QVERIFY2(hasGlyph(name), qPrintable(name));
+        const QImage image =
+            vectorIcon(name, strokeColor(false)).pixmap(slot).toImage();
+        QCOMPARE(image.size(), slot);
+        int painted = 0;
+        bool wrongColor = false;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                if (pixel.alpha() < 30)
+                    continue;
+                ++painted;
+                // 三通道相等 = 给的灰；实心处贴近描边色，抗锯齿边缘只许有
+                // 8 位预乘量化的偏差
+                const int spread = qMax(qAbs(pixel.red() - pixel.green()),
+                                        qMax(qAbs(pixel.green() - pixel.blue()),
+                                             qAbs(pixel.blue() - pixel.red())));
+                const int drift = qAbs(pixel.red() - 0x59);
+                if (spread > 2 || (pixel.alpha() >= 128 ? drift > 2 : drift > 12)) {
+                    wrongColor = true;
+                }
+            }
+        }
+        QVERIFY2(painted > 8, qPrintable(name));
+        QVERIFY2(!wrongColor, qPrintable(name));
+    }
+    QVERIFY(!hasGlyph(QStringLiteral("default")));
+    QVERIFY(!hasGlyph(QStringLiteral("none")));
+    QVERIFY(!hasGlyph(QStringLiteral("balance")));  // 余额已删，图形不跟着复活
+    QVERIFY(!hasGlyph(QStringLiteral("loading")));
+
+    // 未知名 / 空名 → 兜底圆圈，与任何一枚已知图形都不同
+    const QImage fallback = vectorIcon(QStringLiteral("nope"), strokeColor(false))
+                                .pixmap(slot)
+                                .toImage();
+    QCOMPARE(fallback, vectorIcon(QString(), strokeColor(false)).pixmap(slot).toImage());
+    for (const QString &name : names) {
+        QVERIFY2(fallback != vectorIcon(name, strokeColor(false)).pixmap(slot).toImage(),
+                 qPrintable(name));
+    }
+    // 高 DPI：按 2 倍像素比出图，取 2 倍图元时是 36×36 物理像素（逻辑尺寸仍是 18）
+    const QPixmap hidpi =
+        vectorIcon(QStringLiteral("chat"), strokeColor(true), kIconSize, 2.0).pixmap(slot, 2.0);
+    QCOMPARE(hidpi.devicePixelRatio(), 2.0);
+    QCOMPARE(hidpi.size(), QSize(kIconSize * 2, kIconSize * 2));
+
+    // 2) 本地图片校验（旧版 custom_icon_file_error 的文案）
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString png = dir.filePath(QStringLiteral("icon.png"));
+    QImage red(40, 20, QImage::Format_ARGB32);
+    red.fill(Qt::red);
+    QVERIFY(red.save(png));
+    QVERIFY(customIconFileError(png).isEmpty());
+    const QString missing = QStringLiteral("请选择存在的图片文件");
+    QCOMPARE(customIconFileError(dir.filePath(QStringLiteral("missing.png"))), missing);
+    QCOMPARE(customIconFileError(dir.path()), missing);  // 目录不是图片文件
+    const QString txt = dir.filePath(QStringLiteral("icon.txt"));
+    const QString fake = dir.filePath(QStringLiteral("fake.png"));
+    const QString big = dir.filePath(QStringLiteral("big.png"));
+    {
+        QFile file(txt);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    }
+    {
+        QFile file(fake);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("not an image");
+    }
+    {
+        QFile file(big);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(static_cast<qsizetype>(kCustomIconMaxBytes + 1), 'x'));
+    }
+    QCOMPARE(customIconFileError(txt),
+             QStringLiteral("仅支持 PNG、JPG、WebP、BMP、GIF 和 TIFF 图片"));
+    QCOMPARE(customIconFileError(fake), QStringLiteral("图片内容无效或无法解码"));
+    QCOMPARE(customIconFileError(big), QStringLiteral("图片文件不能超过 5 MB"));
+    QCOMPARE(customIconSuffixes().size(), 8);
+
+    // 3) 本地图片 → 方形槽位：宽图 contain 上下留白、cover 裁切填满
+    const QImage contain =
+        customFileIcon(png, QStringLiteral("contain")).pixmap(slot).toImage();
+    const QImage cover = customFileIcon(png, QStringLiteral("cover")).pixmap(slot).toImage();
+    QCOMPARE(contain.size(), slot);
+    QCOMPARE(contain.pixelColor(9, 0).alpha(), 0);
+    QCOMPARE(contain.pixelColor(0, 9).name(), QStringLiteral("#ff0000"));
+    QCOMPARE(cover.size(), slot);
+    QCOMPARE(cover.pixelColor(9, 0).name(), QStringLiteral("#ff0000"));
+    QCOMPARE(cover.pixelColor(17, 17).name(), QStringLiteral("#ff0000"));
+    QVERIFY(customFileIcon(dir.filePath(QStringLiteral("missing.png")), QStringLiteral("contain"))
+                .isNull());
+
+    // 4) resolveIcon：none → 空；默认 → 动作默认图标（子菜单 / 没有默认 = 空）；
+    //    本地图片失效 → 回落默认；未知名 → 兜底圆圈
+    IconOverride icon;
+    const QColor stroke = strokeColor(false);
+    const auto same = [](const QIcon &a, const QIcon &b) {
+        return !a.isNull() && !b.isNull()
+               && a.pixmap(QSize(kIconSize, kIconSize)).toImage()
+                      == b.pixmap(QSize(kIconSize, kIconSize)).toImage();
+    };
+    QVERIFY(same(resolveIcon(QStringLiteral("chat"), icon, stroke),
+                 vectorIcon(QStringLiteral("chat"), stroke)));
+    QVERIFY(resolveIcon(QStringLiteral("agent_link"), icon, stroke).isNull());
+    QVERIFY(resolveIcon(QStringLiteral("pet_controls"), icon, stroke).isNull());
+    icon.kind = Kind::None;
+    QVERIFY(resolveIcon(QStringLiteral("chat"), icon, stroke).isNull());
+    icon.kind = Kind::File;
+    icon.path = dir.filePath(QStringLiteral("missing.png"));
+    QVERIFY(same(resolveIcon(QStringLiteral("quit"), icon, stroke),
+                 vectorIcon(QStringLiteral("exit"), stroke)));
+    icon.path = png;
+    QVERIFY(same(resolveIcon(QStringLiteral("quit"), icon, stroke),
+                 customFileIcon(png, QStringLiteral("contain"))));
+    icon.kind = Kind::Builtin;
+    icon.name = QStringLiteral("nope");
+    QVERIFY(same(resolveIcon(QStringLiteral("quit"), icon, stroke), QIcon(QPixmap::fromImage(fallback))));
+}
+
+void TestCore::menuLayoutEditorIcons() {
+    using namespace pet::menulayout;
+    using Kind = IconOverride::Kind;
+    pet::MenuLayoutEditor editor;
+    QTreeWidget *tree = editor.treeWidget();
+    QTreeWidget *preview = editor.previewWidget();
+    const QIcon chatIcon = pet::menuicons::vectorIcon(
+        QStringLiteral("chat"), pet::menuicons::strokeColor(false), 16,
+        tree->devicePixelRatioF());
+    const auto itemWithText = [](QTreeWidget *widget, const QString &text) -> QTreeWidgetItem * {
+        for (int i = 0; i < widget->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *top = widget->topLevelItem(i);
+            if (top->text(0).startsWith(text))
+                return top;
+            for (int j = 0; j < top->childCount(); ++j) {
+                if (top->child(j)->text(0).startsWith(text))
+                    return top->child(j);
+            }
+        }
+        return nullptr;
+    };
+    const auto sameIcon = [](const QIcon &a, const QIcon &b) {
+        return !a.isNull() && !b.isNull()
+               && a.pixmap(QSize(16, 16)).toImage() == b.pixmap(QSize(16, 16)).toImage();
+    };
+
+    // 1) 默认：树与预览按动作默认图标上图标；没有默认图标的不上；分割线不上
+    QVERIFY(sameIcon(itemWithText(tree, QStringLiteral("AI 对话"))->icon(0), chatIcon));
+    QVERIFY(sameIcon(itemWithText(preview, QStringLiteral("AI 对话"))->icon(0), chatIcon));
+    QVERIFY(itemWithText(tree, QStringLiteral("Agent 联动"))->icon(0).isNull());
+    QVERIFY(itemWithText(tree, QStringLiteral("桌宠控制"))->icon(0).isNull());
+    QVERIFY(itemWithText(tree, QStringLiteral("────────"))->icon(0).isNull());
+    QVERIFY(editor.layoutOverride().isEmpty());
+
+    // 2) 选中「AI 对话」→ 不显示图标：节点、树、预览、落盘 JSON 一起变
+    QMenu *iconMenu = editor.iconMenu();
+    QVERIFY(iconMenu != nullptr);
+    auto *contain = iconMenu->findChild<QAction *>(QStringLiteral("menuIconContain"));
+    auto *cover = iconMenu->findChild<QAction *>(QStringLiteral("menuIconCover"));
+    auto *restore = iconMenu->findChild<QAction *>(QStringLiteral("menuIconRestore"));
+    QVERIFY(contain != nullptr && cover != nullptr && restore != nullptr);
+    tree->setCurrentItem(itemWithText(tree, QStringLiteral("AI 对话")));
+    QVERIFY(!cover->isEnabled());  // 不是本地图片图标：显示方式不可用
+    QVERIFY(editor.setSelectedIcon(QStringLiteral("none")));
+    QCOMPARE(editor.nodes().at(2).id, QStringLiteral("chat"));
+    QVERIFY(editor.nodes().at(2).hasIcon);
+    QCOMPARE(editor.nodes().at(2).icon.kind, Kind::None);
+    QVERIFY(itemWithText(tree, QStringLiteral("AI 对话"))->icon(0).isNull());
+    QVERIFY(itemWithText(preview, QStringLiteral("AI 对话"))->icon(0).isNull());
+    const auto nodeJsonAt = [&editor](int index) {
+        return editor.layoutOverride()
+            .value(QStringLiteral("nodes"))
+            .toArray()
+            .at(index)
+            .toObject()
+            .value(QStringLiteral("icon"));
+    };
+    QCOMPARE(nodeJsonAt(2).toString(), QStringLiteral("none"));
+
+    // 3) 内置图标
+    QVERIFY(editor.setSelectedIcon(QStringLiteral("web")));
+    QCOMPARE(editor.nodes().at(2).icon.kind, Kind::Builtin);
+    QCOMPARE(editor.nodes().at(2).icon.name, QStringLiteral("web"));
+    QCOMPARE(nodeJsonAt(2).toString(), QStringLiteral("web"));
+
+    // 4) 本地图片：默认完整显示；不合规的路径不改动；显示方式可切换（菜单里的动作同一出口）
+    QTemporaryDir dir;
+    QImage red(40, 20, QImage::Format_ARGB32);
+    red.fill(Qt::red);
+    const QString png = dir.filePath(QStringLiteral("icon.png"));
+    QVERIFY(red.save(png));
+    const QString absolute = QDir::cleanPath(QFileInfo(png).absoluteFilePath());
+    QVERIFY(editor.setSelectedFileIcon(png));
+    QCOMPARE(editor.nodes().at(2).icon.kind, Kind::File);
+    QCOMPARE(editor.nodes().at(2).icon.path, absolute);
+    QCOMPARE(editor.nodes().at(2).icon.display, QStringLiteral("contain"));
+    QVERIFY(!editor.setSelectedFileIcon(dir.filePath(QStringLiteral("missing.png"))));
+    QCOMPARE(editor.nodes().at(2).icon.path, absolute);
+    const QJsonObject fileJson = nodeJsonAt(2).toObject();
+    QCOMPARE(fileJson.value(QStringLiteral("kind")).toString(), QStringLiteral("file"));
+    QCOMPARE(fileJson.value(QStringLiteral("path")).toString(), absolute);
+    QCOMPARE(fileJson.value(QStringLiteral("display")).toString(), QStringLiteral("contain"));
+    QVERIFY(cover->isEnabled() && contain->isEnabled());
+    QVERIFY(contain->isChecked() && !cover->isChecked());
+    cover->trigger();
+    QCOMPARE(editor.nodes().at(2).icon.display, QStringLiteral("cover"));
+    QVERIFY(cover->isChecked() && !contain->isChecked());
+    contain->trigger();
+    QCOMPARE(editor.nodes().at(2).icon.display, QStringLiteral("contain"));
+
+    // 选中别的项：显示方式跟着关；分割线不能设图标、不能恢复
+    tree->setCurrentItem(itemWithText(tree, QStringLiteral("看看屏幕")));
+    QVERIFY(!cover->isEnabled());
+    QVERIFY(restore->isEnabled());
+    tree->setCurrentItem(itemWithText(tree, QStringLiteral("────────")));
+    QVERIFY(!restore->isEnabled());
+    QVERIFY(!editor.setSelectedIcon(QStringLiteral("web")));
+    QVERIFY(!editor.setSelectedFileIcon(png));
+
+    // 5) 恢复默认名称与图标：别名与图标覆写一起清掉
+    {
+        QList<Node> nodes = defaultNodes();
+        for (Node &node : nodes) {
+            if (node.id != QLatin1String("chat"))
+                continue;
+            node.alias = QStringLiteral("聊聊");
+            node.hasIcon = true;
+            node.icon.kind = Kind::File;
+            node.icon.path = absolute;
+            node.icon.display = QStringLiteral("cover");
+        }
+        editor.setLayoutOverride(toOverrideLayout(nodes));
+        QVERIFY(!editor.layoutOverride().isEmpty());
+        tree->setCurrentItem(itemWithText(tree, QStringLiteral("聊聊")));
+        QVERIFY(cover->isEnabled() && cover->isChecked());
+        restore->trigger();
+        QVERIFY(!editor.nodes().at(2).hasIcon);
+        QVERIFY(editor.nodes().at(2).alias.isEmpty());
+        QVERIFY(sameIcon(itemWithText(tree, QStringLiteral("AI 对话"))->icon(0), chatIcon));
+    }
+
+    // 6) 按节点 id 改：子菜单也能设图标；回默认后与内置布局等价 → 不写覆写
+    QVERIFY(editor.setItemIcon(QStringLiteral("pet_controls"), QStringLiteral("settings")));
+    bool submenuIconed = false;
+    for (const Node &node : editor.nodes()) {
+        if (node.id == QLatin1String("pet_controls"))
+            submenuIconed = node.hasIcon && node.icon.name == QStringLiteral("settings");
+    }
+    QVERIFY(submenuIconed);
+    QVERIFY(!itemWithText(tree, QStringLiteral("桌宠控制"))->icon(0).isNull());
+    QVERIFY(!itemWithText(preview, QStringLiteral("桌宠控制"))->icon(0).isNull());
+    QVERIFY(!editor.setItemIcon(QStringLiteral("nope"), QStringLiteral("web")));
+    QVERIFY(editor.setItemFileIcon(QStringLiteral("chat"), png, QStringLiteral("cover")));
+    QCOMPARE(editor.nodes().at(2).icon.display, QStringLiteral("cover"));
+    QVERIFY(editor.setItemIcon(QStringLiteral("pet_controls"), QStringLiteral("default")));
+    QVERIFY(editor.setItemIcon(QStringLiteral("chat"), QStringLiteral("default")));
+    QVERIFY(editor.layoutOverride().isEmpty());
+}
+
+void TestCore::contextMenuIconsAndCheckLayer() {
+    using namespace pet;
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    const QSize slot(menuicons::kIconSize, menuicons::kIconSize);
+    const auto findAction = [](QMenu *menu, const QString &text) -> QAction *{
+        for (QAction *action : menu->actions()) {
+            if (action->text() == text)
+                return action;
+        }
+        return nullptr;
+    };
+    const auto sameIcon = [](const QIcon &a, const QIcon &b) {
+        return !a.isNull() && !b.isNull()
+               && a.pixmap(QSize(18, 18)).toImage() == b.pixmap(QSize(18, 18)).toImage();
+    };
+    const auto countPixels = [](const QImage &image, const QRect &rect,
+                                const std::function<bool(const QColor &)> &pred) -> int {
+        const QRect area = rect.intersected(image.rect());
+        int count = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            for (int x = area.left(); x <= area.right(); ++x) {
+                if (pred(image.pixelColor(x, y)))
+                    ++count;
+            }
+        }
+        return count;
+    };
+    // 右侧固定槽位里的蓝底白勾；行首图标列里的深色描边
+    const auto ringPixels = [&](const QImage &image, QMenu *popup, QAction *action) {
+        const QRect rect = popup->actionGeometry(action);
+        return countPixels(image, QRect(image.width() - 30, rect.top(), 22, rect.height()),
+                           [](const QColor &c) { return c.blue() > 200 && c.red() < 80; });
+    };
+    const auto strokePixels = [&](const QImage &image, QMenu *popup, QAction *action) {
+        const QRect rect = popup->actionGeometry(action);
+        return countPixels(
+            image, QRect(rect.left(), rect.top(), 26, rect.height()),
+            [](const QColor &c) { return c.alpha() > 80 && c.lightness() < 170; });
+    };
+    // 打开右键菜单，在弹出的菜单上跑一段检查（返回失败原因，空串 = 通过）
+    const auto openMenuAndCheck = [&](const Config &cfg,
+                                      const std::function<QString(QMenu *)> &check) {
+        PetWindow window(assets);
+        window.applyConfig(cfg);
+        QString failure = QStringLiteral("菜单没有弹出");
+        QTimer::singleShot(0, [&]() {
+            QMenu *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (popup == nullptr)
+                return;
+            failure = check(popup);
+            popup->close();
+        });
+        QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), QPoint(10, 10));
+        QApplication::sendEvent(&window, &event);
+        return failure;
+    };
+
+    // 1) 默认外观（角色主题）：动作默认图标上屏；没默认图标的不上；
+    //    开关行的勾选圈画在右侧（图标占着左侧槽位）
+    {
+        Config cfg = Config::defaults();
+        cfg.clickSoundEnabled = false;
+        cfg.chimeEnabled = true;
+        cfg.festivalReminderEnabled = false;
+        const QString failure = openMenuAndCheck(cfg, [&](QMenu *popup) -> QString {
+            const qreal dpr = popup->devicePixelRatioF();
+            const auto glyph = [&](const QString &name) {
+                return menuicons::vectorIcon(name, menuicons::strokeColor(false), 18, dpr);
+            };
+            QAction *chat = findAction(popup, QStringLiteral("AI 对话"));
+            QAction *quit = findAction(popup, QStringLiteral("退出"));
+            QAction *agent = findAction(popup, QStringLiteral("Agent 联动"));
+            QAction *chime = findAction(popup, QStringLiteral("语音报时"));
+            QAction *festival = findAction(popup, QStringLiteral("节日提醒"));
+            QAction *controls = findAction(popup, QStringLiteral("桌宠控制"));
+            if (chat == nullptr || quit == nullptr || agent == nullptr || chime == nullptr
+                || festival == nullptr || controls == nullptr)
+                return QStringLiteral("菜单里找不到预期的动作");
+            if (!sameIcon(chat->icon(), glyph(QStringLiteral("chat"))))
+                return QStringLiteral("AI 对话 应带默认对话图标");
+            if (!sameIcon(quit->icon(), glyph(QStringLiteral("exit"))))
+                return QStringLiteral("退出 应带叉形图标");
+            if (!agent->icon().isNull())
+                return QStringLiteral("Agent 联动 默认没有图标");
+            if (!controls->icon().isNull())
+                return QStringLiteral("子菜单标题默认没有图标");
+            // 彩蛋入口是自带头像的 QWidgetAction，不另加图标
+            if (!popup->actions().first()->icon().isNull())
+                return QStringLiteral("彩蛋入口不应另加图标");
+            if (!chime->isCheckable() || !chime->isChecked() || festival->isChecked())
+                return QStringLiteral("开关行的勾选状态不对");
+            if (!sameIcon(chime->icon(), glyph(QStringLiteral("chat"))))
+                return QStringLiteral("开关行也应带图标");
+            QTest::qWait(40);  // 勾选圈在菜单显示后的下一帧才画
+            const QImage image = popup->grab().toImage();
+            if (image.isNull())
+                return QStringLiteral("菜单抓图失败");
+            if (ringPixels(image, popup, chime) < 20)
+                return QStringLiteral("勾选的开关行右侧应出现蓝底白勾");
+            if (ringPixels(image, popup, festival) != 0)
+                return QStringLiteral("未勾选的开关行右侧不应有勾");
+            if (strokePixels(image, popup, chat) < 8)
+                return QStringLiteral("有图标的那一行左侧应看得到描边");
+            if (strokePixels(image, popup, agent) != 0)
+                return QStringLiteral("没有图标的那一行左侧应是空的");
+            return QString();
+        });
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
+    // 2) 节点覆写：不显示 / 换内置 / 本地图片 / 图片失效回落默认 / 子菜单标题
+    {
+        QTemporaryDir dir;
+        QImage red(40, 20, QImage::Format_ARGB32);
+        red.fill(Qt::red);
+        const QString png = dir.filePath(QStringLiteral("menu-icon.png"));
+        QVERIFY(red.save(png));
+        QList<menulayout::Node> nodes = menulayout::defaultNodes();
+        for (menulayout::Node &node : nodes) {
+            const auto setBuiltin = [&node](const QString &name) {
+                node.hasIcon = true;
+                node.icon.kind = menulayout::IconOverride::Kind::Builtin;
+                node.icon.name = name;
+            };
+            const auto setFile = [&node](const QString &path) {
+                node.hasIcon = true;
+                node.icon.kind = menulayout::IconOverride::Kind::File;
+                node.icon.path = path;
+            };
+            if (node.id == QLatin1String("chat"))
+                setBuiltin(QStringLiteral("none"));
+            if (node.id == QLatin1String("quit"))
+                setBuiltin(QStringLiteral("chat"));
+            if (node.id == QLatin1String("look_screen"))
+                setFile(png);
+            if (node.id == QLatin1String("weather"))
+                setFile(dir.filePath(QStringLiteral("missing.png")));
+            if (node.id == QLatin1String("pet_controls"))
+                setBuiltin(QStringLiteral("settings"));
+        }
+        Config cfg = Config::defaults();
+        cfg.clickSoundEnabled = false;
+        cfg.menuLayout = menulayout::toOverrideLayout(nodes);
+        const QString failure = openMenuAndCheck(cfg, [&](QMenu *popup) -> QString {
+            const qreal dpr = popup->devicePixelRatioF();
+            const auto glyph = [&](const QString &name) {
+                return menuicons::vectorIcon(name, menuicons::strokeColor(false), 18, dpr);
+            };
+            QAction *chat = findAction(popup, QStringLiteral("AI 对话"));
+            QAction *quit = findAction(popup, QStringLiteral("退出"));
+            QAction *look = findAction(popup, QStringLiteral("看看屏幕"));
+            QAction *weather = findAction(popup, QStringLiteral("查看天气"));
+            QAction *controls = findAction(popup, QStringLiteral("桌宠控制"));
+            if (chat == nullptr || quit == nullptr || look == nullptr || weather == nullptr
+                || controls == nullptr)
+                return QStringLiteral("菜单里找不到预期的动作");
+            if (!chat->icon().isNull())
+                return QStringLiteral("覆写为「无图标」后不应再有图标");
+            if (!sameIcon(quit->icon(), glyph(QStringLiteral("chat"))))
+                return QStringLiteral("退出 应换成对话图标");
+            if (!sameIcon(look->icon(),
+                          menuicons::customFileIcon(png, QStringLiteral("contain"), 18, dpr)))
+                return QStringLiteral("看看屏幕 应显示本地图片");
+            if (!sameIcon(weather->icon(), glyph(QStringLiteral("weather"))))
+                return QStringLiteral("本地图片失效应回落默认图标");
+            if (!sameIcon(controls->icon(), glyph(QStringLiteral("settings"))))
+                return QStringLiteral("子菜单标题应显示内置图标");
+            return QString();
+        });
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
+    // 3) 深色菜单用浅灰描边；三种外观的 QSS 都给图标留 18px 槽位并压掉原生勾选框
+    {
+        Config cfg = Config::defaults();
+        cfg.clickSoundEnabled = false;
+        cfg.menuAppearance.theme = QStringLiteral("dark");
+        const QString failure = openMenuAndCheck(cfg, [&](QMenu *popup) -> QString {
+            QAction *chat = findAction(popup, QStringLiteral("AI 对话"));
+            if (chat == nullptr)
+                return QStringLiteral("菜单里找不到 AI 对话");
+            const QIcon expected = menuicons::vectorIcon(
+                QStringLiteral("chat"), menuicons::strokeColor(true), 18,
+                popup->devicePixelRatioF());
+            return sameIcon(chat->icon(), expected) ? QString()
+                                                    : QStringLiteral("深色菜单应用浅灰描边");
+        });
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+    const uitheme::Theme theme = uitheme::themeForCharacter(
+        QStringLiteral("dafeiyu"), QString(), QStringLiteral("大肥鱼"));
+    for (const QString &style : {QStringLiteral("theme"), QStringLiteral("light"),
+                                 QStringLiteral("dark"), QStringLiteral("system")}) {
+        MenuAppearance appearance = MenuAppearance::defaults();
+        appearance.theme = style;
+        const QString sheet = uitheme::menuStyleSheet(theme, appearance, false);
+        QVERIFY2(sheet.contains(QStringLiteral("icon-size: 18px")), qPrintable(style));
+        QVERIFY2(sheet.contains(
+                     QStringLiteral("QMenu::indicator { width: 1px; height: 1px; image: none; }")),
+                 qPrintable(style));
+    }
 }
 
 

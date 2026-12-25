@@ -102,17 +102,20 @@ QString menuStyleSheet(const Theme &theme, const pet::MenuAppearance &appearance
     if (appearance.theme == QLatin1String("theme")) {
         // 角色主题二次元菜单：白底大圆角卡片 + 悬停浅主题底 + 主色描边；
         // 外观里的圆角/密度/字号/透明在这一支上做微调（颜色仍随角色）。
+        // 图标槽位 18px、原生勾选框压成 1px——勾选状态由 ui/MenuCheckLayer 画在
+        // 右侧（M4-T86，与另两支同一套口径）。
         const QString background =
             appearance.translucent ? rgbaOf(QStringLiteral("#ffffff")) : QStringLiteral("#ffffff");
         return QStringLiteral(
                    "QMenu { background: %4; border: 1px solid %1; border-radius: %5px;"
-                   "        padding: %6px 4px; }"
+                   "        padding: %6px 4px; icon-size: 18px; }"
                    "QMenu::item { padding: %7px 26px %7px 18px; border-radius: 8px;"
                    "              margin: 1px 4px; color: #3d4350; font-size: %8px; }"
                    "QMenu::item:selected { background: %2; color: %3; }"
                    "QMenu::item:disabled { color: #b6bcc7; }"
-                   "QMenu::separator { height: 1px; background: #e8ecf3; margin: %9px 10px; }"
-                   "QMenu::icon { padding-left: 6px; }")
+                   "QMenu::icon { padding-left: 6px; }"
+                   "QMenu::indicator { width: 1px; height: 1px; image: none; }"
+                   "QMenu::separator { height: 1px; background: #e8ecf3; margin: %9px 10px; }")
             .arg(theme.accent, theme.accentSoft, theme.accentDark, background)
             .arg(radius)
             .arg(vPad + 3)

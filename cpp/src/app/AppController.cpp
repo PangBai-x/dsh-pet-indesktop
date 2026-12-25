@@ -88,6 +88,7 @@
 #include "core/ChatHistoryCache.h"
 #include "core/SelfTalkVoice.h"
 #include "ui/FunImageWindow.h"
+#include "ui/MenuCheckLayer.h"
 #include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
 #include "ui/QuickChatBubble.h"
@@ -1532,6 +1533,8 @@ void AppController::setupTray() {
                 for (const auto &entry : charActions)
                     entry.second->setChecked(entry.first == current);
             });
+    // 勾选状态画在每行右侧（菜单 QSS 把原生勾选框压成了 1px；M4-T86）。
+    menucheck::installRecursive(menu);
     connect(tray, &QSystemTrayIcon::activated, this,
             [this](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
