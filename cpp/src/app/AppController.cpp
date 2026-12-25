@@ -79,6 +79,7 @@
 #include "core/DshBridge.h"
 #include "ui/ScreenAskDialog.h"
 #include "core/ChatBackground.h"
+#include "core/ChatSessionPins.h"
 #include "core/SelfTalkVoice.h"
 #include "ui/FunImageWindow.h"
 #include "ui/NotificationPopup.h"
@@ -595,6 +596,7 @@ bool AppController::start() {
                     item.slotName = row.slotName;
                     sessions.append(item);
                 }
+                m_chat->setPinnedSessions(m_sessionPins);
                 m_chat->setProjectedSessions(sessions);
             });
     connect(m_dsh, &DshClient::petOverviewFailed, m_chat,
@@ -602,6 +604,17 @@ bool AppController::start() {
                 m_petSessions.clear();
                 m_chat->setProjectedSessions({}, message);
                 qWarning().noquote() << "DSH 会话投影失败：" << message;
+            });
+    connect(m_chat, &ChatWindow::sessionPinToggled, this,
+            [this](const QString &, const QString &sessionId, bool pinned) {
+                if (sessionId.isEmpty())
+                    return;
+                bool changed = false;
+                m_sessionPins = chattpins::toggle(m_sessionPins, sessionId, pinned, &changed);
+                if (!changed)
+                    return;
+                chattpins::save(m_paths.dataDir, m_sessionPins);
+                m_chat->setPinnedSessions(m_sessionPins);
             });
     // 切会话拉对应会话的 DSH 历史（旧版 D103：点侧栏哪条，消息/历史就进哪条）。
     connect(m_chat, &ChatWindow::sessionSelected, this,
@@ -971,6 +984,8 @@ bool AppController::start() {
     // 待办提醒（M4-T12c）：30s tick 推进触发（旧版 TICK_INTERVAL_MS=30000）；
     // 启动即推进一次（登录自启场景宽限窗内的提醒不必等首个 tick）。
     m_todoItems = todo::TodoStore(todo::todoItemsPath(m_paths.dataDir)).load();
+    // 会话置顶（M4-T67）：只读本地 chat-session-pins.json，刷新 DSH 投影后仍置顶优先。
+    m_sessionPins = chattpins::load(m_paths.dataDir);
     m_todoTimer = new QTimer(this);
     m_todoTimer->setInterval(30 * 1000);
     connect(m_todoTimer, &QTimer::timeout, this, &AppController::onTodoTick);
@@ -2221,13 +2236,20 @@ void AppController::onWeatherCityCommand(const QString &command, const QString &
         return;
     Config cfg = m_config.config();
     if (command == QLatin1String("select")) {
-        if (!weather::sameCity(name, cfg.weatherCity)) {
-            cfg.weatherCity = weather::normalizeCityName(name);
-            m_config.config() = cfg;
-            if (!m_config.save())
-                qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
-            applySettings(cfg);
-            showBubbleFor(QStringLiteral("天气城市已切换到「%1」").arg(cfg.weatherCity), 3200);
+        // 旧版 weather/menu.py::_on_city_picked：点城市 = 切换 + 立刻冒一次泡
+        // （否则用户还要再点一次「查看天气」；点已选城市同样重报一次天气）。
+        const QString city = weather::normalizeCityName(name);
+        if (!city.isEmpty()) {
+            if (!weather::sameCity(city, cfg.weatherCity)) {
+                cfg.weatherCity = city;
+                if (!cfg.weatherCityList.contains(city))
+                    cfg.weatherCityList.append(city);
+                m_config.config() = cfg;
+                if (!m_config.save())
+                    qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+                applySettings(cfg);
+            }
+            showWeatherNow();
         }
         return;
     }

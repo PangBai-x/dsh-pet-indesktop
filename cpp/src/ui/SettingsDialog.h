@@ -325,6 +325,9 @@ private:
     QPlainTextEdit *m_festivalCustomCn = nullptr;
     QPlainTextEdit *m_festivalCustomWest = nullptr;
     QPushButton *m_festivalPreviewBtn = nullptr;
+    QCheckBox *m_weatherEnabled = nullptr;
+    QLineEdit *m_weatherCity = nullptr;
+    QPlainTextEdit *m_weatherCityList = nullptr;
     QCheckBox *m_divinationEnabled = nullptr;
     QCheckBox *m_divinationSpeak = nullptr;
     QCheckBox *m_divinationHint = nullptr;

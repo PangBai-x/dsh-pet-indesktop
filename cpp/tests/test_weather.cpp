@@ -1,11 +1,17 @@
 #include <QtTest>
+#include <QCheckBox>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
 #include "core/Config.h"
 #include "core/Weather.h"
 #include "core/WeatherService.h"
+#include "ui/PetWindow.h"
+#include "ui/SettingsDialog.h"
 
 namespace weather = pet::weather;
 using namespace pet::weather;
@@ -75,6 +81,9 @@ private slots:
     void configRoundTrip();
     void serviceDisabledAndNoCity();
     void serviceFetchSuccess();
+    // ---- M4-T66：菜单运行时置灰与设置页天气三行 ----
+    void menuRuntimeDisabledReason();
+    void settingsDialogWeatherRows();
 };
 
 void TestWeather::normalizeAndSuffixVariants() {
@@ -354,6 +363,57 @@ void TestWeather::serviceFetchSuccess() {
     QVERIFY(spy.first().at(0).toBool());
     QVERIFY(spy.first().at(1).toString().contains(QStringLiteral("晴")));
     QVERIFY(!service.isBusy());
+}
+
+void TestWeather::menuRuntimeDisabledReason() {
+    pet::Config cfg = pet::Config::defaults();
+    QVERIFY(pet::PetWindow::runtimeDisabledReason(QStringLiteral("weather"), cfg).isEmpty());
+    QVERIFY(pet::PetWindow::runtimeDisabledReason(QStringLiteral("weather_cities"), cfg).isEmpty());
+    QVERIFY(pet::PetWindow::runtimeDisabledReason(QStringLiteral("network_info"), cfg).isEmpty());
+    cfg.weatherEnabled = false;
+    cfg.networkInfoMenuEnabled = false;
+    QCOMPARE(pet::PetWindow::runtimeDisabledReason(QStringLiteral("weather"), cfg),
+             QStringLiteral("天气功能已在设置中关闭"));
+    QCOMPARE(pet::PetWindow::runtimeDisabledReason(QStringLiteral("weather_cities"), cfg),
+             QStringLiteral("天气功能已在设置中关闭"));
+    QCOMPARE(pet::PetWindow::runtimeDisabledReason(QStringLiteral("network_info"), cfg),
+             QStringLiteral("已在设置里关闭「网络信息」菜单入口"));
+    QVERIFY(pet::PetWindow::runtimeDisabledReason(QStringLiteral("chat"), cfg).isEmpty());
+}
+
+void TestWeather::settingsDialogWeatherRows() {
+    pet::Config cfg = pet::Config::defaults();
+    cfg.weatherEnabled = false;
+    cfg.weatherCity = QStringLiteral("杭州");
+    cfg.weatherCityList = {QStringLiteral("杭州"), QStringLiteral("北京")};
+    pet::uitheme::Theme theme;
+    pet::SettingsDialog dialog(theme, QString(), cfg);
+    auto *enabled = dialog.findChild<QCheckBox *>(QStringLiteral("weatherEnabled"));
+    auto *city = dialog.findChild<QLineEdit *>(QStringLiteral("weatherCity"));
+    auto *list = dialog.findChild<QPlainTextEdit *>(QStringLiteral("weatherCityList"));
+    QVERIFY(enabled != nullptr);
+    QVERIFY(city != nullptr);
+    QVERIFY(list != nullptr);
+    QVERIFY(!enabled->isChecked());
+    QCOMPARE(city->text(), QStringLiteral("杭州"));
+    QVERIFY(list->toPlainText().contains(QStringLiteral("北京")));
+
+    enabled->setChecked(true);
+    city->setText(QStringLiteral("上海"));
+    list->setPlainText(QStringLiteral("上海\n北京\n上海"));
+    pet::Config captured;
+    bool applied = false;
+    QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                     &dialog, [&](const pet::Config &out) {
+                         captured = out;
+                         applied = true;
+                     });
+    dialog.accept();
+    QVERIFY(applied);
+    QVERIFY(captured.weatherEnabled);
+    QCOMPARE(captured.weatherCity, QStringLiteral("上海"));
+    QCOMPARE(captured.weatherCityList.size(), 2);
+    QVERIFY(captured.weatherCityList.contains(QStringLiteral("北京")));
 }
 
 QTEST_MAIN(TestWeather)

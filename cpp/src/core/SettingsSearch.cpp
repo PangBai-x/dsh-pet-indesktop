@@ -25,6 +25,8 @@ const QList<QPair<QString, QStringList>> &aliases()
         {QStringLiteral("agent联动"), {QStringLiteral("dialogueMode"), QStringLiteral("agentDsh")}},
         {QStringLiteral("弹幕"), {QStringLiteral("danmaku"), QStringLiteral("dsh")}},
         {QStringLiteral("翻译"), {QStringLiteral("translat")}},
+        {QStringLiteral("天气"), {QStringLiteral("weatherEnabled"), QStringLiteral("weatherCity"),
+                                  QStringLiteral("weather"), QStringLiteral("城市")}},
         {QStringLiteral("密钥"), {QStringLiteral("apiKey"), QStringLiteral("token")}},
         {QStringLiteral("恢复默认"), {QStringLiteral("resetDefaults")}},
         {QStringLiteral("重置"), {QStringLiteral("resetDefaults")}},

@@ -1,6 +1,7 @@
 // 鲸鱼娘桌宠 C++ (Qt 6) 重构版入口。
 // M0：配置/日志/透明置顶主窗/托盘/单实例/--self-test。
 
+#include <iostream>
 #include <QApplication>
 #include <QDebug>
 #include <QCommandLineOption>
@@ -38,6 +39,7 @@
 #include "core/Physics.h"
 #include "core/ReplySpeechReader.h"
 #include "core/SpeechText.h"
+#include "core/UninstallCleanup.h"
 #include "core/VoiceChannel.h"
 #include "core/VoiceInput.h"
 #include "core/VoicePlayer.h"
@@ -630,13 +632,35 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption dataOpt(QStringLiteral("data-dir"),
                                      QStringLiteral("指定数据目录（与 Python 版隔离）"),
                                      QStringLiteral("dir"));
+    const QCommandLineOption cleanupOpt(QStringLiteral("uninstall-cleanup"),
+                                        QStringLiteral("执行卸载清理后退出（由卸载器调用）"));
+    const QCommandLineOption purgeOpt(QStringLiteral("purge"),
+                                      QStringLiteral("卸载清理时彻底清除个人数据与凭据"));
     parser.addOption(selfTestOpt);
     parser.addOption(assetsOpt);
     parser.addOption(dataOpt);
+    parser.addOption(cleanupOpt);
+    parser.addOption(purgeOpt);
     parser.process(app);
 
     const pet::LaunchPaths paths{pet::resolveDataDir(parser.value(dataOpt)),
                                  pet::resolveAssetsDir(parser.value(assetsOpt))};
+
+    // 卸载清理（M4-T65）：必须在创建数据目录 / 加载日志 / 提权分流之前分流——
+    // purge 模式要删除整个数据目录，绝不能先把目录重建或把日志文件捏在手里。
+    if (parser.isSet(cleanupOpt)) {
+        pet::uninstall::Options opts;
+        opts.dataDir = paths.dataDir;
+        opts.purge = parser.isSet(purgeOpt);
+        const pet::uninstall::Result result = pet::uninstall::run(opts);
+        for (const QString &line : result.lines)
+            std::cout << line.toStdString() << std::endl;
+        const QString logPath = pet::uninstall::defaultLogPath(
+            opts.dataDir, QDir::tempPath(), opts.purge);
+        pet::uninstall::writeResultRecord(logPath, result, opts.purge);
+        return result.ok() ? 0 : 1;
+    }
+
     QDir().mkpath(paths.dataDir);
     pet::installLogging(paths.dataDir);
 

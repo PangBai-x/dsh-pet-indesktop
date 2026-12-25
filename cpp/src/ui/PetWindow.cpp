@@ -533,6 +533,19 @@ void PetWindow::setSuspended(bool suspended) {
     }
 }
 
+QString PetWindow::runtimeDisabledReason(const QString &actionId, const Config &cfg) {
+    if (actionId == QLatin1String("weather") || actionId == QLatin1String("weather_cities")) {
+        return cfg.weatherEnabled ? QString()
+                                  : QStringLiteral("天气功能已在设置中关闭");
+    }
+    if (actionId == QLatin1String("network_info")) {
+        return cfg.networkInfoMenuEnabled
+                   ? QString()
+                   : QStringLiteral("已在设置里关闭「网络信息」菜单入口");
+    }
+    return {};
+}
+
 void PetWindow::applyConfig(const Config &cfg) {
     m_cfg = cfg;
     // 桌宠窗口整体不透明度（M4-T24，旧版 pet_opacity 10–100，100 = 不透明）。
@@ -2024,9 +2037,8 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
     QSet<QString> available = menulayout::registeredIds();
     if (!m_cfg.menuEasterEggEnabled)
         available.remove(QStringLiteral("ojingjing"));
-    // 网络信息入口开关（M4-T52，旧版 network_info_menu_enabled）：纳入菜单布局编排。
-    if (!m_cfg.networkInfoMenuEnabled)
-        available.remove(QStringLiteral("network_info"));
+    // 网络信息入口开关（M4-T66）：旧版是 Runtime Disabled（保留菜单位置并置灰），
+    // 不在这里从 available 剔除；置灰与原因见 runtimeDisabledReason。
 #ifndef Q_OS_WIN
     available.remove(QStringLiteral("memory_trim"));
     // 主动识屏（M4-T24）：旧版 add_proactive_menu 仅 win32 显示；非 Windows 无
@@ -2299,6 +2311,10 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         }
         if (id == QLatin1String("network_info")) {
             QAction *act = target->addAction(displayText(node, QStringLiteral("网络信息")));
+            const QString reason = runtimeDisabledReason(id, m_cfg);
+            act->setEnabled(reason.isEmpty());
+            if (!reason.isEmpty())
+                act->setToolTip(reason);
             connect(act, &QAction::triggered, this, &PetWindow::networkInfoRequested);
             return act;
         }
@@ -2326,11 +2342,19 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
         }
         if (id == QLatin1String("weather")) {
             QAction *act = target->addAction(displayText(node, QStringLiteral("查看天气")));
+            const QString reason = runtimeDisabledReason(id, m_cfg);
+            act->setEnabled(reason.isEmpty());
+            if (!reason.isEmpty())
+                act->setToolTip(reason);
             connect(act, &QAction::triggered, this, &PetWindow::weatherNowRequested);
             return act;
         }
         if (id == QLatin1String("weather_cities")) {
             QAction *act = target->addAction(displayText(node, QStringLiteral("天气城市")));
+            const QString reason = runtimeDisabledReason(id, m_cfg);
+            act->setEnabled(reason.isEmpty());
+            if (!reason.isEmpty())
+                act->setToolTip(reason);
             QMenu *sub = new QMenu(target);
             for (const QString &city : m_cfg.weatherCityList) {
                 QAction *item = sub->addAction(city);

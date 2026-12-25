@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.59
+    VERSION 0.15.60
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -300,6 +300,10 @@ add_library(pet_cpp_core STATIC
     src/core/LiveRelay.h
     src/core/Updater.cpp
     src/core/Updater.h
+    src/core/UninstallCleanup.cpp
+    src/core/UninstallCleanup.h
+    src/core/ChatSessionPins.cpp
+    src/core/ChatSessionPins.h
     src/ui/ChatWindow.cpp
     src/ui/ChatWindow.h
     src/ui/CropDialog.cpp
@@ -545,4 +549,16 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pet_cpp_m3c2_tests COMMAND pet_cpp_m3c2_tests)
     set_tests_properties(pet_cpp_m3c2_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 卸载清理单测（M4-T65：保留/purge 两模式、其他实例保护、符号链接拒绝、留痕）。
+    qt_add_executable(pet_cpp_uninstall_tests tests/test_uninstall.cpp)
+    set_target_properties(pet_cpp_uninstall_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(pet_cpp_uninstall_tests PRIVATE pet_cpp_core Qt6::Test)
+    pet_copy_ffmpeg_runtime(pet_cpp_uninstall_tests)
+    pet_copy_onnxruntime_runtime(pet_cpp_uninstall_tests)
+    if(MSVC)
+        target_compile_options(pet_cpp_uninstall_tests PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    endif()
+    add_test(NAME pet_cpp_uninstall_tests COMMAND pet_cpp_uninstall_tests)
+    set_tests_properties(pet_cpp_uninstall_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

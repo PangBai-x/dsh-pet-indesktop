@@ -50,6 +50,7 @@
 #include "core/CharacterLibrary.h"
 #include "core/CharacterPack.h"
 #include "core/CharacterAlias.h"
+#include "core/ChatSessionPins.h"
 #include "core/PackRegistry.h"
 #include "core/PackZip.h"
 #include "core/PackInstall.h"
@@ -361,6 +362,7 @@ private slots:
     void characterAliasesAndRename();
     void networkInfoMenuLayout();
     void showDockIconConfigAndPlatform();
+    void chatSessionPinsAndBatchMultiSelect();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1262,7 +1264,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.59"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.60"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8246,6 +8248,64 @@ void TestCore::posixAutostartAndAudioHelpers() {
     QCOMPARE(posixaudio::afplayArgs(QStringLiteral("/tmp/a.wav")),
              (QStringList{QStringLiteral("/tmp/a.wav")}));
     QVERIFY(posixaudio::findCommand({QStringLiteral("__dsh_pet_no_such_cmd__")}).isEmpty());
+}
+
+void TestCore::chatSessionPinsAndBatchMultiSelect() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    using namespace pet::chattpins;
+    QVERIFY(load(tmp.path()).isEmpty());
+    QSet<QString> pins;
+    bool changed = false;
+    pins = toggle(pins, QStringLiteral("s1"), true, &changed);
+    QVERIFY(changed);
+    pins = toggle(pins, QStringLiteral("s1"), true, &changed);
+    QVERIFY(!changed);
+    pins = toggle(pins, QStringLiteral("s2"), true, &changed);
+    QVERIFY(changed);
+    QVERIFY(save(tmp.path(), pins));
+    QCOMPARE(load(tmp.path()), (QSet<QString>{QStringLiteral("s1"), QStringLiteral("s2")}));
+    pins = toggle(pins, QStringLiteral("s1"), false, &changed);
+    QVERIFY(changed);
+    QVERIFY(save(tmp.path(), pins));
+    QCOMPARE(load(tmp.path()), (QSet<QString>{QStringLiteral("s2")}));
+
+    pet::uitheme::Theme theme;
+    pet::ChatWindow chat(theme);
+    QList<pet::ProjectedSession> sessions{
+        {QStringLiteral("pet-ai"), QStringLiteral("s1"), QStringLiteral("对话 1"), QStringLiteral("档 A")},
+        {QStringLiteral("pet-screen"), QStringLiteral("s2"), QStringLiteral("识屏 2"), QStringLiteral("档 A")},
+        {QStringLiteral("pet-ai"), QStringLiteral("s3"), QStringLiteral("对话 3"), QStringLiteral("档 B")},
+    };
+    chat.setPinnedSessions({QStringLiteral("s3")});
+    chat.setProjectedSessions(sessions);
+    auto *list = chat.findChild<QListWidget *>(QStringLiteral("chatSessionList"));
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->count(), 5);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("档 B"));
+    QVERIFY(list->item(1)->text().startsWith(QStringLiteral("[置顶] ")));
+    QCOMPARE(list->item(1)->data(Qt::UserRole + 1).toString(), QStringLiteral("s3"));
+    QCOMPARE(list->item(2)->text(), QStringLiteral("档 A"));
+
+    QSignalSpy spy(&chat, &pet::ChatWindow::sessionPinToggled);
+    chat.togglePinForRow(3);
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.first().at(1).toString(), QStringLiteral("s1"));
+    QVERIFY(spy.first().at(2).toBool());
+
+    auto *manage = chat.findChild<QPushButton *>(QStringLiteral("chatBatchManageButton"));
+    auto *batchPin = chat.findChild<QPushButton *>(QStringLiteral("chatBatchPinButton"));
+    QVERIFY(manage != nullptr);
+    QVERIFY(batchPin != nullptr);
+    manage->click();
+    QVERIFY(!batchPin->isEnabled());
+    list->item(3)->setSelected(true);
+    list->item(4)->setSelected(true);
+    QVERIFY(batchPin->isEnabled());
+    spy.clear();
+    batchPin->click();
+    QCOMPARE(spy.size(), 2);
+    QVERIFY(!manage->isChecked());
 }
 
 QTEST_MAIN(TestCore)

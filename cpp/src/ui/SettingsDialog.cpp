@@ -64,6 +64,7 @@
 #include "core/PersonaPhrases.h"
 #include "core/Physics.h"
 #include "core/TranslateService.h"
+#include "core/Weather.h"
 #include "platform/AutoStart.h"
 #include "platform/SecretStore.h"
 #include "ui/ClickTalkBindingsDialog.h"
@@ -1809,6 +1810,28 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         connect(m_festivalEnabled, &QCheckBox::toggled, this, syncFestivalEnabled);
         syncFestivalEnabled(current.festivalReminderEnabled);
 
+        // 天气（M4-T66，旧版 pet/weather/settings.py 三行：启用天气 / 当前城市 / 城市列表）
+        QWidget *weatherHost = formHost(this);
+        auto *weatherForm = new QFormLayout(weatherHost);
+        weatherForm->addRow(makeHint(
+            QStringLiteral("右键菜单「查看天气」/「天气城市」只在点击时联网取一次数，平时不打扰；"
+                           "关掉后菜单保留这两个入口并置灰，悬停能看到关闭原因。")));
+        m_weatherEnabled = new QCheckBox(QStringLiteral("启用天气"), weatherHost);
+        m_weatherEnabled->setObjectName(QStringLiteral("weatherEnabled"));
+        m_weatherEnabled->setChecked(current.weatherEnabled);
+        weatherForm->addRow(m_weatherEnabled);
+        m_weatherCity = new QLineEdit(weatherHost);
+        m_weatherCity->setObjectName(QStringLiteral("weatherCity"));
+        m_weatherCity->setPlaceholderText(QStringLiteral("留空 = 取城市列表首项"));
+        m_weatherCity->setText(current.weatherCity);
+        weatherForm->addRow(QStringLiteral("当前城市"), m_weatherCity);
+        m_weatherCityList = new QPlainTextEdit(weatherHost);
+        m_weatherCityList->setObjectName(QStringLiteral("weatherCityList"));
+        m_weatherCityList->setPlaceholderText(QStringLiteral("每行一个城市名"));
+        m_weatherCityList->setPlainText(current.weatherCityList.join(QLatin1Char('\n')));
+        m_weatherCityList->setMaximumHeight(96);
+        weatherForm->addRow(QStringLiteral("城市列表"), m_weatherCityList);
+
         // 每日一签
         QWidget *divinationHost = formHost(this);
         auto *divinationForm = new QFormLayout(divinationHost);
@@ -2028,6 +2051,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
              makeCard(QStringLiteral("语音报时"), chimeHost),
              makeCard(QStringLiteral("节日提醒"), festivalHost),
              makeCard(QStringLiteral("每日一签"), divinationHost),
+             makeCard(QStringLiteral("天气"), weatherHost),
              makeCard(QStringLiteral("主动识屏"), proHost),
              makeCard(QStringLiteral("功能模块激活"), featureHost)}));
     }
@@ -3023,6 +3047,15 @@ void SettingsDialog::accept() {
     out.divinationEnabled = m_divinationEnabled->isChecked();
     out.divinationHint = m_divinationHint->isChecked();
     out.divinationSpeak = m_divinationSpeak->isChecked();
+    out.weatherEnabled = m_weatherEnabled->isChecked();
+    out.weatherCity = weather::normalizeCityName(m_weatherCity->text());
+    QStringList weatherCities;
+    for (const QString &raw : m_weatherCityList->toPlainText().split(QLatin1Char('\n'))) {
+        const QString city = weather::normalizeCityName(raw);
+        if (!city.isEmpty() && !weatherCities.contains(city))
+            weatherCities.append(city);
+    }
+    out.weatherCityList = weather::normalizeCityList(weatherCities);
     // 主动识屏（M4-T12d）：白名单逐行 trim 去重；频控参数仅自定义预设时取编辑值，
     // 预设档交给 effectiveProactiveConfig 覆盖。
     out.proactiveScreenEnabled = m_proScreenEnabled->isChecked();

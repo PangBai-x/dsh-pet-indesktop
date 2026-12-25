@@ -60,6 +60,10 @@ public:
     /// 应用配置（角色/音效/点击自言自语/自动自言自语节奏/行为开关）。
     void applyConfig(const Config &cfg);
 
+    /// 菜单项的运行时置灰原因（M4-T66，对齐旧版 registry.MenuActionSpec.enabled）：
+    /// 返回空串 = 可用；非空 = 保留菜单位置但置灰，并把该文案设为 tooltip。
+    static QString runtimeDisabledReason(const QString &actionId, const Config &cfg);
+
     /// 语音播放期间压低声效（duck）：点击音效音量降到 30%，语音念完恢复。
     void setAudioDuck(bool duck);
     /// 直播捕获兼容（M4-T63，旧版 `stream_capture_mode`）：切普通顶层窗 + 可见标题，

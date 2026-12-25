@@ -3,6 +3,7 @@
 #include <QDialog>
 #include <QList>
 #include <QMap>
+#include <QSet>
 
 #include "core/ChatBackground.h"
 #include "core/DshProtocol.h"
@@ -83,6 +84,10 @@ public:
     /// M4-T39：按 DSH 会话总览重建侧栏（按档分组：档名头 + 每 (入口, 档) 一条会话）。
     void setProjectedSessions(const QList<ProjectedSession> &sessions,
                               const QString &emptyHint = QString());
+    /// M4-T67：本地置顶会话集合（按 sessionId）；刷新投影后仍置顶优先，并重刷行标签。
+    void setPinnedSessions(const QSet<QString> &pins);
+    /// 切换某行置顶态（越界 / 档名分组头 / 占位行忽略）；供右键菜单与测试调用。
+    void togglePinForRow(int row);
 
     /// 头部连接信息：未启用显示提示；启用显示「入口 @ 地址」。
     void setConnectionState(bool enabled, const QString &baseUrl, const QString &entry);
@@ -154,6 +159,12 @@ public:
 
 public slots:
     void submitInput();
+    /// M4-T67：批量置顶当前多选的会话并退出批量模式。
+    void pinSelectedSessions();
+
+private slots:
+    void onSessionContextMenu(const QPoint &pos);
+    void setMultiSelectMode(bool on);
 
 signals:
     void sendRequested(const QString &text, const QList<pet::dsh::ImageAttachment> &images);
@@ -169,6 +180,8 @@ signals:
     void sessionSelected(const QString &entry, const QString &sessionId);
     /// M4-T16 翻页：点击「加载更早的消息」（参数为会话键，控制器据此带 before 拉上一页）。
     void loadEarlierRequested(const QString &sessionKey, qint64 before);
+    /// M4-T67：会话置顶 / 取消置顶（本地持久化，控制器据此刷新投影排序）。
+    void sessionPinToggled(const QString &entry, const QString &sessionId, bool pinned);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -217,6 +230,13 @@ private:
     QLabel *m_sessionLabel = nullptr;
     QListWidget *m_sessionList = nullptr;
     QLabel *m_sessionEmpty = nullptr;
+    QPushButton *m_batchManageButton = nullptr;
+    QPushButton *m_batchPinButton = nullptr;
+    QPushButton *m_batchExitButton = nullptr;
+    QFrame *m_batchBar = nullptr;
+    bool m_multiSelectMode = false;
+    QSet<QString> m_pinnedSessions;
+    void refreshPinnedLabels();
     QStackedWidget *m_sessionStack = nullptr;
     QString m_activeEntry;
     QString m_activeSessionId;  ///< 投影行的 DSH 会话 id（占位行为空）

@@ -7,6 +7,7 @@
 #include <functional>
 #include <QImage>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QPoint>
 
@@ -276,6 +277,7 @@ private:
     bool m_fileInterpretActive = false;
     /// 最近一次 DSH 会话总览（钉会话时补标题/档名；M4-T39）。
     QList<PetSessionRow> m_petSessions;
+    QSet<QString> m_sessionPins;  ///< M4-T67：本地会话置顶（按 DSH sessionId）
     OcrService *m_ocr = nullptr;
     WeatherService *m_weather = nullptr;
     QString m_pendingCityAdd;  ///< 添加城市：检索中的名字（回调对账用）

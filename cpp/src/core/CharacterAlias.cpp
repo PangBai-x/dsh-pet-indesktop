@@ -8,7 +8,8 @@ QHash<QString, QString> cleanAliases(const QJsonValue &raw) {
     QHash<QString, QString> out;
     if (!raw.isObject())
         return out;
-    for (auto it = raw.toObject().constBegin(); it != raw.toObject().constEnd(); ++it) {
+    const QJsonObject obj = raw.toObject();
+    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
         const QString cid = packreg::canonicalCharacterId(it.key().trimmed());
         if (cid.isEmpty())
             continue;

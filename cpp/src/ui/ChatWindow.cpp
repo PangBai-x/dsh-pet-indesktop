@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include <QAbstractItemView>
 #include <QBuffer>
 #include <QClipboard>
 #include <QComboBox>
@@ -20,6 +21,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMimeData>
 #include <QPaintEvent>
 #include <QPainter>
@@ -105,9 +107,18 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     auto *sidebarLayout = new QVBoxLayout(sidebar);
     sidebarLayout->setContentsMargins(8, 12, 8, 10);
     sidebarLayout->setSpacing(4);
+    auto *sessionHeader = new QHBoxLayout;
+    sessionHeader->setContentsMargins(0, 0, 0, 0);
+    sessionHeader->setSpacing(4);
     auto *sessionTitle = new QLabel(QStringLiteral("会话"), sidebar);
     sessionTitle->setObjectName(QStringLiteral("chatSessionTitle"));
-    sidebarLayout->addWidget(sessionTitle);
+    sessionHeader->addWidget(sessionTitle, 1);
+    m_batchManageButton = new QPushButton(QStringLiteral("批量管理"), sidebar);
+    m_batchManageButton->setObjectName(QStringLiteral("chatBatchManageButton"));
+    m_batchManageButton->setToolTip(QStringLiteral("多选会话并批量置顶"));
+    m_batchManageButton->setCheckable(true);
+    sessionHeader->addWidget(m_batchManageButton);
+    sidebarLayout->addLayout(sessionHeader);
     // 4.4.95：默认只列「AI 对话」占位（打开窗口时控制器拉 DSH 总览重建，
     // 对齐旧版 D103：侧栏 = DSH 里真实存在的会话，不写死四个入口）。
     m_sessionEmpty = new QLabel(QString(), sidebar);
@@ -125,6 +136,19 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     placeholderItem->setData(Qt::UserRole + 1, QString());
     placeholderItem->setData(Qt::UserRole + 2, QStringLiteral("pet-ai"));
     sidebarLayout->addWidget(m_sessionList, 1);
+    m_batchBar = new QFrame(sidebar);
+    m_batchBar->setObjectName(QStringLiteral("chatBatchBar"));
+    auto *batchLayout = new QHBoxLayout(m_batchBar);
+    batchLayout->setContentsMargins(0, 4, 0, 0);
+    batchLayout->setSpacing(6);
+    m_batchPinButton = new QPushButton(QStringLiteral("置顶"), m_batchBar);
+    m_batchPinButton->setObjectName(QStringLiteral("chatBatchPinButton"));
+    m_batchExitButton = new QPushButton(QStringLiteral("退出"), m_batchBar);
+    m_batchExitButton->setObjectName(QStringLiteral("chatBatchExitButton"));
+    batchLayout->addWidget(m_batchPinButton, 1);
+    batchLayout->addWidget(m_batchExitButton);
+    m_batchBar->setVisible(false);
+    sidebarLayout->addWidget(m_batchBar);
     root->addWidget(sidebar);
 
     auto *mainArea = new QWidget(this);
@@ -261,6 +285,21 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     connect(m_sessionList, &QListWidget::currentRowChanged, this, [this](int row) {
         activateRow(row, true);
     });
+    // M4-T67：会话右键置顶 / 批量管理（旧版 widgets.py:309, 3358, 3387）。
+    m_sessionList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_sessionList, &QListWidget::customContextMenuRequested,
+            this, &ChatWindow::onSessionContextMenu);
+    connect(m_batchManageButton, &QPushButton::toggled,
+            this, &ChatWindow::setMultiSelectMode);
+    connect(m_batchPinButton, &QPushButton::clicked,
+            this, &ChatWindow::pinSelectedSessions);
+    connect(m_batchExitButton, &QPushButton::clicked, this, [this]() {
+        m_batchManageButton->setChecked(false);
+    });
+    connect(m_sessionList, &QListWidget::itemSelectionChanged, this, [this]() {
+        m_batchPinButton->setEnabled(m_multiSelectMode &&
+                                     !m_sessionList->selectedItems().isEmpty());
+    });
     // M4-T44：classic 顶部会话下拉选中 → 映射到 m_sessionList 对应行（下拉 UserRole
     // 存的是列表行号；档名分组头不可选，已排除）。
     connect(m_sessionCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -346,6 +385,8 @@ ChatWindow::SessionView &ChatWindow::sessionView(const QString &entry) {
 }
 
 bool ChatWindow::activateRow(int row, bool notify) {
+    if (m_multiSelectMode)
+        return false;  // 批量管理模式下点击只切换勾选，不切会话（旧版 select_session 口径）
     if (row < 0 || row >= m_sessionList->count())
         return false;
     QListWidgetItem *item = m_sessionList->item(row);
@@ -480,9 +521,24 @@ void ChatWindow::setProjectedSessions(const QList<ProjectedSession> &sessions,
         }
         groups[groupIndex].rows.append(session);
     }
+    const auto hasPinned = [this](const QList<ProjectedSession> &rows) {
+        for (const ProjectedSession &row : rows) {
+            if (m_pinnedSessions.contains(row.sessionId))
+                return true;
+        }
+        return false;
+    };
+    std::stable_sort(groups.begin(), groups.end(),
+                     [&hasPinned](const Group &a, const Group &b) {
+                         return hasPinned(a.rows) && !hasPinned(b.rows);
+                     });
     for (Group &group : groups) {
         std::stable_sort(group.rows.begin(), group.rows.end(),
-                         [](const ProjectedSession &a, const ProjectedSession &b) {
+                         [this](const ProjectedSession &a, const ProjectedSession &b) {
+                             const bool pa = m_pinnedSessions.contains(a.sessionId);
+                             const bool pb = m_pinnedSessions.contains(b.sessionId);
+                             if (pa != pb)
+                                 return pa;
                              return sessionEntryRank(a.entry) < sessionEntryRank(b.entry);
                          });
     }
@@ -504,15 +560,24 @@ void ChatWindow::setProjectedSessions(const QList<ProjectedSession> &sessions,
         }
         for (const ProjectedSession &session : group.rows) {
             (void)sessionView(session.sessionId.isEmpty() ? session.entry : session.sessionId);
-            auto *item = new QListWidgetItem(sessionDisplayName(session.entry), m_sessionList);
+            const bool pinned = m_pinnedSessions.contains(session.sessionId);
+            auto *item = new QListWidgetItem(
+                (pinned ? QStringLiteral("[置顶] ") : QString())
+                    + sessionDisplayName(session.entry),
+                m_sessionList);
             const QString key = session.sessionId.isEmpty() ? session.entry : session.sessionId;
             item->setData(Qt::UserRole, session.entry);
             item->setData(Qt::UserRole + 1, session.sessionId);
             item->setData(Qt::UserRole + 2, key);
-            if (!session.title.isEmpty())
-                item->setToolTip(session.title);
-            else if (!session.sessionId.isEmpty())
-                item->setToolTip(session.sessionId);
+            QString tooltip = !session.title.isEmpty()
+                                  ? session.title
+                                  : (!session.sessionId.isEmpty() ? session.sessionId : QString());
+            if (pinned && !tooltip.isEmpty())
+                tooltip += QStringLiteral(" · 已置顶");
+            else if (pinned)
+                tooltip = QStringLiteral("已置顶");
+            if (!tooltip.isEmpty())
+                item->setToolTip(tooltip);
             const int row = m_sessionList->count() - 1;
             if (key == previousKey && preferredRow < 0)
                 preferredRow = row;
@@ -1332,6 +1397,97 @@ void ChatWindow::submitInput() {
     if (text.isEmpty() && m_pendingImages.isEmpty())
         return;
     emit sendRequested(text, m_pendingImages);
+}
+
+void ChatWindow::setPinnedSessions(const QSet<QString> &pins) {
+    m_pinnedSessions = pins;
+    refreshPinnedLabels();
+}
+
+void ChatWindow::refreshPinnedLabels() {
+    for (int row = 0; row < m_sessionList->count(); ++row) {
+        QListWidgetItem *item = m_sessionList->item(row);
+        if (item == nullptr)
+            continue;
+        const QString entry = item->data(Qt::UserRole).toString();
+        if (entry.isEmpty())
+            continue;  // 档名分组头
+        const bool pinned = m_pinnedSessions.contains(item->data(Qt::UserRole + 1).toString());
+        const QString base = sessionDisplayName(entry);
+        QString tooltip = item->toolTip();
+        tooltip.remove(QStringLiteral(" · 已置顶"));
+        if (tooltip == QStringLiteral("已置顶"))
+            tooltip.clear();
+        item->setText((pinned ? QStringLiteral("[置顶] ") : QString()) + base);
+        item->setToolTip(pinned ? (tooltip.isEmpty() ? QStringLiteral("已置顶")
+                                                     : tooltip + QStringLiteral(" · 已置顶"))
+                                : tooltip);
+    }
+}
+
+void ChatWindow::togglePinForRow(int row) {
+    if (row < 0 || row >= m_sessionList->count())
+        return;
+    QListWidgetItem *item = m_sessionList->item(row);
+    if (item == nullptr)
+        return;
+    const QString entry = item->data(Qt::UserRole).toString();
+    const QString sessionId = item->data(Qt::UserRole + 1).toString();
+    if (entry.isEmpty() || sessionId.isEmpty())
+        return;
+    emit sessionPinToggled(entry, sessionId, !m_pinnedSessions.contains(sessionId));
+}
+
+void ChatWindow::onSessionContextMenu(const QPoint &pos) {
+    if (m_multiSelectMode)
+        return;
+    QListWidgetItem *item = m_sessionList->itemAt(pos);
+    if (item == nullptr)
+        return;
+    const QString entry = item->data(Qt::UserRole).toString();
+    const QString sessionId = item->data(Qt::UserRole + 1).toString();
+    if (entry.isEmpty())
+        return;  // 分组头没有右键菜单
+    QMenu menu(this);
+    const bool pinned = m_pinnedSessions.contains(sessionId);
+    QAction *pinAct = menu.addAction(pinned ? QStringLiteral("取消置顶")
+                                            : QStringLiteral("置顶 / 取消置顶"));
+    if (sessionId.isEmpty()) {
+        pinAct->setEnabled(false);
+        pinAct->setToolTip(QStringLiteral("DSH 会话加载后才能置顶"));
+    }
+    if (menu.exec(m_sessionList->viewport()->mapToGlobal(pos)) == pinAct)
+        togglePinForRow(m_sessionList->row(item));
+}
+
+void ChatWindow::setMultiSelectMode(bool on) {
+    m_multiSelectMode = on;
+    m_batchManageButton->blockSignals(true);
+    m_batchManageButton->setChecked(on);
+    m_batchManageButton->setText(on ? QStringLiteral("退出批量管理")
+                                    : QStringLiteral("批量管理"));
+    m_batchManageButton->blockSignals(false);
+    m_sessionList->clearSelection();  // 进入/退出都从空勾选开始（旧版 _selected_session_ids 口径）
+    m_sessionList->setSelectionMode(on ? QAbstractItemView::ExtendedSelection
+                                       : QAbstractItemView::SingleSelection);
+    m_batchBar->setVisible(on);
+    m_batchPinButton->setEnabled(false);
+}
+
+void ChatWindow::pinSelectedSessions() {
+    const QList<QListWidgetItem *> selected = m_sessionList->selectedItems();
+    QStringList pinnedNow;
+    for (QListWidgetItem *item : selected) {
+        if (item == nullptr)
+            continue;
+        const QString entry = item->data(Qt::UserRole).toString();
+        const QString sessionId = item->data(Qt::UserRole + 1).toString();
+        if (entry.isEmpty() || sessionId.isEmpty() || pinnedNow.contains(sessionId))
+            continue;
+        pinnedNow.append(sessionId);
+        emit sessionPinToggled(entry, sessionId, true);
+    }
+    setMultiSelectMode(false);
 }
 
 }  // namespace pet

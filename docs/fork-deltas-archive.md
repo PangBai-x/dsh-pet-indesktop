@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 324 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 327 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -337,6 +337,9 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T62——外部配置热重载与比例位置记忆（4.4.157） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.157 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T63——碰撞设置组与直播捕获兼容（4.4.158） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.158 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T64——Linux / macOS 平台层可移植部分（4.4.159） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.159 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T65——卸载清理与安装/卸载前停进程保护（4.4.160） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.160 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T66——天气设置行、菜单运行时置灰与切城即查（4.4.160） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.160 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T67——会话置顶与批量多选管理（4.4.160） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.160 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2608,6 +2611,28 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **音频平台实现**：Linux `SoundPlayer` / `AudioOut` / `AudioIn` 走系统 `aplay` / `arecord`（16k 单声道 s16le，stop 封 WAV），macOS `SoundPlayer` / `AudioOut` 走 `afplay` + 临时 WAV；无原生库依赖，找不到命令时显式失败不阻断交互；`AudioOut.h` / `AudioIn.h` 增加 Linux/macOS 子进程字段。
 - **验证**：全量 Windows Release 编译零错零新警告；十一套测试 **96/9/12/11/13/16/12/15/22/9/11** 全绿（core 95→96，新增 `posixAutostartAndAudioHelpers` 覆盖规格生成/解析/WAV 封装解析/音量缩放/命令参数）；deploy 自检 **99 PASS**；安装包 `whale-pet-cpp-0.15.59-setup.exe` 112.5 MB。
 - **版本/文档**：`4.4.158`→`4.4.159`（C++ `0.15.59`；未发布 Release）；台账 R32 追加、cpp/README 同步、AGENTS 快照 4.4.159。**已知限制**：本机只有 Windows MSVC，Linux/macOS 平台 .cpp 未做目标机编译与真机验证；macOS 麦克风录音仍为显式失败桩（无系统自带命令行录音工具，待 CoreAudio/AVFoundation）；Linux/macOS 全局热键（X11/Wayland portal、CGEventTap）、前台窗口/全屏判定、系统钥匙串、管理员提权、HDR 捕获仍为显式失败桩或空桩（主动识屏 v1 旧版亦仅 Windows）；无 Linux/macOS 打包与 CI。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T65——卸载清理与安装/卸载前停进程保护（4.4.160）**。用户口径「继续」→「请继续完成未完成的任务」（复核差距清单第 3 项，上轮漏报）。对齐旧版 `pet/uninstall_cleanup.py` 与 `packaging/dsh-pet.iss` 的 `[Code]` 卸载段。
+
+- **`core/UninstallCleanup.{h,cpp}`**：`--uninstall-cleanup [--purge]` 纯逻辑（外部副作用全部可注入替身，离线可测）；默认删 HKCU Run 自启 `whale-pet-cpp`、卸 Claude hooks、无其他变体使用时纯 JSON 卸 DSH 桥；purge 追加清系统凭据（静态 3 项 + 配置中动态翻译供应商 ref）、产品临时缓存（`dsh-pet-thumbs`/`dsh-pet`/`dsh-pet-updates`）、全局 `dsh-pet-bridge` 事件目录，最后删本变体数据目录（默认守卫仅许 `dsh-pet-cpp`，拒绝符号链接/junction，只读属性清除后递归删除）；其他实例占用判断扫描同父目录下 `dsh-pet-standalone*` / `whale-pet-standalone*` / `dsh-pet-cpp*` 的 `config*.json` / `cpp-config.json`；保留模式写 `<dataDir>/uninstall-cleanup.log`，purge 写 `<temp>/whale-pet-uninstall-cleanup.log`。
+- **`main.cpp`**：清理分流位于 `QDir().mkpath` / 日志 / 提权 / 单实例锁之前，避免 purge 时重建数据目录；输出报告并回传退出码。
+- **`cpp/packaging/whale-pet-cpp.iss`**：补 `[Code]`——`PrepareToInstall` / `InitializeUninstall` 用 `taskkill /F /T` 先结束运行中的本变体进程树（避免文件锁导致升级/卸载失败），`CurUninstallStepChanged(usUninstall)` 询问是否保留个人数据（`/PURGE=0|1` 可静默指定）并调用 exe 自身清理；UTF-8 BOM + CRLF。
+- **验证**：新增 `pet_cpp_uninstall_tests` 10 passed（保留/purge 两模式、其他实例保护、只读递归删、junction 拒绝、留痕路径）；CLI 双模式冒烟均 exit=0，数据目录在 purge 后确实移除。**已知限制**：Inno 真机安装/卸载交互与管理员提权场景未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T66——天气设置行、菜单运行时置灰与切城即查（4.4.160）**。用户口径「请继续完成未完成的任务」（复核差距清单第 4 项）。对齐旧版 `pet/weather/settings.py`、`pet/weather/menu.py`、`pet/context_menus/registry.py`（`MenuActionSpec.enabled` / `disabled_reason`）与 `pet/settings_network.py`。
+
+- **设置页**：`SettingsDialog`「功能」页新增「天气」卡片三行（`weatherEnabled` 启用天气 / `weatherCity` 当前城市 / `weatherCityList` 城市列表），保存走 `weather::normalizeCityName` / `normalizeCityList`；`SettingsSearch` 增「天气」别名。
+- **菜单置灰**：`PetWindow::runtimeDisabledReason` 作为单一真相源——`weather` / `weather_cities` 在 `weather_enabled=false` 时保留菜单位置并置灰、tooltip「天气功能已在设置中关闭」；`network_info` 在 `network_info_menu_enabled=false` 时不再从 `available` 剔除，改为置灰保留并提示「已在设置里关闭「网络信息」菜单入口」（旧版 Runtime Disabled 口径）。
+- **切城即查**：`AppController::onWeatherCityCommand("select")` 切换城市并持久化后立即 `showWeatherNow()` 冒泡天气（点已选城市也重报一次，对齐旧版 `_on_city_picked`）；不再只弹「已切换到」文本。
+- **顺带修复**：`core/CharacterAlias.cpp::cleanAliases` 的 `for` 条件里两次调用 `raw.toObject()` 构造不同临时对象，空 `character_aliases: {}` 配置加载时触发 `Q_ASSERT(d)` 崩溃——先存 `const QJsonObject obj = raw.toObject()` 再迭代（与 T33 同类缺陷）。
+- **验证**：`pet_cpp_weather_tests` +2 → 18 passed（菜单置灰文案、设置页天气三行读写）；`pet_cpp_tests` 97 passed。**已知限制**：天气取数需联网，真机右键置灰观感与切城冒泡未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T67——会话置顶与批量多选管理（4.4.160）**。用户口径「请继续完成未完成的任务」（复核差距清单第 2 项，纠正 T55 当时误判：DSH 投影下旧版仅禁新建/重命名/删除/清空，「置顶」与「批量管理」仍活跃且本地持久化）。
+
+- **`core/ChatSessionPins.{h,cpp}`**：本地 `<dataDir>/chat-session-pins.json`（按 DSH sessionId 存置顶集合，不联网、不写 DSH 会话），`load` / `save` / `toggle` 纯函数。
+- **`ui/ChatWindow`**：侧栏会话右键「置顶 / 取消置顶」（`togglePinForRow` + `sessionPinToggled` 信号），「批量管理」多选模式（`chatBatchManageButton` / `chatBatchPinButton` / `chatBatchExitButton`，批量置顶后退出并清空勾选），置顶优先排序（含置顶会话的档组排前、组内置顶优先），行前缀 `[置顶] ` 与 tooltip「已置顶」标记；批量模式下点击只切换勾选、不切会话。
+- **`AppController`**：启动加载置顶集合、DSH 总览投影刷新前下发、收到 `sessionPinToggled` 后更新并落盘。
+- **验证**：`test_core.cpp` +1 `chatSessionPinsAndBatchMultiSelect` → 97 passed（持久化/排序/单条与批量信号）；十二套测试 **97/9/12/11/13/18/12/15/22/9/11/10** 全绿（0 failed），deploy 自检 exit 0；安装包 `whale-pet-cpp-0.15.60-setup.exe`。**已知限制**：classic 紧凑样式隐藏侧栏，置顶入口仅在 modern 宽屏侧栏提供；真机 DSH 多档会话投影下置顶观感未人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 
