@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.74
+    VERSION 0.15.75
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -324,6 +324,8 @@ add_library(pet_cpp_core STATIC
     src/ui/MenuLayoutEditor.h
     src/ui/MenuCheckLayer.cpp
     src/ui/MenuCheckLayer.h
+    src/ui/SettingsDefaultMarks.cpp
+    src/ui/SettingsDefaultMarks.h
     src/ui/SelectionOverlay.cpp
     src/ui/SelectionOverlay.h
     src/ui/TranslatePanel.cpp

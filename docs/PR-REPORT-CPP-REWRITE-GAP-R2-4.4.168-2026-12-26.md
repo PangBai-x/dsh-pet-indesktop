@@ -865,3 +865,138 @@ PASS / 0 FAIL，新增「菜单图标：内置矢量图标画得出、本地图�
 勾选圈在菜单显示后的下一帧才出现（旧版同）。
 
 **未打包、未发 Release**。
+---
+
+## 十二、第二轮追加 · M4-T87（4.4.175）· 设置页「已修改」标记 / 默认值小字 / 单项「改回默认」
+
+> **基线**：`056191d0`（M4-T86，4.4.174）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：审计 A4 项——新模块 1、实现 1（设置窗）、自检 1、测试 1、版本 2、文档 6
+
+### 12.1 核心特性
+
+**解决什么**：旧版设置页里，每一项只要和出厂默认不一样，行里就会亮「· 已修改」、在说明
+末尾写一行「默认：X」，旁边给一枚「改回默认」。C++ 版此前完全没有这一套——改过的设置项和
+没改过的看上去一模一样，想恢复某一项只能整个「恢复默认」。
+
+**用户看到的变化**：打开设置，凡是和出厂值不同的项，下面多出一行小字「· 已修改 · 默认：X」
+和一枚「改回默认」；点它，这一项立刻回到默认值（其余项不动），标记随之收起；再手动改又会出现。
+恢复后点「保存」才写回配置，直接关窗不保存。
+
+> **范围说明**：本报告记录的十二套测试结果出自标记行落地后的最终源码；其间为量性能临时加过
+> 一条基准用例（`zzDefaultMarksBench`），量完即删，未入库——最终构建已回到不含它的状态。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 已修改标记 | 控件当前值 ≠ 出厂默认 → 该行下面亮「· 已修改」 |
+| 2 | 默认值小字 | 同一行写「默认：开 / 关」「默认：XX %」「默认：跟随角色主题」「默认：（空）」 |
+| 3 | 单项改回默认 | 只把控件设回默认值；控件被禁用时按钮不亮 |
+| 4 | 登记表 | 116 个控件 ↔ 出厂默认值；默认值只取 `Config::defaults()`，表里不写死 |
+
+**红线 / 不变量**：默认值只有一个来源（`Config::defaults()`），不出现第二份会漂移的默认值表；
+只认四类控件（开关 / 下拉 / 整数框 / 单行文本），其余整行不参与、不报错；单项重置不碰
+`Config`、不新增写回路径；出厂默认配置打开设置窗必须零标记。
+
+### 12.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/ui/SettingsDefaultMarks.h/.cpp` | +129（新） | 控件侧四个适配器：取值 / 比较 / 默认值文案 / 写回 |
+| `cpp/src/ui/SettingsDialog.h/.cpp` | +328 / −2 | 登记表 + `installDefaultMarks` / `refreshDefaultMarks` / `defaultMarkRow`；搜索索引跳过标记行 |
+| `cpp/src/main.cpp` | +23 / −0 | `--self-test` 增 1 条（开关 / 下拉的取值、比较、文案、写回） |
+| `cpp/tests/test_core.cpp` | +201 / −1 | 新增 `settingsDefaultMarks`；版本断言 `0.15.75` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +3 / −1、+1 / −1 | 新源文件入构建；`0.15.74 → 0.15.75`、`4.4.174 → 4.4.175` |
+| `AGENTS.md` | +2 / −2 | 版本快照 `v4.4.175`、C++ 重构行补 `M4-T87` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T87 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异
+
+- **默认值小字的位置**：旧版追加在行说明（hint）末尾；C++ 的行说明是独立的表单行、不与控件
+  一一对应，所以放进标记行本身。
+- **重置后的落盘**：旧版即时生效型开关（点击音效等）重置后立刻写盘；C++ 设置窗没有逐项即时
+  写盘的开关，统一在点「保存」时写回——重置因此也只改控件值。
+- **登记范围**：按 C++ 现有控件。没有可比默认值的不登记：凭据（DSH 口令）、UI 记忆（专属文案
+  对象）、功能模块激活（状态在激活门里）、由别的字段派生的下拉项（点击音效音源 / 对话背景 /
+  角色下拉）。
+
+### 12.3 实现要点
+
+- **为什么是一张表而不是改 148 处 `addRow`**：C++ 设置窗的行是构造时临时拼的，没有旧版
+  `SettingRow` 那样的统一行对象。所以把「哪个控件对应哪个出厂值」收成一张登记表，在构造末尾
+  （搜索索引建立之前）一次性走一遍：找到控件所在的 `QFormLayout` 与它的锚点行（控件自己，或
+  装着它的复合行），在锚点行后面插一行标记；下一行若是整行的灰说明，就排到说明后面。
+- **默认值的换算与构造期逐字相同**：下拉的默认值不在选项里时构造期会落到兜底下标
+  （`comboData`），整数框有钳制（`qBound`）、文件识别间隔是 double 取整、快捷键过
+  `hotkey::normalize`、音色过 `EdgeTts::normalizeVoice`——登记表全部复用这些表达式，
+  只是把 `current` 换成 `Config::defaults()`。哪一处换算不一致，「出厂配置零标记」的用例
+  当场就红。
+- **标记行常驻、默认隐藏**：`QFormLayout` 不给隐藏的行留高度（用例里单独验了这一条），所以
+  默认态的表单与改动前逐像素同高；标记亮起时那一行变高，和旧版「说明多一行」一致。
+- **为什么整体刷新**：有的控件会连带改兄弟行的可用态（节日提醒「按次数 / 自定义时间点」
+  切换时，次数框与时间点输入框互相启用 / 禁用），「改回默认」按钮亮不亮取决于控件此刻是否
+  可用——所以任一受支持控件改动都刷新全部 116 行（实测一次全量刷新 ≈0.01 ms）。
+- **搜索索引跳过标记行**：索引把每张卡片的 `settingHint` 文本并进可搜索文本；标记行的小字
+  随控件值变、不是设置项，两个循环都按属性 `defaultMarkRow` 与 objectName 跳过。
+
+### 12.4 性能分析
+
+**方法**：临时用例（已删除，不入库）在 offscreen 下构造 20 次设置窗取平均、对同一窗全量刷新
+500 次取平均；真实桌面下数值会不同，以量级为准。
+
+| 指标 | 实测 | 归属 |
+|---|---|---|
+| 构造一次设置窗（含 116 行标记） | ≈106 ms | 打开设置时一次 |
+| 全量刷新 116 行标记 | ≈0.010 ms | 任一受支持控件改动时 |
+| 稳态开销 | 零：无计时器 / 线程；标记行隐藏时不参与布局 | — |
+
+逐条回答：
+
+- **稳态开销**：零。
+- **新增路径成本与触发频率**：构造时多建 116 个容器行（各 3 个子控件）；用户每改一项刷新
+  一次，亚毫秒级。
+- **系统调用 / 网络 / 磁盘 / 线程**：无。
+- **内存**：116 行标记各 4 个控件，随设置窗销毁。
+
+### 12.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 127 passed, 0 failed, 1 skipped, 0 blacklisted, 29321ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1814ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 938ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 5004ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 2054ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 9346ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 231ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 16ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 220ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 172ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 7ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 98ms
+```
+
+十二套合计 274 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+
+- **语义修正（用例抓到）**：`QVariant::operator==` 会把 `"0.5"` 和 `0.5` 判等，原实现先走
+  `current == default` 再走数值分支，等于字符串能和数字互认；改成「同为数字才按数值比，
+  否则同类型再比」。
+- **编译期**：文件识别间隔是 double、整数框按构造期同一表达式取整；迭代器的键是 const 指针。
+- **反证**：`settingsDefaultMarks` 一次通过，所以临时把登记表里「禁止自动走动」的默认值取反
+  重跑——出厂配置下多亮 1 行（`visibleMarkCount` 实际 1、期望 0），用例变红；还原后变绿。
+  登记表确实是这张用例在看守。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：115 条
+PASS / 0 FAIL，新增「设置页标记：开关 / 下拉的取值、比较、默认值文案与写回」。
+版本 `whale-pet-cpp 0.15.75`。
+
+**未能自动验证的**：标记行在真机上的观感（间距、「改回默认」按钮大小、是否把窄窗口挤出
+滚动条）；下拉类重置后的联动（如菜单主题切回「跟随角色主题」）在真机上的呈现。
+
+**已知限制**：复合行里的多个控件（「点击音效 + 音量」「报时节奏 + 开关」）各有一行标记，都改过
+时那一行下面会有两行；控件可用态只在受支持控件改动或外部调用 `refreshDefaultMarks()` 时重算。
+
+**未打包、未发 Release**。

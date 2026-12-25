@@ -72,6 +72,7 @@
 #include "ui/CropDialog.h"
 #include "ui/MenuLayoutEditor.h"
 #include "ui/PacksPanel.h"
+#include "ui/SettingsDefaultMarks.h"
 #include "core/ProactiveScreen.h"
 #include "core/ClientVersion.h"
 #include "core/AuthorAccounts.h"
@@ -2444,6 +2445,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     connect(m_sidebar, &QListWidget::currentRowChanged, m_pages,
             &QStackedWidget::setCurrentIndex);
     m_sidebar->setCurrentRow(0);
+    // 「已修改」标记要先于搜索索引建好：标记行自身不进索引（见 rebuildSearchIndex）。
+    installDefaultMarks();
     rebuildSearchIndex();
     connect(m_searchEdit, &QLineEdit::textChanged, this, &SettingsDialog::onSearchChanged);
     auto *findShortcut = new QShortcut(QKeySequence::Find, this);
@@ -3379,7 +3382,303 @@ QString searchableWidgetText(QWidget *widget) {
     return parts.join(QLatin1Char(' '));
 }
 
+/// 控件所在的表单 + 它在表里的锚点（控件自己，或装着它的那一整行复合控件）。
+/// 不在表单里（如侧栏搜索框）返回 nullptr。
+QFormLayout *enclosingForm(QWidget *control, QWidget **anchorOut, int *rowOut)
+{
+    QWidget *widget = control;
+    while (widget != nullptr) {
+        QWidget *parent = widget->parentWidget();
+        if (parent == nullptr)
+            return nullptr;
+        if (auto *form = qobject_cast<QFormLayout *>(parent->layout())) {
+            int row = -1;
+            QFormLayout::ItemRole role = QFormLayout::LabelRole;
+            form->getWidgetPosition(widget, &row, &role);
+            if (row < 0)
+                return nullptr;
+            *anchorOut = widget;
+            *rowOut = row;
+            return form;
+        }
+        widget = parent;  // 嵌在 HBox 复合行里：往上找到装它的那一行为止
+    }
+    return nullptr;
+}
+
+/// 这一行的标题（「改回默认」按钮的无障碍名要用）：复选框自己的文字，或表单左列的标签。
+QString rowTitle(QFormLayout *form, QWidget *anchor, int row)
+{
+    if (auto *check = qobject_cast<QCheckBox *>(anchor))
+        return check->text();
+    if (auto *item = form->itemAt(row, QFormLayout::LabelRole)) {
+        if (auto *label = qobject_cast<QLabel *>(item->widget()))
+            return label->text();
+    }
+    return QString();
+}
+
 }  // namespace
+
+// ── 「已修改」标记 / 默认值小字 / 单项「改回默认」（M4-T87）────────────────────
+// 旧版 settings_default_marks 的口径：默认值只有一个来源（Config::defaults()），
+// 这里一个默认值都不写，只登记「哪个控件对应哪个出厂值」；只认开关 / 下拉 /
+// 整数框 / 单行文本四类控件，其余整行不参与；单项重置只把控件设回默认值，
+// 落盘时机跟这一行自己的保存语义（本窗统一在点「保存」时写回）。
+void SettingsDialog::installDefaultMarks()
+{
+    const Config d = Config::defaults();
+    const MenuAppearance &appearance = d.menuAppearance;
+    // 下拉：默认值不在选项里时构造期会落到兜底下标，默认按同一个兜底取。
+    auto comboData = [](QComboBox *combo, const QVariant &wanted, int fallbackIndex) {
+        const int index = combo->findData(wanted);
+        const QVariant data = combo->itemData(index >= 0 ? index : fallbackIndex);
+        return data.isValid() ? data : wanted;
+    };
+    QList<QPair<QWidget *, QVariant>> entries;
+    auto add = [&entries](QWidget *control, const QVariant &value) {
+        if (control != nullptr)
+            entries.append({control, value});
+    };
+
+    // 常规
+    add(m_autostart, d.autostartWanted);  // 勾选态读的是系统注册表，默认仍比配置出厂值
+    add(m_runElevated, d.runElevated);
+    add(m_autoUpdate, d.autoUpdateEnabled);
+    add(m_autoHideFullscreen, d.autoHideFullscreen);
+    add(m_fullscreenPassthrough, d.fullscreenPassthrough);
+    add(m_hideFromCapture, d.hideFromCapture);
+    add(m_streamCaptureMode, d.streamCaptureMode);
+    add(m_showDockIcon, d.showDockIcon);
+    add(m_allowCrossScreen, d.allowCrossScreen);
+    add(m_systemNotifications, d.systemNotificationsEnabled);
+    add(m_networkInfoMenu, d.networkInfoMenuEnabled);
+    // 显示
+    add(m_petScale, comboData(m_petScale, d.scale, 1));
+    add(m_bubbleTextScale, qBound(50, d.bubbleTextScale, 300));
+    add(m_bubbleStyle,
+        comboData(m_bubbleStyle, bubblestyle::cleanStyle(d.selfTalkBubbleStyle), 0));
+    add(m_petOpacity, qBound(10, d.petOpacity, 100));
+    // 动画与移动 / 拖拽与弹射 / 边缘探头 / 碰撞
+    add(m_noMove, d.noMove);
+    add(m_playbackSpeed, comboData(m_playbackSpeed, d.playbackSpeed, 2));
+    add(m_idleLowFpsCheck, d.idleLowFpsEnabled);
+    add(m_dragPhysics, d.dragPhysics);
+    add(m_throwStrength,
+        comboData(m_throwStrength, physics::normalizeThrowStrength(d.throwStrength), 1));
+    add(m_dropGravity, d.dropGravity);
+    add(m_slingshot, d.slingshotEnabled);
+    add(m_lockPosition, d.lockPosition);
+    add(m_shiftDrag, d.shiftDrag);
+    add(m_edgeProbe, d.edgeProbeEnabled);
+    add(m_collisionEnabled, d.collision.enabled);
+    add(m_collisionSoundEnabled, d.collision.soundEnabled);
+    // 点击与音效 / 自言自语 / 全局快捷键
+    add(m_clickSoundEnabled, d.clickSoundEnabled);
+    add(m_clickSoundVolume, qBound(0, d.clickSoundVolume, 100));
+    add(m_clickShowSelfTalk, d.clickShowSelfTalk);
+    add(m_selfTalkEnabled, d.selfTalkEnabled);
+    add(m_selfTalkSpeak, d.selfTalkSpeakEnabled);
+    add(m_selfTalkPrecache, d.selfTalkVoicePrecacheEnabled);
+    add(m_selfTalkImageDir, d.selfTalkImageDir);
+    add(m_selfTalkImageChance, qBound(0, d.selfTalkImageChance, 100));
+    add(m_selfTalkImageScale, qBound(50, d.selfTalkImageScale, 300));
+    add(m_hotkeyLookScreen, hotkey::normalize(d.hotkeyLookScreen));
+    add(m_hotkeyScreenCapture, hotkey::normalize(d.hotkeyScreenCapture));
+    add(m_hotkeyVoiceRecord, hotkey::normalize(d.hotkeyVoiceRecord));
+    add(m_hotkeyVoiceSend, hotkey::normalize(d.hotkeyVoiceSend));
+    add(m_hotkeyVoiceCapture, hotkey::normalize(d.hotkeyVoiceCapture));
+    add(m_voiceMaxSeconds, qBound(10, d.voiceInputMaxSeconds, 240));
+    // 菜单外观 / 彩蛋入口
+    add(m_menuTheme, comboData(m_menuTheme, appearance.theme, 0));
+    add(m_menuDensity, comboData(m_menuDensity, appearance.density, 0));
+    add(m_menuRadius, comboData(m_menuRadius, appearance.cornerRadius, 0));
+    add(m_menuFont, comboData(m_menuFont, appearance.uiFont, 0));
+    add(m_menuFontSize, comboData(m_menuFontSize, appearance.uiFontSize, 0));
+    add(m_menuTranslucent, appearance.translucent);
+    const QStringList colorKeys = m_menuColorEdits.keys();
+    for (const QString &key : colorKeys) {
+        QString value;
+        if (key == QLatin1String("light_background"))
+            value = appearance.lightBackground;
+        else if (key == QLatin1String("light_foreground"))
+            value = appearance.lightForeground;
+        else if (key == QLatin1String("light_hover"))
+            value = appearance.lightHover;
+        else if (key == QLatin1String("dark_background"))
+            value = appearance.darkBackground;
+        else if (key == QLatin1String("dark_foreground"))
+            value = appearance.darkForeground;
+        else if (key == QLatin1String("dark_hover"))
+            value = appearance.darkHover;
+        if (!value.isEmpty())
+            add(m_menuColorEdits.value(key), value);
+    }
+    add(m_eggEnabled, d.menuEasterEggEnabled);
+    add(m_eggTitle, d.menuEasterEggTitle);
+    add(m_eggHint, d.menuEasterEggHint);
+    add(m_eggAvatar, d.menuEasterEggAvatar);
+    add(m_funImageDir, d.menuEasterEggImageDir);
+    // DSH 连接 / 文件识别 / 回复朗读
+    add(m_dshEnabled, d.dshEnabled);
+    add(m_dshBaseUrl, d.dshBaseUrl);
+    add(m_dshEntry, d.dshEntry);
+    add(m_fileInterpret, d.fileInterpretEnabled);
+    add(m_fileInterpretInterval,
+        int(qBound(5.0, d.fileInterpretProgressInterval, 120.0)));
+    add(m_replyRead, d.chatReplyVoiceEnabled);
+    add(m_voiceVolume, qBound(0, d.chatReplyVoiceVolume, 100));
+    add(m_edgeVoice, EdgeTts::normalizeVoice(d.edgeTtsVoice));
+    add(m_edgeRate, qBound(-100, d.edgeTtsRate, 100));
+    add(m_edgePitch, qBound(-50, d.edgeTtsPitch, 50));
+    // 对话窗外观
+    add(m_chatUiStyle, m_chatUiStyle != nullptr
+                           ? m_chatUiStyle->itemData(
+                                 d.chatUiStyle == QLatin1String("classic") ? 1 : 0)
+                           : QVariant());
+    add(m_chatBgOpacity, chatbg::clampOpacity(d.chatBackgroundOpacity));
+    add(m_chatBgFill, comboData(m_chatBgFill, chatbg::normalizeFill(d.chatBackgroundFill), 0));
+    add(m_chatCardOpacity, chatbg::clampCardOpacity(d.chatCardOpacity));
+    // 语音报时
+    add(m_chimeEnabled, d.chimeEnabled);
+    add(m_chimeSchedule, comboData(m_chimeSchedule, cleanChimeSchedule(d.chimeSchedule), 0));
+    add(m_chimeCustomTimes, d.chimeCustomTimes);
+    add(m_chimeVolume, cleanChimeVolume(d.chimeVolume));
+    add(m_chimeShowBubble, d.chimeShowBubble);
+    add(m_chimeShowQuote, d.chimeShowQuote);
+    add(m_chimeEdgeVoice, EdgeTts::normalizeVoice(d.edgeTtsVoice));
+    add(m_chimeEdgeRate, qBound(-100, d.edgeTtsRate, 100));
+    add(m_chimeEdgePitch, qBound(-50, d.edgeTtsPitch, 50));
+    // 节日提醒
+    add(m_festivalEnabled, d.festivalReminderEnabled);
+    add(m_festivalSpeak, d.festivalReminderSpeak);
+    add(m_festivalAnimation, d.festivalReminderAnimation);
+    add(m_festivalCn, d.festivalReminderCn);
+    add(m_festivalSolarTerms, d.festivalReminderSolarTerms);
+    add(m_festivalWest, d.festivalReminderWest);
+    add(m_festivalShowQuote, d.festivalReminderShowQuote);
+    add(m_festivalMode,
+        m_festivalMode != nullptr
+            ? m_festivalMode->itemData(
+                  cleanFestivalMode(d.festivalReminderMode) == QLatin1String("custom") ? 1 : 0)
+            : QVariant());
+    add(m_festivalCount, qBound(kFestivalMinCount, d.festivalReminderCount, kFestivalMaxCount));
+    add(m_festivalTimes, d.festivalReminderTimes);
+    add(m_festivalBirthday, d.festivalBirthday);
+    // 天气 / 每日一签 / 待办提醒 / 主动识屏
+    add(m_weatherEnabled, d.weatherEnabled);
+    add(m_weatherCity, d.weatherCity);
+    add(m_divinationEnabled, d.divinationEnabled);
+    add(m_divinationHint, d.divinationHint);
+    add(m_divinationSpeak, d.divinationSpeak);
+    add(m_todoReminderEnabled, d.todoReminderEnabled);
+    add(m_todoReminderLead, qBound(0, d.todoReminderLeadMinutes, 60));
+    add(m_todoReminderSpeak, d.todoReminderSpeak);
+    add(m_proScreenEnabled, d.proactiveScreenEnabled);
+    add(m_proScreenDryRun, d.proactiveScreenDryRun);
+    add(m_proScreenPreset, comboData(m_proScreenPreset, d.proactiveScreenPreset, 1));
+    add(m_proScreenDwell, d.proactiveScreenDwellSeconds);
+    add(m_proScreenCap, d.proactiveScreenDailyCap);
+    add(m_proScreenMinInterval,
+        qBound(30, d.proactiveScreenMinRequestIntervalSeconds, 3600));
+    add(m_proScreenRequireIdle, d.proactiveScreenRequireIdle);
+    add(m_proScreenMinIdle, qBound(5, d.proactiveScreenMinIdleSeconds, 3600));
+    add(m_proScreenAllowMouseThrough, d.proactiveScreenAllowMouseThrough);
+    add(m_proScreenPreCue, d.proactiveScreenPreCue);
+    // Agent 联动
+    add(m_dialogueMode, comboData(m_dialogueMode, d.dialogueMode, 0));
+    add(m_agentDsh, agentlink::agentLinkFlag(d.agentLink, QStringLiteral("dsh")));
+    add(m_agentClaude, agentlink::agentLinkFlag(d.agentLink, QStringLiteral("claude")));
+    add(m_agentCursor, agentlink::agentLinkFlag(d.agentLink, QStringLiteral("cursor")));
+    add(m_agentOpenCode, agentlink::agentLinkFlag(d.agentLink, QStringLiteral("opencode")));
+    add(m_pnpmBin, d.pnpmBin);
+
+    for (const auto &entry : entries) {
+        QWidget *control = entry.first;
+        if (!defaultmarks::controlValue(control).isValid())
+            continue;  // 不是四类控件之一：整行不参与
+        QWidget *anchor = nullptr;
+        int anchorRow = -1;
+        QFormLayout *form = enclosingForm(control, &anchor, &anchorRow);
+        if (form == nullptr)
+            continue;
+        DefaultMark mark;
+        mark.defaultValue = entry.second;
+        mark.row = new QWidget(form->parentWidget());
+        mark.row->setObjectName(QStringLiteral("settingMarkRow"));
+        mark.row->setProperty("defaultMarkRow", true);
+        auto *rowLayout = new QHBoxLayout(mark.row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(8);
+        auto *modified = new QLabel(QStringLiteral("· 已修改"), mark.row);
+        modified->setObjectName(QStringLiteral("settingHint"));
+        mark.defaultLabel = new QLabel(mark.row);
+        mark.defaultLabel->setObjectName(QStringLiteral("settingHint"));
+        mark.reset = new QPushButton(QStringLiteral("改回默认"), mark.row);
+        mark.reset->setObjectName(QStringLiteral("settingDefaultReset"));
+        mark.reset->setAutoDefault(false);
+        mark.reset->setDefault(false);
+        mark.reset->setToolTip(QStringLiteral(
+            "把这一项改回默认值。保存时机跟这一项自己的语义一致：保存设置时一并写回配置。"));
+        const QString title = rowTitle(form, anchor, anchorRow);
+        mark.reset->setAccessibleName(
+            QStringLiteral("把「%1」改回默认值").arg(title.isEmpty() ? QStringLiteral("这一项") : title));
+        rowLayout->addWidget(modified);
+        rowLayout->addWidget(mark.defaultLabel);
+        rowLayout->addWidget(mark.reset);
+        rowLayout->addStretch(1);
+        // 插在控件那一行的下面；下一行若是整行的灰说明，排到说明后面。
+        int insertRow = anchorRow + 1;
+        if (auto *item = form->itemAt(insertRow, QFormLayout::SpanningRole)) {
+            if (auto *label = qobject_cast<QLabel *>(item->widget());
+                label != nullptr && label->objectName() == QLatin1String("settingHint"))
+                ++insertRow;
+        }
+        form->insertRow(insertRow, mark.row);
+        mark.row->hide();
+        // 任一受支持控件改动都整体刷新：有的行会连带改兄弟行的可用态（如节日提醒时间）
+        const auto refresh = [this]() { refreshDefaultMarks(); };
+        if (auto *check = qobject_cast<QCheckBox *>(control)) {
+            connect(check, &QCheckBox::toggled, this, refresh);
+        } else if (auto *combo = qobject_cast<QComboBox *>(control)) {
+            connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this, refresh);
+        } else if (auto *spin = qobject_cast<QSpinBox *>(control)) {
+            connect(spin, &QSpinBox::valueChanged, this, refresh);
+        } else if (auto *line = qobject_cast<QLineEdit *>(control)) {
+            connect(line, &QLineEdit::textChanged, this, refresh);
+        }
+        connect(mark.reset, &QPushButton::clicked, this, [this, control]() {
+            if (!m_defaultMarks.contains(control))
+                return;
+            defaultmarks::applyControlValue(control, m_defaultMarks.value(control).defaultValue);
+            refreshDefaultMarks();
+        });
+        m_defaultMarks.insert(control, mark);
+    }
+    refreshDefaultMarks();
+}
+
+void SettingsDialog::refreshDefaultMarks()
+{
+    for (auto it = m_defaultMarks.begin(); it != m_defaultMarks.end(); ++it) {
+        const QWidget *control = it.key();
+        DefaultMark &mark = it.value();
+        const QVariant current = defaultmarks::controlValue(control);
+        const bool modified =
+            current.isValid() && !defaultmarks::valuesEqual(current, mark.defaultValue);
+        mark.defaultLabel->setText(
+            modified ? QStringLiteral("默认：") + defaultmarks::defaultValueText(control, mark.defaultValue)
+                     : QString());
+        mark.row->setHidden(!modified);
+        mark.reset->setVisible(modified && control->isEnabled());
+    }
+}
+
+QWidget *SettingsDialog::defaultMarkRow(const QWidget *control) const
+{
+    const auto it = m_defaultMarks.constFind(control);
+    return it != m_defaultMarks.constEnd() ? it.value().row : nullptr;
+}
 
 void SettingsDialog::rebuildSearchIndex() {
     m_searchEntries.clear();
@@ -3396,14 +3695,23 @@ void SettingsDialog::rebuildSearchIndex() {
             QStringList cardText{title};
             if (auto *section = card->findChild<QLabel *>(QStringLiteral("settingsSectionTitle")))
                 cardText << section->text();
-            for (QLabel *hint : card->findChildren<QLabel *>(QStringLiteral("settingHint")))
+            for (QLabel *hint : card->findChildren<QLabel *>(QStringLiteral("settingHint"))) {
+                // 「已修改」标记行里的小字不进索引（随控件值变，不是设置项）
+                if (hint->parentWidget() != nullptr
+                    && hint->parentWidget()->property("defaultMarkRow").toBool()) {
+                    continue;
+                }
                 cardText << hint->text();
+            }
             int autoId = 0;
             for (QWidget *widget : card->findChildren<QWidget *>()) {
                 const QString objName = widget->objectName();
                 if (objName == QLatin1String("settingsPageTitle")
                     || objName == QLatin1String("settingsSectionTitle")
-                    || objName == QLatin1String("settingHint"))
+                    || objName == QLatin1String("settingHint")
+                    || objName == QLatin1String("settingMarkRow")
+                    || objName == QLatin1String("settingDefaultReset")
+                    || widget->property("defaultMarkRow").toBool())
                     continue;
                 const QString key = objName.isEmpty()
                                         ? QStringLiteral("auto_%1_%2").arg(page).arg(autoId++)

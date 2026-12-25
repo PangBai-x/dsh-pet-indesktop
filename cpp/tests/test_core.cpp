@@ -5,8 +5,10 @@
 #include <QDataStream>
 #include <QElapsedTimer>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFrame>
+#include <QFormLayout>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QCheckBox>
@@ -128,6 +130,7 @@
 #include "ui/NetworkInfoDialog.h"
 #include "ui/SelectionOverlay.h"
 #include "ui/MenuLayoutEditor.h"
+#include "ui/SettingsDefaultMarks.h"
 #include "ui/TranslatePanel.h"
 #include "ui/ScreenAskDialog.h"
 #include "ui/UiTheme.h"
@@ -306,6 +309,8 @@ private slots:
     void menuIconsRenderAndValidate();
     void menuLayoutEditorIcons();
     void contextMenuIconsAndCheckLayer();
+    // M4-T87 设置页「已修改」标记 / 默认值小字 / 单项「改回默认」
+    void settingsDefaultMarks();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -2162,7 +2167,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.74"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.75"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -5300,6 +5305,201 @@ void TestCore::contextMenuIconsAndCheckLayer() {
         QVERIFY2(sheet.contains(
                      QStringLiteral("QMenu::indicator { width: 1px; height: 1px; image: none; }")),
                  qPrintable(style));
+    }
+}
+
+void TestCore::settingsDefaultMarks() {
+    using namespace pet;
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    const uitheme::Theme theme = uitheme::themeForCharacter(
+        QStringLiteral("dafeiyu"), QString(), QStringLiteral("大肥鱼"));
+    const Config defaults = Config::defaults();
+    const auto visibleMarkCount = [](const SettingsDialog &dialog) {
+        int count = 0;
+        for (QWidget *row : dialog.findChildren<QWidget *>(QStringLiteral("settingMarkRow"))) {
+            if (!row->isHidden())
+                ++count;
+        }
+        return count;
+    };
+    const auto markText = [](const SettingsDialog &dialog, const QWidget *control) {
+        QWidget *row = dialog.defaultMarkRow(control);
+        if (row == nullptr)
+            return QString();
+        for (QLabel *label : row->findChildren<QLabel *>()) {
+            if (label->text().startsWith(QStringLiteral("默认：")))
+                return label->text();
+        }
+        return QString();
+    };
+
+    // 1) 控件侧纯函数：只认四类控件；数字跨 int/double 容忍、字符串严格比
+    {
+        using namespace defaultmarks;
+        QCheckBox check;
+        QComboBox combo;
+        QSpinBox spin;
+        QLineEdit line;
+        QDoubleSpinBox real;
+        combo.addItem(QStringLiteral("甲"), QStringLiteral("a"));
+        combo.addItem(QStringLiteral("乙"), QStringLiteral("b"));
+        spin.setRange(0, 100);
+        spin.setSuffix(QStringLiteral(" %"));
+        spin.setValue(40);
+        line.setText(QStringLiteral("x"));
+        QVERIFY(!controlValue(&real).isValid());  // 浮点框不参与
+        QCOMPARE(controlValue(&check), QVariant(false));
+        QCOMPARE(controlValue(&combo), QVariant(QStringLiteral("a")));
+        QCOMPARE(controlValue(&spin), QVariant(40));
+        QCOMPARE(controlValue(&line), QVariant(QStringLiteral("x")));
+        QVERIFY(valuesEqual(40, QVariant(40.0)));
+        QVERIFY(valuesEqual(QVariant(1), QVariant(1.0 + 1e-9)));
+        QVERIFY(!valuesEqual(QVariant(1), QVariant(1.0 + 1e-3)));
+        QVERIFY(!valuesEqual(QVariant(QStringLiteral("0.5")), QVariant(0.5)));  // 字符串不转数字
+        QVERIFY(valuesEqual(QVariant(QStringLiteral("ab")), QVariant(QStringLiteral("ab"))));
+        QVERIFY(!valuesEqual(QVariant(QStringLiteral("ab")), QVariant(QStringLiteral("AB"))));
+        QVERIFY(!valuesEqual(QVariant(), QVariant(1)));
+        QVERIFY(!valuesEqual(QVariant(1), QVariant()));
+        check.setChecked(true);
+        QCOMPARE(defaultValueText(&check, QVariant(true)), QStringLiteral("开"));
+        QCOMPARE(defaultValueText(&check, QVariant(false)), QStringLiteral("关"));
+        QCOMPARE(defaultValueText(&combo, QVariant(QStringLiteral("b"))), QStringLiteral("乙"));
+        QCOMPARE(defaultValueText(&combo, QVariant(QStringLiteral("zz"))), QStringLiteral("zz"));
+        spin.setValue(1);
+        QCOMPARE(defaultValueText(&spin, QVariant(60)), QStringLiteral("60 %"));
+        QCOMPARE(defaultValueText(&line, QVariant(QString())), QStringLiteral("（空）"));
+        QCOMPARE(defaultValueText(&line, QVariant(QStringLiteral("x"))), QStringLiteral("x"));
+        QVERIFY(applyControlValue(&check, QVariant(false)));
+        QVERIFY(!check.isChecked());
+        QVERIFY(applyControlValue(&combo, QVariant(QStringLiteral("b"))));
+        QCOMPARE(combo.currentData(), QVariant(QStringLiteral("b")));
+        QVERIFY(!applyControlValue(&combo, QVariant(QStringLiteral("zz"))));  // 没这一项：写不进去
+        QVERIFY(applyControlValue(&spin, QVariant(77)));
+        QCOMPARE(spin.value(), 77);
+        QVERIFY(applyControlValue(&line, QVariant(QStringLiteral("hi"))));
+        QCOMPARE(line.text(), QStringLiteral("hi"));
+    }
+
+    // 2) 隐藏的标记行不占表单高度（设计前提：标记行常驻、默认隐藏，不挤动布局）
+    {
+        QWidget host;
+        auto *form = new QFormLayout(&host);
+        auto *first = new QCheckBox(QStringLiteral("甲"), &host);
+        auto *second = new QCheckBox(QStringLiteral("乙"), &host);
+        form->addRow(first);
+        form->addRow(second);
+        const int before = form->sizeHint().height();
+        auto *mark = new QWidget(&host);
+        auto *markLayout = new QHBoxLayout(mark);
+        markLayout->addWidget(new QLabel(QStringLiteral("· 已修改"), mark));
+        form->insertRow(1, mark);
+        mark->hide();
+        QCOMPARE(form->sizeHint().height(), before);
+        mark->show();
+        QVERIFY(form->sizeHint().height() > before);
+    }
+
+    // 3) 出厂默认配置打开设置窗：没有任何一行亮「已修改」——顺带校验整张登记表
+    //    （哪个控件登记错了默认值，这里就会多亮一行）
+    {
+        SettingsDialog dialog(theme, assets, defaults);
+        QVERIFY2(dialog.defaultMarkCount() > 70,
+                 qPrintable(QStringLiteral("登记数 %1").arg(dialog.defaultMarkCount())));
+        QCOMPARE(visibleMarkCount(dialog), 0);
+        QCOMPARE(dialog.findChildren<QWidget *>(QStringLiteral("settingMarkRow")).size(),
+                 dialog.defaultMarkCount());
+        // 标记行与「改回默认」按钮不进搜索索引
+        auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("settingsSearch"));
+        auto *status = dialog.findChild<QLabel *>(QStringLiteral("searchStatus"));
+        QVERIFY(search != nullptr && status != nullptr);
+        search->setText(QStringLiteral("已修改"));
+        QCOMPARE(status->text(), QStringLiteral("未找到匹配的设置"));
+        search->setText(QStringLiteral("改回默认"));
+        QCOMPARE(status->text(), QStringLiteral("未找到匹配的设置"));
+        search->clear();
+    }
+
+    // 4) 改过的配置：四类控件各亮一行，默认值小字对得上；「改回默认」只改控件值
+    {
+        Config cfg = defaults;
+        cfg.autoHideFullscreen = !defaults.autoHideFullscreen;                      // 开关
+        cfg.chimeVolume = cleanChimeVolume(defaults.chimeVolume) == 0 ? 55 : 0;     // 整数框
+        cfg.menuAppearance.theme = defaults.menuAppearance.theme == QLatin1String("dark")
+                                       ? QStringLiteral("light")
+                                       : QStringLiteral("dark");                 // 下拉
+        cfg.menuEasterEggTitle = QStringLiteral("自定义入口标题");                   // 单行文本
+        SettingsDialog dialog(theme, assets, cfg);
+        QCOMPARE(visibleMarkCount(dialog), 4);
+        auto *autoHide = dialog.findChild<QCheckBox *>(QStringLiteral("windowAutoHideFullscreen"));
+        auto *volume = dialog.findChild<QSpinBox *>(QStringLiteral("chimeVolume"));
+        auto *menuTheme = dialog.findChild<QComboBox *>(QStringLiteral("menuThemeSelect"));
+        auto *eggTitle = dialog.findChild<QLineEdit *>(QStringLiteral("eggTitleEdit"));
+        QVERIFY(autoHide != nullptr && volume != nullptr && menuTheme != nullptr
+                && eggTitle != nullptr);
+        QWidget *rows[4] = {dialog.defaultMarkRow(autoHide), dialog.defaultMarkRow(volume),
+                            dialog.defaultMarkRow(menuTheme), dialog.defaultMarkRow(eggTitle)};
+        for (QWidget *row : rows) {
+            QVERIFY(row != nullptr);
+            QVERIFY(!row->isHidden());
+            bool sawModifiedMark = false;
+            for (QLabel *label : row->findChildren<QLabel *>()) {
+                if (label->text() == QStringLiteral("· 已修改"))
+                    sawModifiedMark = true;
+            }
+            QVERIFY(sawModifiedMark);
+            QPushButton *reset = row->findChild<QPushButton *>(QStringLiteral("settingDefaultReset"));
+            QVERIFY(reset != nullptr && !reset->isHidden());
+        }
+        QCOMPARE(markText(dialog, autoHide),
+                 QStringLiteral("默认：%1").arg(defaults.autoHideFullscreen ? "开" : "关"));
+        QCOMPARE(markText(dialog, volume),
+                 QStringLiteral("默认：%1 %").arg(cleanChimeVolume(defaults.chimeVolume)));
+        const int defaultThemeIndex = menuTheme->findData(defaults.menuAppearance.theme);
+        QVERIFY(defaultThemeIndex >= 0);
+        QCOMPARE(markText(dialog, menuTheme),
+                 QStringLiteral("默认：%1").arg(menuTheme->itemText(defaultThemeIndex)));
+        QCOMPARE(markText(dialog, eggTitle),
+                 QStringLiteral("默认：%1").arg(defaults.menuEasterEggTitle));
+        // 标记行紧跟在控件那一行（或它的灰说明）后面
+        for (int i = 0; i < 4; ++i) {
+            QWidget *control = (i == 0) ? static_cast<QWidget *>(autoHide)
+                             : (i == 1) ? static_cast<QWidget *>(volume)
+                             : (i == 2) ? static_cast<QWidget *>(menuTheme)
+                                        : static_cast<QWidget *>(eggTitle);
+            auto *form = qobject_cast<QFormLayout *>(control->parentWidget()->layout());
+            QVERIFY(form != nullptr);
+            int controlRow = -1, markRow = -1;
+            QFormLayout::ItemRole role = QFormLayout::LabelRole;
+            form->getWidgetPosition(control, &controlRow, &role);
+            form->getWidgetPosition(rows[i], &markRow, &role);
+            QVERIFY(markRow == controlRow + 1 || markRow == controlRow + 2);
+        }
+        // 单项「改回默认」：只把控件设回默认值，标记随之收起
+        for (QWidget *row : rows)
+            row->findChild<QPushButton *>(QStringLiteral("settingDefaultReset"))->click();
+        QCOMPARE(visibleMarkCount(dialog), 0);
+        QCOMPARE(autoHide->isChecked(), defaults.autoHideFullscreen);
+        QCOMPARE(volume->value(), cleanChimeVolume(defaults.chimeVolume));
+        QCOMPARE(menuTheme->currentData(), QVariant(defaults.menuAppearance.theme));
+        QCOMPARE(eggTitle->text(), defaults.menuEasterEggTitle);
+        // 再手动改 → 标记重新出现；控件被禁用时标记还在、「改回默认」不亮
+        autoHide->setChecked(!autoHide->isChecked());
+        QCOMPARE(visibleMarkCount(dialog), 1);
+        QWidget *row = dialog.defaultMarkRow(autoHide);
+        QPushButton *reset = row->findChild<QPushButton *>(QStringLiteral("settingDefaultReset"));
+        QVERIFY(!row->isHidden() && !reset->isHidden());
+        autoHide->setEnabled(false);
+        dialog.refreshDefaultMarks();
+        QVERIFY(!row->isHidden());
+        QVERIFY(reset->isHidden());
+        autoHide->setEnabled(true);
+        dialog.refreshDefaultMarks();
+        QVERIFY(!reset->isHidden());
+        // 别的控件没被登记的不受影响：浮点框没有标记行
+        auto *restitution = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("collisionRestitution"));
+        QVERIFY(restitution != nullptr);
+        QVERIFY(dialog.defaultMarkRow(restitution) == nullptr);
     }
 }
 

@@ -3,6 +3,8 @@
 
 #include <iostream>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDebug>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
@@ -57,6 +59,7 @@
 #include "ui/ChatWindow.h"
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
+#include "ui/SettingsDefaultMarks.h"
 #include "ui/SpeechBubble.h"
 
 namespace {
@@ -325,6 +328,26 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                                                .constFirst();
         check(back.hasIcon && back.icon == node.icon,
               QStringLiteral("菜单布局：图标覆写写入再读回保持不变"));
+    }
+
+    // ---- M4-T87：设置页「已修改」标记——四类控件的取值 / 比较 / 默认值文案 / 写回 ----
+    {
+        QCheckBox probe;
+        QComboBox combo;
+        probe.setChecked(true);
+        combo.addItem(QStringLiteral("甲"), QStringLiteral("a"));
+        combo.addItem(QStringLiteral("乙"), QStringLiteral("b"));
+        const bool readOk = pet::defaultmarks::controlValue(&probe).toBool()
+                            && pet::defaultmarks::valuesEqual(
+                                   pet::defaultmarks::controlValue(&combo), QVariant(QStringLiteral("a")));
+        const bool writeOk = pet::defaultmarks::applyControlValue(&combo, QVariant(QStringLiteral("b")))
+                             && combo.currentData() == QVariant(QStringLiteral("b"));
+        const bool textOk = pet::defaultmarks::defaultValueText(&probe, QVariant(true))
+                                == QStringLiteral("开")
+                            && pet::defaultmarks::defaultValueText(
+                                   &combo, QVariant(QStringLiteral("b"))) == QStringLiteral("乙");
+        check(readOk && writeOk && textOk,
+              QStringLiteral("设置页标记：开关 / 下拉的取值、比较、默认值文案与写回"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

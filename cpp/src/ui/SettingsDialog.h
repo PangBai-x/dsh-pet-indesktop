@@ -67,6 +67,14 @@ public:
     /// 安装器已启动（状态行提示关闭并重启）。
     void setUpdateInstalling();
 
+    // ---- 「已修改」标记 / 默认值小字 / 单项「改回默认」（M4-T87，旧版 settings_default_marks）----
+    /// 已登记标记的控件数。
+    int defaultMarkCount() const { return m_defaultMarks.size(); }
+    /// 某个控件下面挂的标记行（「· 已修改 · 默认：X」+「改回默认」）；没登记返回 nullptr。
+    QWidget *defaultMarkRow(const QWidget *control) const;
+    /// 按控件当前值刷新全部标记（任一受支持控件改动时内部自动调用）。
+    void refreshDefaultMarks();
+
 signals:
     void settingsApplied(const Config &cfg);
     /// 节日设置「立即试听」（M4-T30）：携带界面当前（未保存）节日配置，
@@ -353,6 +361,16 @@ private:
     QPushButton *m_proScreenClearMemBtn = nullptr;
     QTimer m_proAddTimer;
     void doProAddForeground();
+
+    // 「已修改」标记（M4-T87）：受支持的设置控件 → 出厂默认值 + 它下面那一行标记。
+    struct DefaultMark {
+        QVariant defaultValue;
+        QWidget *row = nullptr;
+        QLabel *defaultLabel = nullptr;
+        QPushButton *reset = nullptr;
+    };
+    void installDefaultMarks();
+    QHash<const QWidget *, DefaultMark> m_defaultMarks;
 
     // 更新页（M4-T41，旧版 UpdatePage）：状态/按钮/进度/版本说明
     QLabel *m_updateStatus = nullptr;
