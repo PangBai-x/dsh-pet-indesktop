@@ -26,6 +26,50 @@ QList<CharacterClip> listWebm(const QDir &dir) {
     return clips;
 }
 
+/// 递归收集目录下的全部 webm（角色包自带的 `events/<事件>/<片段>.webm` 可以嵌套）。
+QList<CharacterClip> listWebmRecursive(const QDir &dir) {
+    QList<CharacterClip> clips;
+    if (!dir.exists())
+        return clips;
+    const QFileInfoList entries =
+        dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo &info : entries) {
+        if (info.isDir()) {
+            clips += listWebmRecursive(QDir(info.absoluteFilePath()));
+        } else if (info.suffix().compare(QLatin1String("webm"), Qt::CaseInsensitive) == 0) {
+            clips.append(CharacterClip{info.completeBaseName(), info.absoluteFilePath()});
+        }
+    }
+    return clips;
+}
+
+/// 片段名命中任一关键词（不分大小写）——旧版 `_keyword_match`。
+bool nameMatches(const QString &name, const QStringList &keywords) {
+    const QString lowered = name.toLower();
+    for (const QString &keyword : keywords) {
+        if (lowered.contains(keyword, Qt::CaseInsensitive))
+            return true;
+    }
+    return false;
+}
+
+/// 读 `text_clips.json` 的 `no_mirror` 清单；缺文件 / 解析失败 / 类型不对都不改 ``out``。
+void loadNoMirror(const QString &dir, QSet<QString> *out) {
+    QFile file(QDir(dir).filePath(QStringLiteral("text_clips.json")));
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return;
+    const QJsonValue names = doc.object().value(QStringLiteral("no_mirror"));
+    if (!names.isArray())
+        return;
+    for (const QJsonValue &value : names.toArray()) {
+        if (value.isString())
+            out->insert(value.toString());
+    }
+}
+
 QRect boxFromJson(const QJsonObject &obj, const QString &key) {
     const QJsonValue value = obj.value(key);
     if (!value.isArray())
@@ -127,11 +171,63 @@ bool CharacterLibrary::load(const QString &assetsDir, const QString &characterId
     m_moves = listWebm(QDir(videos.filePath(QStringLiteral("move"))));
     m_random = listWebm(QDir(videos.filePath(QStringLiteral("random"))));
 
+    // 旧结构 idle_turn（待机 + 转向合并目录）：按关键词拆回待机 / 转向（旧版 build_categories）。
+    const QList<CharacterClip> idleTurn =
+        listWebm(QDir(videos.filePath(QStringLiteral("idle_turn"))));
+    if (m_idle.path.isEmpty() && !idleTurn.isEmpty()) {
+        CharacterClip pick = idleTurn.first();
+        for (const CharacterClip &clip : idleTurn) {
+            if (nameMatches(clip.name, {QStringLiteral("待机"), QStringLiteral("idle"),
+                                         QStringLiteral("呼吸")})) {
+                pick = clip;
+                break;
+            }
+        }
+        m_idle = pick;
+    }
+    if (m_turns.isEmpty() && !idleTurn.isEmpty()) {
+        for (const CharacterClip &clip : idleTurn) {
+            if (nameMatches(clip.name,
+                            {QStringLiteral("转向"), QStringLiteral("转身"),
+                             QStringLiteral("东张西望"), QStringLiteral("turn"),
+                             QStringLiteral("回头"), QStringLiteral("转")})) {
+                m_turns.append(clip);
+            }
+        }
+        if (m_turns.isEmpty() && idleTurn.size() > 1) {
+            for (const CharacterClip &clip : idleTurn) {
+                if (clip.name != m_idle.name) {
+                    m_turns.append(clip);
+                    break;
+                }
+            }
+        }
+    }
+
     if (m_idle.path.isEmpty()) {
         if (error != nullptr)
             *error = QStringLiteral("缺少待机动画：%1/idle").arg(m_videosDir);
         return false;
     }
+
+    // 旧版 catalog.build_categories：random/ 与**未知分类目录**（含角色包自带的
+    // events/*）都进随机动作池——按 videos 下一级目录名归类，目录内容递归收集。
+    static const QSet<QString> knownCategories = {
+        QStringLiteral("idle"),      QStringLiteral("idle_turn"),
+        QStringLiteral("turn"),      QStringLiteral("move"),
+        QStringLiteral("click"),     QStringLiteral("drag"),
+        QStringLiteral("random")};
+    const QFileInfoList subdirs =
+        videos.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo &sub : subdirs) {
+        if (knownCategories.contains(sub.fileName().toLower()))
+            continue;
+        for (const CharacterClip &clip : listWebmRecursive(QDir(sub.absoluteFilePath())))
+            appendRandom(clip);
+    }
+    // 文件名含「原地」的移动素材只播姿态、不位移（用户反馈：原地动画带着窗口跑是 bug 观感）。
+    demoteInPlaceMoves();
+    loadNoMirror(m_videosDir, &m_noMirror);
 
     // manifest.json（可选）：显示名与身体/头部框（包像素 = 640×360 画布坐标）。
     m_displayName = m_characterId;
@@ -247,6 +343,9 @@ bool CharacterLibrary::loadFromPack(const QString &packDir, QString *error) {
             m_moves.append(clip);
         } else if (entry.category == QLatin1String("random")) {
             m_random.append(clip);
+        } else {
+            // 索引里的未知分类（角色包自带的 events/*）：旧版口径进随机动作池。
+            appendRandom(clip);
         }
     }
     if (m_idle.path.isEmpty()) {
@@ -254,6 +353,7 @@ bool CharacterLibrary::loadFromPack(const QString &packDir, QString *error) {
             *error = QStringLiteral("角色包缺少采纳通过的待机动画：%1").arg(packDir);
         return false;
     }
+    demoteInPlaceMoves();
     loadPackSidecars(packDir);
     return true;
 }
@@ -307,6 +407,24 @@ void CharacterLibrary::loadPackSidecars(const QString &packDir) {
                 m_moveMotions.insert(it.key(), motion);
             }
         }
+    }
+    loadNoMirror(packDir, &m_noMirror);
+}
+
+void CharacterLibrary::appendRandom(const CharacterClip &clip) {
+    for (const CharacterClip &existing : m_random) {
+        if (existing.name == clip.name)
+            return;
+    }
+    m_random.append(clip);
+}
+
+void CharacterLibrary::demoteInPlaceMoves() {
+    for (int i = m_moves.size() - 1; i >= 0; --i) {
+        if (!m_moves.at(i).name.contains(QStringLiteral("原地")))
+            continue;
+        appendRandom(m_moves.at(i));
+        m_moves.removeAt(i);
     }
 }
 

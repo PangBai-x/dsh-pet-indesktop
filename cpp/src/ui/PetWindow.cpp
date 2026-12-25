@@ -755,11 +755,11 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
             const double bh = displayHeight();
             painter.translate(width() / 2.0, height() / 2.0);
             painter.rotate(m_edgeProbe.angle());
-            if (m_facing == QLatin1String("right"))
+            if (frameMirrored())
                 painter.scale(-1.0, 1.0);
             painter.drawImage(QRectF(-bw / 2.0, -bh / 2.0, bw, bh), m_frame);
         } else {
-        if (m_facing == QLatin1String("right")) {
+        if (frameMirrored()) {
             painter.translate(width(), 0);
             painter.scale(-1.0, 1.0);
         }
@@ -883,7 +883,7 @@ bool PetWindow::alphaHit(const QPoint &widgetPos) const {
         double fy = dx * std::sin(rad) + dy * std::cos(rad) + bh / 2.0;
         if (fx < 0.0 || fy < 0.0 || fx >= bw || fy >= bh)
             return false;
-        if (m_facing == QLatin1String("right"))
+        if (frameMirrored())
             fx = bw - fx;
         const int px =
             qBound(0, static_cast<int>(fx * m_frame.width() / bw), m_frame.width() - 1);
@@ -891,8 +891,8 @@ bool PetWindow::alphaHit(const QPoint &widgetPos) const {
             qBound(0, static_cast<int>(fy * m_frame.height() / bh), m_frame.height() - 1);
         return qAlpha(m_frame.pixel(px, py)) >= 16;
     }
-    const int hitX = m_facing == QLatin1String("right") ? width() - 1 - widgetPos.x()
-                                                       : widgetPos.x();
+    const int hitX = frameMirrored() ? width() - 1 - widgetPos.x()
+                                     : widgetPos.x();
     const int fx = qBound(0, hitX * m_frame.width() / width(), m_frame.width() - 1);
     const int fy = qBound(0, widgetPos.y() * m_frame.height() / height(), m_frame.height() - 1);
     return qAlpha(m_frame.pixel(fx, fy)) >= 16;
@@ -910,7 +910,14 @@ bool PetWindow::playClip(const QString &path, bool loop, Mode mode) {
     }
     m_mode = mode;
     m_currentClipPath = path;
+    m_currentClipName = QFileInfo(path).completeBaseName();
     return true;
+}
+
+bool PetWindow::frameMirrored() const {
+    // 朝右且当前片段没有登记 no_mirror 时镜像（旧版 pet_sprite._mirror_frame）：
+    // 内含文字的动画（text_clips.json）不做水平镜像，否则文字反着显示。
+    return m_facing == QLatin1String("right") && !m_library.noMirror().contains(m_currentClipName);
 }
 
 void PetWindow::scheduleIdleRoll(int durationMs) {

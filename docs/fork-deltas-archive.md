@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 341 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 342 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -354,6 +354,7 @@
 | R35 / 12-25 · C++（Qt 6.12）重构 M4-T79——补齐旧版 `result_panel.py` 的加载动画占位卡（4.4.167） | 2026-12-25 | R35 OCR/翻译结果浮层加载动画占位卡（4.4.167） | v4.4.167 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T80——气泡长文本：逐字换行（避头尾）/ 行数上限 / 自动分页翻页 / 列宽自适应（4.4.168） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.168 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T81——对话窗 ↔ 桌宠联动：思考 / 流式 / 回复全文上屏（语音绑定）/ 错误泡 / 完成通知（4.4.169） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.169 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T82——素材规则：含文字动画不镜像 / events 与未知分类进随机动作池 / 「原地」降级（4.4.170） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.170 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2754,7 +2755,7 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`core/BubbleText.{h,cpp}`（新增，纯函数）**：`normalize`（去围栏 / 行首标题号 / 行首列表符 / 强调记号，折叠空白；`keepBreaks` 保留调用方自己的换行）、`maxLines`（规整后 ≤40 字 3 行、否则 6 行）、`columnForText`（≤60 字 240px，之后线性放宽到 360px，随「气泡文字大小」等比缩放）、`wrapLines`（**逐字**按整数 `horizontalAdvance` 量宽换行，代理对不拆；避头尾——闭标点落行首时把上一行末字拉下来同行）、`paginate`（每页 ≤ 上限行、不丢内容；末页孤行 1–2 行时从前一页匀一行，6+2 → 5+3）、`elide` / `truncate`、`pageDwellMs`（1200ms + 60ms/字，钳 2500–8000）、`pageDwellsMs`（末页 +800ms「回首页」停顿）、`pageDots`（● ○ ○）。
 - **`ui/SpeechBubble.{h,cpp}`**：`showText` 增 `sticky` 形参；新增 `displayText()` / `pageCount()` / `pageIndex()` / `pageDotsText()` / `setFixedPageDwellMs()`，`text()` 始终是原文（提醒队列按它对账）；多页时总时长 = max(入参, 逐页停留之和)，`QTimer` 逐页翻、末页停住等总倒计时；尺寸按全部页量（宽取最长行 + 余量夹在列宽内、高取最多行），翻页不改尺寸不跳；页码行画在正文下；常驻（sticky）与带按钮气泡强制单页；文字缩放 / 改按钮重排且保持页码；绘制改逐行照画（不再让 Qt 二次折行——可差一个字、行尾被切；行高按 `lineSpacing`）；`showImage` / `dismiss` / `hideEvent` 同时停翻页计时。
 - **`ui/PetWindow` / `app/AppController`**：`showBubbleNotice` 增第 4 参 `sticky`（默认 false）——`hold` 只暂停倒计时、长文照旧分页（旧版语音绑定气泡就是「普通分页气泡 + begin_click_interaction」，为 M4-T81 留口），提醒队列 `pumpAlerts` 把 `item.sticky` 同时传给 hold 与 sticky。
-- **验证**：`test_core` 111 passed / 0 failed / 1 skipped（新增 `bubbleTextPagingAndElide` 纯函数 30 余断言、`speechBubblePaginatesLongText` 真实控件翻页 / 尺寸不变 / 两页像素有差异 / 暂停 / 单页 / 缩放），十二套 248 passed / 0 failed / 3 skipped，build 目录自检 104 PASS。实测（offscreen、16px、20 次取最小）：`paginate` 300 字 → 3 页 0.85 ms、3000 字 → 23 页 8.9 ms，纯 CPU 无 IO，每次上屏 / 缩放重排各一次。未打包；Windows 真机观感待验。
+- **验证**：`test_core` 111 passed / 0 failed / 1 skipped（新增 `bubbleTextPagingAndElide` 纯函数 30 余断言、`speechBubblePaginatesLongText` 真实控件翻页 / 尺寸不变 / 两页像素有差异 / 暂停 / 单页 / 缩放），十二套 258 passed / 0 failed / 3 skipped（合计算术更正于 M4-T82），build 目录自检 104 PASS。实测（offscreen、16px、20 次取最小）：`paginate` 300 字 → 3 页 0.85 ms、3000 字 → 23 页 8.9 ms，纯 CPU 无 IO，每次上屏 / 缩放重排各一次。未打包；Windows 真机观感待验。
 
 **R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T81——对话窗 ↔ 桌宠联动：思考 / 流式 / 回复全文上屏（语音绑定）/ 错误泡 / 完成通知（4.4.169）**。承接 R36 审计 A1 项：旧版 `pet/chat/pet_link.py` + `window_alerts.show_speech_bound_bubble`（4.4.69），C++ 对话窗的收发路径此前只接了朗读，桌宠头顶对一问一答没有任何回应。
 
@@ -2762,7 +2763,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`app/AppController`**：`setupChatPetLink()` 接线（提醒占着气泡位时不覆盖；收气泡只收「当前气泡仍是这条」的；通知点开跳回对话窗 / 打开设置；`willSpeak` 问在用的朗读器——朗读器不在 / 拆不出句子的回复不去等一个不会来的「念完了」）；`onChatSend` 发出即思考泡，DSH 未启用 / 忙 / 发送失败的早退也走失败泡；`tokenReceived` 流式泡（识屏 / 截图问答 / 快捷对话 / 文件解读各有自己的气泡口径，不走这里）；`streamFinished` 主路径与文件解读（「解读完成：」前缀、全文，不再截 300 字）走 `replyFinished`；`streamFailed` 走 `replyFailed`；语音通道四个信号与五处停止朗读（气泡朗读 / 手动停止 / 开始录音 / 关掉「念出回复」/ 换念别的）接解绑。
 - **`ui/PetWindow`**：`lockClickInteraction(text)` / `clickInteractionLocked()`——锁跟着气泡内容走（气泡还在、还是这条文本、仍处于暂停态才生效），`triggerClickReaction` 与自言自语让路；仅 hold 不锁（录音 / 识屏先兆的旧行为不变）。
 - **构建**：版本号从 `target_compile_definitions` 改为生成头 `core/ClientVersion.h`（`configure_file`，`ClientVersion.h.in`），版本 bump 只重编用到它的 5 个文件（客户端请求头 / 关于页 / 更新器 / `--version`），不再因为编译定义变化全量重编（M4-T76–T80 实测每次约 20 分钟）。
-- **验证**：`test_core` 113 passed / 0 failed / 1 skipped（新增 `chatPetLinkPresentsRepliesAndBindsSpeech`：假回调记下整条呈现链——思考 / 流式 / 普通 vs 绑定 / 中间句不收 / 尾句才收 / 没念出来解绑 / 新回复顶旧绑定 / 用户停止 / 气泡位被占 / 失败两类通知 / 文件解读前缀 / 节流；`petWindowClickLockedWhileSpeechBound`：仅 hold 不锁、绑定期间点击被挡且回复气泡不被顶掉、恢复倒计时 / 新内容顶掉 / 显式解锁），十二套 250 passed / 0 failed / 3 skipped，build 目录自检 106 PASS（offscreen + 真实桌面平台）。**已知限制**：需要真实 DSH 一问一答的真机观感（思考泡 → 流式泡 → 全文、念完才收）未实跑——本机不重启宿主、不调付费接口，口径由纯协调器单测锁定。未打包。
+- **验证**：`test_core` 113 passed / 0 failed / 1 skipped（新增 `chatPetLinkPresentsRepliesAndBindsSpeech`：假回调记下整条呈现链——思考 / 流式 / 普通 vs 绑定 / 中间句不收 / 尾句才收 / 没念出来解绑 / 新回复顶旧绑定 / 用户停止 / 气泡位被占 / 失败两类通知 / 文件解读前缀 / 节流；`petWindowClickLockedWhileSpeechBound`：仅 hold 不锁、绑定期间点击被挡且回复气泡不被顶掉、恢复倒计时 / 新内容顶掉 / 显式解锁），十二套 260 passed / 0 failed / 3 skipped（合计算术更正于 M4-T82），build 目录自检 106 PASS（offscreen + 真实桌面平台）。**已知限制**：需要真实 DSH 一问一答的真机观感（思考泡 → 流式泡 → 全文、念完才收）未实跑——本机不重启宿主、不调付费接口，口径由纯协调器单测锁定。未打包。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T82——素材规则：含文字动画不镜像 / events 与未知分类进随机动作池 / 「原地」降级（4.4.170）**。承接 R36 审计 A5 + B2 项（旧版 `library._load_no_mirror` / `catalog.build_categories`）。
+
+- **`core/CharacterLibrary`**：读 `videos/text_clips.json`（角色包读包根）的 `no_mirror` → `noMirror()`（缺文件 / 解析失败 = 空集）；`videos/` 下 idle / idle_turn / turn / move / click / drag / random 之外的目录（含角色包自带的 `events/<事件>/`，可嵌套）**递归**收集进随机动作池（`appendRandom` 同名只留第一条）；角色包索引里的未知分类同样进动作池；`move/` 里文件名含「原地」的素材不再带着窗口跑，降级进动作池（`demoteInPlaceMoves`，当前内置素材无命中）；补 `idle_turn/` 旧结构兼容（按关键词拆回待机 / 转向，否则待机取第一条、转向取另一条）。
+- **`ui/PetWindow`**：`playClip` 记下当前片段名；新 `frameMirrored()` = 朝右 ∧ 片段未登记 `no_mirror`，绘制（常规 / 探头）与命中判定四处共用同一个判据。
+- **效果**：内置 dafeiyu 动作池 89 → 95（`events/balance` 的 6 段「余额-」动画进池，「播放动画」菜单按前缀分出「余额」族——这是旧版的通用规则「未知目录进池」，与余额功能已删无关；不想要就删素材目录）；「写福字」等 6 段含文字动画朝右时不再反字。版本号生成头（M4-T81）落地后的首次 bump：构建 **86 秒**、只重编 11 个文件（此前全量约 20 分钟）。
+- **验证**：`test_core` 115 passed / 0 failed / 1 skipped（新增 `characterLibraryPoolsUnknownFoldersAndNoMirror`：临时素材树覆盖未知目录递归 / 同名去重 / 「原地」降级 / idle_turn 拆分 / `text_clips.json` / 内置素材 6 段余额 + 6 段不镜像；`petWindowSkipsMirrorForTextClips`：真实素材朝右时普通片段镜像、登记片段不镜像；`characterPackAndFrameSeqPlayback` 扩到 8 条 clip：包索引未知分类与「原地」move 进动作池），十二套 262 passed / 0 failed / 3 skipped，build 目录自检 107 PASS。未打包；朝右时含文字动画的真机观感待验。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

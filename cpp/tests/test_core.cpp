@@ -30,6 +30,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSet>
 #include <QSizeGrip>
 #include <QStandardPaths>
 #include <QPainter>
@@ -283,6 +284,8 @@ private slots:
     void speechBubblePaginatesLongText();
     void chatPetLinkPresentsRepliesAndBindsSpeech();
     void petWindowClickLockedWhileSpeechBound();
+    void characterLibraryPoolsUnknownFoldersAndNoMirror();
+    void petWindowSkipsMirrorForTextClips();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -561,7 +564,7 @@ void TestCore::characterLibraryIndexesClips() {
     QVERIFY(!lib.dragClip().path.isEmpty());
     QCOMPARE(lib.turnClips().size(), 1);
     QCOMPARE(lib.moveClips().size(), 3);
-    QCOMPARE(lib.randomClips().size(), 89);
+    QCOMPARE(lib.randomClips().size(), 89 + 6);  // random/ 89 条 + events/balance 6 段（M4-T82）
     QVERIFY(lib.bodyBox().isValid());
     QCOMPARE(lib.bodyBox().x(), 212);
     QCOMPARE(lib.bodyBox().width(), 428 - 212);
@@ -1086,6 +1089,124 @@ void TestCore::petWindowClickLockedWhileSpeechBound() {
     window.clearClickInteractionLock();
     QVERIFY(!window.clickInteractionLocked());
     window.bubble()->dismiss();
+}
+
+void TestCore::characterLibraryPoolsUnknownFoldersAndNoMirror() {
+    using namespace pet;
+    const auto names = [](const QList<CharacterClip> &clips) {
+        QStringList out;
+        for (const CharacterClip &clip : clips)
+            out.append(clip.name);
+        return out;
+    };
+    // 临时素材树（占位文件：素材索引只列目录、不解码）。旧版 catalog.build_categories：
+    // random/ 与未知分类目录（含角色包自带的 events/*，可嵌套）都进随机动作池；
+    // 文件名含「原地」的移动素材只播姿态不位移，降级进动作池；idle_turn 兼容旧结构。
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString videos = QDir(temp.path()).filePath(QStringLiteral("characters/test/videos"));
+    const auto touch = [&videos](const QString &rel, const QByteArray &bytes = "x") {
+        const QString path = QDir(videos).filePath(rel);
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly))
+            return false;
+        file.write(bytes);
+        return true;
+    };
+    for (const QString &rel : {QStringLiteral("idle/待机呼吸休闲.webm"),
+                               QStringLiteral("turn/东张西望.webm"),
+                               QStringLiteral("move/螃蟹走路.webm"),
+                               QStringLiteral("move/原地踏步.webm"),
+                               QStringLiteral("click/开心跃动.webm"),
+                               QStringLiteral("drag/悬空反馈.webm"),
+                               QStringLiteral("random/抛球.webm"),
+                               QStringLiteral("events/balance/余额-钱袋满溢.webm"),
+                               QStringLiteral("events/festival/放烟花.webm"),
+                               QStringLiteral("extra/彩蛋.webm"),
+                               QStringLiteral("extra/抛球.webm")}) {
+        QVERIFY(touch(rel));
+    }
+    QVERIFY(touch(QStringLiteral("manifest.json"),
+                  R"({"name": "测试鲸鱼娘", "head_box": [200, 60, 360, 150]})"));
+    QVERIFY(touch(QStringLiteral("text_clips.json"),
+                  R"({"comment": "含文字的动画不镜像", "no_mirror": ["写福字", "是啊，吃什么"]})"));
+
+    CharacterLibrary library;
+    QString error;
+    QVERIFY2(library.load(temp.path(), QStringLiteral("test"), &error), qPrintable(error));
+    QCOMPARE(library.displayName(), QStringLiteral("测试鲸鱼娘"));
+    QVERIFY(library.headBox() == QRect(200, 60, 160, 90));
+    QCOMPARE(library.idleClip().name, QStringLiteral("待机呼吸休闲"));
+    QCOMPARE(names(library.clickClips()), QStringList{QStringLiteral("开心跃动")});
+    QCOMPARE(names(library.turnClips()), QStringList{QStringLiteral("东张西望")});
+    QCOMPARE(library.dragClip().name, QStringLiteral("悬空反馈"));
+    // 「原地」素材不再位移（窗口不会被带着跑）
+    QCOMPARE(names(library.moveClips()), QStringList{QStringLiteral("螃蟹走路")});
+    // 动作池：random/ + 未知目录（递归）+ 原地降级；同名只留第一条
+    QCOMPARE(names(library.randomClips()),
+             QStringList({QStringLiteral("抛球"), QStringLiteral("余额-钱袋满溢"),
+                          QStringLiteral("放烟花"), QStringLiteral("彩蛋"),
+                          QStringLiteral("原地踏步")}));
+    QCOMPARE(library.totalClipCount(), 1 + 1 + 1 + 1 + 1 + 5);
+    QCOMPARE(library.noMirror(),
+             QSet<QString>({QStringLiteral("写福字"), QStringLiteral("是啊，吃什么")}));
+
+    // idle_turn（旧结构：待机 + 转向合并目录）：按关键词拆回待机 / 转向，不进动作池
+    QTemporaryDir legacy;
+    QVERIFY(legacy.isValid());
+    const QString legacyVideos =
+        QDir(legacy.path()).filePath(QStringLiteral("characters/old/videos"));
+    const auto touchLegacy = [&legacyVideos](const QString &rel) {
+        const QString path = QDir(legacyVideos).filePath(rel);
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write("x") == 1;
+    };
+    QVERIFY(touchLegacy(QStringLiteral("idle_turn/待机呼吸休闲.webm")));
+    QVERIFY(touchLegacy(QStringLiteral("idle_turn/东张西望.webm")));
+    QVERIFY(touchLegacy(QStringLiteral("move/螃蟹走路.webm")));
+    CharacterLibrary old;
+    QVERIFY2(old.load(legacy.path(), QStringLiteral("old"), &error), qPrintable(error));
+    QCOMPARE(old.idleClip().name, QStringLiteral("待机呼吸休闲"));
+    QCOMPARE(names(old.turnClips()), QStringList{QStringLiteral("东张西望")});
+    QCOMPARE(names(old.moveClips()), QStringList{QStringLiteral("螃蟹走路")});
+    QVERIFY(old.randomClips().isEmpty());
+
+    // 内置素材：events/balance 的 6 段「余额-」动画进动作池；text_clips.json 六段不镜像
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    CharacterLibrary real;
+    QVERIFY2(real.load(assets, QStringLiteral("dafeiyu"), &error), qPrintable(error));
+    int balance = 0;
+    for (const CharacterClip &clip : real.randomClips()) {
+        if (clip.name.startsWith(QStringLiteral("余额-")))
+            ++balance;
+    }
+    QCOMPARE(balance, 6);
+    QCOMPARE(real.noMirror().size(), 6);
+    QVERIFY(real.noMirror().contains(QStringLiteral("写福字")));
+    QVERIFY(real.noMirror().contains(QStringLiteral("深度思考碎碎念")));
+    QVERIFY(!real.noMirror().contains(QStringLiteral("写代码中不存在的名字")));
+}
+
+void TestCore::petWindowSkipsMirrorForTextClips() {
+    // 含文字的动画朝右时不镜像（否则文字反着显示）；其余素材照旧镜像。
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = false;
+    cfg.selfTalkImageChance = 0;
+    cfg.facing = QStringLiteral("right");
+    window.applyConfig(cfg);
+    QVERIFY(window.playAnimationByName(QStringLiteral("三球抛接")));
+    QVERIFY2(window.frameMirrored(), "普通素材朝右必须镜像");
+    QVERIFY(window.playAnimationByName(QStringLiteral("写福字")));
+    QVERIFY2(!window.frameMirrored(), "text_clips.json 登记的含文字素材朝右也不镜像");
+    QVERIFY(window.playAnimationByName(QStringLiteral("是啊，吃什么")));
+    QVERIFY(!window.frameMirrored());
+    QVERIFY(window.playAnimationByName(QStringLiteral("吃冰淇淋融化")));
+    QVERIFY(window.frameMirrored());
 }
 
 void TestCore::petWindowClickGateAndBubble() {
@@ -1711,7 +1832,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.69"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.70"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -6754,15 +6875,19 @@ void TestCore::characterPackAndFrameSeqPlayback() {
     const QVector<QPair<QString, QString>> spec = {
         {QStringLiteral("idle"), QStringLiteral("待机呼吸休闲")},
         {QStringLiteral("move"), QStringLiteral("漂浮踏步")},
+        {QStringLiteral("move"), QStringLiteral("原地踱步")},
         {QStringLiteral("turn"), QStringLiteral("东张西望")},
         {QStringLiteral("click"), QStringLiteral("开心跃动")},
         {QStringLiteral("drag"), QStringLiteral("悬空反馈")},
         {QStringLiteral("random"), QStringLiteral("招手")},
+        // 索引里未知的分类（角色包自带的 events/*）：旧版口径进随机动作池。
+        {QStringLiteral("events"), QStringLiteral("余额-钱袋满溢")},
     };
     QJsonArray clips;
     for (const auto &item : spec) {
         const QString rel = QStringLiteral("anim/%1/%2").arg(item.first, item.second);
-        const QString part = item.first == QLatin1String("random")
+        const QString part = item.first == QLatin1String("random") ||
+                                     item.first == QLatin1String("events")
                                  ? QStringLiteral("extra")
                                  : QStringLiteral("core");
         writeClip(QDir(packRoot).filePath(rel), 2, sha);
@@ -6796,7 +6921,7 @@ void TestCore::characterPackAndFrameSeqPlayback() {
     charpack::CharacterIndex idx;
     QString err;
     QVERIFY2(charpack::parseIndex(indexObj, &idx, &err), qPrintable(err));
-    QCOMPARE(idx.clips.size(), 6);
+    QCOMPARE(idx.clips.size(), 8);
     QCOMPARE(idx.canvasW, 640);
     QVERIFY(charpack::coreGaps(packRoot, idx).isEmpty());
     QJsonObject bad = indexObj;
@@ -6875,7 +7000,10 @@ void TestCore::characterPackAndFrameSeqPlayback() {
     QCOMPARE(lib.displayName(), QStringLiteral("测试鲸鱼娘"));
     QVERIFY(lib.idleClip().path.endsWith(idleEntry.dir));
     QCOMPARE(lib.clickClips().size(), 1);
-    QCOMPARE(lib.randomClips().size(), 1);
+    // 「原地」移动素材不位移（降级进动作池）；未知分类 events 进动作池
+    QCOMPARE(lib.moveClips().size(), 1);
+    QCOMPARE(lib.moveClips().first().name, QStringLiteral("漂浮踏步"));
+    QCOMPARE(lib.randomClips().size(), 3);
     QVERIFY(lib.bodyBox().isValid() == false);  // 无 manifest sidecar
 
     // core 缺一类时 coreGaps 报错、setActive 拒绝。

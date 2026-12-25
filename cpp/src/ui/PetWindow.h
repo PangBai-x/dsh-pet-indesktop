@@ -126,6 +126,9 @@ public:
     /// 当前角色主题（M4-T11：右键菜单/对话窗/设置窗配色自适应——大肥鱼蓝白、小克橙白）。
     uitheme::Theme theme() const;
     bool animationReady() const { return !m_frame.isNull(); }
+    /// 当前帧是否做了水平镜像（朝右 ∧ 片段未登记 `text_clips.json` 的 no_mirror）。
+    /// 绘制与命中判定共用这一个判据（M4-T82）。
+    bool frameMirrored() const;
 
     /// 点击互动门禁是否生效（点击回应动画未播完 或 气泡还在屏上）。
     bool clickGateActive() const { return m_clickReactionActive; }
@@ -388,6 +391,7 @@ private:
     // 动作池与朝向 / 计划
     QString m_lastAnim;
     QString m_currentClipPath;
+    QString m_currentClipName;   ///< 当前片段名（文件名去扩展名），查 no_mirror 用
     QString m_facing = QStringLiteral("left");
     MovePlan m_movePlan;
 

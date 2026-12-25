@@ -113,6 +113,17 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
           QStringLiteral("移动逐帧曲线已加载"));
     check(library.moveStride(QStringLiteral("不存在")) == 120.0,
           QStringLiteral("步幅缺省 120px"));
+    // M4-T82：events/ 与未知分类目录进动作池；含文字动画登记 no_mirror（朝右不镜像）。
+    {
+        int balanceClips = 0;
+        for (const pet::CharacterClip &clip : library.randomClips()) {
+            if (clip.name.startsWith(QStringLiteral("余额-")))
+                ++balanceClips;
+        }
+        check(balanceClips == 6 && library.noMirror().size() == 6
+                  && library.noMirror().contains(QStringLiteral("写福字")),
+              QStringLiteral("events/ 进动作池（余额 6 段）、text_clips 六段不镜像"));
+    }
 
     pet::media::ClipInfo clipInfo;
     QImage probeFrame;

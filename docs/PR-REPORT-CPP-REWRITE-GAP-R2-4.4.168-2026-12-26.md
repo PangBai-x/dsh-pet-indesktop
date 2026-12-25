@@ -89,7 +89,7 @@ frameseq 素材有意不供、Python 架构专属的性能与诊断项不算差�
 | `bubbletext::paginate` 300 字（3 页） | 0.85 ms | 新增路径；每次气泡上屏 / 文字缩放重排各 1 次 |
 | `bubbletext::paginate` 3000 字（23 页） | 8.9 ms | 同上的量级上限（真实回复一般 < 1000 字） |
 | 长文气泡高度（300 字） | 164 px（改前 ≈ 14 行 × 行高，一根长条） | 用户可见 |
-| 十二套测试总耗时 | ≈ 42 s（核心套件 23.6 s，新增两个用例占 ≈ 5 s：两次真实翻页 + 3.3 s 暂停等待） | 测试期，不进运行期 |
+| 十二套测试总耗时（258 passed / 0 failed / 3 skipped；初稿误写 248，M4-T82 更正） | ≈ 42 s（核心套件 23.6 s，新增两个用例占 ≈ 5 s：两次真实翻页 + 3.3 s 暂停等待） | 测试期，不进运行期 |
 
 逐条回答：
 
@@ -227,7 +227,7 @@ pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 
 |---|---|---|
 | `ChatPetLink::replyDelta` 节流命中 | 1000 次取最小 0 ns（低于 `QElapsedTimer` 分辨率，即 < 1 µs） | 新增；`tokenReceived` 每个 token 一次 |
 | `SpeechBubble::showText` 60 字状态泡 | 200 次取最小 159 µs | 新增；节流放行时每 150ms 至多一次 |
-| 十二套测试总耗时 | ≈ 43 s（核心套件 23.6 s；两个新用例 ≈ 1.5 s，主要是 200 次气泡上屏的性能留痕） | 测试期，不进运行期 |
+| 十二套测试总耗时（260 passed / 0 failed / 3 skipped；初稿误写 250，M4-T82 更正） | ≈ 43 s（核心套件 23.6 s；两个新用例 ≈ 1.5 s，主要是 200 次气泡上屏的性能留痕） | 测试期，不进运行期 |
 
 逐条回答：
 
@@ -272,3 +272,102 @@ pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 
 **未能自动验证的**：真实 DSH 一问一答的真机观感（思考泡 → 流式泡 → 全文、念完才收、通知点击跳回）。
 原因：需要可用宿主且会产生真实模型调用——本机约定不重启宿主、不拿用户凭据调付费接口。口径由纯协调器
 单测锁定，控制器接线是逐行直连。**未打包、未发 Release**。
+
+---
+
+## 七、第二轮追加 · M4-T82（4.4.170）· 素材规则对齐旧版
+
+> **基线**：`abbfd69b`（M4-T81，4.4.169）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：实现 2、测试 1、文档 6；另更正前两节的十二套合计（T80 = 258、T81 = 260）
+
+### 7.1 核心特性
+
+**解决什么**：三条旧版素材规则没搬——① 含文字的动画朝右时被水平镜像，字是反的；② `videos/` 下
+`events/` 这类非固定分类目录被无视（内置 6 段「余额-」动画进不了动作池）；③ `move/` 里名字带「原地」的
+素材会带着窗口跑（当前内置素材无命中，规则补齐）。
+
+**用户看到的变化**：朝右时「写福字」「是啊，吃什么」等 6 段动画字不再反；随机动作池与「播放动画」菜单多出
+「余额」一族 6 段（旧版通用规则「未知目录进池」；与余额功能已删无关，不想要就删素材目录）。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | `no_mirror` | `text_clips.json` 登记的片段朝右不镜像；绘制与命中判定共用 `frameMirrored()` |
+| 2 | 未知分类进动作池 | `videos/` 非固定分类目录递归收集、同名只留第一条；角色包索引未知分类同理 |
+| 3 | 「原地」降级 / `idle_turn` 兼容 | 不位移、进动作池；旧结构按关键词拆回待机 / 转向 |
+
+**红线 / 不变量**：关闭 / 未登记片段的镜像行为不变（朝右镜像、朝左不镜像）；内置素材的 idle / click / drag /
+turn / move 列表不变。
+
+### 7.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/core/CharacterLibrary.h` | +15 / −1 | `noMirror()`；`appendRandom` / `demoteInPlaceMoves` 声明；类注释补目录约定 |
+| `cpp/src/core/CharacterLibrary.cpp` | +118 / −0 | `listWebmRecursive` / `nameMatches` / `loadNoMirror`；`load()` 读 `idle_turn`、扫未知分类目录、降级原地、读 `text_clips.json`；`loadFromPack` 未知分类进池 + 降级；`loadPackSidecars` 读包根 `text_clips.json` |
+| `cpp/src/ui/PetWindow.h/.cpp` | +16 / −5 | `m_currentClipName`（`playClip` 记片段名）；`frameMirrored()`；四处镜像判定改走它 |
+| `cpp/src/main.cpp` | +11 / −0 | `--self-test` 增 1 条（内置素材 6 段余额进池 + 6 段不镜像） |
+| `cpp/tests/test_core.cpp` | +133 / −5 | 新增 `characterLibraryPoolsUnknownFoldersAndNoMirror`、`petWindowSkipsMirrorForTextClips`；`characterLibraryIndexesClips` 动作池 89 → 95；`characterPackAndFrameSeqPlayback` 扩到 8 条 clip（未知分类 events、原地 move）；版本断言 `0.15.70` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +1 / −1 各 | `0.15.69 → 0.15.70`、`4.4.169 → 4.4.170` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T82 段 + 更正前两段合计）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 7.3 性能分析
+
+**方法**：素材索引领域读盘——用自检与单测里的真实素材目录计数；构建时长用 `date +%s` 包住整条
+`cmake --build build --config Release --parallel`。环境：Windows 11 / Qt 6.12.1 msvc2022_64 / Release / NVMe。
+
+| 指标 | 实测 | 归属 |
+|---|---|---|
+| `CharacterLibrary::load(dafeiyu)` 多出的目录遍历 | 多递归一个 `events/`（2 个子目录、6 个文件）；`random/` 89 → 95 条 | 启动 / 切角色各一次（此前只列 6 个固定目录） |
+| `frameMirrored()` | 一次 `QSet<QString>::contains`（哈希查找，6 个元素） | 每次 `paintEvent` + 每次鼠标命中各一次 |
+| 版本 bump 后的构建（M4-T81 生成头首次实测） | **86 s**，重编 11 个文件（版本头 4 个 + 本笔改动的 3 个 + mocs / 测试） | 此前每次 bump 全量重编 ≈ 20 分钟 |
+
+逐条回答：
+
+- **稳态开销**：无新增计时器 / 线程；绘制路径多一次集合查找（常数级）。
+- **新增路径成本与触发频率**：目录遍历只在素材索引加载时发生（启动、切角色、装包），多扫一个目录树。
+- **系统调用 / 网络 / 磁盘 / 线程**：多一次 `text_clips.json` 读取 + 一个目录的递归枚举（启动期，毫秒级）。
+- **内存**：`noMirror` 6 个字符串；动作池多 6 条 `CharacterClip`。
+
+### 7.4 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`；本轮起用 PowerShell 硬超时启动器跑——Git Bash 的 `timeout`
+对天气套件偶发不回收已退出的进程，见下）：
+
+```
+pet_cpp_tests            Totals: 115 passed, 0 failed, 1 skipped, 0 blacklisted, 25403ms
+pet_cpp_voice_tests      Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1835ms
+pet_cpp_m3b_tests        Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 946ms
+pet_cpp_m3b2_tests       Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4986ms
+pet_cpp_m3c1_tests       Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1995ms
+pet_cpp_m3c2_tests       Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 8851ms
+pet_cpp_weather_tests    Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 185ms
+pet_cpp_todo_tests       Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 10ms
+pet_cpp_proactive_tests  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 133ms
+pet_cpp_agent_link_tests Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 149ms
+pet_cpp_hdr_tests        Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 99ms
+```
+
+两个新用例与两处改动过的既有用例首跑即绿；唯一「红」是既有断言 `randomClips().size() == 89`——这正是本笔
+要改的行为，改成 `89 + 6`。
+
+**天气套件「卡住」的排查**：本轮第一次跑十二套时，`timeout 600 ./pet_cpp_weather_tests.exe` 等了 17 分钟
+没返回，而输出文件里早就是 `18 passed … Finished testing`、进程 `HasExited=True`。对照实验：暂存本笔源码、
+按上一提交重建后同样的天气套件行为一致（本笔改动不涉及天气二进制的任何路径）；换成 PowerShell
+`Start-Process` + `WaitForExit` 启动后 0.3 秒返回，其余十一套同样正常。结论：Git Bash `timeout` 对已退出
+的原生进程偶发不回收（msys 等待假象，今天第一次跑十二套时该套就返回过异常码 127），不是产品问题；它留下的
+两个僵尸进程对象占着旧的 `pet_cpp_weather_tests.exe`，已改名让链接器写新文件后删除。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台）：
+
+```
+[self-test] PASS events/ 进动作池（余额 6 段）、text_clips 六段不镜像
+[self-test] OK        （107 PASS / 0 FAIL）
+```
+
+**未能自动验证的**：朝右时含文字动画的真实观感（offscreen 只能断言 `frameMirrored()` 的判定）。
+**未打包、未发 Release**。

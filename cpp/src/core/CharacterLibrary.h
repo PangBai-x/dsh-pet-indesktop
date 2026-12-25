@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QList>
 #include <QRect>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -31,6 +32,11 @@ struct MoveMotion {
 ///   turn/   转向（东张西望）
 ///   move/   位移动作（螃蟹走路 / 漂浮踏步 / 左转奔跑）
 ///   random/ 动作池（42 条随机动作）
+///   其余目录（含角色包自带的 events/<事件>/）：**都进随机动作池**（旧版 catalog
+///            build_categories 口径，目录内容递归收集、同名只留第一条）
+/// 另外两条旧版规则（M4-T82）：
+///   - move/ 里文件名含「原地」的素材只播姿态、不带着窗口跑，降级进动作池；
+///   - `idle_turn/` 兼容旧结构（待机 + 转向合并目录），按关键词拆回待机 / 转向。
 /// 画布固定 640×360，脚底在 y=330（动画绘制口径）。
 class CharacterLibrary {
 public:
@@ -63,6 +69,9 @@ public:
     const QList<CharacterClip> &turnClips() const { return m_turns; }
     const QList<CharacterClip> &moveClips() const { return m_moves; }
     const QList<CharacterClip> &randomClips() const { return m_random; }
+    /// 内含可读文字的动画（`videos/text_clips.json` 的 `no_mirror`，按片段名）：
+    /// 朝右时不做水平镜像，否则文字反着显示。缺文件 / 解析失败 = 空集。
+    const QSet<QString> &noMirror() const { return m_noMirror; }
 
     /// 移动动画步幅（scale=1.0，px）；缺 `move_strides.json` 项时回落 120。
     double moveStride(const QString &clipName) const;
@@ -74,8 +83,12 @@ public:
 private:
     /// 无源帧序列包（`character.json` + 采纳闸门）加载；成功填好各 clip 列表。
     bool loadFromPack(const QString &packDir, QString *error);
-    /// 从包根读 manifest.json / move_strides.json（可选 sidecar）。
+    /// 从包根读 manifest.json / move_strides.json / text_clips.json（可选 sidecar）。
     void loadPackSidecars(const QString &packDir);
+    /// 随机动作池去重追加（同名只留第一条——旧版 acts 按名去重）。
+    void appendRandom(const CharacterClip &clip);
+    /// 「原地」移动素材降级：只播姿态不位移，挪进动作池。
+    void demoteInPlaceMoves();
 
     QString m_characterId;
     QString m_videosDir;
@@ -89,6 +102,7 @@ private:
     QList<CharacterClip> m_turns;
     QList<CharacterClip> m_moves;
     QList<CharacterClip> m_random;
+    QSet<QString> m_noMirror;
     QHash<QString, MoveMotion> m_moveMotions;
 };
 
