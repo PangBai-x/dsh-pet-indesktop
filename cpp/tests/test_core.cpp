@@ -17,6 +17,7 @@
 #include <QTreeWidget>
 #include <QHostAddress>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -28,6 +29,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSizeGrip>
 #include <QStandardPaths>
 #include <QPainter>
 #include <QSpinBox>
@@ -1300,7 +1302,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.65"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.66"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -2899,6 +2901,26 @@ void TestCore::translatePanelShowsResult() {
     panel.showStatus(QStringLiteral("你好，世界"), pet::translate::unavailableReason());
     QCOMPARE(panel.statusText(), pet::translate::unavailableReason());
     QVERIFY(panel.secondaryText().isEmpty());
+
+    // M4-T78：OCR 态复用同一非模态浮层——可缩放、摆在选区下方、复制全文不关窗、
+    // 不抢焦点时全局 Esc 也能关（对齐旧版 result_panel.py）。
+    QCOMPARE(panel.windowModality(), Qt::NonModal);
+    QVERIFY(panel.findChild<QSizeGrip *>(QStringLiteral("translateGrip")) != nullptr);
+    panel.showOcrResult(QStringLiteral("识别出的文字"), QStringLiteral("本地识别 · 6 字"));
+    QCOMPARE(panel.primaryText(), QStringLiteral("识别出的文字"));
+    QCOMPARE(panel.statusText(), QStringLiteral("本地识别 · 6 字"));
+    QVERIFY(!panel.languageRowVisible());
+    auto *ocrCopy = panel.findChild<QPushButton *>(QStringLiteral("translateCopy"));
+    QVERIFY(ocrCopy != nullptr);
+    QCOMPARE(ocrCopy->text(), QStringLiteral("复制全文"));
+    ocrCopy->click();
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("识别出的文字"));
+    QCOMPARE(ocrCopy->text(), QStringLiteral("已复制"));
+    panel.showBelow(QRect(100, 100, 200, 80));
+    QVERIFY(!panel.isHidden());
+    QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(QApplication::instance(), &esc);
+    QVERIFY(panel.isHidden());
 
     // 覆盖层「翻译」按钮能力闸门：未配服务时置灰 + 原因 tooltip
     QImage frame(200, 200, QImage::Format_ARGB32);

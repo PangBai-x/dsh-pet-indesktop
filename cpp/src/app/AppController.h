@@ -370,6 +370,7 @@ private:
     QImage m_translateCrop;   ///< 翻译卡片绑定的选区图（M4-T77：按卡片快照，不随新框选串图）
     QRect m_overlayAnchor;    ///< 提取文字卡片的选区全局矩形
     QImage m_overlayCrop;     ///< 提取文字卡片绑定的选区图
+    QPointer<TranslatePanel> m_ocrPanel;  ///< 非模态「截图提取文字」浮层（M4-T78）
 };
 
 }  // namespace pet

@@ -4,16 +4,21 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QEvent>
 #include <QFontMetrics>
 #include <QGuiApplication>
-#include <QKeyEvent>
+#include <QHideEvent>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QShowEvent>
+#include <QSizeGrip>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace pet {
@@ -54,6 +59,11 @@ TranslatePanel::TranslatePanel(const uitheme::Theme &theme, QWidget *parent)
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setAttribute(Qt::WA_DeleteOnClose, false);
+    setAttribute(Qt::WA_ShowWithoutActivating, true);
+#if defined(Q_OS_MACOS)
+    setAttribute(Qt::WA_MacAlwaysShowToolWindow, true);
+#endif
+    setMinimumSize(300, 110);
     setStyleSheet(uitheme::translatePanelStyleSheet(theme));
 
     auto *layout = new QVBoxLayout(this);
@@ -76,7 +86,17 @@ TranslatePanel::TranslatePanel(const uitheme::Theme &theme, QWidget *parent)
     m_copyPrimary->setObjectName(QStringLiteral("translateCopy"));
     m_copyPrimary->setCursor(Qt::PointingHandCursor);
     connect(m_copyPrimary, &QPushButton::clicked, this, [this]() {
-        QApplication::clipboard()->setText(m_primaryView->toPlainText());
+        const QString text = m_primaryView->toPlainText();
+        if (text.trimmed().isEmpty())
+            return;
+        QApplication::clipboard()->setText(text);
+        // M4-T77/T78：只改文案不关窗，1.8s 后复原（浮层非模态，可继续读/继续提问）。
+        const QString normal = m_copyNormalText;
+        m_copyPrimary->setText(QStringLiteral("已复制"));
+        QTimer::singleShot(1800, m_copyPrimary, [this, normal]() {
+            if (m_copyPrimary != nullptr)
+                m_copyPrimary->setText(normal);
+        });
     });
     header->addWidget(m_copyPrimary);
     m_copySecondary = new QPushButton(QStringLiteral("复制译文"), this);
@@ -161,6 +181,16 @@ TranslatePanel::TranslatePanel(const uitheme::Theme &theme, QWidget *parent)
     askRow->addWidget(m_askMore);
     m_askMore->setVisible(false);
     layout->addLayout(askRow);
+
+    // 右下角缩放手柄（旧版 result_panel.py 的 QSizeGrip；用户拉过的尺寸进程内记忆）
+    auto *gripRow = new QHBoxLayout();
+    gripRow->setContentsMargins(0, 0, 0, 0);
+    gripRow->addStretch(1);
+    m_grip = new QSizeGrip(this);
+    m_grip->setObjectName(QStringLiteral("translateGrip"));
+    m_grip->setFixedSize(14, 14);
+    gripRow->addWidget(m_grip, 0, Qt::AlignRight | Qt::AlignBottom);
+    layout->addLayout(gripRow);
 }
 
 void TranslatePanel::resetLanguageToAuto() {
@@ -170,12 +200,38 @@ void TranslatePanel::resetLanguageToAuto() {
 }
 
 void TranslatePanel::fitPanel() {
-    setFixedWidth(kPanelWidth);
-    adjustSize();
-    resize(kPanelWidth, qMax(80, sizeHint().height()));
+    m_applyingSize = true;
+    const int w = m_userSize.isValid() ? m_userSize.width() : kPanelWidth;
+    const int h = m_userSize.isValid() ? m_userSize.height()
+                                       : qMax(80, sizeHint().height());
+    resize(w, h);
+    m_applyingSize = false;
+}
+
+void TranslatePanel::showOcrResult(const QString &text, const QString &status) {
+    m_title->setText(QStringLiteral("截图提取文字"));
+    const bool hasText = !text.trimmed().isEmpty();
+    m_primaryLabel->setVisible(false);
+    setViewText(m_primaryView, text, 420);
+    m_primaryView->setVisible(hasText);
+    m_copyNormalText = QStringLiteral("复制全文");
+    m_copyPrimary->setText(m_copyNormalText);
+    m_copyPrimary->setVisible(hasText);
+    m_divider->setVisible(false);
+    m_secondaryLabel->setVisible(false);
+    m_secondaryView->setVisible(false);
+    m_secondaryView->setPlainText(QString());
+    m_copySecondary->setVisible(false);
+    m_languageRow->setVisible(false);
+    m_askMore->setVisible(hasText);
+    resetLanguageToAuto();
+    m_status->setText(status);
+    m_status->setVisible(!status.isEmpty());
+    fitPanel();
 }
 
 void TranslatePanel::showLoading(const QString &primary) {
+    m_title->setText(QStringLiteral("截图翻译"));
     m_primaryLabel->setVisible(!primary.trimmed().isEmpty());
     setViewText(m_primaryView, primary, 150);
     m_copyPrimary->setVisible(false);
@@ -194,10 +250,12 @@ void TranslatePanel::showLoading(const QString &primary) {
 
 void TranslatePanel::showResult(const QString &primary, const QString &secondary,
                                 const QString &status, bool languageSelector) {
+    m_title->setText(QStringLiteral("截图翻译"));
     const bool hasPrimary = !primary.trimmed().isEmpty();
     m_primaryLabel->setVisible(hasPrimary);
     setViewText(m_primaryView, primary, 150);
-    m_copyPrimary->setText(QStringLiteral("复制原文"));
+    m_copyNormalText = QStringLiteral("复制原文");
+    m_copyPrimary->setText(m_copyNormalText);
     m_copyPrimary->setVisible(hasPrimary);
 
     const bool hasSecondary = !secondary.trimmed().isEmpty();
@@ -218,10 +276,12 @@ void TranslatePanel::showResult(const QString &primary, const QString &secondary
 
 void TranslatePanel::showStatus(const QString &primary, const QString &status,
                                 bool languageSelector) {
+    m_title->setText(QStringLiteral("截图翻译"));
     const bool hasPrimary = !primary.trimmed().isEmpty();
     m_primaryLabel->setVisible(hasPrimary);
     setViewText(m_primaryView, primary, 150);
-    m_copyPrimary->setText(QStringLiteral("复制"));
+    m_copyNormalText = QStringLiteral("复制");
+    m_copyPrimary->setText(m_copyNormalText);
     m_copyPrimary->setVisible(hasPrimary);
     m_divider->setVisible(false);
     m_secondaryLabel->setVisible(false);
@@ -237,7 +297,11 @@ void TranslatePanel::showStatus(const QString &primary, const QString &status,
 
 void TranslatePanel::showBelow(const QRect &anchorGlobal) {
     fitPanel();
-    QScreen *screen = QGuiApplication::primaryScreen();
+    QScreen *screen = QGuiApplication::screenAt(anchorGlobal.isValid()
+                                                    ? anchorGlobal.center()
+                                                    : QPoint());
+    if (screen == nullptr)
+        screen = QGuiApplication::primaryScreen();
     const QRect avail = screen != nullptr ? screen->availableGeometry()
                                           : QRect(0, 0, 1920, 1080);
     QRect anchor = anchorGlobal;
@@ -254,7 +318,6 @@ void TranslatePanel::showBelow(const QRect &anchorGlobal) {
     move(x, y);
     show();
     raise();
-    activateWindow();
 }
 
 QString TranslatePanel::statusText() const {
@@ -310,6 +373,39 @@ void TranslatePanel::mouseReleaseEvent(QMouseEvent *event) {
         return;
     }
     QFrame::mouseReleaseEvent(event);
+}
+
+void TranslatePanel::showEvent(QShowEvent *event) {
+    QFrame::showEvent(event);
+    // 面板不抢焦点（WA_ShowWithoutActivating），所以自身的 keyPressEvent 收不到 Esc；
+    // 仅在可见期挂应用级过滤器，让用户任何时候按 Esc 都能关掉浮层（旧版同口径）。
+    if (qApp != nullptr) {
+        qApp->removeEventFilter(this);
+        qApp->installEventFilter(this);
+    }
+}
+
+void TranslatePanel::hideEvent(QHideEvent *event) {
+    if (qApp != nullptr)
+        qApp->removeEventFilter(this);
+    QFrame::hideEvent(event);
+}
+
+void TranslatePanel::resizeEvent(QResizeEvent *event) {
+    QFrame::resizeEvent(event);
+    if (!m_applyingSize && isVisible())
+        m_userSize = size();
+}
+
+bool TranslatePanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == qApp && event->type() == QEvent::KeyPress) {
+        const auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->key() == Qt::Key_Escape) {
+            hide();
+            return true;
+        }
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 }  // namespace pet

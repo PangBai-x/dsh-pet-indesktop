@@ -3585,42 +3585,25 @@ void AppController::retranslate(const QString &target) {
 }
 
 void AppController::showOcrResultDialog(const QString &text) {
-    QDialog dialog;
-    dialog.setWindowTitle(QStringLiteral("提取文字"));
-    dialog.resize(520, 400);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *edit = new QPlainTextEdit(&dialog);
-    edit->setObjectName(QStringLiteral("ocrResultText"));
-    edit->setPlainText(text);
-    edit->setReadOnly(true);
-    layout->addWidget(edit);
-    auto *buttons = new QHBoxLayout();
-    auto *copyButton = new QPushButton(QStringLiteral("复制全文"), &dialog);
-    auto *askButton = new QPushButton(QStringLiteral("继续提问…"), &dialog);
-    auto *closeButton = new QPushButton(QStringLiteral("关闭"), &dialog);
-    const QImage askCrop = m_overlayCrop;
-    const QRect askAnchor = m_overlayAnchor;
-    QObject::connect(askButton, &QPushButton::clicked, &dialog,
-                     [this, &dialog, text, askCrop, askAnchor]() {
-                         dialog.reject();
-                         openScreenAsk(askCrop, text, askAnchor);
-                     });
-    // M4-T77（修正 T76 台账虚报）：「复制全文」只改文案不关窗，1.8s 后复原。
-    QObject::connect(copyButton, &QPushButton::clicked, &dialog,
-                     [text, copyButton]() {
-                         QApplication::clipboard()->setText(text);
-                         copyButton->setText(QStringLiteral("已复制"));
-                         QTimer::singleShot(1800, copyButton, [copyButton]() {
-                             copyButton->setText(QStringLiteral("复制全文"));
-                         });
-                     });
-    QObject::connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::reject);
-    buttons->addStretch(1);
-    buttons->addWidget(copyButton);
-    buttons->addWidget(askButton);
-    buttons->addWidget(closeButton);
-    layout->addLayout(buttons);
-    dialog.exec();
+    // M4-T78：对齐旧版 `result_panel.py`——非模态、可拖动可缩放、摆在选区下方的
+    // 结果浮层（不再是居中模态 QDialog）。复用 `TranslatePanel` 的浮层骨架，
+    // 切到 OCR 展示态：复制全文不关窗 + 继续提问带本卡快照的图与选区。
+    if (m_ocrPanel == nullptr) {
+        m_ocrPanel = new TranslatePanel(currentTheme());
+        connect(m_ocrPanel, &TranslatePanel::askRequested, this, [this]() {
+            if (m_ocrPanel == nullptr)
+                return;
+            const QString current = m_ocrPanel->primaryText();
+            m_ocrPanel->hide();
+            openScreenAsk(m_overlayCrop, current, m_overlayAnchor);
+        });
+    }
+    const QString trimmed = text.trimmed();
+    const QString status = trimmed.isEmpty()
+                               ? QStringLiteral("没有识别到文字")
+                               : QStringLiteral("本地识别 · %1 字").arg(trimmed.size());
+    m_ocrPanel->showOcrResult(trimmed, status);
+    m_ocrPanel->showBelow(m_overlayAnchor);
 }
 
 void AppController::startVisionPipeline(const QString &kind, const QImage &screen,
