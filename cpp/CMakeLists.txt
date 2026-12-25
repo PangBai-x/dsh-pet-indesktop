@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.68
+    VERSION 0.15.69
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -206,6 +206,9 @@ add_library(pet_cpp_core STATIC
     src/core/BubbleStyle.h
     src/core/BubbleText.cpp
     src/core/BubbleText.h
+    src/core/ChatLink.cpp
+    src/core/ChatLink.h
+    src/core/ClientVersion.h.in
     src/core/DshBridge.cpp
     src/core/DshBridge.h
     src/core/SessionGuard.cpp
@@ -349,6 +352,11 @@ add_library(pet_cpp_core STATIC
     src/app/AppController.h
 )
 target_include_directories(pet_cpp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# 版本号走生成头 core/ClientVersion.h：版本 bump 只重编用到它的几个文件，不再因为
+# 编译定义变化触发全量重编（改一次版本号 ≈ 20 分钟）。
+set(PET_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+configure_file(src/core/ClientVersion.h.in ${PET_GENERATED_DIR}/core/ClientVersion.h @ONLY)
+target_include_directories(pet_cpp_core PUBLIC ${PET_GENERATED_DIR})
 target_include_directories(pet_cpp_core PRIVATE ${PET_FFMPEG_ROOT}/include)
 target_include_directories(pet_cpp_core PRIVATE ${PET_ONNXRUNTIME_ROOT}/include)
 target_link_libraries(pet_cpp_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebSockets Qt6::Sql)
@@ -386,7 +394,6 @@ else()
         target_link_libraries(pet_cpp_core PRIVATE dl)
     endif()
 endif()
-target_compile_definitions(pet_cpp_core PUBLIC PET_CPP_VERSION="${PROJECT_VERSION}")
 if(MSVC)
     target_compile_options(pet_cpp_core PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
 endif()

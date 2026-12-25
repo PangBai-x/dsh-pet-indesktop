@@ -144,3 +144,131 @@ pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 
 **未能自动验证的**：桌宠动画中气泡尾巴跟随锚点与系统 DPI 缩放下的真实观感——offscreen 平台没有真实
 屏幕与缩放；定位算法（`bubblestyle::bubbleRectForAnchor`）沿用 M4-T56 既有单测，本项未改。需要人工看一眼。
 **未打包、未发 Release**（按约定不主动打包）。
+
+---
+
+## 六、第二轮追加 · M4-T81（4.4.169）· 对话窗 ↔ 桌宠联动
+
+> **基线**：`86f5439e`（M4-T80，4.4.168）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：实现 10（`core/ChatLink` 新增）、构建 7、测试 1、文档 6
+
+### 6.1 核心特性
+
+**解决什么**：C++ 对话窗发消息后，桌宠头顶没有任何回应——旧版 `pet/chat/pet_link.py` 与
+`window_alerts.show_speech_bound_bubble`（4.4.69）整套都没搬：思考泡、流式状态泡、回复全文上屏、
+语音绑定、失败泡、「对话完成 / 生成失败」桌面通知。
+
+**用户看到的变化**：发出消息 → 头顶冒「正在想怎么回答…」→ 出字后换成截 60 字的状态泡 → 完成后回复
+全文上屏（M4-T80 的分页照常生效）；开了「念出回复」时气泡与语音同寿命——最后一句念完才收，期间点桌宠
+不出新互动；对话窗不在前台时右下角弹「对话完成 · AI 已回复完成，点击查看。」，失败弹「生成失败」
+（认证类是「需要授权」，点通知打开设置）。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 思考 / 流式状态泡 | 2.2s；流式截 60 字，150ms 节流（首字立即） |
+| 2 | 回复全文上屏 | 不念：4s + 150ms/字（≤20s）；文件解读带「解读完成：」前缀、下限 6s，不再截 300 字 |
+| 3 | 语音绑定 | 会念的回复：暂停倒计时 + 锁点击互动；兜底 4s + 300ms/字（8s–180s）；尾句按朗读口径对上才收 |
+| 4 | 桌面通知 | 仅对话窗不在前台；点通知跳回对话窗 / 打开设置 |
+
+**红线 / 不变量**：识屏 / 截图问答 / 快捷对话 / 文件解读进度心跳的气泡口径不变；提醒（审批 / 提问）占着
+气泡位时不覆盖；仅 hold（录音 / 识屏先兆）不锁点击；收气泡只收「当前气泡仍是这条回复」的。
+
+### 6.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/core/ChatLink.h` | 新增 115 行 | 纯协调器接口：回调类型（气泡 / 收起 / 恢复倒计时 / 点击锁 / 通知 / 会不会念 / 还有没有要念的）与事件方法 |
+| `cpp/src/core/ChatLink.cpp` | 新增 164 行 | 文案与时长口径；`replyStarted` / `replyDelta` / `replyFinished` / `replyFailed`；语音绑定的绑 / 收 / 解绑；尾句匹配（`speech::tailSentence` 后去空白与句末标点） |
+| `cpp/src/app/AppController.h` | +5 / −0 | `setupChatPetLink()` 与成员 `m_chatLink` |
+| `cpp/src/app/AppController.cpp` | +98 / −18 | `setupChatPetLink()` 接线；`onChatSend` 思考泡与早退失败泡；`tokenReceived` 流式泡；`streamFinished` 主路径 / 文件解读走 `replyFinished`（解读不再截 300 字）；`streamFailed` 走 `replyFailed`；语音通道四个信号与五处停止朗读接解绑 |
+| `cpp/src/ui/PetWindow.h/.cpp` | +16 / −1 | `lockClickInteraction` / `clearClickInteractionLock` / `clickInteractionLocked`；`triggerClickReaction` 与自言自语让路 |
+| `cpp/src/core/ClientVersion.h.in` | 新增 8 行 | 生成头模板（`PET_CPP_VERSION`） |
+| `cpp/CMakeLists.txt` | +9 / −2 | `configure_file` 生成 `build/generated/core/ClientVersion.h` 并加进 include 路径，移除 `target_compile_definitions(PET_CPP_VERSION)`；源列表加 `ChatLink` / `ClientVersion.h.in`；`0.15.68 → 0.15.69` |
+| `cpp/src/core/DshClient.cpp` / `DshTts.cpp` / `Updater.cpp` / `ui/SettingsDialog.cpp` / `main.cpp`（版本头部分） | +6 / −4 | 各加一行 `#include "core/ClientVersion.h"`；`SettingsDialog` 的 `#ifndef PET_CPP_VERSION` 兜底删除 |
+| `cpp/src/main.cpp`（自检部分） | +31 | `--self-test` 增 2 条：思考 → 流式 → 全文上屏并绑定；最后一句念完才收、解锁 |
+| `pet/__init__.py` | +1 / −1 | `4.4.168 → 4.4.169` |
+
+### 测试
+
+| 文件 | 增删 | 覆盖 |
+|---|---|---|
+| `cpp/tests/test_core.cpp` | +210 / −1 | `chatPetLinkPresentsRepliesAndBindsSpeech`（文案 / 时长 / 认证判定；假回调记下整条呈现链：思考 / 流式 / 普通 vs 绑定 / 中间句不收 / 尾句才收 / 没念出来解绑 / 新回复顶旧绑定 / 用户停止 / 气泡位被占 / 失败两类通知 / 窗在前台不通知 / 文件解读前缀 / 节流；性能留痕）、`petWindowClickLockedWhileSpeechBound`；客户端版本断言 `0.15.69` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T81 段）、`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 未改动（故意）
+
+- `core/ReplySpeechReader`：不加信号，解绑时机由控制器在既有语音信号与停止点上调。
+- `ui/QuickChatBubble`：快捷对话与主聊天窗隔离（M4-T77），不接这套联动。
+- `packaging/dsh-pet.iss`：同 M4-T80。
+
+### 6.3 实现要点
+
+- **纯协调器 + 回调注入**：口径与时序全在 `ChatPetLink`，气泡位 / 点击锁 / 通知 / 朗读器是注入的
+  lambda——不建窗口就能把整条链测到底（`AppController` 此前没有任何测试直接构造它，`start()` 会装
+  托盘与全局热键）。
+- **一个头顶气泡位**：每次上屏前先 `abortBound()`——放行点击、恢复旧气泡倒计时；新绑定顶掉旧的，
+  旧尾句再念完也只清账不收别人的气泡（`DismissFn` 带 `boundText`，控制器比对当前气泡）。
+- **锁跟着气泡内容走**：`clickInteractionLocked()` 要求「气泡还在 + 还是这条文本 + 仍处于暂停态」，
+  气泡被新内容顶掉 / 收起 / 恢复倒计时自动解锁，不需要谁记得来清。
+- **判据问在用的朗读器**：`willSpeak` = 朗读器在 ∧ 通道在 ∧（语音输入强制念 ∨ 开关开）∧ 拆得出句子。
+- **版本号生成头**：`target_compile_definitions` 一变，目标里每个编译单元的命令行都变——改一次版本号
+  全量重编（M4-T76–T80 实测每次约 20 分钟）。换成 `configure_file` 生成的 `ClientVersion.h` 后只有
+  包含它的 5 个文件重编。打包脚本按正则读 `project(... VERSION)`，不受影响。
+
+### 6.4 性能分析
+
+**方法（可复现）**：`QT_QPA_PLATFORM=offscreen ./build/Release/pet_cpp_tests.exe chatPetLinkPresentsRepliesAndBindsSpeech`
+（数字由 `qInfo` 打出；Windows 11 / Qt 6.12.1 msvc2022_64 / Release）。
+
+| 指标 | 实测 | 归属 |
+|---|---|---|
+| `ChatPetLink::replyDelta` 节流命中 | 1000 次取最小 0 ns（低于 `QElapsedTimer` 分辨率，即 < 1 µs） | 新增；`tokenReceived` 每个 token 一次 |
+| `SpeechBubble::showText` 60 字状态泡 | 200 次取最小 159 µs | 新增；节流放行时每 150ms 至多一次 |
+| 十二套测试总耗时 | ≈ 43 s（核心套件 23.6 s；两个新用例 ≈ 1.5 s，主要是 200 次气泡上屏的性能留痕） | 测试期，不进运行期 |
+
+逐条回答：
+
+- **稳态开销**：无。没有新增常驻计时器——节流用 `QElapsedTimer` 只读时钟。
+- **新增路径成本与触发频率**：每个 token 一次节流判断（< 1 µs）；放行时一次气泡重排（159 µs / 60 字），
+  每 150ms 至多一次，远在 16.7 ms 一帧之内。
+- **系统调用 / 网络 / 磁盘 / 线程**：无新增。桌面通知沿用既有 `NotificationPopup`。
+- **内存**：协调器只多一个绑定文本；气泡分页数据见 M4-T80。
+- **构建时长**：本笔移除编译定义，是一次性全量重编（后台 ≈ 20 分钟）；bump 版本的实际收益在下一笔
+  （M4-T82）实测后补记。
+
+### 6.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`）：
+
+```
+pet_cpp_tests            Totals: 113 passed, 0 failed, 1 skipped, 0 blacklisted, 23553ms
+pet_cpp_voice_tests      Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1842ms
+pet_cpp_m3b_tests        Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 853ms
+pet_cpp_m3b2_tests       Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 5020ms
+pet_cpp_m3c1_tests       Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1980ms
+pet_cpp_m3c2_tests       Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 6727ms
+pet_cpp_weather_tests    Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 132ms
+pet_cpp_todo_tests       Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 8ms
+pet_cpp_proactive_tests  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 110ms
+pet_cpp_agent_link_tests Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 142ms
+pet_cpp_hdr_tests        Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 78ms
+```
+
+编译期三处错都是接线笔误（私有 `dismissBubble` → 改走公开的 `bubble()->dismiss()`；`ChatPetLink` 少写一层
+`chatlink` 命名空间），修正后零警告、两个新用例首跑即绿。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，offscreen 与真实桌面平台各一次）：
+
+```
+[self-test] PASS 思考 → 流式（截 60 字）→ 回复全文上屏并与语音绑定
+[self-test] PASS 语音绑定气泡：最后一句念完才收、解锁点击
+[self-test] OK        （106 PASS / 0 FAIL）
+```
+
+**未能自动验证的**：真实 DSH 一问一答的真机观感（思考泡 → 流式泡 → 全文、念完才收、通知点击跳回）。
+原因：需要可用宿主且会产生真实模型调用——本机约定不重启宿主、不拿用户凭据调付费接口。口径由纯协调器
+单测锁定，控制器接线是逐行直连。**未打包、未发 Release**。

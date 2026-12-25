@@ -1,5 +1,6 @@
 #include "core/DshClient.h"
 
+#include "core/ClientVersion.h"
 #include "core/FileInterpret.h"
 
 #include <QDebug>

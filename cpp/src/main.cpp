@@ -19,7 +19,9 @@
 #include "core/AudioClip.h"
 #include "core/BubbleText.h"
 #include "core/CharacterLibrary.h"
+#include "core/ChatLink.h"
 #include "core/Chime.h"
+#include "core/ClientVersion.h"
 #include "core/ClipPlayer.h"
 #include "core/Config.h"
 #include "core/Divination.h"
@@ -175,6 +177,37 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
         check(timed.remainingAutoHideMs() > 3200,
               QStringLiteral("多页气泡总时长 = max(入参, 逐页停留之和)"));
         timed.dismiss();
+    }
+
+    // ---- M4-T81：对话窗 ↔ 桌宠联动（旧版 pet_link + 语音绑定气泡）----
+    {
+        using namespace pet::chatlink;
+        QStringList bubbles;
+        int unlocks = 0;
+        pet::chatlink::ChatPetLink link;
+        link.setStreamRefreshMs(0);
+        link.setBubbleHandler([&bubbles](const QString &text, bool, int) {
+            bubbles.append(text);
+            return true;
+        });
+        link.setClickLockHandler([&unlocks](const QString &text) {
+            if (text.isEmpty())
+                ++unlocks;
+        });
+        link.setWillSpeakHandler([](const QString &) { return true; });
+        link.replyStarted();
+        link.replyDelta(QString(75, QChar(0x5B57)));  // 「字」×75
+        const QString reply = QStringLiteral("第一句。最后一句（摇尾巴）。");
+        link.replyFinished(reply, true);
+        check(bubbles.size() == 3 && bubbles.at(0) == thinkingText()
+                  && bubbles.at(1).size() == kStreamBubbleChars && bubbles.at(2) == reply
+                  && link.bound(),
+              QStringLiteral("思考 → 流式（截 60 字）→ 回复全文上屏并与语音绑定"));
+        link.speechSentenceFinished(QStringLiteral("第一句。"));
+        const bool stillBound = link.bound();
+        link.speechSentenceFinished(QStringLiteral("最后一句。"));
+        check(stillBound && !link.bound() && unlocks == 1,
+              QStringLiteral("语音绑定气泡：最后一句念完才收、解锁点击"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

@@ -61,6 +61,7 @@
 #include "core/QuietMode.h"
 #include "core/TodoReminder.h"
 #include "core/ReplySpeechReader.h"
+#include "core/SpeechText.h"
 #include "core/PackInstall.h"
 #include "core/Updater.h"
 #include "core/Weather.h"
@@ -423,6 +424,12 @@ bool AppController::start() {
         m_replyText += text;
         if (m_fileInterpretActive)
             m_fileInterpretChars += text.size();
+        // 对话窗回合的流式状态泡（M4-T81，截 60 字）；识屏 / 截图问答 / 快捷对话 /
+        // 文件解读各有自己的气泡口径，不走这里。
+        if (!m_replyFromVision && !m_screenAskReply && !m_replyFromQuickChat
+            && !m_fileInterpretActive) {
+            m_chatLink.replyDelta(m_replyText);
+        }
     });
     connect(m_dsh, &DshClient::activityReceived, m_chat, [this](const QString &label) {
         if (m_replyFromVision || m_screenAskReply || m_replyFromQuickChat)
@@ -543,29 +550,30 @@ bool AppController::start() {
         m_chat->finishAssistantReply(reason);
         m_chat->setBusy(false);
         qInfo().noquote() << "DSH 回合结束：reason=" << reason;
-        if (reason == QLatin1String("completed") && m_replyReader != nullptr &&
-            !m_replyText.trimmed().isEmpty()) {
+        const QString reply = m_replyText.trimmed();
+        // M4-T81（旧版 pet_link.reply / file_interpret._on_finished）：回复**全文**上屏
+        // 桌宠头顶；会朗读的回复与语音绑定（最后一句念完才收、期间锁住点击互动）；
+        // 对话窗不在前台时另发桌面通知。文件解读带「解读完成：」前缀、不通知。
+        if (reason == QLatin1String("completed") && !reply.isEmpty()) {
+            m_chatLink.replyFinished(reply, m_chat->isActiveWindow(),
+                                     m_fileInterpretActive
+                                         ? QStringLiteral("解读完成：")
+                                         : QString());
+        }
+        if (reason == QLatin1String("completed") && m_replyReader != nullptr && !reply.isEmpty()) {
             const QString sessionId =
                 m_dsh != nullptr ? m_dsh->cachedSession(m_replyEntry) : QString();
             if (m_replyFromVoice)
-                m_replyReader->speakNow(m_replyText, sessionId, m_replyEntry);
+                m_replyReader->speakNow(reply, sessionId, m_replyEntry);
             else if (m_config.config().chatReplyVoiceEnabled)
-                m_replyReader->feed(m_replyText, sessionId, m_replyEntry);
+                m_replyReader->feed(reply, sessionId, m_replyEntry);
         }
         // 文件解读收尾（M4-T43，旧版 _on_finished / _on_error / _on_stopped）：
-        // 停心跳并冒「解读完成 / 解读失败 / 解读已停止」气泡；长回复截 300 字防超大气泡。
+        // 停心跳；完成态的「解读完成：…」气泡由上面的 m_chatLink 呈现（全文、会念则绑定语音）。
         if (m_fileInterpretActive) {
-            const QString reply = m_replyText.trimmed();
             stopFileInterpretHeartbeat();
-            if (reason == QLatin1String("cancelled")) {
+            if (reason == QLatin1String("cancelled"))
                 showBubbleFor(QStringLiteral("解读已停止"), 3200);
-            } else if (reason == QLatin1String("completed")) {
-                const QString summary = reply.size() > 300
-                                            ? reply.left(300) + QStringLiteral("…")
-                                            : reply;
-                const int duration = qBound(6000, 4000 + int(reply.size()) * 150, 20000);
-                showBubbleFor(QStringLiteral("解读完成：%1").arg(summary), duration);
-            }
         }
         m_replyFromVoice = false;
         m_replyText.clear();
@@ -611,6 +619,9 @@ bool AppController::start() {
         if (m_fileInterpretActive) {
             stopFileInterpretHeartbeat();
             showBubbleFor(QStringLiteral("解读失败了：%1").arg(message), 6000);
+        } else {
+            // M4-T81：错误状态泡（截 80 字）+ 对话窗不在前台时的桌面通知（认证类 →「需要授权」）。
+            m_chatLink.replyFailed(message, m_chat->isActiveWindow());
         }
         qWarning().noquote() << "DSH 失败：" << message;
     });
@@ -799,6 +810,7 @@ bool AppController::start() {
     });
     m_replyReader->setIdle([this]() { return m_voice != nullptr && !m_voice->isBusy(); });
     m_replyReader->setEnabled([this]() { return m_config.config().chatReplyVoiceEnabled; });
+    setupChatPetLink();
     // D97：每条助手气泡的「朗读这条 / 再点停止」与一键复制原文。
     m_chat->setSpeakAvailable(true);
     connect(m_chat, &ChatWindow::bubbleSpeakToggled, this, [this](const QString &text) {
@@ -861,16 +873,22 @@ bool AppController::start() {
         if (speaking)
             m_chat->setReadingState(true);
     });
-    connect(m_voice, &VoiceChannel::speechFinished, this, [this](const QString &) {
+    connect(m_voice, &VoiceChannel::speechFinished, this, [this](const QString &spoken) {
+        m_chatLink.speechSentenceFinished(spoken);  // 绑定气泡：最后一句念完才收（M4-T81）
         updateReadingState();
     });
-    connect(m_voice, &VoiceChannel::speechFailed, this, [this](const QString &, const QString &) {
+    // 一句没念出来：没有剩下的要念了，绑定气泡就解绑（气泡按兜底时长自己收）。
+    const auto speechDropped = [this]() { m_chatLink.speechSentenceDropped(); };
+    connect(m_voice, &VoiceChannel::speechFailed, this, [this, speechDropped](const QString &, const QString &) {
+        speechDropped();
         updateReadingState();
     });
-    connect(m_voice, &VoiceChannel::speechRefused, this, [this](const QString &, const QString &) {
+    connect(m_voice, &VoiceChannel::speechRefused, this, [this, speechDropped](const QString &, const QString &) {
+        speechDropped();
         updateReadingState();
     });
-    connect(m_voice, &VoiceChannel::speechSkipped, this, [this](const QString &, const QString &) {
+    connect(m_voice, &VoiceChannel::speechSkipped, this, [this, speechDropped](const QString &, const QString &) {
+        speechDropped();
         updateReadingState();
     });
     connect(m_chat, &ChatWindow::readAloudRequested, this, &AppController::onChatReadAloud);
@@ -1868,12 +1886,61 @@ void AppController::stopBubbleSpeak() {
     m_bubbleSpeakWatch.stop();
     m_bubbleSpeakIdleTicks = 0;
     m_bubbleSpeakText.clear();
+    m_chatLink.speechStopped();
     if (m_replyReader != nullptr)
         m_replyReader->stop();
     if (m_voice != nullptr)
         m_voice->stop();
     if (m_chat != nullptr)
         m_chat->setSpeakingBubbleText(QString());
+}
+
+void AppController::setupChatPetLink() {
+    // 对话窗 ↔ 桌宠联动（M4-T81，旧版 pet/chat/pet_link.py + window_alerts 语音绑定气泡）：
+    // 协调器只管口径与时序，这里把气泡位 / 点击锁 / 桌面通知 / 朗读器接上去。
+    // 提醒（审批 / 提问）占着气泡位时不覆盖；桌宠关闭 / 挂起时上屏失败。
+    m_chatLink.setBubbleHandler([this](const QString &text, bool hold, int durationMs) {
+        if (m_window == nullptr || m_alertQueue.hasActive())
+            return false;
+        return m_window->showBubbleNotice(text, hold, durationMs);
+    });
+    m_chatLink.setDismissHandler([this](const QString &boundText) {
+        // 当前气泡仍是这条回复才收；已被新内容覆盖时不关别人的气泡。
+        if (m_window != nullptr && !m_alertQueue.hasActive()) {
+            SpeechBubble *bubble = m_window->bubble();
+            if (bubble != nullptr && bubble->text() == boundText)
+                bubble->dismiss();
+        }
+    });
+    m_chatLink.setReleaseHoldHandler([this]() { releaseBubbleHold(); });
+    m_chatLink.setClickLockHandler([this](const QString &boundText) {
+        if (m_window == nullptr)
+            return;
+        if (boundText.isEmpty())
+            m_window->clearClickInteractionLock();
+        else
+            m_window->lockClickInteraction(boundText);
+    });
+    m_chatLink.setNotifyHandler(
+        [this](const QString &title, const QString &message, chatlink::NoticeAction action) {
+            std::function<void()> onClick;
+            if (action == chatlink::NoticeAction::FocusChat)
+                onClick = [this]() { showChatWindow(false); };
+            else if (action == chatlink::NoticeAction::OpenAuthSettings)
+                onClick = [this]() { openSettings(); };
+            return systemNotify(title, message, onClick);
+        });
+    m_chatLink.setWillSpeakHandler([this](const QString &reply) {
+        // 判据问在用的朗读器，不只看配置键：朗读器不在 / 拆不出句子的回复，
+        // 不去等一个不会来的「念完了」。
+        return m_replyReader != nullptr && m_voice != nullptr
+               && (m_replyFromVoice || m_replyReader->enabled())
+               && !speech::splitSentences(reply).isEmpty();
+    });
+    m_chatLink.setSpeechPendingHandler([this]() {
+        return (m_replyReader != nullptr && m_replyReader->pending() > 0)
+               || (m_voice != nullptr && m_voice->isBusy());
+    });
 }
 
 void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
@@ -1892,10 +1959,16 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
         m_chat->showError(dshNotEnabledMessage());
+        if (!fromQuickChat)
+            m_chatLink.replyFailed(dshNotEnabledMessage(), m_chat->isActiveWindow());
         return;
     }
     if (m_dsh->isBusy()) {
         m_chat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
+        if (!fromQuickChat) {
+            m_chatLink.replyFailed(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"),
+                                   m_chat->isActiveWindow());
+        }
         return;
     }
     m_replyFromQuickChat = fromQuickChat;
@@ -1917,6 +1990,7 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
                                       ? content
                                       : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()));
         m_chat->beginAssistantReply();
+        m_chatLink.replyStarted();  // 头顶「正在想怎么回答…」（M4-T81）
     }
     m_replyText.clear();
     m_replyFromVoice = false;
@@ -1930,6 +2004,8 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
         } else {
             m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
             m_chat->setBusy(false);
+            m_chatLink.replyFailed(QStringLiteral("发送失败：DSH 客户端正忙"),
+                                   m_chat->isActiveWindow());
         }
     }
 }
@@ -2467,6 +2543,7 @@ void AppController::applySettings(const Config &cfg) {
         m_edgeTts->setOptions(options);
     }
     if (!next.chatReplyVoiceEnabled) {
+        m_chatLink.speechStopped();  // 不会再有自动朗读：绑定气泡放行（旧版 release_all）
         if (m_replyReader != nullptr)
             m_replyReader->stop();
         if (m_voice != nullptr)
@@ -2947,6 +3024,7 @@ void AppController::startRecording() {
     m_pendingCapture = false;
     m_voiceState.reset(QStringLiteral("recording"));
     // 录音期间暂停朗读，避免扬声器漏音进麦克风。
+    m_chatLink.speechStopped();
     if (m_replyReader != nullptr)
         m_replyReader->stop();
     if (m_voice != nullptr)
@@ -3862,6 +3940,7 @@ void AppController::onChatReadAloud() {
         return;
     }
     const Config &cfg = m_config.config();
+    m_chatLink.speechStopped();  // 换念别的：正在绑定的回复气泡不再等语音
     m_replyReader->stop();
     m_voice->stop();
     m_replyEntry = cfg.dshEntry;
@@ -3872,6 +3951,7 @@ void AppController::onChatReadAloud() {
 }
 
 void AppController::onChatStopRead() {
+    m_chatLink.speechStopped();
     if (m_replyReader != nullptr)
         m_replyReader->stop();
     if (m_voice != nullptr)

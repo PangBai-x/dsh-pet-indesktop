@@ -14,6 +14,7 @@
 #include "core/AgentActivity.h"
 #include "core/AgentCompletionGuard.h"
 #include "core/AlertQueue.h"
+#include "core/ChatLink.h"
 #include "core/Config.h"
 #include "core/DshBridge.h"
 #include "core/DshClient.h"
@@ -103,6 +104,8 @@ private:
     void openQuickChat();
     void onQuickChatSend(const QString &text);
     void showChatWindow(bool syncHistory);
+    /// 对话窗 ↔ 桌宠联动（M4-T81）：把气泡 / 点击锁 / 桌面通知 / 朗读器接到 `m_chatLink`。
+    void setupChatPetLink();
     void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
                     bool fromQuickChat = false);
     /// D97：停止气泡级朗读并复位按钮高亮。
@@ -314,6 +317,8 @@ private:
     QString m_bubbleSpeakText;      ///< D97：当前正在朗读的气泡原文（空 = 未在气泡朗读）
     QTimer m_bubbleSpeakWatch;      ///< 400ms 双拍空闲检测，念完自动复位 🔊 图标
     int m_bubbleSpeakIdleTicks = 0;
+    /// 对话窗 ↔ 桌宠联动（M4-T81）：思考 / 流式 / 回复上屏 / 语音绑定 / 桌面通知的口径与时序。
+    chatlink::ChatPetLink m_chatLink;
     /// 4.4.95：进行中的历史拉取目标入口（返回时与会话比对，用户切走了就丢弃）。
     QString m_pendingHistoryEntry;
     /// M4-T39：进行中的历史拉取会话键（投影行 = sessionId，占位行 = entry）。

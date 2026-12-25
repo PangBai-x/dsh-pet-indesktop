@@ -81,6 +81,12 @@ public:
     void setAlertButtons(const QStringList &labels);
     bool isBubbleHeld() const;
     bool isSuspended() const { return m_suspended; }
+    /// 点击互动锁（M4-T81，旧版 begin_click_interaction(speech_pending=True)）：语音绑定
+    /// 气泡还挂着 ``bubbleText`` 且处于暂停态时，点桌宠不产生新回应、自言自语让路。
+    /// 锁跟着气泡内容走——气泡被新内容顶掉 / 收起 / 恢复倒计时即自动解锁。
+    void lockClickInteraction(const QString &bubbleText) { m_clickLockText = bubbleText; }
+    void clearClickInteractionLock() { m_clickLockText.clear(); }
+    bool clickInteractionLocked() const;
 
     /// 全屏时整窗鼠标穿透（M4-T27，旧版 fullscreen_passthrough）：可见但点不到；
     /// 关闭即恢复。隐藏优先由控制器的 FullscreenPolicy 决定，这里只落窗口态。
@@ -364,6 +370,7 @@ private:
     bool m_started = false;
     bool m_clickReactionActive = false;
     bool m_clickBubbleActive = false;
+    QString m_clickLockText;       ///< 语音绑定气泡的文本（空 = 未锁）
     int m_lastClickIndex = -1;
     bool m_fsPassthrough = false;   ///< 全屏穿透态（M4-T27）
     bool m_userMouseThrough = false;  ///< 用户手动鼠标穿透（M4-T42，旧版 mouse_through）

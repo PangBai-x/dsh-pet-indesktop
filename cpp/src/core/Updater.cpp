@@ -4,6 +4,8 @@
 
 #include "core/Updater.h"
 
+#include "core/ClientVersion.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>

@@ -1,0 +1,8 @@
+#pragma once
+
+// 由 CMake configure_file 从 project(... VERSION) 生成（cpp/build/generated/core/ClientVersion.h）。
+//
+// 2026-12-26 起版本号不再走 target_compile_definitions：编译定义一变，目标里每个编译
+// 单元的命令行都变，改一次版本号 = 全量重编约 20 分钟。换成生成头之后，版本 bump 只
+// 重编包含本头的几个文件（客户端请求头 / 关于页 / 更新器 / --version）。
+#define PET_CPP_VERSION "@PROJECT_VERSION@"

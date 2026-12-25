@@ -72,11 +72,8 @@
 #include "ui/MenuLayoutEditor.h"
 #include "ui/PacksPanel.h"
 #include "core/ProactiveScreen.h"
+#include "core/ClientVersion.h"
 #include "platform/ForegroundWindow.h"
-
-#ifndef PET_CPP_VERSION
-#define PET_CPP_VERSION "unknown"
-#endif
 
 namespace pet {
 

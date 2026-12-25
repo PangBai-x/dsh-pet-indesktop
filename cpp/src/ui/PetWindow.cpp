@@ -1465,6 +1465,12 @@ bool PetWindow::isBubbleHeld() const {
     return m_bubble != nullptr && m_bubble->isHoldingAutoHide();
 }
 
+bool PetWindow::clickInteractionLocked() const {
+    // 锁跟着气泡内容走：气泡还在、还是这条文本、仍处于暂停态才算数。
+    return !m_clickLockText.isEmpty() && m_bubble != nullptr && m_bubble->isVisible()
+           && m_bubble->isHoldingAutoHide() && m_bubble->text() == m_clickLockText;
+}
+
 void PetWindow::onBubbleHidden() {
     emit bubbleHidden();
     m_clickBubbleActive = false;
@@ -1536,7 +1542,7 @@ void PetWindow::onSelfTalkTimeout() {
     bool displayed = false;
     const bool blocked = m_dragging || m_mode == Mode::Click || m_mode == Mode::Drag ||
                          m_mode == Mode::Thrown || m_clickReactionActive ||
-                         m_bubbleSuppressed;
+                         m_bubbleSuppressed || clickInteractionLocked();
     if (m_cfg.selfTalkEnabled && isVisible() && !blocked) {
         const int durationMs = qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
         // 掷骰配图（二选一）：出图就不出文本（旧 pick_self_talk_choice 口径）。
@@ -1558,6 +1564,8 @@ void PetWindow::onSelfTalkTimeout() {
 bool PetWindow::triggerClickReaction() {
     if (m_clickReactionActive || m_mode == Mode::Thrown)
         return false;
+    if (clickInteractionLocked())
+        return false;  // 语音绑定气泡期间不产生新互动（旧版 begin_click_interaction）
     if (m_library.clickClips().isEmpty())
         return false;
 

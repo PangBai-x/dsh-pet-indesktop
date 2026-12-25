@@ -61,6 +61,7 @@
 #include "core/CharacterLibrary.h"
 #include "core/CharacterPack.h"
 #include "core/CharacterAlias.h"
+#include "core/ChatLink.h"
 #include "core/ChatSessionPins.h"
 #include "core/PackRegistry.h"
 #include "core/PackZip.h"
@@ -280,6 +281,8 @@ private slots:
     void speechBubbleNewContentClearsHold();
     void bubbleTextPagingAndElide();
     void speechBubblePaginatesLongText();
+    void chatPetLinkPresentsRepliesAndBindsSpeech();
+    void petWindowClickLockedWhileSpeechBound();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -849,6 +852,240 @@ void TestCore::speechBubblePaginatesLongText() {
     QCOMPARE(scaled.pageCount(), pages);
     QCOMPARE(scaled.pageIndex(), 0);
     QCOMPARE(scaled.text(), longText);
+}
+
+void TestCore::chatPetLinkPresentsRepliesAndBindsSpeech() {
+    using namespace pet::chatlink;
+    // 文案与时长口径（旧版 pet/chat/pet_link.py + window_alerts._speech_bubble_ms）
+    QCOMPARE(thinkingText(), QStringLiteral("正在想怎么回答…"));
+    QCOMPARE(streamBubbleText(QString(75, QChar(0x5B57))).size(), kStreamBubbleChars);
+    QCOMPARE(errorBubbleText(QString(100, QChar(0x5B57))).size(), kErrorBubbleChars);
+    QCOMPARE(errorBubbleText(QStringLiteral("短错误")), QStringLiteral("短错误"));
+    QCOMPARE(speechBoundMs(QStringLiteral("abc")), 8000);
+    QCOMPARE(speechBoundMs(QString(40, QChar(0x5B57))), 16000);       // 4000 + 40×300
+    QCOMPARE(speechBoundMs(QString(1000, QChar(0x5B57))), 180000);
+    QCOMPARE(replyBubbleMs(QStringLiteral("短")), 4150);  // 4000 + 1×150
+    QCOMPARE(replyBubbleMs(QStringLiteral("短"), 6000), 6000);
+    QCOMPARE(replyBubbleMs(QString(2000, QChar(0x5B57))), 20000);
+    QVERIFY(looksLikeAuthorizationError(QStringLiteral("DSH：HTTP 401 Unauthorized")));
+    QVERIFY(looksLikeAuthorizationError(QStringLiteral("认证失败")));
+    QVERIFY(!looksLikeAuthorizationError(QStringLiteral("连接超时")));
+
+    // 假回调记下整条呈现链：气泡 (文本, hold, 时长) / 收起 / 点击锁 / 桌面通知
+    struct BubbleCall {
+        QString text;
+        bool hold;
+        int ms;
+    };
+    QList<BubbleCall> bubbles;
+    QStringList dismissed;
+    QStringList locks;
+    QStringList notices;
+    QList<NoticeAction> actions;
+    bool bubbleAllowed = true;
+    bool willSpeak = false;
+    bool speechBusy = true;
+    pet::chatlink::ChatPetLink link;
+    link.setStreamRefreshMs(0);  // 单测不等节流
+    link.setBubbleHandler([&](const QString &text, bool hold, int ms) {
+        if (!bubbleAllowed)
+            return false;
+        bubbles.append(BubbleCall{text, hold, ms});
+        return true;
+    });
+    link.setDismissHandler([&](const QString &bound) { dismissed.append(bound); });
+    link.setClickLockHandler([&](const QString &text) { locks.append(text); });
+    link.setNotifyHandler([&](const QString &title, const QString &message, NoticeAction action) {
+        notices.append(title + QLatin1Char('|') + message);
+        actions.append(action);
+        return true;
+    });
+    link.setWillSpeakHandler([&](const QString &) { return willSpeak; });
+    link.setSpeechPendingHandler([&]() { return speechBusy; });
+    const auto bubbleCount = [&bubbles]() { return bubbles.size(); };
+
+    // 思考 → 流式（截 60 字、2.2s）→ 完成：不朗读 = 普通气泡，不锁点击；窗不在前台才通知
+    const QString reply = QStringLiteral("今天天气不错（伸了个懒腰）。记得多喝水哦。");
+    link.replyStarted();
+    QCOMPARE(bubbles.last().text, thinkingText());
+    QVERIFY(!bubbles.last().hold);
+    QCOMPARE(bubbles.last().ms, kStatusBubbleMs);
+    link.replyDelta(QString(75, QChar(0x5B57)));
+    QCOMPARE(bubbles.last().text.size(), kStreamBubbleChars);
+    QCOMPARE(bubbles.last().ms, kStatusBubbleMs);
+    link.replyFinished(reply, /*chatActive=*/false);
+    QCOMPARE(bubbles.last().text, reply);
+    QVERIFY(!bubbles.last().hold);
+    QCOMPARE(bubbles.last().ms, replyBubbleMs(reply));
+    QCOMPARE(notices, QStringList{QStringLiteral("对话完成|AI 已回复完成，点击查看。")});
+    QCOMPARE(actions, QList<NoticeAction>{NoticeAction::FocusChat});
+    QVERIFY(locks.isEmpty());
+    QVERIFY(!link.bound());
+
+    // 会朗读这条（4.4.69）：全文上屏 + 暂停倒计时 + 锁点击；**最后一句**念完才收
+    willSpeak = true;
+    link.replyFinished(reply, /*chatActive=*/true);
+    QCOMPARE(bubbles.last().text, reply);
+    QVERIFY(bubbles.last().hold);
+    QCOMPARE(bubbles.last().ms, speechBoundMs(reply));
+    QVERIFY(link.bound());
+    QCOMPARE(link.boundText(), reply);
+    QCOMPARE(locks, QStringList{reply});
+    QCOMPARE(notices.size(), 1);  // 聊天窗在前台：不弹通知
+    link.speechSentenceFinished(QStringLiteral("今天天气不错"));
+    QVERIFY(dismissed.isEmpty());  // 中间句不收
+    link.speechSentenceFinished(QStringLiteral("记得多喝水。"));
+    QVERIFY(dismissed.isEmpty());  // 尾巴对不上（多字 / 少字都不行）
+    link.speechSentenceFinished(QStringLiteral("记得多喝水哦。"));
+    QCOMPARE(dismissed, QStringList{reply});
+    QVERIFY(!link.bound());
+    QCOMPARE(locks.last(), QString());  // 解锁
+
+    // 绑定后语音没起来 / 被拒：还剩句子要念就继续等；没剩了才解绑（不收气泡）
+    link.replyFinished(reply, true);
+    speechBusy = true;
+    link.speechSentenceDropped();
+    QVERIFY(link.bound());
+    QCOMPARE(dismissed.size(), 1);
+    speechBusy = false;
+    link.speechSentenceDropped();
+    QVERIFY(!link.bound());
+    QCOMPARE(dismissed.size(), 1);
+    QCOMPARE(locks.last(), QString());
+
+    // 新回复顶掉旧绑定：旧的先摘（放行点击），再绑新的；旧的尾句再念完也不收别人的气泡
+    link.replyFinished(reply, true);
+    const QString second = QStringLiteral("第二条回复。");
+    link.replyFinished(second, true);
+    QVERIFY(link.boundText() == second);
+    link.speechSentenceFinished(QStringLiteral("记得多喝水哦。"));
+    QCOMPARE(dismissed.size(), 1);
+    link.speechSentenceFinished(QStringLiteral("第二条回复。"));
+    QCOMPARE(dismissed.last(), second);
+
+    // 用户停止朗读：解绑、不收气泡
+    link.replyFinished(second, true);
+    link.speechStopped();
+    QVERIFY(!link.bound());
+    QCOMPARE(dismissed.size(), 2);
+
+    // 气泡位被提醒占着（上屏失败）：不绑定、不锁点击，回复只在对话窗里
+    link.replyFinished(second, true);
+    bubbleAllowed = false;
+    link.replyFinished(second, true);
+    QVERIFY(!link.bound());
+    bubbleAllowed = true;
+    QCOMPARE(locks.last(), QString());
+
+    // 失败：错误泡截 80 字；认证类通知点开设置，其余是「生成失败」；窗在前台不通知
+    const int beforeFailure = bubbleCount();
+    link.replyFailed(QString(100, QChar(0x5B57)) + QStringLiteral("HTTP 401"), false);
+    QCOMPARE(bubbles.size(), beforeFailure + 1);
+    QCOMPARE(bubbles.last().text.size(), kErrorBubbleChars);
+    QVERIFY(!bubbles.last().hold);
+    QCOMPARE(bubbles.last().ms, kStatusBubbleMs);
+    QCOMPARE(notices.last(),
+             QStringLiteral("需要授权|连接返回认证失败，点击打开设置检查连接口令。"));
+    QCOMPARE(actions.last(), NoticeAction::OpenAuthSettings);
+    link.replyFailed(QStringLiteral("网络超时"), false);
+    QCOMPARE(notices.last(), QStringLiteral("生成失败|对话生成失败：网络超时"));
+    QCOMPARE(actions.last(), NoticeAction::None);
+    const int noticeCount = notices.size();
+    link.replyFailed(QStringLiteral("网络超时"), true);
+    QCOMPARE(notices.size(), noticeCount);
+
+    // 文件解读：带前缀、不通知、时长下限 6s；会朗读同样绑定
+    willSpeak = false;
+    link.replyFinished(QStringLiteral("解读正文"), true, QStringLiteral("解读完成："));
+    QCOMPARE(bubbles.last().text, QStringLiteral("解读完成：解读正文"));
+    QCOMPARE(bubbles.last().ms, 6000);
+    QCOMPARE(notices.size(), noticeCount);
+
+    // 流式节流：首 token 立即上屏，刷新间隔内的后续 token 不重排气泡
+    pet::chatlink::ChatPetLink throttled;
+    int shown = 0;
+    throttled.setBubbleHandler([&](const QString &, bool, int) { ++shown; return true; });
+    throttled.setStreamRefreshMs(60000);
+    throttled.replyDelta(QStringLiteral("一"));
+    QCOMPARE(shown, 1);
+    throttled.replyDelta(QStringLiteral("一二"));
+    QCOMPARE(shown, 1);
+
+    // 性能留痕（只打印不断言）：节流命中的 replyDelta（每个 token 走一次）与一条
+    // 60 字状态泡的真实上屏（节流放行时的实际成本）。
+    {
+        QElapsedTimer timer;
+        pet::chatlink::ChatPetLink hot;
+        hot.setBubbleHandler([](const QString &, bool, int) { return true; });
+        hot.setStreamRefreshMs(150);
+        hot.replyDelta(QStringLiteral("一"));
+        qint64 bestDelta = std::numeric_limits<qint64>::max();
+        for (int i = 0; i < 1000; ++i) {
+            timer.start();
+            hot.replyDelta(QStringLiteral("一二三四五六七八九十"));
+            bestDelta = qMin(bestDelta, timer.nsecsElapsed());
+        }
+        qInfo().noquote() << QStringLiteral("ChatPetLink::replyDelta 节流命中 %1 ns").arg(bestDelta);
+        pet::SpeechBubble status;
+        const QString text60(60, QChar(0x5B57));
+        qint64 bestShow = std::numeric_limits<qint64>::max();
+        for (int i = 0; i < 200; ++i) {
+            timer.start();
+            status.showText(text60, QPoint(500, 500), 2200);
+            bestShow = qMin(bestShow, timer.nsecsElapsed());
+        }
+        qInfo().noquote() << QStringLiteral("SpeechBubble::showText 60 字状态泡 %1 µs")
+                                 .arg(bestShow / 1000.0, 0, 'f', 1);
+        status.dismiss();
+    }
+}
+
+void TestCore::petWindowClickLockedWhileSpeechBound() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;  // 单测不出声
+    cfg.clickShowSelfTalk = false;
+    cfg.selfTalkImageChance = 0;
+    window.applyConfig(cfg);
+    const QString reply = QStringLiteral("这条回复还在念（摇尾巴）。");
+    const auto finishClip = [&window]() {
+        QVERIFY(QMetaObject::invokeMethod(&window, "onClipFinished", Qt::DirectConnection));
+    };
+
+    // 只是 hold（录音 / 识屏先兆）不锁点击——旧行为不变
+    QVERIFY(window.showBubbleNotice(reply, /*hold=*/true, 60000));
+    QVERIFY(window.bubble()->isHoldingAutoHide());
+    QVERIFY(!window.clickInteractionLocked());
+    QVERIFY(window.triggerClickReaction());
+    finishClip();
+
+    // 语音绑定期间（旧版 begin_click_interaction(speech_pending=True)）：点桌宠不产生新回应
+    QVERIFY(window.showBubbleNotice(reply, true, 60000));
+    window.lockClickInteraction(reply);
+    QVERIFY(window.clickInteractionLocked());
+    QVERIFY2(!window.triggerClickReaction(), "语音绑定期间点击必须被挡");
+    QVERIFY(window.bubble()->text() == reply);  // 回复气泡没被顶掉
+    QVERIFY(window.bubble()->isHoldingAutoHide());
+
+    // 恢复倒计时（语音没起来 / 用户停止）→ 自动解锁
+    window.releaseBubbleHold();
+    QVERIFY(!window.clickInteractionLocked());
+    QVERIFY(window.triggerClickReaction());
+    finishClip();
+
+    // 气泡被新内容顶掉 → 自动解锁；显式解锁也生效
+    QVERIFY(window.showBubbleNotice(reply, true, 60000));
+    window.lockClickInteraction(reply);
+    QVERIFY(window.clickInteractionLocked());
+    QVERIFY(window.showBubbleNotice(QStringLiteral("别的气泡"), false, 1000));
+    QVERIFY(!window.clickInteractionLocked());
+    QVERIFY(window.showBubbleNotice(reply, true, 60000));
+    window.lockClickInteraction(reply);
+    QVERIFY(window.clickInteractionLocked());
+    window.clearClickInteractionLock();
+    QVERIFY(!window.clickInteractionLocked());
+    window.bubble()->dismiss();
 }
 
 void TestCore::petWindowClickGateAndBubble() {
@@ -1474,7 +1711,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.68"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.69"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。

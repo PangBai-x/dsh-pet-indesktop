@@ -1,5 +1,7 @@
 #include "core/DshTts.h"
 
+#include "core/ClientVersion.h"
+
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
