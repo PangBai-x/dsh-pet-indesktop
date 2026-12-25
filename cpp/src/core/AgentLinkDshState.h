@@ -134,6 +134,7 @@ struct ConvergerOutput {
     QString from;       ///< state 边沿：旧态（"" = 尚无）
     QString to;         ///< state 边沿：新态
     QString source;     ///< state 边沿：来源事件（"" = 折叠变化）
+    QString owner;      ///< 写者归属（如 dsh-1234.jsonl；空 = 未知/单写者）
     QString sessionId;  ///< user_message
     QString text;       ///< user_message
 };
@@ -186,7 +187,7 @@ public:
 private:
     std::optional<DshState> fold() const;
     void emitEdge(QList<ConvergerOutput> *out, const std::optional<DshState> &before,
-                  const QString &source = {});
+                  const QString &source = {}, const QString &owner = {});
     WriterScope *scopeFor(const QString &key);
     bool reclaimQuietScope();
     qint64 nextSeq();

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.63
+    VERSION 0.15.64
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -163,6 +163,16 @@ add_library(pet_cpp_core STATIC
     src/core/HdrConvert.h
     src/core/AgentLinkDshState.cpp
     src/core/AgentLinkDshState.h
+    src/core/AgentCompletionGuard.cpp
+    src/core/AgentCompletionGuard.h
+    src/core/AgentLinkAnim.cpp
+    src/core/AgentLinkAnim.h
+    src/core/AlertQueue.cpp
+    src/core/AlertQueue.h
+    src/core/AgentActivity.cpp
+    src/core/AgentActivity.h
+    src/core/WriterLiveness.cpp
+    src/core/WriterLiveness.h
     src/core/ProactiveScreen.cpp
     src/core/ProactiveScreen.h
     src/core/ProactiveWatcher.cpp
@@ -317,6 +327,8 @@ add_library(pet_cpp_core STATIC
     src/core/UninstallCleanup.h
     src/core/ChatSessionPins.cpp
     src/core/ChatSessionPins.h
+    src/core/CharacterMigration.cpp
+    src/core/CharacterMigration.h
     src/ui/ChatWindow.cpp
     src/ui/ChatWindow.h
     src/ui/CropDialog.cpp

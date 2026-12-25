@@ -6,6 +6,12 @@
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include "core/AgentCompletionGuard.h"
+#include "core/AgentLinkAnim.h"
+#include "core/AlertQueue.h"
+#include "core/AgentActivity.h"
+#include "core/WriterLiveness.h"
 
 #include "core/AgentLink.h"
 #include "core/AgentLinkMonitors.h"
@@ -16,6 +22,8 @@
 #include "core/ModelAccessTracker.h"
 
 using namespace pet::agentlink;
+using pet::AlertItem;
+using pet::AlertQueue;
 
 namespace {
 
@@ -51,6 +59,11 @@ private slots:
     void builtinMonitorsParsingAndHooks();
     void builtinMonitorsCursorAndOpenCode();
     void busyAgentOwnsProcessGuard();
+    void completionGuardConfirmAndCooldown();
+    void writerLivenessPidAndProbe();
+    void linkAnimRotationAndFailPick();
+    void alertQueuePriorityAndResolve();
+    void activityThrottleAndLabels();
 };
 
 void TestAgentLink::stateMapping() {
@@ -949,6 +962,170 @@ void TestAgentLink::modelAccessStreakAndAlerts() {
     tracker.clear();
     QVERIFY(tracker.consumeAndAlert(QStringLiteral("dsh"), retryEvent(QStringLiteral("s2"), QStringLiteral("429")),
                                     41000, textFn).has_value());
+}
+
+void TestAgentLink::completionGuardConfirmAndCooldown() {
+    CompletionGuard guard;
+    const QString agent = QStringLiteral("dsh");
+    const QString owner = QStringLiteral("dsh-1234.jsonl");
+
+    // busy → success：排定 800ms 确认，800ms 前不出决策，到期出 done.success
+    QVERIFY(!guard.observeState(agent, owner, QStringLiteral("working"), QStringLiteral("tool/call"), 1000));
+    QVERIFY(guard.isBusy(agent));
+    QVERIFY(guard.observeState(agent, owner, QStringLiteral("success"), QStringLiteral("turn/end"), 2000));
+    QVERIFY(!guard.isBusy(agent));
+    QVERIFY(guard.hasPending(agent));
+    QVERIFY(guard.fire(2799).isEmpty());
+    const auto done = guard.fire(2800);
+    QCOMPARE(done.size(), 1);
+    QCOMPARE(done.at(0).key, QStringLiteral("done.success"));
+    QVERIFY(done.at(0).restoreIdle);
+
+    // 5s 冷却内再次完成不弹（9000+800 < 2800+5000）
+    guard.observeState(agent, owner, QStringLiteral("thinking"), QString(), 4000);
+    QVERIFY(guard.observeState(agent, owner, QStringLiteral("success"), QStringLiteral("turn/end"), 4500));
+    QVERIFY(guard.fire(5300).isEmpty());
+
+    // aborted（turn/end → idle）：只回待机，绝不排定完成确认
+    guard.observeState(agent, owner, QStringLiteral("thinking"), QString(), 9000);
+    QVERIFY(!guard.observeState(agent, owner, QStringLiteral("idle"), QStringLiteral("turn/end"), 9500));
+    QVERIFY(!guard.hasPending(agent));
+    QVERIFY(guard.fire(11000).isEmpty());
+
+    // Claude Stop（busy→attention，eventName=Stop）：800ms 确认后出 done.attention
+    guard.observeState(agent, owner, QStringLiteral("working"), QStringLiteral("PreToolUse"), 15000);
+    QVERIFY(guard.observeState(agent, owner, QStringLiteral("attention"), QStringLiteral("Stop"), 16000));
+    const auto stop = guard.fire(16800);
+    QCOMPARE(stop.size(), 1);
+    QCOMPARE(stop.at(0).key, QStringLiteral("done.attention"));
+
+    // 期间回忙取消确认（SubagentStop 后主 Agent 继续干活）
+    guard.observeState(agent, owner, QStringLiteral("working"), QString(), 20000);
+    QVERIFY(guard.observeState(agent, owner, QStringLiteral("attention"), QStringLiteral("SubagentStop"), 21000));
+    guard.observeState(agent, owner, QStringLiteral("working"), QString(), 21200);
+    QVERIFY(guard.fire(23000).isEmpty());
+
+    // live turn/end 身份去重 + 硬失败闸
+    guard.reset();
+    guard.observeState(agent, owner, QStringLiteral("thinking"), QString(), 30000);
+    QVERIFY(guard.observeTurnEnd(agent, owner, QStringLiteral("sess:1:7"), false, 31000));
+    QVERIFY(!guard.observeTurnEnd(agent, owner, QStringLiteral("sess:1:7"), false, 31010));
+    QVERIFY(guard.hasPending(agent));  // 去重不重复排定，原确认仍在
+    QCOMPARE(guard.fire(31800).size(), 1);
+    guard.observeState(agent, owner, QStringLiteral("thinking"), QString(), 40000);
+    QVERIFY(!guard.observeTurnEnd(agent, owner, QStringLiteral("sess:1:7"), false, 41000));
+    guard.markFailure(agent, owner, 41100);
+    QVERIFY(!guard.hasPending(agent));
+    QVERIFY(guard.fire(42000).isEmpty());
+}
+
+void TestAgentLink::writerLivenessPidAndProbe() {
+    QCOMPARE(pidFromWriterFile(QStringLiteral("dsh-12345.jsonl")), std::optional<int>(12345));
+    QVERIFY(!pidFromWriterFile(QStringLiteral("dsh.jsonl")).has_value());
+    QVERIFY(!pidFromWriterFile(QStringLiteral("dsh-abc.jsonl")).has_value());
+    QVERIFY(!pidFromWriterFile(QStringLiteral("other-42.jsonl")).has_value());
+
+    const int selfPid = static_cast<int>(QCoreApplication::applicationPid());
+    QCOMPARE(isPidAlive(selfPid), std::optional<bool>(true));
+    QCOMPARE(isPidAlive(-1), std::optional<bool>(std::nullopt));
+
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    const int port = static_cast<int>(server.serverPort());
+    const QList<int> alive = probePorts({port}, 100);
+    QVERIFY(alive.contains(port));
+    server.close();
+    QVERIFY(!probePorts({port}, 60).contains(port));
+}
+
+void TestAgentLink::linkAnimRotationAndFailPick() {
+    const QStringList acts{QStringLiteral("写代码"), QStringLiteral("吃Token"),
+                           QStringLiteral("轻快记录"), QStringLiteral("漂浮踏步")};
+    int seq = 0;
+    QCOMPARE(nextLinkAnim(acts, &seq), QStringLiteral("写代码"));
+    QCOMPARE(nextLinkAnim(acts, &seq), QStringLiteral("吃Token"));
+    QCOMPARE(nextLinkAnim(acts, &seq), QStringLiteral("轻快记录"));
+    QCOMPARE(nextLinkAnim(acts, &seq), QStringLiteral("吃Token"));
+    QCOMPARE(nextLinkAnim(acts, &seq), QStringLiteral("写代码"));
+    QCOMPARE(nextLinkAnim(acts, &seq), QStringLiteral("漂浮踏步"));
+    const QStringList generic{QStringLiteral("打字中"), QStringLiteral("伸懒腰")};
+    seq = 0;
+    QCOMPARE(nextLinkAnim(generic, &seq), QStringLiteral("打字中"));
+    QCOMPARE(nextLinkAnim(generic, &seq), QStringLiteral("打字中"));
+    QCOMPARE(nextLinkAnim(generic, &seq), QStringLiteral("伸懒腰"));
+    QVERIFY(nextLinkAnim({}, &seq).isEmpty());
+    QCOMPARE(pickFailAnim({QStringLiteral("待机"), QStringLiteral("冒烟倒下")}),
+             QStringLiteral("冒烟倒下"));
+    QVERIFY(pickFailAnim({QStringLiteral("写代码")}).isEmpty());
+}
+
+void TestAgentLink::alertQueuePriorityAndResolve() {
+    AlertQueue q;
+    AlertItem normal;
+    normal.id = QStringLiteral("n1");
+    normal.text = QStringLiteral("普通提示");
+    normal.priority = 3;
+    QVERIFY(q.enqueue(normal));
+    QCOMPARE(q.current()->id, QStringLiteral("n1"));
+
+    // 同 id 就地替换，不排队
+    AlertItem replace = normal;
+    replace.text = QStringLiteral("普通提示更新");
+    QVERIFY(q.enqueue(replace));
+    QCOMPARE(q.pendingCount(), 0);
+    QCOMPARE(q.current()->text, QStringLiteral("普通提示更新"));
+
+    // 常驻审批（priority=0）抢占普通提示，被抢占的非 sticky 普通提示不回队
+    AlertItem approval;
+    approval.id = QStringLiteral("approval:dsh:s1:req1");
+    approval.text = QStringLiteral("审批中");
+    approval.priority = 0;
+    approval.sticky = true;
+    approval.alertType = QStringLiteral("approval");
+    QVERIFY(q.enqueue(approval));
+    QCOMPARE(q.current()->id, approval.id);
+    QCOMPARE(q.pendingCount(), 0);
+    QCOMPARE(q.current()->preemptedAlertId, QStringLiteral("n1"));
+
+    // 第二条审批排队，一次只展示一条
+    AlertItem approval2 = approval;
+    approval2.id = QStringLiteral("approval:dsh:s2:req2");
+    QVERIFY(q.enqueue(approval2));
+    QCOMPARE(q.current()->id, approval.id);
+    QCOMPARE(q.pendingCount(), 1);
+
+    // 精确撤销队首展示项 → 自动弹出下一条
+    QVERIFY(q.resolve(approval.id).has_value());
+    QCOMPARE(q.current()->id, approval2.id);
+    QCOMPARE(q.pendingCount(), 0);
+
+    // 前缀定向清理（DSH 离线）
+    QCOMPARE(q.idsByPrefix(QStringLiteral("approval:dsh:")).size(), 1);
+    QCOMPARE(q.clearByType(QStringLiteral("approval")), 1);
+    QVERIFY(!q.hasActive());
+}
+
+void TestAgentLink::activityThrottleAndLabels() {
+    QCOMPARE(activityToolLabel(QStringLiteral("read")), QStringLiteral("正在读文件"));
+    QCOMPARE(activityToolLabel(QStringLiteral("bash")), QStringLiteral("正在跑命令"));
+    QCOMPARE(activityToolLabel(QStringLiteral("unknown_cmd")), QStringLiteral("正在调用工具"));
+    QCOMPARE(activityPhraseKey(QStringLiteral("read_page")), QStringLiteral("activity.read"));
+    QCOMPARE(activityPhraseKey(QStringLiteral("WebSearch")), QStringLiteral("activity.search"));
+    QCOMPARE(activityPhraseKey(QStringLiteral("edit")), QStringLiteral("activity.edit"));
+    QCOMPARE(activityPhraseKey(QStringLiteral("bash")), QStringLiteral("activity.run"));
+    QCOMPARE(activityPhraseKey(QStringLiteral("task")), QStringLiteral("activity.default"));
+    QCOMPARE(truncateActivityText(QStringLiteral("abcdef"), 3), QStringLiteral("abc…"));
+    QCOMPARE(truncateActivityText(QStringLiteral("abc"), 3), QStringLiteral("abc"));
+
+    ActivityThrottle throttle;
+    QVERIFY(throttle.allow(QStringLiteral("dsh"), QStringLiteral("正在读文件"), 1000));
+    QVERIFY(!throttle.allow(QStringLiteral("dsh"), QStringLiteral("正在读文件"), 5000));
+    QVERIFY(throttle.allow(QStringLiteral("dsh"), QStringLiteral("正在跑命令"), 12000));
+    QVERIFY(!throttle.allow(QStringLiteral("claude"), QStringLiteral("正在跑命令"), 13000));
+    QVERIFY(throttle.allow(QStringLiteral("dsh"), QStringLiteral("正在读文件"), 61000));
+    QVERIFY(throttle.allow(QStringLiteral("claude"), QStringLiteral("正在读文件"), 70000));
+    throttle.clear();
+    QVERIFY(throttle.allow(QStringLiteral("dsh"), QStringLiteral("正在读文件"), 70000));
 }
 
 QTEST_MAIN(TestAgentLink)

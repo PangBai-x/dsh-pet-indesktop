@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QList>
 #include <QPixmap>
 #include <QPoint>
 #include <QRect>
@@ -36,6 +37,8 @@ public:
     /// 等比缩放 ``image`` 显示；空图等价 dismiss。
     void showImage(const QPixmap &image, const QPoint &anchorBottomCenter, int durationMs,
                    int scalePercent = 100);
+    /// 气泡按钮（旧版提醒队列 buttons，如「知道了」）；空列表移除按钮。
+    void setButtons(const QStringList &labels);
     /// 仅移动锚点（桌宠拖动/换位时跟随），不重置已走的倒计时。
     void moveAnchor(const QPoint &anchorBottomCenter);
     void dismiss();
@@ -67,6 +70,8 @@ signals:
     /// 普通气泡左键点击（M4-T25，旧版 _on_speech_bubble_clicked 口径）：常驻
     /// （holdAutoHide 暂停中）的交互/告警气泡不发——只有普通气泡可点开快捷对话。
     void clicked();
+    /// 气泡按钮被点击（index 对应 setButtons 传入的序号）。
+    void buttonClicked(int index);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -86,6 +91,8 @@ private:
     int m_textScalePercent = 100;
     QPixmap m_image;      ///< 非空 = 配图气泡
     QRect m_imageRect;
+    QStringList m_buttonLabels;
+    QList<QRect> m_buttonRects;
     int m_imageScale = 100;
     QTimer m_hideTimer;
     QElapsedTimer m_elapsed;

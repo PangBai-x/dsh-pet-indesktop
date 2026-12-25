@@ -72,6 +72,14 @@ public:
     bool streamCaptureMode() const { return m_streamCaptureMode; }
     /// 锁屏/挂起降档（M4-T59）：停播放节拍与后台计时，解锁/恢复再唤醒。
     void setSuspended(bool suspended);
+    /// Agent 联动动作链（M4-T75，旧版 request_link_anim / request_link_idle）。
+    void setLinkBusy(bool busy);
+    void requestLinkAnim(const QString &name);
+    void requestLinkIdle();
+    void playLinkFailAnim();
+    /// 提醒气泡按钮（M4-T75，旧版 window_alerts.buttons）。
+    void setAlertButtons(const QStringList &labels);
+    bool isBubbleHeld() const;
     bool isSuspended() const { return m_suspended; }
 
     /// 全屏时整窗鼠标穿透（M4-T27，旧版 fullscreen_passthrough）：可见但点不到；
@@ -165,6 +173,8 @@ signals:
     void settingsRequested();
     /// 主窗移动（M4-T55：对话窗「跟随桌宠」据此同步位置）。
     void moved(const QPoint &globalPos);
+    void alertButtonClicked(int index);
+    void bubbleHidden();
     /// 右键菜单「网络信息」入口（M4-T37）。
     void networkInfoRequested();
     void chatRequested();
@@ -273,6 +283,9 @@ private:
     void scheduleIdleRoll(int durationMs);
     void rescheduleIdleRollFromCurrent();
     void rollNextAction();
+    QString pickLinkAnim();
+    bool isOneShotLinkPlaying() const;
+    void playPendingLinkAnim();
     void updateModeForDrag();
     void interruptAutoBehavior();
     CharacterClip pickClip(const QList<CharacterClip> &clips,
@@ -394,6 +407,11 @@ private:
     // 动画间隔（M4-T49，旧版 animation_gap_seconds）：动作/移动播完后强制插入待机/
     // 转向氛围步并抑制自动掷骰，直到间隔结束（交互打断）。
     double m_animationGapSeconds = 0.0;
+    QString m_pendingLinkAnim;
+    QString m_linkAnimCurrent;
+    bool m_pendingLinkIdle = false;
+    bool m_linkBusy = false;
+    int m_linkSeq = 0;
     double m_gapStartedAt = -1.0;     ///< <0 = 不在间隔中
     // 闲置省电降帧（M4-T49，旧版 idle_low_fps_enabled/threshold）：
     // 长时间无交互且窗口可见时隔帧呈现（24fps→12fps），任何交互立即恢复全帧率。

@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QKeyEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
@@ -36,6 +37,16 @@ void setViewText(QPlainTextEdit *view, const QString &text, int maxH) {
     view->setFixedHeight(qBound(34, h, maxH));
 }
 }  // namespace
+
+void TranslatePanel::keyPressEvent(QKeyEvent *event) {
+    // 旧版 result_panel.py：Esc 关闭翻译浮层。
+    if (event->key() == Qt::Key_Escape) {
+        close();
+        event->accept();
+        return;
+    }
+    QFrame::keyPressEvent(event);
+}
 
 TranslatePanel::TranslatePanel(const uitheme::Theme &theme, QWidget *parent)
     : QFrame(parent) {

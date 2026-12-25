@@ -1857,6 +1857,27 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_divinationHint->setEnabled(current.divinationEnabled);
         m_divinationSpeak->setEnabled(current.divinationEnabled);
 
+        // 待办提醒（旧版 todo_reminder_* 三行；业务逻辑已接线，设置面补齐）
+        QWidget *todoHost = formHost(this);
+        auto *todoForm = new QFormLayout(todoHost);
+        m_todoReminderEnabled = new QCheckBox(QStringLiteral("待办提醒"), todoHost);
+        m_todoReminderEnabled->setChecked(current.todoReminderEnabled);
+        todoForm->addRow(m_todoReminderEnabled);
+        m_todoReminderLead = new QSpinBox(todoHost);
+        m_todoReminderLead->setRange(0, 60);
+        m_todoReminderLead->setSuffix(QStringLiteral(" 分钟"));
+        m_todoReminderLead->setValue(qBound(0, current.todoReminderLeadMinutes, 60));
+        todoForm->addRow(QStringLiteral("提前提醒"), m_todoReminderLead);
+        m_todoReminderSpeak = new QCheckBox(QStringLiteral("语音播报"), todoHost);
+        m_todoReminderSpeak->setChecked(current.todoReminderSpeak);
+        todoForm->addRow(m_todoReminderSpeak);
+        connect(m_todoReminderEnabled, &QCheckBox::toggled, this, [this](bool on) {
+            m_todoReminderLead->setEnabled(on);
+            m_todoReminderSpeak->setEnabled(on);
+        });
+        m_todoReminderLead->setEnabled(current.todoReminderEnabled);
+        m_todoReminderSpeak->setEnabled(current.todoReminderEnabled);
+
         // 主动识屏（M4-T12d）：白名单 + 预设 + 频控参数（旧版 proactive 分组口径）
         QWidget *proHost = formHost(this);
         auto *proForm = new QFormLayout(proHost);
@@ -2051,6 +2072,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
              makeCard(QStringLiteral("语音报时"), chimeHost),
              makeCard(QStringLiteral("节日提醒"), festivalHost),
              makeCard(QStringLiteral("每日一签"), divinationHost),
+             makeCard(QStringLiteral("待办提醒"), todoHost),
              makeCard(QStringLiteral("天气"), weatherHost),
              makeCard(QStringLiteral("主动识屏"), proHost),
              makeCard(QStringLiteral("功能模块激活"), featureHost)}));
@@ -2086,6 +2108,11 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             m_dialogueScope->addItem(agentLabels.at(i), m_dialogueAgentKeys.at(i));
         for (int i = 4; i < m_dialogueAgentKeys.size(); ++i)
             m_dialogueScope->addItem(m_dialogueAgentKeys.at(i), m_dialogueAgentKeys.at(i));
+        const int lastScopeIndex = m_dialogueScope->findData(current.dialogueLastScope);
+        if (lastScopeIndex >= 0) {
+            m_dialogueScope->setCurrentIndex(lastScopeIndex);
+            m_currentDialogueScope = current.dialogueLastScope;
+        }
         m_dialogueScope->setEnabled(current.dialogueMode == QLatin1String("custom"));
         styleForm->addRow(QStringLiteral("专属文案对象(仅在自定义模式生效)"), m_dialogueScope);
         styleForm->addRow(makeHint(QStringLiteral(
@@ -3045,6 +3072,10 @@ void SettingsDialog::accept() {
     out.festivalCustomQuotesCn = m_festivalCustomCn->toPlainText();
     out.festivalCustomQuotesWest = m_festivalCustomWest->toPlainText();
     out.divinationEnabled = m_divinationEnabled->isChecked();
+    out.todoReminderEnabled = m_todoReminderEnabled->isChecked();
+    out.todoReminderLeadMinutes = qBound(0, m_todoReminderLead->value(), 60);
+    out.todoReminderSpeak = m_todoReminderSpeak->isChecked();
+    out.dialogueLastScope = m_currentDialogueScope;
     out.divinationHint = m_divinationHint->isChecked();
     out.divinationSpeak = m_divinationSpeak->isChecked();
     out.weatherEnabled = m_weatherEnabled->isChecked();

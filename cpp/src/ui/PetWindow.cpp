@@ -59,6 +59,7 @@
 #include "platform/SoundPlayer.h"
 #include "ui/OjingjingMenuEntry.h"
 #include "ui/SpeechBubble.h"
+#include "core/AgentLinkAnim.h"
 #include "ui/UiTheme.h"
 #include "core/MacWindowSpec.h"
 #include "platform/WindowBehavior.h"
@@ -515,6 +516,75 @@ void PetWindow::setStreamCaptureMode(bool on) {
     }
     qInfo().noquote() << "直播捕获兼容：" << (on ? QStringLiteral("开（普通顶层窗）")
                                                  : QStringLiteral("关（Tool 窗）"));
+}
+
+QString PetWindow::pickLinkAnim() {
+    QStringList acts;
+    for (const CharacterClip &clip : m_library.randomClips())
+        acts.append(clip.name);
+    return agentlink::nextLinkAnim(acts, &m_linkSeq);
+}
+
+bool PetWindow::isOneShotLinkPlaying() const {
+    return m_mode == Mode::Click || m_mode == Mode::Action || m_mode == Mode::Turn
+           || m_mode == Mode::Move;
+}
+
+void PetWindow::setLinkBusy(bool busy) {
+    if (m_linkBusy == busy)
+        return;
+    m_linkBusy = busy;
+    if (busy) {
+        if (m_linkAnimCurrent.isEmpty() && m_pendingLinkAnim.isEmpty())
+            requestLinkAnim(pickLinkAnim());
+    } else {
+        m_pendingLinkAnim.clear();
+        requestLinkIdle();
+    }
+}
+
+void PetWindow::requestLinkAnim(const QString &name) {
+    if (name.isEmpty() || m_dragging || m_mode == Mode::Drag || m_mode == Mode::Thrown)
+        return;
+    m_pendingLinkAnim = name;
+    m_pendingLinkIdle = false;
+    if (!isOneShotLinkPlaying())
+        playPendingLinkAnim();
+}
+
+void PetWindow::playPendingLinkAnim() {
+    const QString name = m_pendingLinkAnim;
+    m_pendingLinkAnim.clear();
+    if (name.isEmpty())
+        return;
+    if (!playAnimationByName(name)) {
+        m_linkAnimCurrent.clear();
+        if (m_pendingLinkIdle || !m_linkBusy)
+            playIdle();
+        return;
+    }
+    m_linkAnimCurrent = name;
+    m_lastAnim = name;
+}
+
+void PetWindow::requestLinkIdle() {
+    m_pendingLinkAnim.clear();
+    m_linkAnimCurrent.clear();
+    if (isOneShotLinkPlaying()) {
+        m_pendingLinkIdle = true;
+        return;
+    }
+    m_pendingLinkIdle = false;
+    playIdle();
+}
+
+void PetWindow::playLinkFailAnim() {
+    QStringList acts;
+    for (const CharacterClip &clip : m_library.randomClips())
+        acts.append(clip.name);
+    const QString name = agentlink::pickFailAnim(acts);
+    if (!name.isEmpty())
+        requestLinkAnim(name);
 }
 
 void PetWindow::setSuspended(bool suspended) {
@@ -1268,6 +1338,21 @@ void PetWindow::onClipFinished() {
         return;
     }
     if (m_mode == Mode::Action) {
+        // Agent 联动动作链（M4-T75）：一次性联动动作播完后，仍在忙则轮换下一个；
+        // 全员空闲或收到回待机请求则立即回待机（不打断当前一次性动作）。
+        if (!m_linkAnimCurrent.isEmpty()) {
+            m_linkAnimCurrent.clear();
+            if (m_pendingLinkIdle || !m_linkBusy) {
+                m_pendingLinkIdle = false;
+                playIdle();
+            } else {
+                m_linkSeq = 0;
+                const QString next = m_pendingLinkAnim.isEmpty() ? pickLinkAnim()
+                                                                  : m_pendingLinkAnim;
+                requestLinkAnim(next);
+            }
+            return;
+        }
         if (m_animationGapSeconds > 0.0)
             startAnimationGap();
         else
@@ -1308,6 +1393,8 @@ SpeechBubble *PetWindow::ensureBubble() {
     if (m_bubble == nullptr) {
         m_bubble = new SpeechBubble(nullptr);
         connect(m_bubble, &SpeechBubble::hidden, this, &PetWindow::onBubbleHidden);
+        connect(m_bubble, &SpeechBubble::buttonClicked, this,
+                &PetWindow::alertButtonClicked);
         // 点普通气泡 → 快捷对话（M4-T25，旧版 _on_speech_bubble_clicked）。
         connect(m_bubble, &SpeechBubble::clicked, this, &PetWindow::quickChatRequested);
     }
@@ -1360,7 +1447,16 @@ QPoint PetWindow::bubbleAnchorGlobal() const {
     return mapToGlobal(QPoint(qRound(fx), qRound(qBound(0.0, fy, double(height() - 1)))));
 }
 
+void PetWindow::setAlertButtons(const QStringList &labels) {
+    ensureBubble()->setButtons(labels);
+}
+
+bool PetWindow::isBubbleHeld() const {
+    return m_bubble != nullptr && m_bubble->isHoldingAutoHide();
+}
+
 void PetWindow::onBubbleHidden() {
+    emit bubbleHidden();
     m_clickBubbleActive = false;
     if (m_mode != Mode::Click && m_mode != Mode::Drag)
         m_clickReactionActive = false;

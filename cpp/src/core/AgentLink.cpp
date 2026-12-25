@@ -1,4 +1,5 @@
 #include "core/AgentLink.h"
+#include "core/WriterLiveness.h"
 
 #include <QDir>
 #include <QFile>
@@ -209,15 +210,31 @@ AgentEventMonitor::AgentEventMonitor(const QString &dataDir, QObject *parent)
     m_timer.setInterval(kPollIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, &AgentEventMonitor::poll);
     connect(&m_builtins, &BuiltinAgentMonitors::stateChanged,
-            this, &AgentEventMonitor::stateChanged);
+            this, [this](const QString &key, const QString &name, const QString &state,
+                         const QString &tool, const QString &eventName) {
+                emit stateChanged(key, name, state, tool, eventName, QString());
+            });
     connect(&m_builtins, &BuiltinAgentMonitors::recordObserved,
-            this, &AgentEventMonitor::recordObserved);
+            this, [this](const QString &key, const QJsonObject &record) {
+                emit recordObserved(key, record, QString());
+            });
 }
 
 void AgentEventMonitor::applyConfig(const QJsonObject &agentLink)
 {
     m_watches.clear();
     m_converger.reset();
+    m_deadProbeTick = 0;
+    m_deadProbeCursor = 0;
+    m_dshOnline = true;
+    m_probePort.reset();
+    const QByteArray envPort = qgetenv("DSH_PORT");
+    if (!envPort.isEmpty()) {
+        bool ok = false;
+        const int port = envPort.trimmed().toInt(&ok);
+        if (ok && port > 0 && port <= 65535)
+            m_probePort = port;
+    }
     m_dshEnabled = agentLinkFlag(agentLink, QStringLiteral("dsh"));
     m_builtins.applyConfig(agentLink);
     if (m_dshEnabled) {
@@ -277,43 +294,107 @@ void AgentEventMonitor::pollNow()
     poll();
 }
 
+void AgentEventMonitor::setDshOnline(bool online)
+{
+    if (m_dshOnline == online)
+        return;
+    m_dshOnline = online;
+    m_deadProbeTick = 0;
+    m_deadProbeCursor = 0;
+    emitDshOutputs(m_converger.setOnline(online));
+    if (online) {
+        // 离线期间可能堆积了事件：恢复上线时游标落末尾，绝不回放历史
+        for (Watch &watch : m_watches) {
+            if (watch.agentKey != QLatin1String("dsh"))
+                continue;
+            watch.cursors.clear();
+            const QFileInfo dirInfo(watch.path);
+            if (!dirInfo.exists() || !dirInfo.isDir())
+                continue;
+            const QStringList files = QDir(watch.path).entryList(
+                {QStringLiteral("dsh*.jsonl")}, QDir::Files, QDir::Name);
+            for (const QString &name : files) {
+                FileCursor cursor;
+                cursor.offset = QFileInfo(QDir(watch.path).filePath(name)).size();
+                cursor.initialized = true;
+                watch.cursors.insert(QDir(watch.path).filePath(name), cursor);
+            }
+        }
+    }
+    emit dshOnlineChanged(online);
+}
+
+void AgentEventMonitor::emitDshOutputs(const QList<ConvergerOutput> &outputs)
+{
+    for (const ConvergerOutput &output : outputs) {
+        if (output.kind == QLatin1String("user_message")) {
+            emit userMessageObserved(QStringLiteral("dsh"), output.sessionId, output.text);
+            continue;
+        }
+        if (output.kind != QLatin1String("state"))
+            continue;
+        QString state;
+        QString eventName = output.to;
+        if (output.to == QLatin1String("thinking")) {
+            state = QStringLiteral("thinking");
+        } else if (output.to == QLatin1String("working")) {
+            state = QStringLiteral("working");
+        } else if (output.to == QLatin1String("waiting_approval")) {
+            state = QStringLiteral("attention");
+            eventName = QStringLiteral("approval");
+        } else if (output.to == QLatin1String("waiting_question")) {
+            state = QStringLiteral("attention");
+            eventName = QStringLiteral("question");
+        } else if (output.to == QLatin1String("success")) {
+            state = QStringLiteral("idle");
+            eventName = QStringLiteral("success");
+        } else if (output.to == QLatin1String("error")) {
+            state = QStringLiteral("error");
+        } else if (output.to == QLatin1String("idle")) {
+            state = QStringLiteral("idle");
+        } else {
+            continue;  // offline 等不呈现
+        }
+        // turn/end aborted 同态标记（idle→idle）：也必须下发给完成闸门以撤销 pending
+        emit stateChanged(QStringLiteral("dsh"), QStringLiteral("DSH"), state, QString(),
+                          eventName, output.owner);
+    }
+}
+
+void AgentEventMonitor::maybeProbeDeadWriters()
+{
+    // 与旧版 _DEAD_WRITER_PROBE_EVERY_N_POLLS=40 / LIMIT=8 同口径：低频、轮转、
+    // 只认明确已死(isPidAlive==false)才退役；权限拒绝/判不了绝不误撤活跃写者。
+    ++m_deadProbeTick;
+    if (m_deadProbeTick < 40)
+        return;
+    m_deadProbeTick = 0;
+    const QList<QString> candidates = m_converger.ownersNeedingLiveness();
+    const int total = candidates.size();
+    if (total == 0)
+        return;
+    const int start = m_deadProbeCursor % total;
+    const int count = qMin(8, total);
+    for (int i = 0; i < count; ++i) {
+        const QString &owner = candidates[(start + i) % total];
+        const auto pid = pidFromWriterFile(owner);
+        if (pid.has_value() && isPidAlive(*pid) == std::optional<bool>(false))
+            emitDshOutputs(m_converger.retireScope(owner));
+    }
+    m_deadProbeCursor = (start + count) % total;
+}
+
 void AgentEventMonitor::poll()
 {
     m_builtins.poll();
-    for (Watch &watch : m_watches)
+    for (Watch &watch : m_watches) {
+        if (watch.agentKey == QLatin1String("dsh") && !m_dshOnline)
+            continue;  // DSH 离线：拒绝消费桥记录
         scanWatch(watch);
-    if (m_dshEnabled) {
-        const QList<ConvergerOutput> outputs = m_converger.tick();
-        for (const ConvergerOutput &output : outputs) {
-            if (output.kind != QLatin1String("state"))
-                continue;
-            if (output.from.isEmpty() && output.to == QLatin1String("idle"))
-                continue;  // 基线边沿不呈现
-            QString state;
-            QString eventName = output.to;
-            if (output.to == QLatin1String("thinking")) {
-                state = QStringLiteral("thinking");
-            } else if (output.to == QLatin1String("working")) {
-                state = QStringLiteral("working");
-            } else if (output.to == QLatin1String("waiting_approval")) {
-                state = QStringLiteral("attention");
-                eventName = QStringLiteral("approval");
-            } else if (output.to == QLatin1String("waiting_question")) {
-                state = QStringLiteral("attention");
-                eventName = QStringLiteral("question");
-            } else if (output.to == QLatin1String("success")) {
-                state = QStringLiteral("idle");
-                eventName = QStringLiteral("success");
-            } else if (output.to == QLatin1String("error")) {
-                state = QStringLiteral("error");
-            } else if (output.to == QLatin1String("idle")) {
-                state = QStringLiteral("idle");
-            } else {
-                continue;  // offline 等不呈现
-            }
-            emit stateChanged(QStringLiteral("dsh"), QStringLiteral("DSH"), state, QString(),
-                              eventName);
-        }
+    }
+    if (m_dshEnabled && m_dshOnline) {
+        maybeProbeDeadWriters();
+        emitDshOutputs(m_converger.tick());
     }
 }
 
@@ -399,7 +480,7 @@ void AgentEventMonitor::readFile(Watch &watch, const QString &filePath, FileCurs
 void AgentEventMonitor::handleRecord(const Watch &watch, const QString &owner,
                                      const QJsonObject &record)
 {
-    emit recordObserved(watch.agentKey, record);
+    emit recordObserved(watch.agentKey, record, owner);
     if (watch.agentKey == QLatin1String("dsh")) {
         QString tool = record.value(QStringLiteral("tool")).toString().trimmed();
         if (tool.isEmpty()) {
@@ -409,36 +490,7 @@ void AgentEventMonitor::handleRecord(const Watch &watch, const QString &owner,
                        .toString()
                        .trimmed();
         }
-        const QList<ConvergerOutput> outputs = m_converger.handleRecord(record, owner);
-        for (const ConvergerOutput &output : outputs) {
-            if (output.kind != QLatin1String("state"))
-                continue;
-            if (output.from.isEmpty() && output.to == QLatin1String("idle"))
-                continue;
-            QString state;
-            QString eventName = output.to;
-            if (output.to == QLatin1String("thinking")) {
-                state = QStringLiteral("thinking");
-            } else if (output.to == QLatin1String("working")) {
-                state = QStringLiteral("working");
-            } else if (output.to == QLatin1String("waiting_approval")) {
-                state = QStringLiteral("attention");
-                eventName = QStringLiteral("approval");
-            } else if (output.to == QLatin1String("waiting_question")) {
-                state = QStringLiteral("attention");
-                eventName = QStringLiteral("question");
-            } else if (output.to == QLatin1String("success")) {
-                state = QStringLiteral("idle");
-                eventName = QStringLiteral("success");
-            } else if (output.to == QLatin1String("error")) {
-                state = QStringLiteral("error");
-            } else if (output.to == QLatin1String("idle")) {
-                state = QStringLiteral("idle");
-            } else {
-                continue;
-            }
-            emit stateChanged(watch.agentKey, watch.agentName, state, tool, eventName);
-        }
+        emitDshOutputs(m_converger.handleRecord(record, owner));
         return;
     }
     QString eventName = record.value(QStringLiteral("event")).toString().trimmed();
@@ -449,7 +501,7 @@ void AgentEventMonitor::handleRecord(const Watch &watch, const QString &owner,
     if (state.isEmpty())
         return;
     const QString tool = record.value(QStringLiteral("tool")).toString().trimmed();
-    emit stateChanged(watch.agentKey, watch.agentName, state, tool, eventName);
+    emit stateChanged(watch.agentKey, watch.agentName, state, tool, eventName, owner);
 }
 
 }  // namespace pet::agentlink

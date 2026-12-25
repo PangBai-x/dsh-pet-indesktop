@@ -46,7 +46,9 @@
 #include "core/LegacyConfigImport.h"
 #include "core/AgentLink.h"
 #include "core/AgentLinkMonitors.h"
+#include "core/CharacterMigration.h"
 #include "core/PersonaPhrases.h"
+#include "core/WriterLiveness.h"
 #include "core/PetLifecycle.h"
 #include "core/LiveRelay.h"
 #include "core/Logging.h"
@@ -154,6 +156,9 @@ DshConnection AppController::dshConnection() const {
 bool AppController::start() {
     if (!m_paths.dataDir.isEmpty())
         QDir().mkpath(m_paths.dataDir);
+
+    // 4.4.79 旧角色 id 磁盘数据迁移（shenshen → dafeiyu，幂等、冲突保留新内容）。
+    charmigration::migrateLegacyCharacterData(m_paths.dataDir);
 
     // 在线角色包安装事务崩溃恢复（M4-T46）：逐角色目录收口 .__old__ 与暂存。
     {
@@ -902,6 +907,32 @@ bool AppController::start() {
             &AppController::onAgentStateChanged);
     connect(m_agentMonitor, &agentlink::AgentEventMonitor::recordObserved, this,
             &AppController::onAgentRecordObserved);
+    connect(m_agentMonitor, &agentlink::AgentEventMonitor::userMessageObserved, this,
+            &AppController::onAgentUserMessage);
+    connect(m_agentMonitor, &agentlink::AgentEventMonitor::dshOnlineChanged, this,
+            &AppController::onDshOnlineChanged);
+    connect(m_window, &PetWindow::alertButtonClicked, this,
+            &AppController::onAlertButtonClicked);
+    connect(m_window, &PetWindow::bubbleHidden, this, [this]() {
+        if (m_activeAlertId.isEmpty())
+            return;
+        m_activeAlertId.clear();
+        m_alertDismissTimer.stop();
+        m_alertQueue.dismissCurrent();
+        pumpAlerts();
+    });
+    m_alertDismissTimer.setSingleShot(true);
+    connect(&m_alertDismissTimer, &QTimer::timeout, this, [this]() {
+        if (!m_activeAlertId.isEmpty())
+            resolveAlert(m_activeAlertId);
+    });
+    m_completionTimer.setInterval(100);
+    connect(&m_completionTimer, &QTimer::timeout, this,
+            &AppController::onAgentCompletionTick);
+    m_dshProbeTimer.setSingleShot(true);
+    m_dshProbeTimer.setInterval(5000);
+    connect(&m_dshProbeTimer, &QTimer::timeout, this,
+            &AppController::probeDshOnline);
     applyAgentLinkConfig();
 
     // DSH 桥接 link 自检（M4-T57，旧版 schedule_link_refresh_check）：
@@ -1924,10 +1955,21 @@ void AppController::applyAgentLinkConfig() {
     // Agent 联动模块未激活（M4-T38）：监视器不启动（旧版「模块停用时管理器不构造」等价口径）。
     if (!featureactivation::isActive(QStringLiteral("agent_link"))) {
         m_agentMonitor->stop();
+        m_completionTimer.stop();
+        m_dshProbeTimer.stop();
+        m_completionGuard.reset();
         return;
     }
+    m_completionTimer.start();
+    const bool dshWanted = agentlink::agentLinkFlag(m_config.config().agentLink,
+                                                    QStringLiteral("dsh"));
+    if (dshWanted && !m_dshProbeTimer.isActive())
+        m_dshProbeTimer.start();
+    else if (!dshWanted)
+        m_dshProbeTimer.stop();
     const QJsonObject agentLink = m_config.config().agentLink;
     m_agentMonitor->applyConfig(agentLink);
+    warnMissingAgents(agentLink);
     const bool hasWork = agentlink::agentLinkFlag(agentLink, QStringLiteral("dsh"))
                          || agentlink::agentLinkFlag(agentLink, QStringLiteral("claude"))
                          || agentlink::agentLinkFlag(agentLink, QStringLiteral("cursor"))
@@ -1944,6 +1986,45 @@ void AppController::applyAgentLinkConfig() {
     }
 }
 
+void AppController::warnMissingAgents(const QJsonObject &agentLink) {
+    if (m_window == nullptr || !featureactivation::isActive(QStringLiteral("agent_link")))
+        return;
+    const Config &cfg = m_config.config();
+    struct Hint {
+        const char *key;
+        const char *name;
+        const char *marker;
+    };
+    static const Hint hints[] = {
+        {"cursor", "Cursor", ".cursor/projects"},
+        {"opencode", "OpenCode", ".local/share/opencode/opencode.db"},
+    };
+    for (const Hint &hint : hints) {
+        if (!agentlink::agentLinkFlag(agentLink, QLatin1String(hint.key)))
+            continue;
+        if (QFileInfo::exists(QDir(QDir::homePath()).filePath(QLatin1String(hint.marker))))
+            continue;
+        const QString name = QLatin1String(hint.name);
+        const QString text = persona::phraseForMode(
+            m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases,
+            QStringLiteral("agent.missing"),
+            QStringLiteral("已开启 %1 联动监听，但没检测到本机安装 %1——装了它我才能感知到哦").arg(name),
+            {{QStringLiteral("name"), name}}, {}, QLatin1String(hint.key));
+        showBubbleFor(text, 6000);
+        break;
+    }
+    for (const agentlink::CustomAgent &agent : agentlink::customAgents(agentLink)) {
+        const QString path = agent.path.startsWith(QLatin1String("~/"))
+                                 ? QDir::homePath() + agent.path.mid(1)
+                                 : agent.path;
+        if (!QFileInfo::exists(path)) {
+            showBubbleFor(QStringLiteral("已开启 %1 联动监听，但事件文件还没出现——%2 有事件我才能感知到哦")
+                              .arg(agent.name, path), 6000);
+            break;
+        }
+    }
+}
+
 void AppController::applyProactiveScreenConfig(const Config &cfg) {
     if (m_screenWatcher == nullptr)
         return;
@@ -1957,46 +2038,53 @@ void AppController::applyProactiveScreenConfig(const Config &cfg) {
 
 void AppController::onAgentStateChanged(const QString &agentKey, const QString &agentName,
                                         const QString &state, const QString &tool,
-                                        const QString &eventName) {
+                                        const QString &eventName, const QString &owner) {
     if (!featureactivation::isActive(QStringLiteral("agent_link")))
         return;
+    // 旧版 _on_dsh_converged_state：idle 只有来自 turn/end（用户中止）才注入呈现；
+    // AgentStatus{idle} 与上线基线 idle 不进完成闸门，绝不误排完成确认。
+    if (state == QLatin1String("idle") && eventName != QLatin1String("turn/end")
+        && eventName != QLatin1String("success"))
+        return;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    // 原始状态流先入完成确认闸门：busy→闲/成功/Claude Stop 由 800ms 稳定确认出完成文案；
+    // aborted（idle + turn/end）立即撤销待定确认，绝不误报「已完成本轮任务」。
+    m_completionGuard.observeState(agentKey, owner, state, eventName, nowMs);
+    if (m_window != nullptr)
+        m_window->setLinkBusy(m_completionGuard.isBusy(agentKey));
+
     // 事件→状态去重：同态重复投递（密集 PreToolUse 等）不重复弹气泡。
     const QString previous = m_agentLastState.value(agentKey);
     if (previous == state)
         return;
-
     const bool wasBusy = (previous == QLatin1String("thinking")
                           || previous == QLatin1String("working"));
     m_agentLastState.insert(agentKey, state);
     const QString displayName = agentName.trimmed().isEmpty() ? agentKey : agentName;
-    const QString fallbackAgent = displayName;
 
     QString key;
     QString fallback;
     if (state == QLatin1String("thinking")) {
         key = QStringLiteral("thinking");
-        fallback = QStringLiteral("%1 正在思考。").arg(fallbackAgent);
+        fallback = QStringLiteral("%1 正在思考。").arg(displayName);
     } else if (state == QLatin1String("working")) {
         if (wasBusy)
             return;  // 思考→执行/连续工具：不打断，不重复报
         key = QStringLiteral("start");
-        fallback = QStringLiteral("%1 已开始执行任务。").arg(fallbackAgent);
+        fallback = QStringLiteral("%1 已开始执行任务。").arg(displayName);
     } else if (state == QLatin1String("attention")) {
-        key = eventName == QLatin1String("Stop") ? QStringLiteral("done.attention")
-                                                  : QStringLiteral("agent.attention");
-        fallback = eventName == QLatin1String("Stop")
-                       ? QStringLiteral("%1 已停止，请确认当前结果。").arg(fallbackAgent)
-                       : QStringLiteral("%1 需要你确认一下。").arg(fallbackAgent);
+        if (wasBusy)
+            return;  // busy 后 Stop/SubagentStop/审批：交给 800ms 确认，不立即弹
+        key = QStringLiteral("agent.attention");
+        fallback = QStringLiteral("%1 需要你确认一下。").arg(displayName);
     } else if (state == QLatin1String("error")) {
+        if (wasBusy)
+            return;  // busy 后 error 进完成确认/硬失败通道，不立即弹通用错误泡
         key = QStringLiteral("agent.error");
-        fallback = QStringLiteral("%1 运行时出现了错误，请检查一下。").arg(fallbackAgent);
-    } else if (state == QLatin1String("idle")) {
-        if (!wasBusy && previous != QLatin1String("attention"))
-            return;  // 普通待机不弹
-        key = QStringLiteral("done.success");
-        fallback = QStringLiteral("%1 已完成本轮任务。").arg(fallbackAgent);
+        fallback = QStringLiteral("%1 运行时出现了错误，请检查一下。").arg(displayName);
     } else {
-        return;  // sleeping 等不呈现
+        // idle / success / sleeping：完成文案统一由 onAgentCompletionTick 到期后弹出。
+        return;
     }
 
     QHash<QString, QString> values;
@@ -2015,6 +2103,77 @@ void AppController::onAgentStateChanged(const QString &agentKey, const QString &
     qInfo().noquote() << QStringLiteral("Agent 联动：%1 [%2] %3 → %4")
                              .arg(displayName, agentKey, state, text.left(60));
     showBubbleFor(text, qBound(3000, 1500 + text.size() * 150, 9000));
+}
+
+void AppController::onAgentCompletionTick() {
+    const QList<agentlink::CompletionDecision> decisions =
+        m_completionGuard.fire(QDateTime::currentMSecsSinceEpoch());
+    const Config &cfg = m_config.config();
+    for (const auto &decision : decisions) {
+        const QString displayName = decision.agentKey == QLatin1String("dsh")
+                                        ? QStringLiteral("DSH")
+                                        : decision.agentKey;
+        const bool attention = decision.key == QLatin1String("done.attention");
+        const QString fallback = attention
+                                     ? QStringLiteral("%1 那边停了，结果怎么样要主人自己看一眼哦")
+                                           .arg(displayName)
+                                     : QStringLiteral("%1 干完活啦，去看看成果吧～").arg(displayName);
+        QHash<QString, QString> values;
+        values.insert(QStringLiteral("name"), displayName);
+        values.insert(QStringLiteral("agent"), displayName);
+        values.insert(QStringLiteral("agentName"), displayName);
+        const QString text = persona::phraseForMode(
+            m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases, decision.key, fallback,
+            values, {}, decision.agentKey);
+        if (!text.trimmed().isEmpty()) {
+            qInfo().noquote() << QStringLiteral("Agent 联动完成：%1 → %2")
+                                     .arg(decision.agentKey, text.left(60));
+            showBubbleFor(text, 4500);
+        }
+        if (decision.restoreIdle && !m_completionGuard.isBusy(decision.agentKey)
+            && m_window != nullptr)
+            m_window->setLinkBusy(false);
+    }
+}
+
+void AppController::onAgentUserMessage(const QString &agentKey, const QString &, const QString &) {
+    if (!featureactivation::isActive(QStringLiteral("agent_link")))
+        return;
+    // 真人消息 = 对话开始的稳定触发点（旧版 _on_dsh_converged_user_message）：
+    // 立即注入 thinking，与收敛器状态边沿竞态解耦；同态由 m_agentLastState 去重。
+    if (agentKey == QLatin1String("dsh"))
+        onAgentStateChanged(agentKey, QStringLiteral("DSH"), QStringLiteral("thinking"), {}, {}, {});
+}
+
+void AppController::onDshOnlineChanged(bool online) {
+    if (!online) {
+        m_completionGuard.reset();  // DSH 离线：待定完成确认与写者分片一并作废
+        if (m_window != nullptr)
+            m_window->setLinkBusy(false);
+        m_alertQueue.clearByType(QStringLiteral("approval"));
+        m_alertQueue.clearByType(QStringLiteral("question"));
+        m_activeAlertId.clear();
+        if (m_window != nullptr)
+            m_window->setAlertButtons({});
+    }
+}
+
+void AppController::probeDshOnline() {
+    if (m_agentMonitor == nullptr || !featureactivation::isActive(QStringLiteral("agent_link")))
+        return;
+    const QList<int> ports = agentlink::candidatePorts();
+    QPointer<AppController> self = this;
+    QThreadPool::globalInstance()->start([self, ports]() {
+        const bool online = !agentlink::probePorts(ports, 100).isEmpty()
+                            || agentlink::desktopProcessRunning();
+        QMetaObject::invokeMethod(qApp, [self, online]() {
+            if (self == nullptr || self->m_agentMonitor == nullptr)
+                return;
+            self->m_agentMonitor->setDshOnline(online);
+            if (featureactivation::isActive(QStringLiteral("agent_link")))
+                self->m_dshProbeTimer.start(15000);
+        });
+    });
 }
 
 void AppController::onConfigToggled(const QString &key, bool value) {
@@ -2909,8 +3068,71 @@ QByteArray AppController::captureScreenshotPng(QString *error) {
 // ── 识屏（M3c-2）：看看屏幕 / 截图提问 ───────────────────────────────────
 
 void AppController::showBubbleFor(const QString &text, int durationMs) {
-    if (m_window != nullptr)
+    // 旧版 _show_link_bubble：提醒队列非空时其它气泡一律让路，不覆盖常驻提醒。
+    if (m_window != nullptr && !m_alertQueue.hasActive())
         m_window->showBubbleNotice(text, false, durationMs);
+}
+
+void AppController::showAlert(const AlertItem &item) {
+    if (m_window == nullptr)
+        return;
+    if (!m_alertQueue.enqueue(item))
+        return;
+    pumpAlerts();
+}
+
+void AppController::resolveAlert(const QString &id) {
+    if (id.isEmpty())
+        return;
+    const auto removed = m_alertQueue.resolve(id);
+    if (removed.has_value() && m_activeAlertId == id) {
+        m_activeAlertId.clear();
+        m_alertDismissTimer.stop();
+        m_window->setAlertButtons({});
+        pumpAlerts();
+    }
+}
+
+void AppController::resolveInteractionAlerts(const QString &source,
+                                              const QString &sessionId,
+                                              const QString &kindPrefix) {
+    const QString prefix = kindPrefix + source + QLatin1Char(':')
+                           + (sessionId.isEmpty() ? QString() : sessionId + QLatin1Char(':'));
+    for (const QString &id : m_alertQueue.idsByPrefix(prefix))
+        resolveAlert(id);
+}
+
+void AppController::pumpAlerts() {
+    if (m_window == nullptr)
+        return;
+    const auto current = m_alertQueue.current();
+    if (!current.has_value()) {
+        m_activeAlertId.clear();
+        m_alertDismissTimer.stop();
+        m_window->setAlertButtons({});
+        return;
+    }
+    const AlertItem item = *current;
+    m_activeAlertId = item.id;
+    const SpeechBubble *bubble = m_window->bubble();
+    if (!bubble->isVisible() || bubble->text() != item.text
+        || m_window->isBubbleHeld() != item.sticky)
+        m_window->showBubbleNotice(item.text, item.sticky, item.durationMs);
+    m_window->setAlertButtons(item.buttons);
+    if (!item.sticky && item.durationMs > 0)
+        m_alertDismissTimer.start(item.durationMs);
+    else
+        m_alertDismissTimer.stop();
+}
+
+void AppController::onAlertButtonClicked(int index) {
+    if (m_activeAlertId.isEmpty())
+        return;
+    const auto current = m_alertQueue.current();
+    if (!current.has_value() || index < 0 || index >= current->buttons.size())
+        return;
+    if (current->buttons.at(index) == QLatin1String("知道了"))
+        resolveAlert(m_activeAlertId);
 }
 
 QString AppController::characterDisplayName() const {
@@ -3632,7 +3854,12 @@ void AppController::onDshBridgeToggle(bool on) {
             return;
         }
     }
-    showBubbleFor(on ? QStringLiteral("正在安装 DSH 桥接插件…")
+    const Config &cfgPending = m_config.config();
+    showBubbleFor(on ? persona::phraseForMode(
+                            m_personaPicker, cfgPending.dialogueMode, cfgPending.dialoguePhrases,
+                            QStringLiteral("bridge.install.pending"),
+                            QStringLiteral("正在安装 DSH 桥接插件…"),
+                            {{QStringLiteral("name"), QStringLiteral("DSH")}}, {}, QStringLiteral("dsh"))
                      : QStringLiteral("正在卸载 DSH 桥接插件…"), 4000);
     QPointer<AppController> self = this;
     QThreadPool::globalInstance()->start([self, on, pluginDir, home, pnpmBin]() {
@@ -3660,14 +3887,27 @@ void AppController::applyDshBridgeResult(bool enabling, const dshbridge::Result 
         applySettings(next);
         if (m_settings != nullptr)
             m_settings->syncDshBridgeCheck(enabling);
-        showBubbleFor(enabling ? QStringLiteral("DSH 桥接插件已装好，联动开启～")
+        const Config &cfgDone = m_config.config();
+        showBubbleFor(enabling ? persona::phraseForMode(
+                                      m_personaPicker, cfgDone.dialogueMode, cfgDone.dialoguePhrases,
+                                      QStringLiteral("bridge.install.success"),
+                                      QStringLiteral("DSH 桥接插件已装好，联动开启～"),
+                                      {{QStringLiteral("name"), QStringLiteral("DSH")}}, {}, QStringLiteral("dsh"))
                                : QStringLiteral("DSH 桥接插件已卸载"),
                       4000);
     } else {
         qWarning().noquote() << "DSH 桥接插件操作失败：" << result.message;
-        showBubbleFor(QStringLiteral("DSH 桥接插件%1失败：%2")
-                          .arg(enabling ? QStringLiteral("安装") : QStringLiteral("卸载"))
-                          .arg(result.message),
+        const Config &cfgFail = m_config.config();
+        const QString failKey = enabling ? QStringLiteral("bridge.install.failed")
+                                         : QStringLiteral("bridge.uninstall.failed");
+        const QString failFallback = enabling
+                                         ? QStringLiteral("DSH 桥接插件安装失败：%1").arg(result.message)
+                                         : QStringLiteral("DSH 桥接插件卸载未完全成功：%1").arg(result.message);
+        showBubbleFor(persona::phraseForMode(
+                          m_personaPicker, cfgFail.dialogueMode, cfgFail.dialoguePhrases,
+                          failKey, failFallback,
+                          {{QStringLiteral("name"), QStringLiteral("DSH")},
+                           {QStringLiteral("detail"), result.message}}, {}, QStringLiteral("dsh")),
                       6000);
         rollbackDshBridgeConfig(!enabling);
     }
@@ -3686,10 +3926,89 @@ void AppController::rollbackDshBridgeConfig(bool wanted) {
     applySettings(next);
 }
 
-void AppController::onAgentRecordObserved(const QString &source, const QJsonObject &record) {
+void AppController::onAgentRecordObserved(const QString &source, const QJsonObject &record,
+                                          const QString &owner) {
     if (!featureactivation::isActive(QStringLiteral("agent_link")))
         return;
+    const QString event = record.value(QStringLiteral("event")).toString();
+    if (event == QLatin1String("execution/failed") || event == QLatin1String("llm_error")) {
+        m_completionGuard.markFailure(source, owner, QDateTime::currentMSecsSinceEpoch());
+        if (event == QLatin1String("execution/failed") && m_window != nullptr)
+            m_window->playLinkFailAnim();
+    }
     const Config &cfg = m_config.config();
+    const QString agentName = source == QLatin1String("dsh") ? QStringLiteral("DSH") : source;
+    const QString sessionId = record.value(QStringLiteral("sessionId")).toString().trimmed();
+    const QString step = record.value(QStringLiteral("step")).toString().trimmed();
+    const QString tool = record.value(QStringLiteral("tool")).toString().trimmed();
+    const QString label = record.value(QStringLiteral("label")).toString().trimmed();
+    const QString payloadRequestId = record.value(QStringLiteral("payload")).toObject()
+                                         .value(QStringLiteral("requestId")).toString().trimmed();
+
+    // 审批/提问常驻提醒（旧版 _on_cordis_request / _on_approval_request / _on_question_request）：
+    // priority=0 sticky 队列，一次只展示一条；resolved 时按 alert_id 精确撤销并弹下一条。
+    if (event == QLatin1String("cordis/request-run") || event == QLatin1String("approval/request")) {
+        const QString reqId = payloadRequestId.isEmpty() ? step : payloadRequestId;
+        QString key = QStringLiteral("approval.generic");
+        QString fallback = QStringLiteral("%1 有审批等你决定，请到 DSH 界面处理～").arg(agentName);
+        if (!tool.isEmpty() || !label.isEmpty()) {
+            key = QStringLiteral("approval.tool");
+            fallback = QStringLiteral("%1 在请求审批：%2，请到 DSH 界面处理～")
+                           .arg(agentName, label.isEmpty() ? tool : label);
+        }
+        QHash<QString, QString> values;
+        values.insert(QStringLiteral("name"), agentName);
+        values.insert(QStringLiteral("tool"), tool);
+        values.insert(QStringLiteral("label"), label.isEmpty() ? tool : label);
+        const QString text = persona::phraseForMode(
+            m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases, key, fallback, values, {}, source);
+        AlertItem item;
+        item.id = QStringLiteral("approval:") + source + QLatin1Char(':') + sessionId
+                  + QLatin1Char(':') + reqId;
+        item.text = text;
+        item.priority = 0;
+        item.sticky = true;
+        item.alertType = QStringLiteral("approval");
+        showAlert(item);
+    } else if (event == QLatin1String("question/requested")) {
+        const QJsonArray questions = record.value(QStringLiteral("questions")).toArray();
+        QString key = QStringLiteral("question.empty");
+        QString fallback = QStringLiteral("%1 在等你回答一个问题，快去看一下～").arg(agentName);
+        QHash<QString, QString> values;
+        values.insert(QStringLiteral("name"), agentName);
+        values.insert(QStringLiteral("count"), QString::number(questions.size()));
+        if (questions.size() > 1) {
+            key = QStringLiteral("question.many");
+            fallback = QStringLiteral("%1 有 %2 个问题等你回答，快去看一下～")
+                           .arg(agentName).arg(questions.size());
+        } else if (questions.size() == 1) {
+            const QString qText = questions.at(0).toObject()
+                                      .value(QStringLiteral("question")).toString().trimmed();
+            key = QStringLiteral("question.one");
+            fallback = qText.isEmpty()
+                           ? QStringLiteral("%1 在等你回答一个问题，快去看一下～").arg(agentName)
+                           : QStringLiteral("%1 在等你回答一个问题：%2，快去看一下～")
+                                 .arg(agentName, qText);
+            values.insert(QStringLiteral("question"), qText);
+        }
+        const QString text = persona::phraseForMode(
+            m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases, key, fallback, values, {}, source);
+        AlertItem item;
+        item.id = QStringLiteral("question:") + source + QLatin1Char(':') + sessionId
+                  + QLatin1Char(':') + step;
+        item.text = text;
+        item.priority = 0;
+        item.sticky = true;
+        item.alertType = QStringLiteral("question");
+        showAlert(item);
+    } else if (event == QLatin1String("approval/decided")
+               || event == QLatin1String("cordis/request-run-resolved")) {
+        resolveInteractionAlerts(source, sessionId, QStringLiteral("approval:"));
+    } else if (event == QLatin1String("question/resolved")
+               || event == QLatin1String("interaction/resolved")) {
+        resolveInteractionAlerts(source, sessionId, QStringLiteral("question:"));
+        resolveInteractionAlerts(source, sessionId, QStringLiteral("approval:"));
+    }
     std::optional<modelaccess::Alert> alert = m_modelAccessTracker.consumeAndAlert(
         source, record, QDateTime::currentMSecsSinceEpoch(),
         [this, &cfg, &source](int count) -> QString {
@@ -3704,8 +4023,153 @@ void AppController::onAgentRecordObserved(const QString &source, const QJsonObje
                 m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases, key, fallback,
                 {{QStringLiteral("count"), QString::number(count)}}, {}, source);
         });
-    if (alert.has_value())
-        showBubbleFor(alert->text, 15000);
+    if (alert.has_value()) {
+        AlertItem item;
+        item.id = QStringLiteral("model_access:") + source + QLatin1Char(':')
+                  + alert->sessionKey;
+        item.text = alert->text;
+        item.priority = 2;
+        item.sticky = true;
+        item.durationMs = 15000;
+        item.alertType = QStringLiteral("model_access");
+        item.buttons = {QStringLiteral("知道了")};
+        showAlert(item);
+        m_alertDismissTimer.start(15000);
+    }
+
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    // 硬失败三分类（旧版 _on_execution_failed）：failure.retry / failure.tool / failure.generic
+    // + 条件占位符；同 session 限流告警在屏时跳过，避免与 model_access 双份提醒。
+    if (event == QLatin1String("execution/failed")) {
+        const QString errCode = record.value(QStringLiteral("errorCode")).toString().trimmed().toUpper();
+        const QString errMsg = record.value(QStringLiteral("errorMessage")).toString().toLower();
+        const bool rateLimit = errCode == QLatin1String("429")
+                               || errCode == QLatin1String("RATE_LIMIT")
+                               || errCode == QLatin1String("TOO_MANY_REQUESTS")
+                               || errCode == QLatin1String("RESOURCE_EXHAUSTED")
+                               || errMsg.contains(QLatin1String("429"))
+                               || errMsg.contains(QLatin1String("rate limit"));
+        const auto cur = m_alertQueue.current();
+        const bool modelAccessActive = cur.has_value()
+                                       && cur->alertType == QLatin1String("model_access");
+        if (!(rateLimit && modelAccessActive)) {
+            const QString failureType = record.value(QStringLiteral("failureType")).toString().trimmed();
+            const bool exhausted = record.value(QStringLiteral("retryExhausted")).toBool(false)
+                                   || failureType == QLatin1String("model_retry_exhausted");
+            const QString key = exhausted ? QStringLiteral("failure.retry")
+                                          : (failureType == QLatin1String("tool_failed")
+                                                 ? QStringLiteral("failure.tool")
+                                                 : QStringLiteral("failure.generic"));
+            const QString fallback = exhausted
+                                         ? QStringLiteral("%1 本轮运行失败——模型请求多次重试后仍未成功，需要检查或重新运行")
+                                               .arg(agentName)
+                                         : (failureType == QLatin1String("tool_failed")
+                                                ? QStringLiteral("%1 本轮运行失败——工具执行最终失败，需要检查或重新运行")
+                                                      .arg(agentName)
+                                                : QStringLiteral("%1 本轮运行失败，需要检查或重新运行")
+                                                      .arg(agentName));
+            QHash<QString, QString> values;
+            values.insert(QStringLiteral("name"), agentName);
+            for (const char *field : {"failureType", "errorCode", "errorMessage", "retries",
+                                      "sessionName", "projectName", "label"}) {
+                const QString v = record.value(QLatin1String(field)).toString().trimmed();
+                if (!v.isEmpty())
+                    values.insert(QLatin1String(field), v);
+            }
+            if (record.value(QStringLiteral("retryExhausted")).toBool(false))
+                values.insert(QStringLiteral("retryExhausted"), QStringLiteral("true"));
+            const QString text = persona::phraseForMode(
+                m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases, key, fallback, values,
+                {QStringLiteral("failureType"), QStringLiteral("errorCode"),
+                 QStringLiteral("errorMessage"), QStringLiteral("retries"),
+                 QStringLiteral("retryExhausted"), QStringLiteral("sessionName"),
+                 QStringLiteral("projectName"), QStringLiteral("label")}, source);
+            AlertItem item;
+            item.id = QStringLiteral("failure:") + source + QLatin1Char(':') + sessionId;
+            item.text = text;
+            item.priority = 1;
+            item.durationMs = 6000;
+            item.alertType = QStringLiteral("execution/failed");
+            showAlert(item);
+        }
+    } else if (event == QLatin1String("llm_error")) {
+        // AI 服务错误（bad_response_status_code 等 HTTP 404/5xx）：按 session 15s 冷却，
+        // 不合并次数（旧版 _on_llm_error）。
+        if (nowMs - m_llmErrorLastMs.value(sessionId, -15000) >= 15000) {
+            m_llmErrorLastMs.insert(sessionId, nowMs);
+            const QString errCode = record.value(QStringLiteral("errorCode")).toString().trimmed();
+            const QString errMsg = record.value(QStringLiteral("errorMessage")).toString().trimmed();
+            const QString fallback = QStringLiteral("AI 服务错误（%1）：%2")
+                                         .arg(errCode.isEmpty() ? QStringLiteral("UNKNOWN") : errCode,
+                                              errMsg.isEmpty() ? QStringLiteral("AI 服务不可用") : errMsg);
+            QHash<QString, QString> values;
+            values.insert(QStringLiteral("errorCode"), errCode);
+            values.insert(QStringLiteral("errorMessage"), errMsg);
+            values.insert(QStringLiteral("name"), agentName);
+            const QString text = persona::phraseForMode(
+                m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases,
+                QStringLiteral("llm_error.api"), fallback, values,
+                {QStringLiteral("errorCode"), QStringLiteral("errorMessage")}, source);
+            AlertItem item;
+            item.id = QStringLiteral("llm_error:") + source + QLatin1Char(':') + sessionId;
+            item.text = text;
+            item.priority = 2;
+            item.sticky = true;
+            item.alertType = QStringLiteral("llm_error");
+            item.buttons = {QStringLiteral("知道了")};
+            showAlert(item);
+            m_alertDismissTimer.start(15000);
+        }
+    } else if (event == QLatin1String("tool/call") && !tool.isEmpty()) {
+        // 过程汇报气泡（旧版 _on_agent_activity）：白名单工具标签 + 三重限流 + 80 字截断。
+        const QString activityLabel = agentlink::activityToolLabel(tool);
+        if (m_activityThrottle.allow(source, activityLabel, nowMs)) {
+            QHash<QString, QString> values;
+            values.insert(QStringLiteral("name"), agentName);
+            values.insert(QStringLiteral("tool"), tool);
+            values.insert(QStringLiteral("label"), activityLabel);
+            const QString text = agentlink::truncateActivityText(
+                persona::phraseForMode(
+                    m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases,
+                    agentlink::activityPhraseKey(tool),
+                    QStringLiteral("%1 %2…").arg(agentName, activityLabel), values,
+                    {QStringLiteral("callId"), QStringLiteral("step"),
+                     QStringLiteral("sessionName"), QStringLiteral("projectName")}, source),
+                80);
+            showBubbleFor(text, 3000);
+        }
+    }
+
+    // 未知桥接事件冷却提示（旧版 bridge.unknown）：提示桥版本过旧需更新/重装。
+    if (source == QLatin1String("dsh") && !event.isEmpty()) {
+        static const QSet<QString> knownBridgeEvents{
+            QStringLiteral("AgentStatus"), QStringLiteral("turn/start"),
+            QStringLiteral("turn/end"), QStringLiteral("user/message"),
+            QStringLiteral("tool/call"), QStringLiteral("tool/result"),
+            QStringLiteral("step/start"), QStringLiteral("step/end"),
+            QStringLiteral("command/run"), QStringLiteral("command/done"),
+            QStringLiteral("tool-workflow/run-start"), QStringLiteral("tool-workflow/run-end"),
+            QStringLiteral("assistant/message"), QStringLiteral("assistant/chunk"),
+            QStringLiteral("cordis/request-run"), QStringLiteral("cordis/request-run-resolved"),
+            QStringLiteral("approval/asked"), QStringLiteral("approval/request"),
+            QStringLiteral("approval/decided"), QStringLiteral("question/requested"),
+            QStringLiteral("question/resolved"), QStringLiteral("interaction/resolved"),
+            QStringLiteral("agent/request-error"), QStringLiteral("llm/retry"),
+            QStringLiteral("model_access"), QStringLiteral("llm_error"),
+            QStringLiteral("execution/failed"), QStringLiteral("bridge/diagnostic")};
+        if (!knownBridgeEvents.contains(event)
+            && nowMs - m_unknownBridgeLastMs.value(source, -600000) >= 600000) {
+            m_unknownBridgeLastMs.insert(source, nowMs);
+            const QString text = persona::phraseForMode(
+                m_personaPicker, cfg.dialogueMode, cfg.dialoguePhrases,
+                QStringLiteral("bridge.unknown"),
+                QStringLiteral("检测到未知的桥接事件（%1），当前桌宠不认识它——可能是 bridge 版本过旧，请更新或重装 bridge 插件")
+                    .arg(event),
+                {{QStringLiteral("event"), event}, {QStringLiteral("name"), agentName}},
+                {QStringLiteral("event")}, source);
+            showBubbleFor(text, 6000);
+        }
+    }
 }
 
 }  // namespace pet

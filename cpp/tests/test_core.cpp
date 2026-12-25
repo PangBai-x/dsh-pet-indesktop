@@ -49,6 +49,7 @@
 #include "core/PosixHotkeys.h"
 #include "core/PosixSecrets.h"
 #include "core/PetLifecycle.h"
+#include "core/CharacterMigration.h"
 #include "core/MacWindowSpec.h"
 #include "platform/WindowBehavior.h"
 #include "core/AnimationMenu.h"
@@ -372,6 +373,7 @@ private slots:
     void posixPlatformMapping();
     void petLifecycleStartupAndRecovery();
     void macWindowNativeHints();
+    void characterMigrationShenshenToDafeiyu();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1273,7 +1275,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.63"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.64"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8501,6 +8503,49 @@ void TestCore::macWindowNativeHints() {
     macwindow::applyNativeWindowHints(WId(0), true);
     macwindow::applyNativeWindowHints(w.winId(), true);
     QVERIFY(true);
+}
+
+void TestCore::characterMigrationShenshenToDafeiyu() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString chars = QDir(root.path()).filePath(QStringLiteral("characters"));
+    const QString oldDir = QDir(chars).filePath(QStringLiteral("shenshen"));
+    const QString newDir = QDir(chars).filePath(QStringLiteral("dafeiyu"));
+    QVERIFY(QDir().mkpath(QDir(oldDir).filePath(QStringLiteral("videos"))));
+    QVERIFY(QDir().mkpath(QDir(root.path()).filePath(QStringLiteral("sessions1/shenshen"))));
+    auto write = [](const QString &path, const QByteArray &body) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(body);
+        f.close();
+        return true;
+    };
+    QVERIFY(write(QDir(oldDir).filePath(QStringLiteral("character.json")),
+                  "{\"id\":\"shenshen\",\"name\":\"shenshen\"}"));
+    QVERIFY(write(QDir(oldDir).filePath(QStringLiteral("videos/act.webm")), "DATA"));
+    QVERIFY(write(QDir(root.path()).filePath(QStringLiteral("sessions1/shenshen/a.json")),
+                  "{}"));
+
+    pet::charmigration::migrateLegacyCharacterData(root.path());
+    QVERIFY(!QFileInfo::exists(oldDir));
+    QVERIFY(QFileInfo::exists(QDir(newDir).filePath(QStringLiteral("videos/act.webm"))));
+    QVERIFY(QFileInfo::exists(QDir(root.path()).filePath(QStringLiteral("sessions1/dafeiyu/a.json"))));
+    QFile doc(QDir(newDir).filePath(QStringLiteral("character.json")));
+    QVERIFY(doc.open(QIODevice::ReadOnly));
+    const QJsonObject obj = QJsonDocument::fromJson(doc.readAll()).object();
+    QCOMPARE(obj.value(QStringLiteral("id")).toString(), QStringLiteral("dafeiyu"));
+    QCOMPARE(obj.value(QStringLiteral("name")).toString(), QStringLiteral("dafeiyu"));
+    doc.close();
+
+    // 冲突保留新目录：旧目录不覆盖新文件、不删除旧文件
+    QVERIFY(QDir().mkpath(QDir(oldDir).filePath(QStringLiteral("videos"))));
+    QVERIFY(write(QDir(oldDir).filePath(QStringLiteral("videos/act.webm")), "OLD"));
+    pet::charmigration::migrateLegacyCharacterData(root.path());
+    QFile kept(QDir(newDir).filePath(QStringLiteral("videos/act.webm")));
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), QByteArray("DATA"));
+    QVERIFY(QFileInfo::exists(QDir(oldDir).filePath(QStringLiteral("videos/act.webm"))));
 }
 
 QTEST_MAIN(TestCore)

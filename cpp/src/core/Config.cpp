@@ -237,6 +237,7 @@ QJsonObject Config::toJson() const {
     // 表达风格 + Agent 联动（M4-T22，旧版同名顶层键；agent_link 只存清洗后的块）。
     root.insert(QStringLiteral("dialogue_mode"), dialogueMode);
     root.insert(QStringLiteral("dialogue_phrases"), dialoguePhrases);
+    root.insert(QStringLiteral("dialogue_last_scope"), dialogueLastScope);
     root.insert(QStringLiteral("agent_link"), agentLink);
     root.insert(QStringLiteral("feature_activation"), featureActivation);
     root.insert(QStringLiteral("network_info_menu_enabled"), networkInfoMenuEnabled);
@@ -756,6 +757,8 @@ Config Config::fromJson(const QJsonObject &obj) {
         obj.value(QStringLiteral("context_menu_layout")).toObject());
     cfg.menuAppearance =
         MenuAppearance::fromJson(obj.value(QStringLiteral("context_menu_appearance")));
+    cfg.dialogueLastScope =
+            obj.value(QStringLiteral("dialogue_last_scope")).toString(QStringLiteral("global"));
     cfg.dialogueMode =
         persona::cleanMode(obj.value(QStringLiteral("dialogue_mode")).toString());
     cfg.dialoguePhrases =

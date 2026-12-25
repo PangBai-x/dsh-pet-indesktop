@@ -453,7 +453,7 @@ std::optional<DshState> DshStateConverger::currentState() const {
 
 void DshStateConverger::emitEdge(QList<ConvergerOutput> *out,
                                  const std::optional<DshState> &before,
-                                 const QString &source) {
+                                 const QString &source, const QString &owner) {
     const std::optional<DshState> after = fold();
     if (!after.has_value() || (before.has_value() && *after == *before))
         return;
@@ -462,6 +462,7 @@ void DshStateConverger::emitEdge(QList<ConvergerOutput> *out,
     output.from = before.has_value() ? dshStateToString(*before) : QString();
     output.to = dshStateToString(*after);
     output.source = source;
+    output.owner = owner;
     out->append(output);
 }
 
@@ -591,7 +592,7 @@ QList<ConvergerOutput> DshStateConverger::handleRecord(const QJsonObject &record
             scope->state = DshState::Working;
             scope->seq = nextSeq();
         }
-        emitEdge(&out, before);
+        emitEdge(&out, before, {}, key);
         return out;
     }
 
@@ -604,7 +605,7 @@ QList<ConvergerOutput> DshStateConverger::handleRecord(const QJsonObject &record
             scope->state = DshState::Working;
             scope->seq = nextSeq();
         }
-        emitEdge(&out, before);
+        emitEdge(&out, before, {}, key);
         return out;
     }
 
@@ -630,7 +631,7 @@ QList<ConvergerOutput> DshStateConverger::handleRecord(const QJsonObject &record
             }
             return out;
         }
-        emitEdge(&out, before, event);
+        emitEdge(&out, before, event, key);
         return out;
     }
 
@@ -645,7 +646,7 @@ QList<ConvergerOutput> DshStateConverger::handleRecord(const QJsonObject &record
         const std::optional<DshState> after = fold();
         if (after.has_value() && before.has_value() && *after == *before)
             return out;
-        emitEdge(&out, before, event);
+        emitEdge(&out, before, event, key);
         return out;
     }
 
@@ -655,7 +656,7 @@ QList<ConvergerOutput> DshStateConverger::handleRecord(const QJsonObject &record
         scope->approvalSince = m_clock();
         scope->state = *state;
         scope->seq = nextSeq();
-        emitEdge(&out, before, event);
+        emitEdge(&out, before, event, key);
         return out;
     }
 
@@ -665,7 +666,7 @@ QList<ConvergerOutput> DshStateConverger::handleRecord(const QJsonObject &record
         scope->questionSince = m_clock();
         scope->state = *state;
         scope->seq = nextSeq();
-        emitEdge(&out, before, event);
+        emitEdge(&out, before, event, key);
         return out;
     }
 
@@ -675,7 +676,7 @@ QList<ConvergerOutput> DshStateConverger::handleRecord(const QJsonObject &record
 
     scope->state = *state;
     scope->seq = nextSeq();
-    emitEdge(&out, before);
+    emitEdge(&out, before, {}, key);
     return out;
 }
 

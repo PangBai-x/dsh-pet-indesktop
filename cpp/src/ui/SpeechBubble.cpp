@@ -3,6 +3,8 @@
 #include <QCursor>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QFont>
+#include <QList>
 #include <QHideEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -18,6 +20,8 @@ constexpr int kPadY = 8;
 constexpr int kTailHeight = 10;
 constexpr int kRadius = 14;
 constexpr int kMinBubbleWidth = 56;
+constexpr int kButtonRowHeight = 24;
+constexpr int kButtonGap = 6;
 }  // namespace
 
 SpeechBubble::SpeechBubble(QWidget *parent) : QWidget(parent) {
@@ -47,7 +51,31 @@ void SpeechBubble::layoutForText() {
     const int textW = qBound(kMinBubbleWidth - 2 * kPadX, bounds.width(), maxTextWidth);
     const int textH = qMax(fm.height(), bounds.height());
     m_textRect = QRect(kPadX, kPadY, textW, textH);
-    setFixedSize(textW + 2 * kPadX, textH + 2 * kPadY + kTailHeight);
+    m_buttonRects.clear();
+    int contentW = textW;
+    int extraH = 0;
+    if (!m_buttonLabels.isEmpty()) {
+        QFont btnFont = font();
+        btnFont.setPixelSize(12);
+        const QFontMetrics bfm(btnFont);
+        int totalW = kButtonGap * (m_buttonLabels.size() - 1);
+        QList<int> widths;
+        for (const QString &label : m_buttonLabels) {
+            const int w = qMax(48, bfm.horizontalAdvance(label) + 16);
+            widths.append(w);
+            totalW += w;
+        }
+        contentW = qMax(textW, totalW);
+        extraH = 6 + kButtonRowHeight;
+        int x = kPadX + (contentW - totalW) / 2;
+        const int y = kPadY + textH + 6;
+        for (int i = 0; i < widths.size(); ++i) {
+            m_buttonRects.append(QRect(x, y, widths.at(i), kButtonRowHeight));
+            x += widths.at(i) + kButtonGap;
+        }
+    }
+    setFixedSize(contentW + 2 * kPadX,
+                 textH + 2 * kPadY + kTailHeight + extraH);
 }
 
 void SpeechBubble::layoutForImage() {
@@ -57,6 +85,16 @@ void SpeechBubble::layoutForImage() {
     const int imgH = qMax(1, qRound(double(targetW) * m_image.height() / qMax(1, m_image.width())));
     m_imageRect = QRect(kPadX, kPadY, targetW, imgH);
     setFixedSize(targetW + 2 * kPadX, imgH + 2 * kPadY + kTailHeight);
+}
+
+void SpeechBubble::setButtons(const QStringList &labels) {
+    m_buttonLabels = labels;
+    if (!m_text.isEmpty()) {
+        layoutForText();
+        if (isVisible() && !m_anchor.isNull())
+            moveAnchor(m_anchor);
+        update();
+    }
 }
 
 void SpeechBubble::setTextScalePercent(int percent) {
@@ -259,9 +297,31 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
     painter.setPen(QColor(m_preset.foreground));
     painter.setFont(font());
     painter.drawText(m_textRect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignVCenter, m_text);
+    if (!m_buttonRects.isEmpty()) {
+        QFont btnFont = font();
+        btnFont.setPixelSize(12);
+        painter.setFont(btnFont);
+        for (int i = 0; i < m_buttonRects.size(); ++i) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(45, 120, 220, 215));
+            painter.drawRoundedRect(m_buttonRects.at(i), 6, 6);
+            painter.setPen(Qt::white);
+            painter.drawText(m_buttonRects.at(i), Qt::AlignCenter, m_buttonLabels.at(i));
+        }
+    }
 }
 
 void SpeechBubble::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() == Qt::LeftButton) {
+        const QPoint pos = event->position().toPoint();
+        for (int i = 0; i < m_buttonRects.size(); ++i) {
+            if (m_buttonRects.at(i).contains(pos)) {
+                emit buttonClicked(i);
+                event->accept();
+                return;
+            }
+        }
+    }
     // M4-T25：普通气泡左键点击发 clicked（旧版窗口 _on_speech_bubble_clicked 口径：
     // 常驻交互/告警气泡——这里以 holdAutoHide 暂停态等价——点击必须 no-op）。
     if (event->button() == Qt::LeftButton && !m_held &&

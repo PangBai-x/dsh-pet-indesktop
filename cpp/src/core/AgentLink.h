@@ -22,6 +22,8 @@
 #include <QString>
 #include <QTimer>
 
+#include <optional>
+
 #include "core/AgentLinkDshState.h"
 #include "core/AgentLinkMonitors.h"
 
@@ -66,6 +68,9 @@ public:
     /// 按配置（重新）装配监视对象：dsh 开关 + 自定义 Agent 列表。装配时对已存在
     /// 文件从末尾起读（不回放历史）。
     void applyConfig(const QJsonObject &agentLink);
+    /// 设置 DSH 在线态（后台端口探测结果）：离线时拒绝消费桥记录、清空写者状态。
+    void setDshOnline(bool online);
+    bool dshOnline() const { return m_dshOnline; }
     void start();
     void stop();
     bool active() const { return m_active; }
@@ -80,9 +85,15 @@ signals:
     /// eventName = 原始事件名或 DSH 态名（approval/question/success/…，可为空）；
     /// tool = 事件里的工具名（可为空）。
     void stateChanged(const QString &agentKey, const QString &agentName, const QString &state,
-                      const QString &tool, const QString &eventName);
-    /// 统一事件通道原始记录（M4-T60：模型可用性追踪消费）。
-    void recordObserved(const QString &source, const QJsonObject &record);
+                      const QString &tool, const QString &eventName, const QString &owner);
+    /// 统一事件通道原始记录（M4-T60：模型可用性追踪消费；owner=写者文件名）。
+    void recordObserved(const QString &source, const QJsonObject &record,
+                        const QString &owner);
+    /// 真人消息 = 对话开始（旧版 _on_dsh_converged_user_message 的稳定触发点）。
+    void userMessageObserved(const QString &agentKey, const QString &sessionId,
+                             const QString &text);
+    /// DSH 在线态变化（离线时控制器应清理待定完成确认与常驻提醒）。
+    void dshOnlineChanged(bool online);
 
 private:
     struct FileCursor {
@@ -102,12 +113,18 @@ private:
     void scanWatch(Watch &watch);
     void readFile(Watch &watch, const QString &filePath, FileCursor &cursor);
     void handleRecord(const Watch &watch, const QString &owner, const QJsonObject &record);
+    void emitDshOutputs(const QList<ConvergerOutput> &outputs);
+    void maybeProbeDeadWriters();
 
     QString m_dataDir;
     QList<Watch> m_watches;
     QTimer m_timer;
     bool m_active = false;
     bool m_dshEnabled = false;
+    bool m_dshOnline = true;
+    int m_deadProbeTick = 0;
+    int m_deadProbeCursor = 0;
+    std::optional<int> m_probePort;
     DshStateConverger m_converger;
     BuiltinAgentMonitors m_builtins;
 };

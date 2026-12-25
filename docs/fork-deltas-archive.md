@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 333 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 336 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -346,6 +346,9 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T71——Linux/macOS 打包脚本与构建 CI（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T72——单宠生命周期（4.4.162，原差距清单第⑤项） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.162 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T73——macOS 原生窗口行为（4.4.163） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.163 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T74——Agent 完成确认、在线探活与写者存活回收（4.4.164） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.164 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T75——联动动作链与统一提醒队列（4.4.164） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.164 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T76——桥事件模板键全覆盖与设置/浮窗小项（4.4.164） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.164 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2681,6 +2684,29 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`platform/WindowBehavior.h` + `platform/macos/WindowBehavior.cpp` + `win/linux` 空桩**：`prepareToolWindow` 置 `WA_MacAlwaysShowToolWindow`；`applyNativeWindowHints(WId, onTop)` 经 `objc_msgSend` 调 `[NSWindow setLevel:]` / `orderFrontRegardless` / `setHidesOnDeactivate:NO` / `setCollectionBehavior:`，并严格以 `QGuiApplication::platformName()=="cocoa"` 与 `winId!=0` 作双护栏（offscreen/minimal 下绝不碰 ObjC，避免 SIGSEGV）。沿用 `DockIcon.cpp` 的 `dlopen("/usr/lib/libobjc.A.dylib")` + `sel_registerName` 风格，无需 Objective-C++ 编译。
 - **`ui/PetWindow`**：构造 flags 追加 `macwindow::noShadowFlag()` 并 `prepareToolWindow(this)`；`applyConfig` 切换 onTop 与 `showEvent` 原生窗重建后重放 `applyNativeWindowHints`（覆盖直播捕获模式切窗与置顶切换）。
 - **验证**：`test_core.cpp` +1 `macWindowNativeHints`（层级/集合行为位/无阴影标志/offscreen 隔离不崩）；十二套测试 100 passed（core）；macOS 真机窗口层级、失活可见与跨 Spaces 未验收。至此旧版 `pet/platform_mac.py` 全部能力移植完毕，Windows 与三端功能差距清零，仅剩目标机真机验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T74——Agent 完成确认、在线探活与写者存活回收（4.4.164）**。用户口径「继续 / 请继续完成未完成的任务」（按新排查出的 14 项差距 1→2→3 推进）。对齐旧版 `pet/agent_link/__init__.py` 的 `_schedule_done_check`/`_fire_done`/`TurnCompletionTracker`/`_probe_online`/`_maybe_probe_dead_writers`。
+
+- **`core/AgentCompletionGuard.{h,cpp}`**：纯逻辑完成闸门（800ms 稳定确认、5s 冷却、写者分片折叠、回合身份去重 512、按写者 `_errorMarked`/`_alertMarked` 失败闸、aborted 取消确认）；`onAgentStateChanged` 不再用状态字符串边沿直接弹完成泡，Claude `Stop`/`SubagentStop`、DSH `turn/end` 均走 800ms 确认后按 `done.success`/`done.attention` 出文案。
+- **`core/WriterLiveness.{h,cpp}`**：三态 PID 存活（`true`/`false`/`nullopt`，权限拒绝不误撤）、非阻塞回环端口探测（Win Winsock / POSIX socket）、`DeepSeek Harness.exe` 桌面进程旁路；`AgentLinkDshState::ConvergerOutput` 贯通 `owner` 写者归属。
+- **`AgentEventMonitor`**：接 `setDshOnline`（离线拒绝消费桥记录、上线游标落末尾）、每 40 拍低频轮转死写者 PID 探活并 `retireScope`（防 DSH 崩溃后「永远忙」）、真人 `user/message` 输出 `userMessageObserved` 立即注入 thinking；`AppController` 后台 5s/15s 探测 `candidatePorts()` 与桌面进程旁路，`applyAgentLinkConfig` 停用/离线清闸门与联动动画。
+- **验证**：`test_agent_link.cpp` +3（`completionGuardConfirmAndCooldown`/`writerLivenessPidAndProbe`/状态机回归），全量 27 passed；离屏自检 exit 0。**已知限制**：DSH 在线探活与崩溃写者回收在真实多实例 DSH 环境下未人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T75——联动动作链与统一提醒队列（4.4.164）**。对齐旧版 `request_link_anim`/`request_link_idle`、`_link_next_provider`、`pet/window_alerts.py`。
+
+- **`core/AgentLinkAnim.{h,cpp}`**（纯逻辑单测）：主动作「写代码/吃Token」严格交替、每第 3 次插播「轻快记录/漂浮踏步」、语义关键词回退、`_pick_fail_anim` 失败动画挑选。
+- **`ui/PetWindow`**：`setLinkBusy`/`requestLinkAnim`/`requestLinkIdle`/`playLinkFailAnim` + `m_pendingLinkAnim`/`m_linkAnimCurrent`/`m_pendingLinkIdle` 一次性动作不打断、播完轮换续播或回待机；复用 `playAnimationByName` 与 `Mode::Action` 收口；`AppController` 状态/完成/硬失败/离线时驱动。
+- **`core/AlertQueue.{h,cpp}`**（纯逻辑单测）+ **`ui/SpeechBubble` 按钮绘制/命中**：按 `priority` 排序、同 `alert_id` 就地合并、高优先级抢占且被抢占 sticky 可恢复、`resolve` 精确撤销并自动泵下一条、`idsByPrefix`/`clearByType`；`PetWindow::alertButtonClicked`/`bubbleHidden` 转发，`AppController::showAlert`/`resolveAlert`/`pumpAlerts`/`showBubbleFor` 让路。
+- **审批/提问常驻生命周期**：`cordis/request-run`/`approval/request` → `approval.tool`/`approval.generic` priority=0 sticky 常驻；`question/requested` 解析问题数组走 `question.one/many/empty`；`approval/decided`/`question/resolved`/`interaction/resolved` 精确撤销对应 id 并弹下一条；模型告警带「知道了」按钮与 15s 自动收起。
+- **验证**：`test_agent_link.cpp` +2（`linkAnimRotationAndFailPick`/`alertQueuePriorityAndResolve`），全量 26 passed；离屏自检 exit 0。**已知限制**：无焦点气泡按钮点击需真机验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T76——桥事件模板键全覆盖与设置/浮窗小项（4.4.164）**。此前实测 C++ `phraseForMode` 运行路径只命中 28 个预设键中的 8 个；本轮全部接通。
+
+- **`core/AgentActivity.{h,cpp}`**（纯逻辑单测）：过程汇报工具标签白名单、`activity.read/search/edit/run/default` 模板键、三重限流（同 Agent 10s / 同文案 60s / 全局 8s）、80 字截断；`AppController` 消费 `tool/call` 低优先级冒泡。
+- **事件补齐**：`execution/failed` → `failure.retry`/`failure.tool`/`failure.generic` 三分类 + 条件占位符自动隐藏 + 同 session 限流告警去重；`llm_error`（`bad_response_status_code`）→ `llm_error.api` 15s 冷却带按钮；`bridge.unknown` 未知桥事件 600s 冷却提示；`agent.missing` 检测 Cursor/OpenCode 本机 marker 与自定义事件文件；DSH 桥安装/卸载结果走 `bridge.install.pending/success/failed`、`bridge.uninstall.failed` 模板。
+- **设置与浮窗**：`SettingsDialog`「功能」页补「待办提醒」三行（开关/提前分钟/语音播报）；`Config::dialogueLastScope` + `dialogue_last_scope` 令牌层记忆；`TranslatePanel` Esc 关闭；OCR 提取文字「复制全文」不再关窗（按钮文案变「已复制」）。
+- **`core/CharacterMigration.{h,cpp}`**（纯逻辑单测）：启动早期幂等迁移 `characters/shenshen` 与 `sessions*/shenshen` 到 `dafeiyu`、归一化包内 `character.json`/`manifest.json` 的 id/name、冲突保留新目录内容且不删旧冲突文件。
+- **验证**：`test_agent_link` 27 passed、`test_core` 101 passed（含迁移与设置往返）；十二套测试与 deploy 自检全绿。**已知限制**：OCR 结果框仍为模态居中 `QDialog`（旧版为选区旁非模态浮层），已补「复制不关窗」与 Esc 关闭；真实桥告警交互需真机验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

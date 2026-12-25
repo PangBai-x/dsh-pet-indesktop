@@ -302,6 +302,8 @@ struct Config {
     MenuAppearance menuAppearance;
     /// 表达风格（M4-T22，旧版 `dialogue_mode`：legacy / whale_maid / custom）。
     QString dialogueMode = QStringLiteral("legacy");
+    /// 台词分层上次编辑作用域（旧版 dialogue_last_scope，默认 global）。
+    QString dialogueLastScope = QStringLiteral("global");
     /// 自定义台词（M4-T22，旧版 `dialogue_phrases`：统一预设双层 {global, agents}
     /// 或旧扁平 {event: [...]}；见 core/PersonaPhrases.h）。
     QJsonObject dialoguePhrases;

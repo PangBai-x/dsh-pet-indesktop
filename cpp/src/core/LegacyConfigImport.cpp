@@ -208,6 +208,7 @@ QStringList knownKeys() {
         // 表达风格 + Agent 联动（M4-T22，旧版同名顶层键）
         QStringLiteral("dialogue_mode"),
         QStringLiteral("dialogue_phrases"),
+        QStringLiteral("dialogue_last_scope"),
         QStringLiteral("agent_link"),
     };
 }

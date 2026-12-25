@@ -11,6 +11,9 @@
 #include <QTimer>
 #include <QPoint>
 
+#include "core/AgentActivity.h"
+#include "core/AgentCompletionGuard.h"
+#include "core/AlertQueue.h"
 #include "core/Config.h"
 #include "core/DshBridge.h"
 #include "core/DshClient.h"
@@ -206,8 +209,22 @@ private:
     // Agent 联动（M4-T22）：本地事件（DSH 桥 / 自定义 Agent）→ 统一状态 → 气泡（台词模式）。
     void onAgentStateChanged(const QString &agentKey, const QString &agentName,
                              const QString &state, const QString &tool,
-                             const QString &eventName);
+                             const QString &eventName, const QString &owner = {});
+    void onAgentCompletionTick();
+    void onAgentUserMessage(const QString &agentKey, const QString &sessionId,
+                            const QString &text);
+    void onDshOnlineChanged(bool online);
+    void probeDshOnline();
+    /// 统一提醒队列（M4-T75，旧版 window_alerts.show_alert / resolve_alert）。
+    void showAlert(const AlertItem &item);
+    void resolveAlert(const QString &id);
+    void pumpAlerts();
+    void onAlertButtonClicked(int index);
+    void resolveInteractionAlerts(const QString &source, const QString &sessionId,
+                                  const QString &kindPrefix);
     void applyAgentLinkConfig();
+    /// 开启联动但本机缺对应 Agent/事件文件时提示（旧版 _warn_if_agent_absent）。
+    void warnMissingAgents(const QJsonObject &agentLink);
     /// 主动识屏观察器配置回放（M4-T38：模块未激活时只暂停，不启动心跳）。
     void applyProactiveScreenConfig(const Config &cfg);
     /// 更新页状态回推（M4-T41）：把待安装版本/检查中/下载中同步给已打开的设置窗。
@@ -218,7 +235,8 @@ private:
     /// 对话窗输入栏麦克风切换（M4-T55）：录音→STT→转写进输入框（不自动发送）。
     void onChatMicToggle();
     /// Agent 模型访问失败追踪与提醒（M4-T60）。
-    void onAgentRecordObserved(const QString &source, const QJsonObject &record);
+    void onAgentRecordObserved(const QString &source, const QJsonObject &record,
+                               const QString &owner = {});
     /// DSH 桥接插件开关（M4-T57）：授权后后台安装/卸载，结果回 GUI 线程落盘。
     void onDshBridgeToggle(bool on);
     void applyDshBridgeResult(bool enabling, const dshbridge::Result &result);
@@ -253,6 +271,15 @@ private:
     agentlink::AgentEventMonitor *m_agentMonitor = nullptr;  ///< Agent 联动事件监视（M4-T22）
     persona::PhrasePicker m_personaPicker;                   ///< 台词选择器（M4-T22）
     QHash<QString, QString> m_agentLastState;                ///< 各 Agent 上次呈现状态（去重）
+    agentlink::CompletionGuard m_completionGuard;            ///< 完成确认 800ms/5s/身份去重
+    QTimer m_completionTimer;                                 ///< 100ms 完成确认轮询
+    QTimer m_dshProbeTimer;                                   ///< DSH 在线端口探测节拍
+    AlertQueue m_alertQueue;                                  ///< 优先级常驻提醒队列
+    QString m_activeAlertId;                                  ///< 当前展示提醒 id
+    QTimer m_alertDismissTimer;                               ///< 模型告警等自动收起
+    agentlink::ActivityThrottle m_activityThrottle;           ///< 过程汇报三重限流
+    QHash<QString, qint64> m_llmErrorLastMs;                  ///< llm_error 按 session 冷却
+    QHash<QString, qint64> m_unknownBridgeLastMs;             ///< 未知桥事件提醒冷却
     std::function<void(bool, const QString &, const QString &)> m_voiceFallbackDone;
     ReplySpeechReader *m_replyReader = nullptr;
     RawInputHotkeys *m_hotkeys = nullptr;
