@@ -5,6 +5,7 @@
 #include <QObject>
 
 #include <functional>
+#include <memory>
 #include <QImage>
 #include <QPointer>
 #include <QSet>
@@ -61,6 +62,7 @@ class SettingsDialog;
 class NetworkInfoDialog;
 class ScreenAskDialog;
 class TranslateService;
+class WindowHider;
 class Updater;
 namespace agentlink {
 class AgentEventMonitor;
@@ -163,7 +165,10 @@ private:
     void startVisionAsk(const QString &kind);
     // 截图提问框选（M4-T17，对齐旧版 overlay.py + actions.py 的交互层）：
     // 冻结帧 → 框选覆盖层 → 动作条（提取文字/问问肥鱼/复制图像/取消）。
+    // M4-T83：抓屏前先藏自家顶层窗口（旧版 WindowHider），等一帧再抓；收口时逐位还原。
     void startScreenshotSelection();
+    void showSelectionOverlay();
+    void restoreCaptureWindows();
     void onSelectionAction(SelectionOverlay::Action action, const QRect &selection);
     TranslatePanel *ensureOcrPanel();
     TranslatePanel *ensureTranslatePanel();
@@ -368,6 +373,8 @@ private:
     bool m_fsHiddenApplied = false;
     // 截图提问框选（M4-T17）：覆盖层与冻结帧（QPointer 随 WA_DeleteOnClose 失效）。
     QPointer<SelectionOverlay> m_selectionOverlay;
+    /// M4-T83：本轮采集藏起来的窗口账本；非空 = 正在采集（含等帧），不重复隐藏、不叠第二层覆盖层。
+    std::unique_ptr<WindowHider> m_captureHider;
     QImage m_overlayFrame;
     bool m_overlayOcrPending = false;  ///< 框选「提取文字」的本地 OCR 回传路由
     // 截图翻译（M4-T20）：翻译服务 + 结果面板 + OCR 回传路由 + 缓存原文（重翻用）

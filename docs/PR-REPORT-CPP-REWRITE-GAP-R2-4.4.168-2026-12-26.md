@@ -362,6 +362,10 @@ pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 
 的原生进程偶发不回收（msys 等待假象，今天第一次跑十二套时该套就返回过异常码 127），不是产品问题；它留下的
 两个僵尸进程对象占着旧的 `pet_cpp_weather_tests.exe`，已改名让链接器写新文件后删除。
 
+> **更正（M4-T83，2026-12-26）**：上面这段结论**不成立**。当时启动器没有取到真实退出码，把「很快返回」当成了
+> 「正常退出」。进程是真的留在退出阶段（僵尸）或以 `0xC0000409` / `0xC000041D` 结束，而且和 Git Bash 的
+> `timeout` 无关。根因、对照实验与修复见第八节 8.4 与 M4-T84。
+
 **自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台）：
 
 ```
@@ -370,4 +374,117 @@ pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 
 ```
 
 **未能自动验证的**：朝右时含文字动画的真实观感（offscreen 只能断言 `frameMirrored()` 的判定）。
+**未打包、未发 Release**。
+---
+
+## 八、第二轮追加 · M4-T83（4.4.171）· 关于页作者账号 + 框选前隐藏自家窗口
+
+> **基线**：`1c902fa1`（M4-T82，4.4.170）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：实现 3（新增两对源文件 + 接线 1）、测试 1、文档 6；另更正 7.4 关于天气套件「卡住」的结论
+
+### 8.1 核心特性
+
+**解决什么**：审计 B1 / B3 两项。①「更新与关于」页只有「GitHub 项目页」一个按钮，旧版 `settings_about.build_author_section`
+的作者账号分区没搬；②截图提问的冻结帧会把桌宠自己拍进去（对话窗 / 设置页开着时也一样），旧版抓屏前用 `WindowHider`
+把自家窗口先藏掉。
+
+**用户看到的变化**：「更新与关于」页底部多一张「作者账号」卡片——BiliBili @367752855（账号可点，另有「打开主页」）、
+抖音 @64694387318（纯文本）、GitHub @PangBai-x、GitHub（原作者）@MerZlin；每行都能一键复制账号。截图提问时桌宠、
+对话窗、设置页先从屏幕上消失，框选出结果后立刻回来；取消框选也回来。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 作者账号分区 | `core/AuthorAccounts` 一张表驱动；有主页 = 可点外链 +「打开主页」，抖音不做链接 |
+| 2 | 搜索可达 | 账号标签 / 按钮 objectName 带行号；搜「PangBai」命中账号标签 + 两个按钮并翻到该页 |
+| 3 | 抓屏前隐藏自家窗口 | `core/WindowHider` 账本（窗口，藏之前是否前台）；只藏原本可见的，只还原自己藏过的 |
+| 4 | 四条收口路径 | 取消 / 抓屏失败 / 选区裁完 / 覆盖层被销毁都还原；采集中重复触发提示「上一轮截图还没收口」 |
+
+**红线 / 不变量**：作者分区不是设置行——没有配置键、不参与重置写回、不写配置；用户手动藏起来的桌宠不因一次截图被唤出
+（隐藏账本逐位对称）；识别 / 提问 / 翻译的后续流程不变。
+
+### 8.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/core/AuthorAccounts.h/.cpp` | 新增 48 行 | `pet::authors`：`Account`（平台 / 账号 / 主页 / 备注）、`accounts()` 四行、`platformLabel()` |
+| `cpp/src/core/WindowHider.h/.cpp` | 新增 105 行 | `kCaptureSettleMs`、`visibleTopLevelWindows()`、`WindowHider::hideAll / restoreAll / hiddenCount` |
+| `cpp/src/ui/SettingsDialog.cpp` | +69 / −1 | `buildAuthorRow()`；「更新与关于」页第三张卡片「作者账号」 |
+| `cpp/src/app/AppController.h/.cpp` | +42 / −0 | `startScreenshotSelection` 拆三步（藏 → 等 → 抓）；`showSelectionOverlay` / `restoreCaptureWindows`；账本成员 `m_captureHider` |
+| `cpp/src/main.cpp` | +25 / −0 | `--self-test` 增 2 条（账号表四行与抖音不做链接 / 藏 1 还 1） |
+| `cpp/tests/test_core.cpp` | +158 / −1 | 新增 `authorAccountsAndAboutSection`、`windowHiderHidesAndRestoresOwnOnly`；版本断言 `0.15.71` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +5 / −1、+1 / −1 | 源列表加两对源文件；`0.15.70 → 0.15.71`、`4.4.170 → 4.4.171` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T83 段）、`docs/fork-deltas.md`、本报告
+（第八节 + 7.4 更正）、`docs/INDEX.md`。
+
+### 8.3 性能分析
+
+**方法**：窗口藏 / 还是顶层级 Qt 操作，按窗口数线性；框选延迟由一个固定常量决定。路径上没有循环、IO 或分配热点，
+未另做微基准。
+
+| 指标 | 实测 / 归属 |
+|---|---|
+| 框选启动 | **固定 +60 ms**（`kCaptureSettleMs`，给合成器一帧收走刚藏掉的窗口）；此前抓屏前不等待 |
+| `visibleTopLevelWindows()` | 遍历 `QApplication::topLevelWidgets()`（通常 1–3 个），每次框选一次 |
+| `hideAll()` / `restoreAll()` | 每个可见顶层窗口一次 `hide()` / `show()`，每轮截图各一次 |
+| 作者账号卡片 | 4 个标签 + 7 个按钮，打开设置页时构建一次；复制按钮一个 1.8 s 单发定时器 |
+
+逐条回答：
+
+- **稳态开销**：无新增常驻计时器 / 线程；不截图、不开设置页时零开销。
+- **新增路径成本与触发频率**：每次截图提问 +60 ms；设置页构造多 4 行控件。
+- **系统调用 / 网络 / 磁盘 / 线程**：无。
+- **内存**：账号表 4 个 `Account`；隐藏账本只在截图期间存在，收口即释放。
+
+### 8.4 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器；本轮先取进程 Handle，**首次拿到真实退出码**）：
+
+```
+pet_cpp_tests            exit=0          Totals: 117 passed, 0 failed, 1 skipped, 0 blacklisted, 25563ms
+pet_cpp_voice_tests      exit=0          Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1996ms
+pet_cpp_m3b_tests        exit=0          Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 862ms
+pet_cpp_m3b2_tests       exit=0          Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4914ms
+pet_cpp_m3c1_tests       exit=0          Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1989ms
+pet_cpp_m3c2_tests       exit=0          Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 7116ms
+pet_cpp_weather_tests    exit=0xC000041D Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 158ms
+pet_cpp_todo_tests       exit=0          Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 8ms
+pet_cpp_proactive_tests  exit=0          Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 114ms
+pet_cpp_agent_link_tests exit=0          Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 129ms
+pet_cpp_hdr_tests        exit=0          Totals: 9 passed, 0 failed, 0 blacklisted, 0 blacklisted, 6ms
+pet_cpp_uninstall_tests  exit=0          Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 73ms
+```
+
+十二套合计 264 passed / 0 failed / 3 skipped。两个新用例到绿之前的几处「红」：`findChild<QRegularExpression>` 与
+`QAnyStringView` 重载二义（测试写法）、按旧文案断言「匹配」而状态栏实际是「找到 3 项 · 第 1/3 项」（测试写法），
+以及第一版账号标签四行同名导致搜索只收进第一行——这一条是**实现缺陷**，改成行号后缀。
+
+**天气套件进程退出异常**（用例全绿，退出码却不是 0；**既有问题，与本笔改动无关，M4-T84 修**）：
+
+- 分组对照（同一二进制，用 QtTest「只跑指定用例」参数）：只跑 `settingsDialogWeatherRows`（套件里唯一建设置页的用例）
+  再立刻退出，16 次里 9 次 `0xC0000409`、3 次卡死不散、4 次带 1–2 条 `QMutex: destroying locked mutex` 警告后退出；
+  只跑 `serviceFetchSuccess`（天气服务 + 线程池）20/20 干净——**天气服务是清白的**，此前把它当嫌疑是错的。
+- 时间窗：把 `QTEST_MAIN` 展开成手写 `main`，在 `qExec` 返回后立刻退出 → 16 次里至少 5 次卡死（其余为崩溃或带警告退出）；睡 5 ms → 6 次卡死；
+  睡 50 / 500 / 1500 ms → 各 16/16 干净退出、零警告；等全局线程池 `waitForDone()` 不解决问题。
+- `qExec` 返回那一刻进程里还有 8 条线程：主线程、4 条 Windows 线程池工作线程、1 条 UCRT 线程（`std::thread` 起的）、
+  1 条 Qt 线程、1 条 Winsock 线程。
+- 追到源头：`ui/PacksPanel.cpp` 在**构造函数里起分离 `std::thread`** 拉在线角色包清单（真实网络请求，单源超时 20 s），
+  析构只置存活标志、不收线程。测试一建设置页它就在途，进程一退出就被硬杀在半路——产品里「打开设置页后清单还在拉
+  时退出桌宠」是同一个隐患。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：
+
+```
+[self-test] PASS 作者账号表：机主三行 + 原作者一行，抖音不做链接
+[self-test] PASS 抓屏前只藏可见窗口，事后只还原自己藏过的（藏 1 还 1）
+[self-test] OK
+```
+
+109 条 PASS / 0 FAIL。
+
+**未能自动验证的**：作者账号卡片的外观、链接点击（会打开外部浏览器）、真机上「框选时桌宠消失、选完回来」的观感——
+offscreen 只能断言账本与对象关系。
+
 **未打包、未发 Release**。

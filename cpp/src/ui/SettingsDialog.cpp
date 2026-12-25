@@ -16,6 +16,7 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QFrame>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -73,6 +74,7 @@
 #include "ui/PacksPanel.h"
 #include "core/ProactiveScreen.h"
 #include "core/ClientVersion.h"
+#include "core/AuthorAccounts.h"
 #include "platform/ForegroundWindow.h"
 
 namespace pet {
@@ -203,6 +205,61 @@ private:
 /// layout，这里不能再预设 QVBoxLayout，否则表单布局安装失败、控件全部失控）。
 QWidget *formHost(QWidget *parent) {
     return new QWidget(parent);
+}
+
+/// 作者账号行（M4-T83，旧版 settings_about.AuthorRow）：平台名小字 + 账号（有主页 =
+/// 可点的外链；抖音这类不做链接的是纯文本）+ 复制；有主页的再给一个「打开主页」。
+/// 刻意不是设置行——没有配置键、不参与重置写回；平台名挂 `settingHint`，账号 / 按钮的
+/// objectName 带行号——搜索索引按 objectName 去重，四行同名只会收进第一行。
+QWidget *buildAuthorRow(const authors::Account &account, int index, QWidget *parent) {
+    auto *row = new QWidget(parent);
+    row->setObjectName(QStringLiteral("authorRow_%1").arg(index));
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(4, 2, 4, 2);
+    layout->setSpacing(10);
+
+    auto *platform = new QLabel(authors::platformLabel(account), row);
+    platform->setObjectName(QStringLiteral("settingHint"));
+    platform->setWordWrap(true);
+    auto *handle = new QLabel(row);
+    handle->setObjectName(QStringLiteral("authorHandle_%1").arg(index));
+    if (account.url.isEmpty()) {
+        handle->setText(account.handle);
+    } else {
+        handle->setTextFormat(Qt::RichText);
+        handle->setText(QStringLiteral("<a href=\"%1\">%2</a>")
+                            .arg(account.url.toString(), account.handle));
+        handle->setOpenExternalLinks(true);
+    }
+    handle->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+    handle->setWordWrap(true);
+    auto *text = new QVBoxLayout;
+    text->setContentsMargins(0, 0, 0, 0);
+    text->setSpacing(2);
+    text->addWidget(platform);
+    text->addWidget(handle);
+    layout->addLayout(text, 1);
+
+    auto *copy = new QPushButton(QStringLiteral("复制"), row);
+    copy->setObjectName(QStringLiteral("authorCopy_%1").arg(index));
+    copy->setToolTip(QStringLiteral("复制 %1 账号 %2").arg(account.platform, account.handle));
+    copy->setCursor(Qt::PointingHandCursor);
+    QObject::connect(copy, &QPushButton::clicked, copy, [copy, handleText = account.handle]() {
+        QApplication::clipboard()->setText(handleText);
+        copy->setText(QStringLiteral("已复制"));  // 1.8s 后复原（复制全文同一口径）
+        QTimer::singleShot(1800, copy, [copy]() { copy->setText(QStringLiteral("复制")); });
+    });
+    layout->addWidget(copy);
+    if (!account.url.isEmpty()) {
+        auto *open = new QPushButton(QStringLiteral("打开主页"), row);
+        open->setObjectName(QStringLiteral("authorOpen_%1").arg(index));
+        open->setToolTip(QStringLiteral("打开 %1 主页 %2").arg(account.platform, account.handle));
+        open->setCursor(Qt::PointingHandCursor);
+        QObject::connect(open, &QPushButton::clicked, open,
+                         [url = account.url]() { QDesktopServices::openUrl(url); });
+        layout->addWidget(open);
+    }
+    return row;
 }
 
 }  // namespace
@@ -2343,10 +2400,21 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/PangBai-x/dsh-pet-indesktop")));
         });
         aboutForm->addRow(githubBtn);
+
+        // 作者账号（M4-T83，旧版 settings_about.build_author_section）：挂在「更新」页底部的
+        // 只读分区——不写配置、不参与重置写回。
+        auto *authorHost = new QWidget(this);
+        auto *authorLayout = new QVBoxLayout(authorHost);
+        authorLayout->setContentsMargins(0, 0, 0, 0);
+        authorLayout->setSpacing(6);
+        int authorIndex = 0;
+        for (const authors::Account &account : authors::accounts())
+            authorLayout->addWidget(buildAuthorRow(account, authorIndex++, authorHost));
         m_pages->addWidget(makePage(
             QStringLiteral("更新与关于"),
             {makeCard(QStringLiteral("在线更新"), updateHost),
-             makeCard(QStringLiteral("关于鲸鱼娘 C++ 桌宠"), aboutHost)}));
+             makeCard(QStringLiteral("关于鲸鱼娘 C++ 桌宠"), aboutHost),
+             makeCard(QStringLiteral("作者账号"), authorHost)}));
     }
 
     // ════ 角色与素材：已安装角色包 + 在线清单分件下载安装（M4-T46）════

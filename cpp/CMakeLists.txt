@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.70
+    VERSION 0.15.71
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -330,6 +330,10 @@ add_library(pet_cpp_core STATIC
     src/core/LiveRelay.h
     src/core/Updater.cpp
     src/core/Updater.h
+    src/core/WindowHider.cpp
+    src/core/WindowHider.h
+    src/core/AuthorAccounts.cpp
+    src/core/AuthorAccounts.h
     src/core/UninstallCleanup.cpp
     src/core/UninstallCleanup.h
     src/core/ChatSessionPins.cpp

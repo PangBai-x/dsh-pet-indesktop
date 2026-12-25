@@ -64,6 +64,7 @@
 #include "core/SpeechText.h"
 #include "core/PackInstall.h"
 #include "core/Updater.h"
+#include "core/WindowHider.h"
 #include "core/Weather.h"
 #include "core/WeatherService.h"
 #include "core/VoiceChannel.h"
@@ -3487,9 +3488,30 @@ void AppController::startVisionAsk(const QString &kind) {
 }
 
 void AppController::startScreenshotSelection() {
+    if (m_captureHider != nullptr) {
+        // 已在采集中（含等帧那 60ms）：不重复隐藏、不叠第二层覆盖层。
+        showBubbleFor(QStringLiteral("上一轮截图还没收口，稍等一下"), 2500);
+        return;
+    }
+    // M4-T83（旧版 screen_capture WindowHider）：抓屏前让自家顶层窗口（桌宠 / 对话窗 /
+    // 设置页……）从屏幕上消失，冻结帧里不拍到自家的脸；只还原自己藏过的——用户手动藏
+    // 起来的桌宠不因一次截图被唤出。头顶气泡是「藏了就算收起」的一次性窗口：先收掉、
+    // 不进账本，否则还原时会冒出一条早已过期的旧气泡。
+    if (m_window != nullptr && m_window->bubble() != nullptr)
+        m_window->bubble()->dismiss();
+    m_captureHider = std::make_unique<WindowHider>(visibleTopLevelWindows());
+    m_captureHider->hideAll();
+    // 给合成器一帧时间收走刚藏掉的窗口再抓屏（旧版 settle_before_grab：等不到也不算失败，照常抓）。
+    QTimer::singleShot(kCaptureSettleMs, this, [this]() { showSelectionOverlay(); });
+}
+
+void AppController::showSelectionOverlay() {
+    if (m_captureHider == nullptr)
+        return;  // 本轮已经收口
     QString error;
     const QImage frame = capturePrimaryScreen(&error);
     if (frame.isNull()) {
+        restoreCaptureWindows();
         showBubbleFor(QStringLiteral("看不清啊…%1")
                           .arg(pet::ocr::truncateForBubble(error, 60)),
                       5000);
@@ -3509,11 +3531,22 @@ void AppController::startScreenshotSelection() {
     connect(overlay, &SelectionOverlay::cancelled, this, [this](const QString &reason) {
         qInfo().noquote() << QStringLiteral("截图提问：框选取消（%1）").arg(reason);
         m_overlayFrame = QImage();
+        restoreCaptureWindows();
     });
+    // 覆盖层被 Qt 直接销毁（异常退出 / 被系统回收）时没有 Esc / Enter 信号可等——
+    // 不接这一手，窗口就永远留在隐藏态、桌宠凭空消失。
+    connect(overlay, &QObject::destroyed, this, [this]() { restoreCaptureWindows(); });
     overlay->show();
     overlay->raise();
     overlay->activateWindow();
     overlay->setFocus();
+}
+
+void AppController::restoreCaptureWindows() {
+    if (m_captureHider == nullptr)
+        return;
+    m_captureHider->restoreAll();
+    m_captureHider.reset();
 }
 
 void AppController::onSelectionAction(SelectionOverlay::Action action,
@@ -3534,6 +3567,8 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
     }
     const QImage crop = m_overlayFrame.copy(phys);
     m_overlayFrame = QImage();
+    // 选区已拿到：先把自家窗口还回来，不等覆盖层关闭 / OCR 出结果。
+    restoreCaptureWindows();
     // 平移翻译定位：选区逻辑坐标 + 覆盖层窗口原点 = 全局屏幕坐标。
     QRect globalSelection = selection;
     if (m_selectionOverlay != nullptr)

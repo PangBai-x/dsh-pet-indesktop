@@ -13,10 +13,12 @@
 #include <QLockFile>
 #include <QPoint>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QtEndian>
 
 #include "app/AppController.h"
 #include "core/AudioClip.h"
+#include "core/AuthorAccounts.h"
 #include "core/BubbleText.h"
 #include "core/CharacterLibrary.h"
 #include "core/ChatLink.h"
@@ -43,6 +45,7 @@
 #include "core/ReplySpeechReader.h"
 #include "core/SpeechText.h"
 #include "core/UninstallCleanup.h"
+#include "core/WindowHider.h"
 #include "core/VoiceChannel.h"
 #include "core/VoiceInput.h"
 #include "core/VoicePlayer.h"
@@ -219,6 +222,28 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
         link.speechSentenceFinished(QStringLiteral("最后一句。"));
         check(stillBound && !link.bound() && unlocks == 1,
               QStringLiteral("语音绑定气泡：最后一句念完才收、解锁点击"));
+    }
+
+    // ---- M4-T83：作者账号表 + 抓屏前隐藏自家窗口（旧版 WindowHider）----
+    {
+        const QList<pet::authors::Account> accounts = pet::authors::accounts();
+        check(accounts.size() == 4
+                  && accounts.first().url == QUrl(QStringLiteral("https://space.bilibili.com/367752855"))
+                  && accounts.at(1).url.isEmpty()
+                  && pet::authors::platformLabel(accounts.last()) == QStringLiteral("GitHub（原作者）"),
+              QStringLiteral("作者账号表：机主三行 + 原作者一行，抖音不做链接"));
+        QWidget shown;
+        QWidget userHidden;
+        shown.show();
+        userHidden.hide();
+        pet::WindowHider hider({&shown, &userHidden});
+        const int hid = hider.hideAll();
+        const bool bothGone = !shown.isVisible();
+        const int restored = hider.restoreAll();
+        check(hid == 1 && bothGone && restored == 1 && shown.isVisible()
+                  && !userHidden.isVisible(),
+              QStringLiteral("抓屏前只藏可见窗口，事后只还原自己藏过的（藏 %1 还 %2）")
+                  .arg(hid).arg(restored));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

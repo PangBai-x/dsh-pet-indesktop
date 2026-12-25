@@ -35,6 +35,7 @@
 #include <QStandardPaths>
 #include <QPainter>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QSignalSpy>
 #include <QThreadPool>
 #include <QTcpServer>
@@ -58,11 +59,16 @@
 #include "core/MacWindowSpec.h"
 #include "platform/WindowBehavior.h"
 #include "core/AnimationMenu.h"
+#include <QTimer>
+#include <QUrl>
+#include <QWidget>
 #include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
 #include "core/CharacterPack.h"
+#include "core/AuthorAccounts.h"
 #include "core/CharacterAlias.h"
 #include "core/ChatLink.h"
+#include "core/WindowHider.h"
 #include "core/ChatSessionPins.h"
 #include "core/PackRegistry.h"
 #include "core/PackZip.h"
@@ -286,6 +292,8 @@ private slots:
     void petWindowClickLockedWhileSpeechBound();
     void characterLibraryPoolsUnknownFoldersAndNoMirror();
     void petWindowSkipsMirrorForTextClips();
+    void authorAccountsAndAboutSection();
+    void windowHiderHidesAndRestoresOwnOnly();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -1209,6 +1217,154 @@ void TestCore::petWindowSkipsMirrorForTextClips() {
     QVERIFY(window.frameMirrored());
 }
 
+void TestCore::authorAccountsAndAboutSection() {
+    using namespace pet;
+    // 表口径（旧版 settings_about.AUTHOR_ACCOUNTS）：机主三行 + 上游原作者一行；抖音不做链接
+    const QList<authors::Account> rows = authors::accounts();
+    QCOMPARE(rows.size(), 4);
+    QCOMPARE(rows.at(0).platform, QStringLiteral("BiliBili"));
+    QCOMPARE(rows.at(0).handle, QStringLiteral("@367752855"));
+    QCOMPARE(rows.at(0).url, QUrl(QStringLiteral("https://space.bilibili.com/367752855")));
+    QVERIFY(rows.at(0).note.isEmpty());
+    QCOMPARE(rows.at(1).platform, QStringLiteral("抖音"));
+    QCOMPARE(rows.at(1).handle, QStringLiteral("@64694387318"));
+    QVERIFY(rows.at(1).url.isEmpty());
+    QCOMPARE(rows.at(2).platform, QStringLiteral("GitHub"));
+    QCOMPARE(rows.at(2).handle, QStringLiteral("@PangBai-x"));
+    QCOMPARE(rows.at(2).url, QUrl(QStringLiteral("https://github.com/PangBai-x")));
+    QCOMPARE(rows.at(3).platform, QStringLiteral("GitHub"));
+    QCOMPARE(rows.at(3).handle, QStringLiteral("@MerZlin"));
+    QCOMPARE(rows.at(3).note, QStringLiteral("原作者"));
+    QCOMPARE(authors::platformLabel(rows.at(3)), QStringLiteral("GitHub（原作者）"));
+    QCOMPARE(authors::platformLabel(rows.at(0)), QStringLiteral("BiliBili"));
+
+    // 「更新与关于」页底部挂「作者账号」分区：只读、不写配置；有链接的行账号可点 +
+    // 外链按钮，抖音行纯文本只有复制；搜「PangBai」能定位到这一行。
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                               assets, pet::Config::defaults());
+    bool hasSection = false;
+    for (QLabel *title : dialog.findChildren<QLabel *>(QStringLiteral("settingsSectionTitle")))
+        hasSection = hasSection || title->text() == QStringLiteral("作者账号");
+    QVERIFY2(hasSection, "关于页缺少「作者账号」分区标题");
+    const QList<QWidget *> dialogRows =
+        dialog.findChildren<QWidget *>(QRegularExpression(QStringLiteral("^authorRow_[0-9]+$")));
+    QCOMPARE(dialogRows.size(), 4);
+    int linked = 0;
+    int copyButtons = 0;
+    int openButtons = 0;
+    int pangbaiIndex = -1;
+    QWidget *pangbaiRow = nullptr;
+    int seen[4] = {0, 0, 0, 0};
+    for (QWidget *row : dialogRows) {
+        auto *platform = row->findChild<QLabel *>(QStringLiteral("settingHint"));
+        QVERIFY(platform != nullptr);
+        // 行号后缀保证每行的 objectName 唯一：搜索索引按 objectName 去重，四行都要收得到
+        const int index = row->objectName().mid(QStringLiteral("authorRow_").size()).toInt();
+        QVERIFY(index >= 0 && index < 4);
+        QCOMPARE(seen[index]++, 0);
+        auto *handle = row->findChild<QLabel *>(QStringLiteral("authorHandle_%1").arg(index));
+        QVERIFY(handle != nullptr);
+        const bool isDouyin = platform->text() == QStringLiteral("抖音");
+        if (isDouyin) {
+            QVERIFY(!handle->openExternalLinks());
+            QCOMPARE(handle->text(), QStringLiteral("@64694387318"));
+        } else {
+            QVERIFY(handle->openExternalLinks());
+            QVERIFY(handle->text().contains(QStringLiteral("<a href=\"https://")));
+            ++linked;
+        }
+        const QList<QPushButton *> buttons = row->findChildren<QPushButton *>();
+        QCOMPARE(buttons.size(), isDouyin ? 1 : 2);
+        QCOMPARE(buttons.first(), row->findChild<QPushButton *>(QStringLiteral("authorCopy_%1").arg(index)));
+        ++copyButtons;
+        openButtons += isDouyin ? 0 : 1;
+        for (QPushButton *button : buttons)
+            QVERIFY(!button->toolTip().isEmpty());
+        if (handle->text().contains(QStringLiteral("PangBai-x"))) {
+            pangbaiIndex = index;
+            pangbaiRow = row;
+        }
+    }
+    QCOMPARE(linked, 3);
+    QCOMPARE(copyButtons, 4);
+    QCOMPARE(openButtons, 3);
+    QVERIFY(pangbaiIndex >= 0);
+
+    // 复制按钮：账号进剪贴板，按钮短暂变「已复制」再复原
+    auto *copy = pangbaiRow->findChild<QPushButton *>(QStringLiteral("authorCopy_%1").arg(pangbaiIndex));
+    QVERIFY(copy != nullptr);
+    QTest::mouseClick(copy, Qt::LeftButton, Qt::NoModifier, copy->rect().center());
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("@PangBai-x"));
+    QVERIFY2(copy->text() == QStringLiteral("已复制"), "复制后按钮应短暂提示已复制");
+    QTRY_COMPARE(copy->text(), QStringLiteral("复制"));
+
+    // 搜索：账号名命中这一行（行内的账号标签 / 按钮提示带账号），并翻到「更新与关于」页
+    auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("settingsSearch"));
+    auto *pages = dialog.findChild<QStackedWidget *>();
+    QVERIFY(search != nullptr);
+    QVERIFY(pages != nullptr);
+    search->setText(QStringLiteral("PangBai"));
+    const QLabel *status = dialog.findChild<QLabel *>(QStringLiteral("searchStatus"));
+    QVERIFY(status != nullptr);
+    // 命中三项：账号标签 + 复制 + 打开主页（行里的账号名 / 按钮提示都带账号）
+    QVERIFY2(status->text().startsWith(QStringLiteral("找到 3 项")), qPrintable(status->text()));
+    bool highlighted = pangbaiRow->property("searchMatch").toBool();
+    if (!highlighted) {
+        for (QWidget *child : pangbaiRow->findChildren<QWidget *>())
+            highlighted = highlighted || child->property("searchMatch").toBool();
+    }
+    QVERIFY2(highlighted, "搜索命中应落在这一行的控件上");
+    QWidget *page = pangbaiRow;
+    while (page != nullptr && page->parentWidget() != pages)
+        page = page->parentWidget();
+    QVERIFY(page != nullptr);
+    QCOMPARE(pages->currentWidget(), page);
+    // 搜平台名「原作者」同样能到（平台小字算进卡片文本）；清掉搜索高亮与剪贴板，不给后面留状态
+    search->setText(QStringLiteral("原作者"));
+    QVERIFY2(status->text().startsWith(QStringLiteral("找到")), qPrintable(status->text()));
+    search->clear();
+    QApplication::clipboard()->clear();
+}
+
+void TestCore::windowHiderHidesAndRestoresOwnOnly() {
+    using namespace pet;
+    // 旧版 screen_capture/host.py WindowHider：只动原本可见的；只还原自己藏过的。
+    QWidget a;
+    QWidget b;
+    QWidget hidden;
+    a.show();
+    b.show();
+    hidden.hide();
+    QVERIFY(a.isVisible() && b.isVisible() && !hidden.isVisible());
+    const QList<QWidget *> visible = visibleTopLevelWindows();
+    QVERIFY(visible.contains(&a));
+    QVERIFY(visible.contains(&b));
+    QVERIFY(!visible.contains(&hidden));
+
+    WindowHider hider({&a, &b, &hidden});
+    QCOMPARE(hider.hiddenCount(), 0);
+    QCOMPARE(hider.hideAll(), 2);
+    QVERIFY(!a.isVisible() && !b.isVisible());
+    QCOMPARE(hider.hiddenCount(), 2);
+    QCOMPARE(hider.hideAll(), 0);  // 已藏过的不重复记账
+    QCOMPARE(hider.restoreAll(), 2);
+    QVERIFY(a.isVisible() && b.isVisible());
+    QVERIFY2(!hidden.isVisible(), "用户手动藏起来的窗口不能因一次截图被唤出");
+    QCOMPARE(hider.restoreAll(), 0);  // 二次调用空操作
+    QCOMPARE(hider.hiddenCount(), 0);
+
+    // 藏了之后窗口被销毁：还原时跳过，不抛
+    auto *gone = new QWidget;
+    gone->show();
+    {
+        WindowHider second(QList<QWidget *>{gone});
+        QCOMPARE(second.hideAll(), 1);
+        delete gone;
+        QCOMPARE(second.restoreAll(), 0);
+    }
+}
+
 void TestCore::petWindowClickGateAndBubble() {
     const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
     pet::PetWindow window(assets);
@@ -1832,7 +1988,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.70"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.71"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
