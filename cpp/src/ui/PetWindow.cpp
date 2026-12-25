@@ -228,10 +228,38 @@ void PetWindow::setPetScale(double scale) {
     const int oldCenterX = x() + width() / 2;
     const int oldBottom = y() + height();
     m_scale = scale;
-    setFixedSize(displayWidth(), displayHeight());
+    setFixedSize(displayWidth(), displayHeight() + m_captureHeadroom);
     if (isVisible())
         move(oldCenterX - width() / 2, oldBottom - height());
     update();
+}
+
+bool PetWindow::setCaptureHeadroom(int px) {
+    px = qMax(0, px);
+    if (m_probeWindowActive)
+        return false;  // 探头窗口是旋转外接正方形，不叠加头顶余量
+    if (px == m_captureHeadroom)
+        return false;
+    const int oldBottom = y() + height();
+    m_captureHeadroom = px;
+    setFixedSize(displayWidth(), displayHeight() + m_captureHeadroom);
+    move(x(), oldBottom - height());  // 脚底不动：只往上长 / 收
+    update();
+    return true;
+}
+
+QRect PetWindow::contentRect() const {
+    const QPointF origin = frameOriginOnScreen();
+    return QRect(QPoint(qRound(origin.x()), qRound(origin.y())),
+                 QSize(displayWidth(), displayHeight()));
+}
+
+QPoint PetWindow::frameOriginLocal() const {
+    const double bw = displayWidth();
+    const double bh = displayHeight();
+    const double oy = m_probeWindowActive ? (height() - bh) / 2.0
+                                          : static_cast<double>(height() - bh);
+    return QPoint(qRound((width() - bw) / 2.0), qRound(oy));
 }
 
 bool PetWindow::isAtGround() const {
@@ -326,7 +354,10 @@ QRectF PetWindow::bodyLocalRectF() const {
 QPointF PetWindow::frameOriginOnScreen() const {
     const double bw = displayWidth();
     const double bh = displayHeight();
-    return QPointF(x() + (width() - bw) / 2.0, y() + (height() - bh) / 2.0);
+    // 探头放大窗口时帧居中；平时帧贴窗口底部——头顶余量只往上长（M4-T85）。
+    const double oy = m_probeWindowActive ? (height() - bh) / 2.0
+                                          : static_cast<double>(height() - bh);
+    return QPointF(x() + (width() - bw) / 2.0, y() + oy);
 }
 
 QRect PetWindow::bodyRectOnScreen() const {
@@ -370,6 +401,13 @@ void PetWindow::applyProbePose() {
         if (side == QLatin1String("left") || side == QLatin1String("right"))
             m_probeExitSide = side;
         if (!m_probeWindowActive) {
+            if (m_captureHeadroom > 0) {
+                // 探头窗口是旋转外接正方形，不叠加头顶余量：先收回（脚底不动）。
+                const int bottom = y() + height();
+                m_captureHeadroom = 0;
+                setFixedSize(bw, bh);
+                move(x(), bottom - bh);
+            }
             // 进入：放大窗口为旋转外接正方形（保持帧中心不动），停掉随机行为。
             m_probeBounds = playBounds();
             if (m_probeBounds.isEmpty())
@@ -411,9 +449,9 @@ void PetWindow::applyProbePose() {
         }
         const int ny = qRound(m_probeCenterY - bh / 2.0);
         move(qRound(nx), ny);
-        m_suggestedPos = pos();
+        m_suggestedPos = framePos();
         qInfo().noquote() << QStringLiteral("边缘探头：退出侧=%1").arg(m_probeExitSide);
-        emit positionCommitted(pos());
+        emit positionCommitted(framePos());
     }
     update();
 }
@@ -506,6 +544,12 @@ void PetWindow::setStreamCaptureMode(bool on) {
     Qt::WindowFlags flags = windowFlags();
     flags &= ~(Qt::Window | Qt::Tool);
     flags |= on ? Qt::Window : Qt::Tool;
+    // 捕获模式下气泡是主窗的子控件，快速对话要在里面敲字：主窗不能再拒绝焦点
+    // （旧版直播捕获形态本就不带这个标志）。代价是点桌宠会抢一下前台。
+    if (on)
+        flags &= ~Qt::WindowDoesNotAcceptFocus;
+    else
+        flags |= Qt::WindowDoesNotAcceptFocus;
     setWindowFlags(flags);
     setWindowTitle(on ? QStringLiteral("dsh-pet 桌宠")
                       : QStringLiteral("鲸鱼娘 · C++"));
@@ -514,8 +558,14 @@ void PetWindow::setStreamCaptureMode(bool on) {
         resize(oldSize);
         show();  // setWindowFlags 会重建原生窗并先隐藏；showEvent 会重放捕获排除
     }
+    // 头顶气泡随主窗一起被捕获（M4-T85）：改为主窗子控件；关闭时收回头顶余量。
+    if (m_bubble != nullptr)
+        m_bubble->setCaptureCompat(on, this);
+    if (!on)
+        setCaptureHeadroom(0);
     qInfo().noquote() << "直播捕获兼容：" << (on ? QStringLiteral("开（普通顶层窗）")
-                                                 : QStringLiteral("关（Tool 窗）"));
+                                                 : QStringLiteral("关（Tool 窗口）"));
+    emit streamCaptureModeChanged(on);
 }
 
 QString PetWindow::pickLinkAnim() {
@@ -656,7 +706,7 @@ void PetWindow::applyConfig(const Config &cfg) {
             m_dragTrail.clear();
             if (m_mode == Mode::Drag || m_mode == Mode::Thrown) {
                 m_mode = Mode::Idle;
-                emit positionCommitted(pos());
+                emit positionCommitted(framePos());
                 playIdle();
             }
         }
@@ -739,7 +789,7 @@ void PetWindow::resetToDefaultCorner() {
         applyProbePose();
     }
     move(defaultCornerPos());
-    m_suggestedPos = pos();
+    m_suggestedPos = framePos();
 }
 
 void PetWindow::paintEvent(QPaintEvent * /*event*/) {
@@ -759,30 +809,37 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
                 painter.scale(-1.0, 1.0);
             painter.drawImage(QRectF(-bw / 2.0, -bh / 2.0, bw, bh), m_frame);
         } else {
-        if (frameMirrored()) {
-            painter.translate(width(), 0);
-            painter.scale(-1.0, 1.0);
-        }
-        // 扔蛋彩蛋（M4-T10-4）：飞行中整帧围绕中心旋转头随速度方向。
-        if (m_throwEggActive && m_throwEggAngle != 0.0) {
-            painter.translate(width() / 2.0, height() / 2.0);
-            painter.rotate(m_throwEggAngle);
-            painter.translate(-width() / 2.0, -height() / 2.0);
-        }
-        // 弹弓瞄准各向异性形变（旧 slingshot_deformation 口径：拉伸/压缩轴
-        // 投影到 widget 轴，任意拉拽角度连续无分支）。
-        if (m_slingAiming) {
-            const QPointF pull(m_slingCursor - m_slingAnchorCursor);
-            const double len = std::hypot(pull.x(), pull.y());
-            const double progress =
-                qBound(0.0, len / physics::kSlingshotMaxDistance, 1.0);
-            const physics::SlingshotDeformation def =
-                physics::slingshotDeformation(pull.x(), pull.y(), progress);
-            painter.translate(width() / 2.0, height() / 2.0);
-            painter.scale(def.sx, def.sy);
-            painter.translate(-width() / 2.0, -height() / 2.0);
-        }
-        painter.drawImage(rect(), m_frame);
+            // 帧画在窗口里的原点处（头顶余量在位时贴窗口底部，M4-T85）；下面的镜像 /
+            // 旋转 / 形变都以帧自己的中心和矩形为准，窗口尺寸变了也不走样。
+            const QRectF frameRect(0, 0, displayWidth(), displayHeight());
+            const QPointF frameCenter = frameRect.center();
+            painter.save();
+            painter.translate(frameOriginLocal());
+            if (frameMirrored()) {
+                painter.translate(frameRect.width(), 0);
+                painter.scale(-1.0, 1.0);
+            }
+            // 扔蛋彩蛋（M4-T10-4）：飞行中整帧围绕中心旋转头随速度方向。
+            if (m_throwEggActive && m_throwEggAngle != 0.0) {
+                painter.translate(frameCenter);
+                painter.rotate(m_throwEggAngle);
+                painter.translate(-frameCenter);
+            }
+            // 弹弓瞄准各向异性形变（旧 slingshot_deformation 口径：拉伸/压缩轴
+            // 投影到 widget 轴，任意拉拽角度连续无分支）。
+            if (m_slingAiming) {
+                const QPointF pull(m_slingCursor - m_slingAnchorCursor);
+                const double len = std::hypot(pull.x(), pull.y());
+                const double progress =
+                    qBound(0.0, len / physics::kSlingshotMaxDistance, 1.0);
+                const physics::SlingshotDeformation def =
+                    physics::slingshotDeformation(pull.x(), pull.y(), progress);
+                painter.translate(frameCenter);
+                painter.scale(def.sx, def.sy);
+                painter.translate(-frameCenter);
+            }
+            painter.drawImage(frameRect, m_frame);
+            painter.restore();
         }
     } else if (!m_icon.isNull()) {
         const int size = qMin(width(), height()) - 40;
@@ -805,7 +862,9 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
     // 半径 2.8→1.45，旧 paintEvent:2388/2411-2412 同一组观感取值）。
     if (m_slingAiming) {
         painter.setRenderHint(QPainter::Antialiasing, true);
-        const QPointF center(width() / 2.0, height() / 2.0);
+        // 以帧内容（角色画布）自己的矩形与中心为准，与头顶余量无关。
+        const QRectF frame(QRect(frameOriginLocal(), QSize(displayWidth(), displayHeight())));
+        const QPointF center = frame.center();
         const QPointF topLeft(frameGeometry().topLeft());
         const QPointF cursorLocal = QPointF(m_slingCursor) - topLeft;
         QPointF dir = cursorLocal - center;
@@ -817,10 +876,12 @@ void PetWindow::paintEvent(QPaintEvent * /*event*/) {
         // 橡皮带起点 = 中心沿「中心→光标」方向射出可见矩形的交点（旧
         // _slingshot_band_points 同式）；终点 = 真实光标（拉到头不回缩）。
         const double tx = dir.x() != 0.0
-                              ? (dir.x() > 0 ? (width() - center.x()) : -center.x()) / dir.x()
+                              ? (dir.x() > 0 ? frame.right() - center.x()
+                                             : frame.left() - center.x()) / dir.x()
                               : 1e9;
         const double ty = dir.y() != 0.0
-                              ? (dir.y() > 0 ? (height() - center.y()) : -center.y()) / dir.y()
+                              ? (dir.y() > 0 ? frame.bottom() - center.y()
+                                             : frame.top() - center.y()) / dir.y()
                               : 1e9;
         const double tEdge = qMin(tx, ty);
         const QPointF bandStart = center + dir * tEdge;
@@ -867,11 +928,14 @@ QIcon PetWindow::trayIcon() const {
 }
 
 bool PetWindow::alphaHit(const QPoint &widgetPos) const {
-    if (m_frame.isNull())
-        return true;
     if (widgetPos.x() < 0 || widgetPos.y() < 0 || widgetPos.x() >= width() ||
         widgetPos.y() >= height())
         return false;
+    // 头顶余量是纯透明区域（M4-T85）：不算命中，否则透明头顶也能拖动桌宠。
+    if (widgetPos.y() < frameOriginLocal().y())
+        return false;
+    if (m_frame.isNull())
+        return true;
     if (m_probeWindowActive) {
         // 边缘探头旋转/放大后的反变换：绕窗口中心反转 ±angle → 镜像回原帧 → 取 alpha。
         const double bw = displayWidth();
@@ -891,10 +955,15 @@ bool PetWindow::alphaHit(const QPoint &widgetPos) const {
             qBound(0, static_cast<int>(fy * m_frame.height() / bh), m_frame.height() - 1);
         return qAlpha(m_frame.pixel(px, py)) >= 16;
     }
-    const int hitX = frameMirrored() ? width() - 1 - widgetPos.x()
-                                     : widgetPos.x();
-    const int fx = qBound(0, hitX * m_frame.width() / width(), m_frame.width() - 1);
-    const int fy = qBound(0, widgetPos.y() * m_frame.height() / height(), m_frame.height() - 1);
+    // 命中判定在帧坐标系里做：头顶余量在位时窗口坐标要先减去帧原点。
+    const QPoint framePos = widgetPos - frameOriginLocal();
+    const int bw = displayWidth();
+    const int bh = displayHeight();
+    if (framePos.x() < 0 || framePos.y() < 0 || framePos.x() >= bw || framePos.y() >= bh)
+        return false;
+    const int hitX = frameMirrored() ? bw - 1 - framePos.x() : framePos.x();
+    const int fx = qBound(0, hitX * m_frame.width() / bw, m_frame.width() - 1);
+    const int fy = qBound(0, framePos.y() * m_frame.height() / bh, m_frame.height() - 1);
     return qAlpha(m_frame.pixel(fx, fy)) >= 16;
 }
 
@@ -1273,8 +1342,8 @@ void PetWindow::finishMove() {
     const QPoint target(qRound(m_movePlan.targetPos.x()), qRound(m_movePlan.targetPos.y()));
     if (target != pos())
         move(target);
-    m_suggestedPos = pos();
-    emit positionCommitted(pos());
+    m_suggestedPos = framePos();
+    emit positionCommitted(framePos());
     qInfo().noquote() << QStringLiteral("走动到位：%1,%2").arg(pos().x()).arg(pos().y());
     playIdle();
 }
@@ -1404,10 +1473,13 @@ SpeechBubble *PetWindow::ensureBubble() {
                 &PetWindow::alertButtonClicked);
         // 点普通气泡 → 快捷对话（M4-T25，旧版 _on_speech_bubble_clicked）。
         connect(m_bubble, &SpeechBubble::clicked, this, &PetWindow::quickChatRequested);
+        if (m_streamCaptureMode)
+            m_bubble->setCaptureCompat(true, this);  // 捕获模式开着时才建出来的气泡
     }
     m_bubble->setTextScalePercent(m_cfg.bubbleTextScale);
     m_bubble->setStyleId(m_cfg.selfTalkBubbleStyle);
-    m_bubble->setAnchorRect(frameGeometry());
+    // 锚点矩形 = 帧内容（角色画布），不含头顶余量（M4-T85）。
+    m_bubble->setAnchorRect(contentRect());
     return m_bubble;
 }
 
@@ -1457,11 +1529,12 @@ void PetWindow::dismissBubble() {
 QPoint PetWindow::bubbleAnchorGlobal() const {
     const int headTop = m_library.headBox().isValid() ? m_library.headBox().top() : kHeadTopY;
     const int localY = qRound(headTop * m_scale);
-    const double bh = displayHeight();
-    // 探头放大窗口时帧中心 = 窗口中心：锚点按帧坐标换算（非探头时与旧式等价）。
-    const double fx = width() / 2.0;
-    const double fy = height() / 2.0 - bh / 2.0 + qBound(0, localY, qMax(0, displayHeight() - 1));
-    return mapToGlobal(QPoint(qRound(fx), qRound(qBound(0.0, fy, double(height() - 1)))));
+    const int bh = displayHeight();
+    // 锚点按帧坐标换算：帧原点 + 头顶位置（探头时帧居中；头顶余量时帧贴底——
+    // 锚点是角色头顶，不是带余量的窗口上沿）。
+    const QPoint origin = frameOriginLocal();
+    const int fy = origin.y() + qBound(0, localY, bh - 1);
+    return mapToGlobal(QPoint(qRound(width() / 2.0), qBound(0, fy, height() - 1)));
 }
 
 void PetWindow::setAlertButtons(const QStringList &labels) {
@@ -1791,8 +1864,8 @@ void PetWindow::cancelSlingshot(bool resumeDrag) {
         m_dragTrail.clear();
         move(m_slingAnchor);
         m_mode = Mode::Idle;
-        m_suggestedPos = pos();
-        emit positionCommitted(pos());
+        m_suggestedPos = framePos();
+        emit positionCommitted(framePos());
         playIdle();
     }
     update();
@@ -1896,9 +1969,9 @@ void PetWindow::onPhysicsTick() {
         if (physics::isAtRest(state, m_throwBounds.bottom)) {
             m_physicsTimer->stop();
             m_mode = Mode::Idle;
-            m_suggestedPos = pos();
+            m_suggestedPos = framePos();
             m_throwEggActive = false;  // 落地停稳兜底回正（旧 _stop_physics 口径）
-            emit positionCommitted(pos());
+            emit positionCommitted(framePos());
             qInfo().noquote() << QStringLiteral("抛掷落地：%1,%2").arg(pos().x()).arg(pos().y());
             playIdle();
         }
@@ -2062,7 +2135,7 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
         event->accept();
         if (m_dragMoved) {
             m_dragMoved = false;
-            m_suggestedPos = pos();
+            m_suggestedPos = framePos();
             if (m_cfg.dragPhysics) {
                 m_physicsTimer->stop();
                 const physics::Velocity velocity = physics::estimateReleaseVelocity(
@@ -2078,7 +2151,7 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
                     return;
                 }
                 m_mode = Mode::Idle;
-                emit positionCommitted(pos());
+                emit positionCommitted(framePos());
                 playIdle();
                 return;
             }
@@ -2087,7 +2160,7 @@ void PetWindow::mouseReleaseEvent(QMouseEvent *event) {
                 return;
             }
             m_mode = Mode::Idle;
-            emit positionCommitted(pos());
+            emit positionCommitted(framePos());
             playIdle();
             return;
         }
@@ -2410,7 +2483,7 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             QAction *act = target->addAction(displayText(node, QStringLiteral("回到右下角")));
             connect(act, &QAction::triggered, this, [this]() {
                 resetToDefaultCorner();
-                emit positionCommitted(pos());
+                emit positionCommitted(framePos());
             });
             return act;
         }
@@ -2701,7 +2774,7 @@ void PetWindow::showEvent(QShowEvent *event) {
         playIdle();
     }
     if (m_bubble != nullptr && m_bubble->isVisible()) {
-        m_bubble->setAnchorRect(frameGeometry());
+        m_bubble->setAnchorRect(contentRect());
         m_bubble->moveAnchor(bubbleAnchorGlobal());
     }
     if (m_cfg.hideFromCapture)
@@ -2744,7 +2817,7 @@ void PetWindow::moveEvent(QMoveEvent *event) {
     QWidget::moveEvent(event);
     if (m_bubble != nullptr && m_bubble->isVisible())
         m_bubble->moveAnchor(bubbleAnchorGlobal());
-    emit moved(frameGeometry().topLeft());
+    emit moved(framePos());
 }
 
 void PetWindow::closeEvent(QCloseEvent *event) {

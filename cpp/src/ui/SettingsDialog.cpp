@@ -423,6 +423,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         windowForm->addRow(m_hideFromCapture);
 
         // 直播捕获兼容（M4-T63，旧版 stream_capture_mode）：Tool → 普通顶层窗 + 标题。
+        // M4-T85：头顶气泡与快速对话并入桌宠窗口（主窗子控件），随主窗一起被捕获。
         m_streamCaptureMode = new QCheckBox(
             QStringLiteral("直播捕获兼容（让 OBS / 直播姬枚举到桌宠窗口）"), windowHost);
         m_streamCaptureMode->setObjectName(QStringLiteral("windowStreamCaptureMode"));
@@ -430,7 +431,9 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_streamCaptureMode->setToolTip(QStringLiteral(
             "让 OBS 等工具能够枚举并捕获桌宠窗口；OBS 捕获方式请选 Windows 10（1903 及以上），"
             "BitBlt 会是黑屏。开启后桌宠改为普通顶层窗并显示标题「dsh-pet 桌宠」，"
-            "任务栏会出现图标；与「不出现在截屏/录屏中」同时开启时以捕获排除为准。"));
+            "任务栏会出现图标；头顶气泡与快速对话会并进桌宠窗口一起被捕获"
+            "（快速对话打开时桌宠窗口向上多出一截透明空间，关掉即收回）；"
+            "与「不出现在截屏/录屏中」同时开启时以捕获排除为准。"));
         windowForm->addRow(m_streamCaptureMode);
 #endif
 #ifdef Q_OS_MACOS

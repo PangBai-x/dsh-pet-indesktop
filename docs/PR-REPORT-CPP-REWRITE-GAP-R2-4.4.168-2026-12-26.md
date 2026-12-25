@@ -606,3 +606,120 @@ pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 black
 `ProactiveWatcher` 的同类分离线程（见上）。
 
 **未打包、未发 Release**。
+---
+
+## 十、第二轮追加 · M4-T85（4.4.173）· 直播捕获兼容：气泡 / 快速对话并入主窗
+
+> **基线**：`29922004`（M4-T84，4.4.172）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：审计 A6 项——实现 5（气泡 2 + 主窗 1 + 控制器 1 + 设置页提示 1）、自检 1、测试 1、版本 2、文档 6
+
+### 10.1 核心特性
+
+**解决什么**：开了「直播捕获兼容」之后桌宠主窗能被 OBS / 直播姬枚举到（M4-T63），但头顶气泡和快速对话仍是独立的
+置顶 Tool 窗口——捕获主窗时拍不到它们（M4-T63 的已知限制里写明了这一条）。旧版（issue #62）在捕获模式下把这两个
+气泡改成主窗子控件，并让主窗按需向上长出一截透明空间（`set_capture_headroom`），这套没有搬过来。
+
+**用户看到的变化**：直播画面里桌宠说话的气泡、点开的快速对话都跟着桌宠一起出现。快速对话打开时桌宠窗口向上
+多出一截透明空间让卡片长在头顶上方（角色脚底不动），关掉即收回；桌宠贴着屏幕上沿放不下时，快速对话落到桌宠下方。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 头顶气泡两种形态 | 独立置顶 Tool 窗口 ↔ 主窗子控件；子控件形态可用区收窄为主窗矩形 |
+| 2 | 快速对话两种形态 | 同上；隐藏 / 切换形态不改变「原本可见才可见」 |
+| 3 | 头顶余量 | 主窗头顶放不下 → 气泡向主窗申请透明余量（窗口向上长、脚底不动）；隐藏即收回 |
+| 4 | 开关一次切换 | `setStreamCaptureMode` 同步气泡形态、收余量，并通知控制器同步快速对话 |
+
+**红线 / 不变量**：直播捕获兼容关闭时（默认）气泡、主窗、落盘位置的行为与本笔之前逐项相同——帧原点为 0、
+`contentRect()` 即整个窗口、位置提交的仍是窗口左上角；气泡在两种形态下同一锚点落在同一全局位置；没内容的气泡不会
+因为重挂主窗而冒出来。
+
+### 10.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/ui/SpeechBubble.h/.cpp` | +58 / −8 | `setCaptureCompat` / `captureCompat`；`moveAnchor` 按形态选可用区与坐标系；独立窗口旗标收成常量 |
+| `cpp/src/ui/QuickChatBubble.h/.cpp` | +104 / −10 | `setCaptureCompat` / `setHeadroomRequester`；`showNear` 拆出 `place()`（申请余量的落位算法）；`hideEvent` 收回余量 |
+| `cpp/src/ui/PetWindow.h/.cpp` | +146 / −58 | `setCaptureHeadroom` / `contentRect` / `framePos` / `frameOriginLocal`；帧绘制、像素命中、头顶锚点以帧原点为准；`setStreamCaptureMode` 同步气泡形态与焦点旗标；位置提交改用 `framePos()`；探头进入先收回余量 |
+| `cpp/src/app/AppController.cpp` | +20 / −8 | 快速对话接上余量申请出口与形态；`showNear(contentRect())`；落盘用 `framePos()` / 画布尺寸 |
+| `cpp/src/ui/SettingsDialog.cpp` | +4 / −1 | 复选框提示补上「气泡与快速对话并入主窗一起被捕获」 |
+| `cpp/src/main.cpp` | +29 / −0 | `--self-test` 增 2 条（余量脚底不动并复原 / 气泡成为主窗子控件并恢复） |
+| `cpp/tests/test_core.cpp` | +179 / −1 | 新增三条用例、扩 `collisionSettingsAndStreamCaptureMode`；版本断言 `0.15.73` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +1 / −1 各 | `0.15.72 → 0.15.73`、`4.4.172 → 4.4.173` |
+| `AGENTS.md` | +2 / −2 | 版本快照 `v4.4.173`、C++ 重构行补 `M4-T85` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T85 段）、`docs/fork-deltas.md`、本报告、
+`docs/INDEX.md`。
+
+### 未改动（故意）
+
+- `core/BubbleStyle`：定位算法 `bubbleRectForAnchor` 不动，只换喂给它的可用区。
+- 探头姿态：进入探头时收回余量而不是叠加（探头窗口是旋转外接正方形）。
+
+### 10.3 实现要点
+
+- **余量只往上长**：`setCaptureHeadroom` 记下旧底边 → `setFixedSize(宽, 画布高 + 余量)` → `move(x, 旧底边 − 新高)`。
+  主窗里「帧贴窗口底部」这件事收口在 `frameOriginLocal()` 一处：绘制、`alphaHit`、头顶锚点、`frameOriginOnScreen`
+  都从它取原点；余量为 0 时它就是 (0, 0)，老路径零变化。头顶那截是纯透明区域，不算命中——否则透明头顶也能拖动桌宠。
+- **落盘口径与余量解耦**：位置提交（拖动结束 / 抛掷落地 / 回角落）与 `moved` 一律给 `framePos()`（角色画布左上角）。
+  否则快速对话开着时拖一下桌宠，记下的就是高了一截余量的窗口上沿，下次启动桌宠凭空上移。
+- **余量由气泡申请、主窗执行**：`QuickChatBubble` 不认识 `PetWindow`，只持有一个 `std::function<bool(int)>`；主窗给
+  什么矩形它就在什么矩形里落位。算法照旧版 `position_near_pet`：先按「桌宠头顶上方」算 y，落不进主窗就申请
+  `主窗上沿 − (y − 4)`，申请成功用新矩形继续；想要的上沿高过屏幕就不申请。
+- **捕获模式下主窗不再拒绝焦点**：气泡成了子控件，快速对话的输入框要靠主窗激活才能敲字；旧版直播捕获形态本来
+  就不带 `WindowDoesNotAcceptFocus`。代价是点桌宠会抢一下前台——仅捕获模式，关闭即恢复。
+
+### 10.4 性能分析
+
+**方法**：全是常数级的窗口操作，没有循环、IO 或分配热点；以测试断言为准，未另做微基准。
+
+| 指标 | 实测 / 归属 |
+|---|---|
+| 开 / 关一次余量 | 一次 `setFixedSize` + 一次 `move` + 重绘 | 快速对话显示 / 隐藏时，仅捕获模式 |
+| 气泡落位 | 与此前同一次 `bubbleRectForAnchor`，只是可用区换成主窗矩形 | 每次气泡上屏 / 跟随 |
+| 稳态开销 | 无新增计时器 / 线程；捕获模式关闭时所有新代码不执行 | — |
+
+逐条回答：
+
+- **稳态开销**：零。直播捕获兼容默认关闭，关闭时 `frameOriginLocal()` 恒为 (0, 0)，气泡走原路径。
+- **新增路径成本与触发频率**：只在捕获模式下开快速对话时发生一次窗口缩放。
+- **系统调用 / 网络 / 磁盘 / 线程**：无。
+- **内存**：每个气泡多一个 `QPointer` 与一个 `std::function`。
+
+### 10.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 122 passed, 0 failed, 1 skipped, 0 blacklisted, 27728ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1902ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 919ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4977ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 2006ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 7245ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 151ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 8ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 122ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 122ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 84ms
+```
+
+十二套合计 269 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前的「红」有两处：一处是测试写法
+（`dismissBubble` 是私有成员、lambda 漏捕获、offscreen 顶层窗的 `pos()` 是边框上沿——夹具里混用了边框 y 与客户区高度，
+差 2px）；另一处是**实现缺陷**——隐藏着的快速对话换形态时也会去落位，从而替主窗申请了头顶余量；新断言
+`requests.isEmpty()` 先失败，改成「原本可见才重落位」后通过。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：112 条 PASS / 0 FAIL，新增
+「头顶余量：窗口向上长 60px、角色原地不动、收回复原」「直播捕获兼容：头顶气泡成为主窗子控件，关闭后恢复独立窗口」。
+版本 `dsh-pet-cpp 0.15.73`。
+
+**未能自动验证的**：OBS / 直播姬真机的捕获效果（本机无直播软件、不启动第二个产品实例）；捕获模式下快速对话的
+键盘输入（主窗激活 + 子控件焦点）只能在真机上确认。
+
+**已知限制**：捕获模式下点桌宠会抢前台焦点；快速对话卡片 360px 宽，桌宠缩得很小、主窗更窄时右侧会被主窗裁掉
+（旧版同）；探头姿态会把余量收回，正在头顶的快速对话要等下一次落位；余量在位时主窗整窗（含透明头顶）受屏幕上沿
+钳制（`clampDragTarget` 按窗口矩形算），桌宠暂时拖不到贴顶位置——按代码推断，未单写用例。
+
+**未打包、未发 Release**。

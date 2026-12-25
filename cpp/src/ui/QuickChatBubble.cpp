@@ -2,6 +2,7 @@
 #include "ui/QuickChatBubble.h"
 
 #include <QGuiApplication>
+#include <QHideEvent>
 #include <QHBoxLayout>
 #include <QApplication>
 #include <QCloseEvent>
@@ -20,10 +21,18 @@
 
 namespace pet {
 
+namespace {
+
+/// 独立窗口形态的旗标（直播捕获兼容切回时复位用）。
+constexpr Qt::WindowFlags kTopLevelFlags =
+    Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint;
+
+}  // namespace
+
 QuickChatBubble::QuickChatBubble(const uitheme::Theme &theme, QWidget *parent)
     : QFrame(parent), m_theme(theme) {
     setObjectName(QStringLiteral("quickChat"));
-    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+    setWindowFlags(kTopLevelFlags);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setFrameShape(QFrame::NoFrame);
     setFixedWidth(kCardWidth);
@@ -184,27 +193,88 @@ void QuickChatBubble::showError(const QString &message) {
 }
 
 void QuickChatBubble::showNear(const QRect &petGlobalRect) {
+    m_lastPetRect = petGlobalRect;
+    place();
+    show();
+    raise();
+    // 子控件形态下要激活的是它所在的主窗（window() 对顶层窗就是自己）
+    window()->activateWindow();
+    m_input->setFocus();
+}
+
+void QuickChatBubble::place() {
     adjustSize();
     const int h = height();
-    QRect anchor = petGlobalRect;
+    QRect anchor = m_lastPetRect;
     const QScreen *screen = QGuiApplication::screenAt(anchor.center());
     if (screen == nullptr)
         screen = QGuiApplication::primaryScreen();
-    const QRect avail = screen != nullptr ? screen->availableGeometry()
-                                          : QRect(0, 0, 1920, 1080);
+    const QRect screenAvail = screen != nullptr ? screen->availableGeometry()
+                                                : QRect(0, 0, 1920, 1080);
     if (!anchor.isValid() || anchor.isEmpty())
-        anchor = QRect(avail.center().x(), avail.center().y() - 60, 1, 1);
+        anchor = QRect(screenAvail.center().x(), screenAvail.center().y() - 60, 1, 1);
+    // 子控件形态：可用区收窄为主窗矩形，坐标落到主窗的局部系。
+    QWidget *host = m_captureCompat ? m_captureHost.data() : nullptr;
+    if (host != nullptr && host->geometry().isEmpty())
+        host = nullptr;
+    QRect avail = screenAvail;
+    if (host != nullptr)
+        avail = host->geometry();
     int x = anchor.center().x() - width() / 2;
     int y = anchor.top() - h - 8;
+    if (host != nullptr && y < avail.top()) {
+        // 子模式默认只允许落在主窗内，会把气泡挤到下方 / 遮挡桌宠。先向主窗申请
+        // 透明头顶空间，尽量恢复「向上生成」的原生位置（旧版 position_near_pet 口径）；
+        // 想要的上沿已经高过屏幕，就申请不到。
+        const int desiredTop = y - 4;
+        if (desiredTop >= screenAvail.top()) {
+            const int desiredHeadroom = avail.top() - desiredTop;
+            if (desiredHeadroom > 0 && m_headroom && m_headroom(desiredHeadroom))
+                avail = host->geometry();
+        }
+    }
     if (y < avail.top())
         y = anchor.bottom() + 8;  // 上方空间不够（旧版 _tail_up 口径）落桌宠下方
     x = qBound(avail.left() + 4, x, qMax(avail.left() + 4, avail.right() - width() - 3));
     y = qBound(avail.top() + 4, y, qMax(avail.top() + 4, avail.bottom() - h - 3));
-    move(x, y);
-    show();
-    raise();
-    activateWindow();
-    m_input->setFocus();
+    move(host != nullptr ? host->mapFromGlobal(QPoint(x, y)) : QPoint(x, y));
+}
+
+void QuickChatBubble::setCaptureCompat(bool on, QWidget *host) {
+    on = on && host != nullptr;
+    if (on == m_captureCompat && (!on || m_captureHost == host))
+        return;
+    const bool wasVisible = isVisible();
+    // 先清形态再重挂：重挂引发的隐藏不该再去动旧宿主的余量（由宿主自己收回）
+    m_captureCompat = on;
+    m_captureHost = on ? host : nullptr;
+    if (on) {
+        setWindowFlags(Qt::Widget);
+        setParent(host);
+    } else {
+        setParent(nullptr);
+        setWindowFlags(kTopLevelFlags);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+    }
+    if (wasVisible && m_lastPetRect.isValid()) {
+        // 原本可见才重落位：隐藏着的气泡去落位会替主窗申请头顶余量——
+        // 一开捕获兼容就凭空把主窗撑高一截。
+        place();
+        show();
+        raise();
+        window()->activateWindow();
+        m_input->setFocus();
+    } else {
+        hide();  // 子模式重挂主窗后不能随父窗显示而自动弹出空白窗
+    }
+}
+
+void QuickChatBubble::hideEvent(QHideEvent *event) {
+    // 捕获兼容下气泡是主窗子控件：一隐藏就把申请来的头顶余量还给主窗
+    // （旧版在 closeEvent 里收回；这里连 Esc / 控制器 hide() 一起覆盖）。
+    if (m_captureCompat && m_headroom)
+        m_headroom(0);
+    QFrame::hideEvent(event);
 }
 
 void QuickChatBubble::paintEvent(QPaintEvent *event) {

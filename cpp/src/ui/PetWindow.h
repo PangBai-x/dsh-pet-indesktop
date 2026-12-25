@@ -68,8 +68,17 @@ public:
     void setAudioDuck(bool duck);
     /// 直播捕获兼容（M4-T63，旧版 `stream_capture_mode`）：切普通顶层窗 + 可见标题，
     /// 让 OBS/直播姬可枚举桌宠窗口；代价是任务栏出现图标。
+    /// M4-T85：同时把头顶气泡改成主窗子控件（随主窗一起被拍到），关闭时收回头顶余量。
     void setStreamCaptureMode(bool on);
     bool streamCaptureMode() const { return m_streamCaptureMode; }
+    /// 头顶余量（M4-T85，旧版 `set_capture_headroom`）：直播捕获兼容下气泡是主窗的子控件，
+    /// 快速对话要长在桌宠头顶上方，主窗就得向上多出 ``px`` 的透明空间。保持角色脚底不动
+    /// （窗口上沿上移、高度增加），帧内容仍贴窗口底部。返回是否改了尺寸；探头姿态期间不收。
+    bool setCaptureHeadroom(int px);
+    int captureHeadroom() const { return m_captureHeadroom; }
+    /// 帧内容（角色画布）的全局矩形，与头顶余量无关——气泡锚点 / 位置落盘都用它。
+    QRect contentRect() const;
+    QPoint framePos() const { return contentRect().topLeft(); }
     /// 锁屏/挂起降档（M4-T59）：停播放节拍与后台计时，解锁/恢复再唤醒。
     void setSuspended(bool suspended);
     /// Agent 联动动作链（M4-T75，旧版 request_link_anim / request_link_idle）。
@@ -180,7 +189,10 @@ public:
 
 signals:
     /// 拖动结束 / 移动到位 / 抛掷落地 /「回到右下角」后位置有变，由控制器落盘。
+    /// 给的是帧内容（角色画布）的左上角，与头顶余量无关（M4-T85）。
     void positionCommitted(QPoint pos);
+    /// 直播捕获兼容开关变化（M4-T85）：控制器据此同步快速对话气泡的形态。
+    void streamCaptureModeChanged(bool on);
     /// 朝向翻转（转向播完或走动改变朝向），由控制器落盘。
     void facingChanged(const QString &facing);
     void hideRequested();
@@ -286,6 +298,8 @@ private:
     /// 把 `effectiveMouseThrough()` 落到 Qt::WindowTransparentForInput（M4-T42）。
     void applyClickThrough();
     QRectF bodyLocalRectF() const;
+    /// 帧内容在窗口里的原点：平时贴窗口底部（头顶余量只往上长），探头放大窗里居中。
+    QPoint frameOriginLocal() const;
     QPointF frameOriginOnScreen() const;
     QRect bodyRectOnScreen() const;
     int probeWindowSide() const;
@@ -359,6 +373,7 @@ private:
     /// 语音播放期间压低点击音效（duck）。
     bool m_audioDuck = false;
     bool m_streamCaptureMode = false;
+    int m_captureHeadroom = 0;  ///< 头顶透明余量（像素，M4-T85）：窗口向上多出来的部分
     bool m_suspended = false;
     bool m_bubbleSuppressed = false;
     bool m_dragMoved = false;

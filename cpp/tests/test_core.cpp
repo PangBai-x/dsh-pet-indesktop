@@ -296,6 +296,10 @@ private slots:
     void petWindowSkipsMirrorForTextClips();
     void authorAccountsAndAboutSection();
     void windowHiderHidesAndRestoresOwnOnly();
+    // M4-T85 直播捕获兼容：气泡 / 快速对话成为主窗子控件 + 头顶透明余量
+    void petWindowCaptureHeadroomKeepsFeet();
+    void speechBubbleCaptureCompatChildOfHost();
+    void quickChatCaptureCompatRequestsHeadroom();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -1370,6 +1374,165 @@ void TestCore::windowHiderHidesAndRestoresOwnOnly() {
     }
 }
 
+void TestCore::petWindowCaptureHeadroomKeepsFeet() {
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;  // 单测不出声
+    window.applyConfig(cfg);
+    window.move(300, 500);
+    window.show();
+    QCOMPARE(window.captureHeadroom(), 0);
+    const QRect before = window.contentRect();
+    const QRect originalGeometry = window.geometry();
+    QVERIFY(before == window.frameGeometry());  // 没有余量时帧内容 = 整个窗口
+    QCOMPARE(window.framePos(), originalGeometry.topLeft());
+
+    // 加 120px 余量：窗口上沿上移、高度增加；帧内容（角色）原地不动——脚底不变
+    QVERIFY(window.setCaptureHeadroom(120));
+    QCOMPARE(window.captureHeadroom(), 120);
+    QCOMPARE(window.height(), originalGeometry.height() + 120);
+    QCOMPARE(window.y(), originalGeometry.top() - 120);
+    QCOMPARE(window.contentRect(), before);
+    QCOMPARE(window.framePos(), before.topLeft());
+    QVERIFY(!window.setCaptureHeadroom(120));  // 同值不改
+
+    // 余量在位时头顶气泡仍以角色头顶为锚：气泡落在窗口上沿与角色头顶之间，不是飘到窗口外
+    QVERIFY(window.showBubbleNotice(QStringLiteral("余量在位的气泡"), false, 60000));
+    const QRect bubbleGlobal = window.bubble()->frameGeometry();
+    QVERIFY2(bubbleGlobal.bottom() < before.top(), "气泡应在角色头顶上方");
+    QVERIFY2(bubbleGlobal.bottom() >= window.y(), "锚点应是角色头顶，而不是带余量的窗口上沿");
+    window.bubble()->dismiss();
+
+    // 收回：回到原尺寸原位置
+    QVERIFY(window.setCaptureHeadroom(0));
+    QCOMPARE(window.geometry(), originalGeometry);
+    QCOMPARE(window.contentRect(), before);
+    QVERIFY(!window.setCaptureHeadroom(-5));  // 负数钳到 0，与当前同值
+    QCOMPARE(window.captureHeadroom(), 0);
+}
+
+void TestCore::speechBubbleCaptureCompatChildOfHost() {
+    // 假主窗（直播捕获兼容下气泡要挂进去的宿主）与它里面的一只「桌宠」。
+    QWidget host;
+    host.setGeometry(300, 200, 420, 300);
+    host.show();
+    const QRect petRect(430, 330, 160, 140);
+
+    pet::SpeechBubble bubble;
+    QVERIFY(!bubble.captureCompat());
+    bubble.setAnchorRect(petRect);
+    bubble.showText(QStringLiteral("直播里的气泡"), QPoint(510, 330), 60000, /*sticky=*/true);
+    QVERIFY(bubble.isVisible());
+    QVERIFY(bubble.isWindow());
+    QVERIFY(bubble.parentWidget() == nullptr);
+    QCOMPARE(bubble.windowFlags() & Qt::WindowType_Mask, Qt::Tool);
+    const QRect standalone(bubble.pos(), bubble.size());
+
+    // 开捕获兼容：不再是独立窗口，成为主窗子控件；同一锚点 → 同一全局位置；可见性保持
+    bubble.setCaptureCompat(true, &host);
+    QVERIFY(bubble.captureCompat());
+    QCOMPARE(bubble.parentWidget(), &host);
+    QVERIFY(!bubble.isWindow());
+    QVERIFY(bubble.isVisible());
+    QCOMPARE(bubble.pos(), host.mapFromGlobal(standalone.topLeft()));
+    QVERIFY(host.rect().contains(bubble.geometry()));
+
+    // 锚点挪到主窗底边：可用区已收窄为主窗矩形，气泡被夹回主窗内（子控件越界会被裁掉）
+    bubble.setAnchorRect(QRect(300, 490, 100, 10));
+    bubble.moveAnchor(QPoint(350, 490));
+    QVERIFY(host.rect().contains(bubble.geometry()));
+
+    // 关：恢复独立置顶 Tool 窗口，原本可见就还可见
+    bubble.setCaptureCompat(false);
+    QVERIFY(!bubble.captureCompat());
+    QVERIFY(bubble.isWindow());
+    QVERIFY(bubble.parentWidget() == nullptr);
+    QCOMPARE(bubble.windowFlags() & Qt::WindowType_Mask, Qt::Tool);
+    QVERIFY(bubble.windowFlags() & Qt::WindowStaysOnTopHint);
+    QVERIFY(bubble.windowFlags() & Qt::FramelessWindowHint);
+    QVERIFY(bubble.isVisible());
+
+    // 没内容的气泡不会因为重挂主窗而冒出来
+    bubble.dismiss();
+    QVERIFY(!bubble.isVisible());
+    bubble.setCaptureCompat(true, &host);
+    QVERIFY(!bubble.isVisible());
+}
+
+void TestCore::quickChatCaptureCompatRequestsHeadroom() {
+    // 假主窗：一块 460×160 的「桌宠窗口」（旧版主窗默认缩放下 461px 宽，装得下 360px 的
+    // 快速对话卡片）；头顶余量申请 = 向上长高、脚底不动。
+    const QRect hostStart(400, 400, 460, 160);
+    QWidget host;
+    host.setGeometry(hostStart);
+    host.show();
+    QList<int> requests;
+    // 一律按 geometry()（客户区）算：顶层窗的 pos() 是边框上沿，与客户区高度不同口径。
+    const pet::QuickChatBubble::HeadroomRequest grow = [&host, &requests, base = hostStart.size()](int px) {
+        requests.append(px);
+        px = qMax(0, px);
+        const QSize want = base + QSize(0, px);
+        if (host.size() == want)
+            return false;
+        const QRect g = host.geometry();
+        host.setGeometry(g.x(), g.bottom() + 1 - want.height(), want.width(), want.height());
+        return true;
+    };
+    pet::QuickChatBubble bubble(
+        pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+    bubble.setHeadroomRequester(grow);
+    const QRect petRect(440, 420, 160, 140);
+
+    // 独立形态：按屏幕可用区落位，不申请余量
+    bubble.showNear(petRect);
+    QVERIFY(requests.isEmpty());
+    QVERIFY(bubble.isWindow());
+    QVERIFY(bubble.isVisible());
+    bubble.hide();
+
+    // 捕获兼容：成为主窗子控件；主窗头顶放不下 → 申请透明余量，气泡整体落在主窗内、桌宠上方
+    bubble.setCaptureCompat(true, &host);
+    QVERIFY(bubble.captureCompat());
+    QCOMPARE(bubble.parentWidget(), &host);
+    QVERIFY(!bubble.isWindow());
+    // 隐藏着的气泡换形态不去申请余量：否则一开捕获兼容就凭空把主窗撑高一截
+    QVERIFY(requests.isEmpty());
+    QCOMPARE(host.geometry(), hostStart);
+    bubble.showNear(petRect);
+    QCOMPARE(requests.size(), 1);
+    QVERIFY2(requests.first() > 0, "主窗头顶空间不足时应申请余量");
+    QCOMPARE(host.height(), hostStart.height() + requests.first());
+    QCOMPARE(host.geometry().bottom(), hostStart.bottom());  // 脚底不动
+    QVERIFY(host.rect().contains(bubble.geometry()));
+    const QRect above = QRect(host.mapToGlobal(bubble.pos()), bubble.size());
+    QVERIFY2(above.bottom() < petRect.top(), "申请到余量后气泡应回到桌宠上方");
+    QVERIFY(bubble.isVisible());
+
+    // 关掉气泡 → 收回余量（主窗回到原尺寸原位置）
+    bubble.hide();
+    QCOMPARE(requests.last(), 0);
+    QCOMPARE(host.geometry(), hostStart);
+
+    // 主窗顶贴着屏幕上沿、申请不到空间：气泡落到桌宠下方，仍夹在主窗内
+    host.setGeometry(300, 0, 460, 420);
+    requests.clear();
+    bubble.showNear(QRect(340, 30, 160, 130));
+    QVERIFY(requests.isEmpty());
+    QVERIFY(host.rect().contains(bubble.geometry()));
+    const QRect below = QRect(host.mapToGlobal(bubble.pos()), bubble.size());
+    QVERIFY2(below.top() >= 30 + 130, "头顶没有空间时气泡应落到桌宠下方");
+    bubble.hide();
+
+    // 退出捕获兼容：恢复独立置顶 Tool 窗口
+    bubble.setCaptureCompat(false);
+    QVERIFY(!bubble.captureCompat());
+    QVERIFY(bubble.isWindow());
+    QVERIFY(bubble.parentWidget() == nullptr);
+    QVERIFY(bubble.windowFlags() & Qt::Tool);
+    QVERIFY(bubble.windowFlags() & Qt::WindowStaysOnTopHint);
+}
+
 void TestCore::petWindowClickGateAndBubble() {
     const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
     pet::PetWindow window(assets);
@@ -1993,7 +2156,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.72"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.73"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9108,11 +9271,26 @@ void TestCore::collisionSettingsAndStreamCaptureMode() {
     QVERIFY((window.windowFlags() & Qt::WindowType_Mask) != Qt::Tool);
     QCOMPARE(window.windowTitle(), QStringLiteral("dsh-pet 桌宠"));
     QVERIFY(window.isVisible());
+    // M4-T85：捕获模式下头顶气泡是主窗子控件（随主窗一起被拍到）；主窗不再拒绝焦点
+    // （快速对话要在子控件里敲字——旧版直播捕获形态本就不带这个标志）。
+    QVERIFY(!(window.windowFlags() & Qt::WindowDoesNotAcceptFocus));
+    QVERIFY(window.showBubbleNotice(QStringLiteral("直播里的气泡"), false, 60000));
+    QVERIFY(window.bubble()->captureCompat());
+    QCOMPARE(window.bubble()->parentWidget(), static_cast<QWidget *>(&window));
+    QVERIFY(!window.bubble()->isWindow());
+    QVERIFY(window.rect().contains(window.bubble()->geometry()));
+    QVERIFY(window.setCaptureHeadroom(60));
+    QCOMPARE(window.captureHeadroom(), 60);
     window.setStreamCaptureMode(false);
     QVERIFY(!window.streamCaptureMode());
     QVERIFY(window.windowFlags() & Qt::Tool);
+    QVERIFY(window.windowFlags() & Qt::WindowDoesNotAcceptFocus);
     QCOMPARE(window.windowTitle(), QStringLiteral("鲸鱼娘 · C++"));
     QVERIFY(window.isVisible());
+    // 关闭捕获兼容：气泡回到独立窗口，头顶余量收回
+    QVERIFY(!window.bubble()->captureCompat());
+    QVERIFY(window.bubble()->isWindow());
+    QCOMPARE(window.captureHeadroom(), 0);
 }
 
 void TestCore::posixAutostartAndAudioHelpers() {

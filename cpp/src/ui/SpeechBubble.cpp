@@ -23,11 +23,14 @@ constexpr int kButtonRowHeight = 24;
 constexpr int kButtonGap = 6;
 constexpr int kDotsRowHeight = 16;  ///< 多页气泡的页码行（单页不占位）
 constexpr int kDotsFontPx = 10;
+
+/// 独立窗口形态的旗标（直播捕获兼容切回时复位用）。
+constexpr Qt::WindowFlags kTopLevelFlags = Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+                                           Qt::Tool | Qt::WindowDoesNotAcceptFocus;
 }  // namespace
 
 SpeechBubble::SpeechBubble(QWidget *parent) : QWidget(parent) {
-    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool |
-                   Qt::WindowDoesNotAcceptFocus);
+    setWindowFlags(kTopLevelFlags);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAutoFillBackground(false);
@@ -185,30 +188,67 @@ void SpeechBubble::setStyleId(const QString &id) {
     update();
 }
 
+void SpeechBubble::setCaptureCompat(bool on, QWidget *host) {
+    on = on && host != nullptr;
+    if (on == m_captureCompat && (!on || m_captureHost == host))
+        return;
+    const bool wasVisible = isVisible();
+    m_captureCompat = on;
+    m_captureHost = on ? host : nullptr;
+    if (on) {
+        setWindowFlags(Qt::Widget);
+        setParent(host);
+    } else {
+        setParent(nullptr);
+        setWindowFlags(kTopLevelFlags);
+    }
+    moveAnchor(m_anchor);
+    if (wasVisible) {
+        show();
+        if (!on)
+            raise();
+    } else {
+        // 子模式重挂到主窗后，Qt 会随父窗显示把未显式隐藏的子控件一起显示；
+        // 没内容时不能因此冒出空白小气泡。
+        hide();
+    }
+}
+
 void SpeechBubble::moveAnchor(const QPoint &anchorBottomCenter) {
     m_anchor = anchorBottomCenter;
+    // 捕获兼容（主窗子控件）：可用区收窄为主窗矩形，坐标落到主窗的局部系。
+    QWidget *host = m_captureCompat ? m_captureHost.data() : nullptr;
+    if (host != nullptr && host->geometry().isEmpty())
+        host = nullptr;
+    const auto moveTo = [host](QWidget *w, const QPoint &globalTopLeft) {
+        w->move(host != nullptr ? host->mapFromGlobal(globalTopLeft) : globalTopLeft);
+    };
     // 未给桌宠矩形（纯点锚点的兼容调用）维持旧式「正上方居中 + 夹回屏内」。
     if (!m_anchorRect.isValid()) {
         QPoint topLeft(anchorBottomCenter.x() - width() / 2,
                        anchorBottomCenter.y() - height());
-        if (const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter)) {
+        if (host != nullptr) {
+            const QRect avail = host->geometry();
+            topLeft.setX(qBound(avail.left(), topLeft.x(), avail.right() - width() + 1));
+            topLeft.setY(qBound(avail.top(), topLeft.y(), avail.bottom() - height() + 1));
+        } else if (const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter)) {
             const QRect avail = screen->availableGeometry();
             topLeft.setX(qBound(avail.left(), topLeft.x(), avail.right() - width() + 1));
             topLeft.setY(qBound(avail.top(), topLeft.y(), avail.bottom() - height() + 1));
         }
         m_tailX = width() / 2;
-        move(topLeft);
+        moveTo(this, topLeft);
         return;
     }
     const QRect anchor = m_anchorRect;
     const QScreen *screen = QGuiApplication::screenAt(anchorBottomCenter);
-    const QRect avail = screen != nullptr
-                            ? screen->availableGeometry()
-                            : QRect(0, 0, 1920, 1080);
+    QRect avail = screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
+    if (host != nullptr)
+        avail = host->geometry();
     const QRect target = bubblestyle::bubbleRectForAnchor(
         anchor, size(), avail, m_preset.placement);
     m_tailX = qBound(16, anchor.center().x() - target.left(), qMax(16, width() - 16));
-    move(target.topLeft());
+    moveTo(this, target.topLeft());
 }
 
 void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCenter,

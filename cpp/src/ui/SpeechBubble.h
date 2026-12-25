@@ -4,6 +4,7 @@
 #include <QList>
 #include <QPixmap>
 #include <QPoint>
+#include <QPointer>
 #include <QRect>
 #include <QString>
 #include <QStringList>
@@ -66,6 +67,13 @@ public:
     /// 桌宠窗口全局矩形（定位算法据此避开桌宠、决定尾巴指向）。
     void setAnchorRect(const QRect &globalRect) { m_anchorRect = globalRect; }
 
+    /// 直播捕获兼容（M4-T85，旧版 `speech_bubble.set_capture_compat`，issue #62）：开启后
+    /// 气泡不再是独立的置顶 Tool 窗口，改为 ``host`` 的子控件——直播姬 / OBS 捕获主窗时
+    /// 连气泡一起拍到。可用区随之从整块屏幕收窄为主窗矩形（子控件越界会被主窗裁掉），
+    /// 坐标落到主窗的局部系。关闭后恢复独立 Tool 窗口；两种形态之间保持「原本可见才可见」。
+    void setCaptureCompat(bool on, QWidget *host = nullptr);
+    bool captureCompat() const { return m_captureCompat; }
+
     /// 原文（规整前的完整文本）。
     QString text() const { return m_rawText; }
     /// 当前页实际画出来的字（含 `\n` 行分隔）。
@@ -123,6 +131,8 @@ private:
     QRect m_textRect;
     QRect m_dotsRect;
     QPoint m_anchor;           ///< 最近一次的尾巴尖全局坐标（缩放重排后复位用）
+    bool m_captureCompat = false;     ///< 直播捕获兼容：是主窗的子控件而不是独立窗口
+    QPointer<QWidget> m_captureHost;  ///< 子控件形态下的宿主（主窗；销毁后自动置空）
     int m_textScalePercent = 100;
     QPixmap m_image;      ///< 非空 = 配图气泡
     QRect m_imageRect;

@@ -1,8 +1,11 @@
 #pragma once
 
 #include <QFrame>
+#include <QPointer>
 #include <QRect>
 #include <QString>
+
+#include <functional>
 
 #include "core/ChatBackground.h"
 #include "ui/UiTheme.h"
@@ -40,6 +43,19 @@ public:
     /// 夹回屏幕可用区域。显示并聚焦输入框。
     void showNear(const QRect &petGlobalRect);
 
+    /// 直播捕获兼容（M4-T85，旧版 `quick_chat.set_capture_compat`，issue #62）：开启后
+    /// 快速对话不再是独立的置顶 Tool 窗口，改为 ``host`` 的子控件——直播姬 / OBS 捕获
+    /// 主窗时看得到也点得到。可用区随之从整块屏幕收窄为主窗矩形；主窗头顶放不下时向
+    /// ``headroomRequester`` 申请透明余量（见下），气泡隐藏时收回。关闭后恢复独立窗口。
+    void setCaptureCompat(bool on, QWidget *host = nullptr);
+    bool captureCompat() const { return m_captureCompat; }
+
+    /// 头顶余量申请出口（主窗的「向上长高、脚底不动」）：参数是要长出的像素，返回是否
+    /// 真的改了尺寸；传 0 = 收回。子控件形态下快速对话要长在桌宠头顶上方，主窗不够高
+    /// 就得先长。空 = 不申请（独立窗口形态用不着）。
+    using HeadroomRequest = std::function<bool(int px)>;
+    void setHeadroomRequester(HeadroomRequest requester) { m_headroom = std::move(requester); }
+
     /// 控制器判定可发送后调用：进入生成态（清空回复、提示「思考中…」、
     /// 清空并禁用输入，发送按钮变「停止」）。
     void beginReply(const QString &userText);
@@ -71,6 +87,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     bool event(QEvent *event) override;
 
@@ -78,6 +95,9 @@ private:
     void submit();
     void setBusy(bool busy);
     void renderReply();
+    /// 按最近一次的桌宠矩形落位（独立形态按屏幕可用区；子控件形态按主窗矩形，
+    /// 放不下先申请头顶余量）。
+    void place();
 
     uitheme::Theme m_theme;
     QLabel *m_title = nullptr;
@@ -90,6 +110,10 @@ private:
     QString m_replyFull;
     QString m_shownText;  ///< 展示区原文（M4-T31：展示区走 Markdown，displayText 仍返原文）
     bool m_busy = false;
+    bool m_captureCompat = false;     ///< 直播捕获兼容：是主窗的子控件而不是独立窗口
+    QPointer<QWidget> m_captureHost;  ///< 子控件形态下的宿主（主窗；销毁后自动置空）
+    HeadroomRequest m_headroom;       ///< 头顶余量申请出口（宿主注入）
+    QRect m_lastPetRect;              ///< 最近一次 showNear 的桌宠矩形（切形态时重落位）
     chatbg::Background m_background;
     QPixmap m_bgSource;
     chatbg::PaintCache m_bgCache;

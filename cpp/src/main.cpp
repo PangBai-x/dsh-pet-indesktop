@@ -260,6 +260,35 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
               QStringLiteral("已取消的分件下载立刻返回，不发请求"));
     }
 
+    // ---- M4-T85：直播捕获兼容——头顶余量脚底不动、气泡成为主窗子控件 ----
+    {
+        pet::PetWindow captureWindow(paths.assetsDir);
+        const QRect content = captureWindow.contentRect();
+        const bool grew = captureWindow.setCaptureHeadroom(60);
+        const bool feetKept = grew && captureWindow.height() == content.height() + 60
+                              && captureWindow.contentRect() == content;
+        const bool back =
+            captureWindow.setCaptureHeadroom(0) && captureWindow.contentRect() == content;
+        check(feetKept && back,
+              QStringLiteral("头顶余量：窗口向上长 60px、角色原地不动、收回复原"));
+
+        QWidget captureHost;
+        captureHost.setObjectName(QStringLiteral("captureHost"));
+        captureHost.setGeometry(600, 100, 320, 320);
+        captureHost.show();
+        pet::SpeechBubble captured;
+        captured.setAnchorRect(QRect(700, 260, 120, 120));
+        captured.showText(QStringLiteral("直播里的气泡"), QPoint(760, 260), 60000, true);
+        captured.setCaptureCompat(true, &captureHost);
+        const bool childKept = captured.parentWidget() == &captureHost && !captured.isWindow()
+                               && captured.isVisible()
+                               && captureHost.rect().contains(captured.geometry());
+        captured.setCaptureCompat(false);
+        check(childKept && captured.isWindow() && captured.parentWidget() == nullptr,
+              QStringLiteral("直播捕获兼容：头顶气泡成为主窗子控件，关闭后恢复独立窗口"));
+        captured.dismiss();
+    }
+
     // ---- M2a：物理 / 移动纯函数 ----
     const QList<pet::physics::TrailSample> trail{
         {1.00, 0.0, 0.0}, {1.04, 44.0, 0.0}, {1.08, 88.0, 0.0}, {1.10, 110.0, 0.0}};

@@ -269,6 +269,11 @@ bool AppController::start() {
     m_window->applyConfig(m_config.config());
     m_window->setMouseThrough(m_config.config().mouseThrough);
     connect(m_window, &PetWindow::positionCommitted, this, &AppController::savePosition);
+    // 直播捕获兼容开关（M4-T85）：快速对话气泡跟着换形态（独立窗口 ↔ 主窗子控件）。
+    connect(m_window, &PetWindow::streamCaptureModeChanged, this, [this](bool on) {
+        if (m_quickChat != nullptr)
+            m_quickChat->setCaptureCompat(on, m_window);
+    });
     connect(m_window, &PetWindow::facingChanged, this, &AppController::saveFacing);
     connect(m_window, &PetWindow::hideRequested, m_window, &QWidget::hide);
     connect(m_window, &PetWindow::quitRequested, qApp, &QCoreApplication::quit);
@@ -300,7 +305,7 @@ bool AppController::start() {
         if (!m_config.save())
             qWarning().noquote() << "对话窗跟随配置落盘失败：" << m_config.lastError();
         if (m_window != nullptr)
-            m_chat->setPetGlobalPos(m_window->frameGeometry().topLeft());
+            m_chat->setPetGlobalPos(m_window->contentRect().topLeft());
     });
     connect(m_chat, &ChatWindow::micToggleRequested, this,
             &AppController::onChatMicToggle);
@@ -1505,7 +1510,7 @@ void AppController::setupTray() {
         if (m_window == nullptr)
             return;
         m_window->resetToDefaultCorner();
-        savePosition(m_window->pos());
+        savePosition(m_window->framePos());
     });
     connect(spawnAct, &QAction::triggered, this, &AppController::spawnPet);
     connect(closePetAct, &QAction::triggered, this, &AppController::closePet);
@@ -1636,7 +1641,7 @@ void AppController::savePosition(const QPoint &pos) {
         QScreen *screen = placement::screenForPoint(
             pos + QPoint(m_window->width() / 2, m_window->height() / 2));
         const placement::Placement saved = placement::capture(
-            pos, m_window->size(),
+            pos, m_window->contentRect().size(),
             screen != nullptr ? screen->availableGeometry() : QRect(),
             placement::screenNameFor(screen));
         m_config.config().screenName = saved.screenName;
@@ -1824,6 +1829,12 @@ void AppController::openQuickChat() {
                 m_quickChat->hide();
             openChat();
         });
+        // 直播捕获兼容（M4-T85）：气泡是主窗子控件时，头顶放不下就请主窗向上长透明余量
+        // （旧版 quick_chat 经宿主的 set_capture_headroom 申请、关窗时收回）。
+        m_quickChat->setHeadroomRequester([this](int px) {
+            return m_window != nullptr && m_window->setCaptureHeadroom(px);
+        });
+        m_quickChat->setCaptureCompat(m_window->streamCaptureMode(), m_window);
     } else {
         m_quickChat->applyTheme(currentTheme());
     }
@@ -1831,7 +1842,8 @@ void AppController::openQuickChat() {
     // 快捷气泡占据桌宠头顶上方位置：点掉原气泡（旧版点气泡后不再压着输入框）。
     if (m_window->bubble() != nullptr)
         m_window->bubble()->dismiss();
-    m_quickChat->showNear(m_window->frameGeometry());
+    // 以角色画布（不含头顶余量）为锚：落位算法与余量多少无关。
+    m_quickChat->showNear(m_window->contentRect());
 }
 
 void AppController::onQuickChatSend(const QString &text) {
@@ -2462,12 +2474,12 @@ void AppController::applySettings(const Config &cfg) {
     Config next = cfg;
     if (m_window != nullptr) {
         // 位置与朝向由主窗实时持有，不让设置页打开期间的旧快照覆盖。
-        next.windowPos = m_window->pos();
+        next.windowPos = m_window->framePos();
         if (m_awaitingScreenName.isEmpty()) {
             QScreen *screen = placement::screenForPoint(
                 next.windowPos + QPoint(m_window->width() / 2, m_window->height() / 2));
             const placement::Placement saved = placement::capture(
-                next.windowPos, m_window->size(),
+                next.windowPos, m_window->contentRect().size(),
                 screen != nullptr ? screen->availableGeometry() : QRect(),
                 placement::screenNameFor(screen));
             next.screenName = saved.screenName;
@@ -2521,8 +2533,8 @@ void AppController::applySettings(const Config &cfg) {
         m_fileInterpretHeartbeat->setInterval(
             int(qBound(5.0, next.fileInterpretProgressInterval, 120.0) * 1000));
     // 缩放（M4-T23）等即时几何变更：applyConfig 内可能已重排窗口位置，补写回配置。
-    if (m_window != nullptr && m_window->pos() != m_config.config().windowPos) {
-        savePosition(m_window->pos());
+    if (m_window != nullptr && m_window->framePos() != m_config.config().windowPos) {
+        savePosition(m_window->framePos());
     }
     applyAgentLinkConfig();  // Agent 联动（M4-T22）：开关/自定义列表即时生效
     applyFullscreenConfig();  // 全屏行为（M4-T27）：相关开关即时生效并立即收敛一次
