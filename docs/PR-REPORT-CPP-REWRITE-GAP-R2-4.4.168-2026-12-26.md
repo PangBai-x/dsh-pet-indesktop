@@ -1148,3 +1148,154 @@ PASS / 0 FAIL，新增「组描述查表 / 经典对话窗独立背景键 / 裁�
 改过、要切过去才看得到标记。
 
 **未打包、未发 Release**。
+---
+## 十四、第二轮追加 · M4-T89（4.4.177）· 对话窗关闭即销毁
+
+> **基线**：`8b056f73`（M4-T88，4.4.176）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：审计 B5 项——新模块 1、实现 1（控制器）、自检 1、测试 1、版本 2、文档 6
+
+### 14.1 核心特性
+
+**解决什么**：旧版的聊天窗「关闭即销毁」——关掉就把窗口树还给系统，下次打开按需重建；当年
+写这条是因为用户反馈「AI 对话窗口关闭后占用的内存不返还」。C++ 版此前是常驻单例：启动时
+建好、关闭只隐藏，控件树 + 背景位图 + 会话气泡一直占到进程结束。
+
+**用户看到的变化**：对话窗关掉（X / Esc 都一样）后，只要没有正在进行的回合，窗口下一轮
+就销毁、内存归还；回合还在进行时先留着，等回合结束再销毁。下次从菜单 / 托盘 / 通知再打开
+时重建，重建后自带一次历史与会话总览同步。快捷对话气泡不受影响（本来就不常驻成问题）。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 按需建窗 | 启动不再建对话窗；第一次要用才建（旧版 `open_chat` 同款） |
+| 2 | 空闲即销毁 | 收起后下一轮事件循环同步销毁 |
+| 3 | 在飞回合挂起 | 窗上有回合在跑就等它结束再销毁（旧版「不许带着在飞 worker 一起死」） |
+| 4 | 重开撤回 | 挂起期间又被要用，撤回销毁、复用同一扇窗 |
+| 5 | 接线集中到建窗之后 | 顺带修掉 M4-T55 起四条接到空指针的死连接（置顶 / 跟随不落盘、麦克风与重试按钮没反应） |
+
+**红线 / 不变量**：对话窗只是视图，单一真相仍在 DSH（红线 6：本地历史只读缓存，不回写）；
+控制器的账（会话清单 / 钉选 / 在飞回合 / 历史缓存）不随窗走；销毁不在 `finished` 的调用栈
+里发生；带窗口上下文的 lambda 捕的是窗本身，窗没了就不再被调。
+
+### 14.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/ui/ReleaseOnCloseHost.h/.cpp` | +108（新） | 关窗即销毁的窗口宿主（`ensure` / `releaseIfIdle` / `releasePending`） |
+| `cpp/src/app/AppController.h/.cpp` | +378 / −226 | `m_chat` 换 `QPointer`；`ensureChatWindow` / `wireChatWindow` / `applyChatWindowState` / `applyPetSessions` / `setChatBusy`；164 处引用逐个判空或按需建窗；总览回包与快捷对话流式接线改挂控制器 |
+| `cpp/src/main.cpp` | +19 / −0 | `--self-test` 增 1 条（收起后空闲即销毁、要用时重建；不弹窗） |
+| `cpp/tests/test_core.cpp` | +163 / −1 | 新增 `releaseOnCloseHost`；版本断言 `0.15.77` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +3 / −1、+1 / −1 | 新源文件入构建；`0.15.76 → 0.15.77`、`4.4.176 → 4.4.177` |
+| `AGENTS.md` | +2 / −2 | 版本快照 `v4.4.177`、C++ 重构行补 `M4-T89` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T89 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异
+
+- **挂起销毁的理由不同**：旧版 `ChatService` 住在窗里，带着在飞 worker 销毁会直接崩；C++
+  的请求住在控制器，销毁窗本身是安全的——仍照旧版挂起，是为了重开时流式气泡 / 忙碌态还在。
+- **没有打字机**：旧版关窗时「模型已完成、打字机还在排空」要先落库；C++ 回复落账在控制器
+  的 `streamFinished`，与窗无关。
+- **后台回合的本地标记**：旧版窗销毁后，文件解读 / 识屏的本地标记行（「【文件解读】…」、
+  识屏同步标记）不会再有地方放；C++ 同口径——没窗就不建窗去摆它们，重开后看到的是 DSH
+  的记录。此前 C++ 的常驻隐藏窗会把这些标记攒着。
+- **快速对话气泡**：两版都是常驻单例，不动。
+
+### 14.3 实现要点
+
+- **为什么销毁要「延一轮同步 delete」**：`finished` 是在 `QDialog::done()` 里发的，发完之后
+  `done()` 还要用 `this` 收尾，当场 delete 是释放后使用。常规答案是 `deleteLater()`，但如果
+  同时把指针置空，从 `deleteLater` 到真正销毁之间会有一段「指针已空、对象还活、以它为上下文
+  的连接还在」的缝——期间 DSH 的信号进 lambda 就踩空。所以宿主在下一轮事件循环里先判
+  「关过且空闲」再同步 delete；指针在整个过程里始终有效，直到对象真正消失（控制器侧是
+  `QPointer`，自动变空）。
+- **为什么挂起的是「窗上的回合」而不是「有没有请求」**：识屏 / 快捷对话的请求不写对话窗，
+  窗关了照跑、回包进来一律判空跳过视图；只有把正文写进窗的回合（发送 / 文件解读 / 语音 /
+  截图）才把窗标忙，这期间关窗才挂起。回合结束走 `setChatBusy(false)`，顺带问一句「关过窗
+  的现在能销毁了吗」。
+- **「窗一定在」的隐性前提**：此前对话窗启动就在，所以不少代码用 `if (m_chat == nullptr)
+  return;` 当摆设。按需建窗后这些判断变成真的会走到，逐个看过：从窗里发起的回合改为先
+  `ensureChatWindow()`；后台回合判空跳过视图；流开始时记 `m_replySessionId` 不再以窗存在
+  为前提；总览回包与快捷对话流式接线从「以窗为上下文」改挂控制器（否则窗没建 / 已销毁
+  时这些回包整段丢掉，快捷气泡收不到字）。
+- **重建后怎么恢复**：不把状态从旧窗搬进新窗，而是让新窗走冷启动首次打开的同一条路径——
+  套上当前配置与控制器已有的账（钉选、上次总览），再同步一次历史与总览。所以
+  `showChatWindow(false)` 对刚重建的窗也会同步一次。
+- **死连接的来龙去脉**：M4-T55 把「置顶 / 跟随 / 麦克风 / 重试」四条 `connect` 加在
+  `PetWindow::moved` 那一段旁边，位置在 `m_chat = new ChatWindow(...)` 之前；Qt 6.12 的
+  `connect` 遇到空 sender 只打一行 `qt.core.qobject.connect` 告警并返回无效连接，不崩，
+  所以一直没人发现。现在所有接线只存在于 `wireChatWindow()`，它只在 `ensureChatWindow()`
+  建窗之后被调。
+
+### 14.4 性能分析
+
+**方法**：临时用例（已删除，不入库）在 offscreen 下预热 3 次、构造 / 销毁各 12 次取平均。
+
+| 指标 | 实测 | 归属 |
+|---|---|---|
+| 构造一扇对话窗 | ≈1.5 ms | 每次打开（此前启动时一次） |
+| 销毁一扇对话窗 | ≈0.26 ms | 每次关闭后的下一轮 |
+| 稳态开销 | 零：无计时器 / 线程；关着的时候窗不存在 | — |
+
+逐条回答：
+
+- **稳态开销**：零；反而比之前少了一份常驻的控件树与背景位图。
+- **新增路径成本与触发频率**：每次开窗多一次构造（毫秒级）+ 一次历史 / 总览同步（原本
+  `openChat` 路径就有）。
+- **系统调用 / 网络 / 磁盘 / 线程**：无新增；重建后的首次同步多一次历史与总览请求，只在
+  「窗是刚重建的」时发生。
+- **内存**：关窗后对话窗整棵树归还。
+
+### 14.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 129 passed, 0 failed, 1 skipped, 0 blacklisted, 26603ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1884ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 925ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4941ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1993ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 7011ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 157ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 12ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 110ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 112ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 69ms
+```
+
+十二套合计 276 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+
+- **空 sender 的行为实测**：先写了一条临时用例确认 Qt 6.12 对 `connect(nullptr, …)` 是
+  「告警 + 无效连接」而不是崩溃，据此判定旧接线是死的；用例量完即删。
+- **测试自身的错两处**：(1) 对已经关过（隐藏）的窗再 `close()` 不会收口（`QDialog::closeEvent`
+  对不可见的窗只 accept、不走 reject），用例补上「重新 show 再关」；(2) 新建的窗可能复用刚
+  释放的地址，用「新指针 != 旧指针」判断是否重建会偶发失败，改成用计数。
+- **反证**：销毁时不看在飞回合 → 「还在飞：留着」变红；复用时不撤回销毁 → 「重开撤回」变红；
+  建窗后不接 `finished` → 「关过窗」变红；还原后变绿。
+- **编译期**：一次漏加头文件（`ReleaseOnCloseHost` 只有前置声明）；测试里局部变量重名（C4456）。
+
+**真机冒烟**（独立临时数据目录、`--data-dir` 指过去、只结束自己拉起的进程）：新构建拉起
+7 秒不崩，日志 12 行、0 WARNING / 0 ERROR；对照 2026-12-25 的 `0.15.61` 冒烟日志，启动段
+原有的四行 `QObject::connect(pet::ChatWindow, pet::AppController): invalid nullptr parameter`
+不再出现。冒烟只走到启动，没有点开对话窗。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：117 条
+PASS / 0 FAIL，新增「对话窗关闭即销毁：收起后空闲即销毁、要用时重建」（用 `reject()` 收口，
+自检不弹窗）。版本 `whale-pet-cpp 0.15.77`。
+
+**未能自动验证的**：控制器这套接线与销毁路径（`ensureChatWindow` → `wireChatWindow` →
+`showChatWindow` → 关窗销毁）需要真人点一次——开对话窗、发一条、Esc 关掉、再点开；切一次
+「置顶」，重启后还在；点一次麦克风 / 重试按钮有反应。这部分只做过逐行复核，没有实跑。
+
+**行为变化**：(1) 启动不再预建对话窗，第一次打开多一次构造（≈1.5 ms）与一次历史 / 总览同步
+（原本 `openChat` 路径就有）。(2) 没开对话窗时，文件解读 / 识屏不再往视图里补本地标记行，
+重开后看到的是 DSH 的记录。(3) 置顶 / 跟随现在会落盘、麦克风与重试按钮恢复工作。
+
+**已知限制**：重开回到配置入口会话，不记得关窗前看的是哪条（旧版同理）；输入框草稿随窗
+销毁。
+
+**未打包、未发 Release**。

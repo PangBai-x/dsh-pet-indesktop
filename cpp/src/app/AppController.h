@@ -55,6 +55,7 @@ class PetWindow;
 class QuickChatBubble;
 class QuietService;
 class MemoryTrimService;
+class ReleaseOnCloseHost;
 class SelectionOverlay;class ProactiveScheduler;
 class RawInputHotkeys;
 class ReplySpeechReader;
@@ -106,6 +107,19 @@ private:
     void openQuickChat();
     void onQuickChatSend(const QString &text);
     void showChatWindow(bool syncHistory);
+    // 对话窗关闭即销毁（M4-T89，旧版 lifecycle.release_window_when_idle + open_chat 按需重建）。
+    /// 要用对话窗：没有就建（建完接线 + 套上当前状态），有就原样返回。
+    ChatWindow *ensureChatWindow();
+    /// 所有「窗 ↔ 控制器」接线集中在这里，只在建窗之后调用（建窗之前接 = 接到空指针）。
+    void wireChatWindow(ChatWindow *window);
+    /// 把当前配置与控制器手里的账（钉选 / 会话投影）套到窗上。
+    void applyChatWindowState();
+    /// 侧栏投影：钉选 + 上次拉到的 DSH 会话清单（清单是控制器的账，不随窗走）。
+    void applyPetSessions();
+    /// 对话窗忙碌态；回合结束时顺带问一句「关过窗的现在能销毁了吗」。
+    void setChatBusy(bool busy);
+    /// 对话窗此刻在前台吗（没有窗 = 不在前台：通知 / 气泡口径照常走）。
+    bool chatIsActiveWindow() const;
     /// 对话窗 ↔ 桌宠联动（M4-T81）：把气泡 / 点击锁 / 桌面通知 / 朗读器接到 `m_chatLink`。
     void setupChatPetLink();
     void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
@@ -278,7 +292,11 @@ private:
     bool m_screenAskReply = false;  ///< 当前 DSH 流属于截图问答窗
     int m_screenAskGeneration = 0;  ///< 问答窗会话代号（换图/旧回复丢弃）
     DshClient *m_dsh = nullptr;
-    ChatWindow *m_chat = nullptr;
+    /// 对话窗视图（M4-T89 起关闭即销毁、要用时按需重建；QPointer：窗没了自动变空，
+    /// 用它之前判空，要写东西进窗的流程先 ensureChatWindow()）。
+    QPointer<ChatWindow> m_chat;
+    /// 对话窗的生老病死：空闲即销毁 / 在飞回合挂起 / 重开撤回。
+    std::unique_ptr<ReleaseOnCloseHost> m_chatHost;
     QPointer<QuickChatBubble> m_quickChat;  ///< 快速对话气泡（M4-T25，懒建常驻）
     VoicePlayer *m_player = nullptr;
     VoiceChannel *m_voice = nullptr;

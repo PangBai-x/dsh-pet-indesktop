@@ -15,8 +15,11 @@
 #include <QAction>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
+#include <QDialog>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QTreeWidget>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -132,6 +135,7 @@
 #include "ui/MenuLayoutEditor.h"
 #include "ui/SettingsDefaultMarks.h"
 #include "ui/SettingsSectionGuide.h"
+#include "ui/ReleaseOnCloseHost.h"
 #include "ui/TranslatePanel.h"
 #include "ui/ScreenAskDialog.h"
 #include "ui/UiTheme.h"
@@ -314,6 +318,8 @@ private slots:
     void settingsDefaultMarks();
     // M4-T88 组描述（每张卡片标题下一句人话）+ 经典对话窗独立背景键（控件跟随窗口风格）
     void settingsSectionGuide();
+    // M4-T89 对话窗关闭即销毁：按需建窗的宿主（空闲即销毁 / 在飞回合挂起 / 重开撤回）
+    void releaseOnCloseHost();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -2170,7 +2176,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.76"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.77"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8162,6 +8168,162 @@ void TestCore::fileInterpretPromptAndProgressInterval() {
     declineBtn->click();
     QCOMPARE(declined.count(), 1);
     QVERIFY(!prompt.isPending());
+}
+
+// M4-T89：对话窗关闭即销毁的窗口宿主（旧版 pet/chat/lifecycle.release_window_when_idle +
+// app.open_chat 的按需重建）。X / Esc / reject 都走 QDialog::finished，所以这里统一用
+// 「看得见的窗 close()」模拟用户关窗。
+void TestCore::releaseOnCloseHost() {
+    using namespace pet;
+    // 让事件循环转一轮：挂起的销毁排在下一轮，由这里放行。
+    const auto turn = []() {
+        for (int i = 0; i < 3; ++i)
+            QCoreApplication::processEvents();
+    };
+
+    // 1) 按需建窗：没有才建、有就复用；关窗后不当场销毁（finished 的调用栈里还要用
+    //    this），而是排在下一轮；空闲 → 下一轮就销毁，window() 变空。
+    int created = 0;
+    bool busy = false;
+    ReleaseOnCloseHost host([&created]() {
+        ++created;
+        return new QDialog;
+    }, [&busy]() { return busy; });
+    QVERIFY(host.window() == nullptr);
+    QDialog *first = host.ensure();
+    QVERIFY(first != nullptr);
+    QCOMPARE(created, 1);
+    QCOMPARE(host.ensure(), first);  // 有了就复用，不重复建
+    QCOMPARE(created, 1);
+    QVERIFY(!host.releasePending());
+    QPointer<QDialog> alive(first);
+    first->show();
+    turn();
+    first->close();
+    QVERIFY(host.releasePending());
+    QVERIFY(!alive.isNull());
+    QVERIFY(host.window() == first);
+    turn();
+    QVERIFY(alive.isNull());
+    QVERIFY(host.window() == nullptr);
+    QVERIFY(!host.releasePending());
+
+    // 2) 有在飞的回合：关窗不销毁（旧版「不许带着在飞 worker 一起死」）；回合结束才销毁。
+    QDialog *second = host.ensure();
+    QVERIFY(second != nullptr);  // 新建的对象可能复用刚释放的地址，是否新建看计数
+    QCOMPARE(created, 2);
+    QPointer<QDialog> alive2(second);
+    second->show();
+    busy = true;
+    turn();
+    second->close();
+    turn();
+    QVERIFY(!alive2.isNull());
+    QVERIFY(host.releasePending());
+    host.releaseIfIdle();  // 回合还没结束就问：仍然不销毁
+    turn();
+    QVERIFY(!alive2.isNull());
+    busy = false;
+    host.releaseIfIdle();  // 回合结束：排一轮销毁
+    QVERIFY(!alive2.isNull());
+    turn();
+    QVERIFY(alive2.isNull());
+    QVERIFY(host.window() == nullptr);
+
+    // 3) 关了又被再次要用（= 重新打开同一扇窗）：撤回挂起的销毁，之后回合结束也不销毁。
+    QDialog *third = host.ensure();
+    QCOMPARE(created, 3);
+    QPointer<QDialog> alive3(third);
+    third->show();
+    busy = true;
+    turn();
+    third->close();
+    QVERIFY(host.releasePending());
+    busy = false;
+    QCOMPARE(host.ensure(), third);
+    QVERIFY(!host.releasePending());
+    host.releaseIfIdle();
+    turn();
+    QVERIFY(!alive3.isNull());
+    QVERIFY(host.window() == third);
+
+    // 4) 关了以后、销毁那一轮到场之前又被要用：窗留下。（关过的窗是隐藏态，重新打开 =
+    //    ensure 之后控制器 show；对隐藏的窗 close 不会收口。）
+    third->show();
+    turn();
+    third->close();
+    QVERIFY(host.releasePending());
+    QCOMPARE(host.ensure(), third);
+    turn();
+    QVERIFY(!alive3.isNull());
+    third->show();
+    turn();
+    third->close();
+    turn();
+    QVERIFY(alive3.isNull());
+
+    // 5) 宿主析构：还活着的窗一起带走，不留孤儿。
+    QPointer<QDialog> owned;
+    {
+        ReleaseOnCloseHost owner([]() { return new QDialog; }, []() { return false; });
+        owned = owner.ensure();
+        QVERIFY(!owned.isNull());
+        QDialog *shown = owned;
+        shown->show();
+        turn();
+    }
+    QVERIFY(owned.isNull());
+
+    // 6) 真对话窗：关掉销毁、再要用时重建且可用（隐藏 / 不忙 / 能接状态）。新建的对象可能
+    //    复用刚释放的地址，所以用计数判断「是新建的」，不比指针值。
+    {
+        const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+        int built = 0;
+        ReleaseOnCloseHost chatHost([&theme, &built]() {
+            ++built;
+            return new ChatWindow(theme);
+        }, []() { return false; });
+        ChatWindow *window = qobject_cast<ChatWindow *>(chatHost.ensure());
+        QVERIFY(window != nullptr);
+        QCOMPARE(built, 1);
+        const QString freshEntry = window->activeEntry();
+        window->setWindowPinned(true);
+        window->show();
+        turn();
+        window->close();
+        QPointer<ChatWindow> old(window);
+        turn();
+        QVERIFY(old.isNull());
+        QVERIFY(chatHost.window() == nullptr);
+        ChatWindow *again = qobject_cast<ChatWindow *>(chatHost.ensure());
+        QVERIFY(again != nullptr);
+        QCOMPARE(built, 2);
+        QVERIFY(old.isNull());
+        QVERIFY(!again->isVisible());
+        QVERIFY(!again->isBusy());
+        QCOMPARE(again->activeEntry(), freshEntry);
+        again->setConnectionState(true, QStringLiteral("http://127.0.0.1:3001"),
+                                  QStringLiteral("pet-ai"));
+        again->show();
+        QVERIFY(again->isVisible());
+        turn();
+        again->reject();  // Esc 收口同样走 finished
+        QVERIFY(chatHost.releasePending());
+        turn();
+        QVERIFY(chatHost.window() == nullptr);
+    }
+
+    // 7) 没显示过的窗也能用 reject() 收口（Esc / 关窗同一条路；自检不弹窗就靠它）。
+    {
+        ReleaseOnCloseHost quiet([]() { return new QDialog; }, []() { return false; });
+        QDialog *neverShown = quiet.ensure();
+        QPointer<QDialog> quietAlive(neverShown);
+        neverShown->reject();
+        QVERIFY(quiet.releasePending());
+        QVERIFY(!quietAlive.isNull());
+        turn();
+        QVERIFY(quietAlive.isNull());
+    }
 }
 
 void TestCore::chatUiStyleDualWindow() {

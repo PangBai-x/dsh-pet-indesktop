@@ -9,11 +9,13 @@
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QDialog>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QPoint>
+#include <QPointer>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QtEndian>
@@ -62,6 +64,7 @@
 #include "ui/PetWindow.h"
 #include "ui/SettingsDefaultMarks.h"
 #include "ui/SettingsSectionGuide.h"
+#include "ui/ReleaseOnCloseHost.h"
 #include "ui/SpeechBubble.h"
 
 namespace {
@@ -373,6 +376,22 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
             && pet::settingsguide::description(QStringLiteral("没有这个分组")).isEmpty();
         check(keysOk && pickOk && aspectOk && guideOk,
               QStringLiteral("组描述查表 / 经典对话窗独立背景键 / 裁切选区形状跟随窗口风格"));
+    }
+
+    // ---- M4-T89：对话窗关闭即销毁的宿主（收起后空闲即销毁、要用时重建；自检不弹窗，
+    // 用 reject() 收口——Esc / 关窗同样走 QDialog::finished）----
+    {
+        pet::ReleaseOnCloseHost host([]() { return new QDialog; }, []() { return false; });
+        QDialog *first = host.ensure();
+        QPointer<QDialog> alive(first);
+        first->reject();
+        const bool pending = host.releasePending() && !alive.isNull();  // 不在 finished 调用栈里当场删
+        for (int i = 0; i < 3; ++i)
+            QCoreApplication::processEvents();
+        QDialog *second = host.ensure();
+        check(pending && alive.isNull() && second != nullptr && host.window() == second
+                  && !host.releasePending(),
+              QStringLiteral("对话窗关闭即销毁：收起后空闲即销毁、要用时重建"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

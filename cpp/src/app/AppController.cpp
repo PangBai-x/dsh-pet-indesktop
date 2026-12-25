@@ -92,6 +92,7 @@
 #include "ui/NotificationPopup.h"
 #include "ui/PetWindow.h"
 #include "ui/QuickChatBubble.h"
+#include "ui/ReleaseOnCloseHost.h"
 #include "ui/FileInterpretPrompt.h"
 #include "ui/SpeechBubble.h"
 #include "ui/SettingsDialog.h"
@@ -292,28 +293,12 @@ bool AppController::start() {
         if (m_chat != nullptr)
             m_chat->setPetGlobalPos(pos);
     });
-    connect(m_chat, &ChatWindow::pinToggled, this, [this](bool on) {
-        Config next = m_config.config();
-        next.chatAlwaysOnTop = on;
-        m_config.config() = next;
-        if (!m_config.save())
-            qWarning().noquote() << "对话窗置顶配置落盘失败：" << m_config.lastError();
-    });
-    connect(m_chat, &ChatWindow::followToggled, this, [this](bool on) {
-        Config next = m_config.config();
-        next.chatFollowPet = on;
-        m_config.config() = next;
-        if (!m_config.save())
-            qWarning().noquote() << "对话窗跟随配置落盘失败：" << m_config.lastError();
-        if (m_window != nullptr)
-            m_chat->setPetGlobalPos(m_window->contentRect().topLeft());
-    });
-    connect(m_chat, &ChatWindow::micToggleRequested, this,
-            &AppController::onChatMicToggle);
-    connect(m_chat, &ChatWindow::retryRequested, this, [this]() {
-        if (!m_lastChatText.isEmpty() || !m_lastChatImages.isEmpty())
-            onChatSend(m_lastChatText, m_lastChatImages, false);
-    });
+    // M4-T89：对话窗关闭即销毁、要用时按需重建（旧版 app.open_chat）。所有「窗 ↔ 控制器」
+    // 的接线都集中到 wireChatWindow()，在建窗之后才做——此前有几条写在建窗之前，
+    // 接的是空指针（Qt 只告警并返回无效连接），等于从来没接上。
+    m_chatHost = std::make_unique<ReleaseOnCloseHost>(
+        [this]() { return new ChatWindow(currentTheme()); },
+        [this]() { return m_chat != nullptr && m_chat->isBusy(); });
     connect(m_window, &PetWindow::chatRequested, this, &AppController::openChat);
     connect(m_window, &PetWindow::quickChatRequested, this, &AppController::openQuickChat);
     connect(m_window, &PetWindow::filesDropped, this, &AppController::onFilesDropped);
@@ -377,55 +362,29 @@ bool AppController::start() {
         m_sessionWatcher->registerSessionNotifications(m_window->winId());
     }
 
-    // DSH 客户端 + 对话窗（M2b）：单一真相在 DSH，本侧只做桥接与展示。
+    // DSH 客户端 + 对话窗（M2b）：单一真相在 DSH，本侧只做桥接与展示。对话窗不在这里
+    // 建：M4-T89 起关闭即销毁，首次要用时由 ensureChatWindow() 按需建，窗自身的状态
+    // （置顶 / 跟随 / 主题 / 背景 / 连接状态 / 钉选与投影）在 applyChatWindowState() 统一套。
     m_dsh = new DshClient(this);
     m_dsh->setConnection(dshConnection());
-    m_chat = new ChatWindow(currentTheme());
-    m_chat->setWindowPinned(m_config.config().chatAlwaysOnTop);
-    m_chat->setFollowPet(m_config.config().chatFollowPet);
-    applyChatAppearance();
-    refreshChatConnection();
-    connect(m_chat, &ChatWindow::sendRequested, this,
-            [this](const QString &text, const QList<dsh::ImageAttachment> &images) {
-                onChatSend(text, images, false);
-            });
-    connect(m_chat, &ChatWindow::interpretFilesRequested, this, &AppController::onInterpretFiles);
-    connect(m_chat, &ChatWindow::stopRequested, m_dsh, &DshClient::cancelStream);
-    connect(m_dsh, &DshClient::sessionResolved, m_chat,
-            [this](const QString &entry, const QString &sessionId, const QString &title,
-                   const QString &slotName, const QString &cardName) {
-                m_chat->setSessionContext(slotName, cardName, title);
-                // M4-T39：解析结果对齐侧栏投影行（同入口多档时选中当前绑定档那条）；
-                // 占位行（尚未进投影）保持 entry 键，历史归属按入口比对。
-                if (m_chat->activeEntry() == entry && !sessionId.isEmpty()) {
-                    m_chat->selectProjectedSession(entry, sessionId);
-                    if (m_pendingHistoryEntry == entry)
-                        m_pendingHistoryKey = m_chat->activeSession();
-                }
-            });
     connect(m_dsh, &DshClient::streamStarted, this,
             [this](const QString &entry, const QString &sessionId) {
                 // M4-T39：流开始时记下本轮真实会话 id，后续 token/activity 都写进那条会话视图。
-                if (m_chat == nullptr || entry != m_replyEntry || m_screenAskReply
-                    || m_replyFromQuickChat)
+                // 这份账与有没有对话窗无关（识屏回合没有窗也要记）。
+                if (entry != m_replyEntry || m_screenAskReply || m_replyFromQuickChat)
                     return;
                 m_replySessionId = sessionId;
-                if (!m_replyFromVision && !sessionId.isEmpty()
+                if (!m_replyFromVision && !sessionId.isEmpty() && m_chat != nullptr
                     && m_chat->activeEntry() == entry)
                     m_chat->selectProjectedSession(entry, sessionId);
             });
-    connect(m_dsh, &DshClient::tokenReceived, m_chat, [this](const QString &text) {
-        if (m_replyFromVision || m_screenAskReply)
+    // 快捷对话的流式正文只进它自己的气泡（M4-T77：与主聊天窗彻底隔离），所以这条接线
+    // 挂在控制器上、与有没有对话窗无关；主聊天窗那条（写进窗口视图）在 wireChatWindow()。
+    connect(m_dsh, &DshClient::tokenReceived, this, [this](const QString &text) {
+        if (m_replyFromVision || m_screenAskReply || !m_replyFromQuickChat)
             return;
-        // M4-T77：快捷对话只写自己的气泡，绝不把主聊天窗切走或灌入流式正文。
-        if (m_replyFromQuickChat) {
-            if (m_quickChat != nullptr)
-                m_quickChat->appendDelta(text);
-            return;
-        }
-        // 流式气泡已归属发起回合的会话视图；不再每 token 强切回回复会话，
-        // 让用户可以在流式期间切去别的会话阅读（旧版 _stream_follow_output 口径）。
-        m_chat->appendAssistantDelta(text);
+        if (m_quickChat != nullptr)
+            m_quickChat->appendDelta(text);
     });
     connect(m_dsh, &DshClient::tokenReceived, this, [this](const QString &text) {
         m_replyText += text;
@@ -437,12 +396,6 @@ bool AppController::start() {
             && !m_fileInterpretActive) {
             m_chatLink.replyDelta(m_replyText);
         }
-    });
-    connect(m_dsh, &DshClient::activityReceived, m_chat, [this](const QString &label) {
-        if (m_replyFromVision || m_screenAskReply || m_replyFromQuickChat)
-            return;
-        m_chat->switchToSession(m_replyEntry, m_replySessionId);
-        m_chat->appendActivity(label);
     });
     connect(m_dsh, &DshClient::streamFinished, this, [this](const QString &reason) {
         if (m_screenAskReply) {
@@ -500,10 +453,14 @@ bool AppController::start() {
                         m_quiet->remember(text);
                     else
                         showBubbleFor(text, duration);
-                    m_chat->switchToSession(entry, m_replySessionId);
-                    m_chat->appendUserMessage(proactive::buildSyncMarker(
-                        m_visionProcess, m_visionActivity));
-                    m_chat->appendAssistantMessage(text);
+                    // 会话记录的本地视图：有窗才写。没窗（关掉已销毁）不为摆本地标记去
+                    // 建一扇——真相在 DSH，重开对话窗时同步历史就看得见。
+                    if (m_chat != nullptr) {
+                        m_chat->switchToSession(entry, m_replySessionId);
+                        m_chat->appendUserMessage(proactive::buildSyncMarker(
+                            m_visionProcess, m_visionActivity));
+                        m_chat->appendAssistantMessage(text);
+                    }
                     if (m_replyReader != nullptr && !quietBlocked) {
                         const QString sessionId =
                             m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
@@ -517,12 +474,16 @@ bool AppController::start() {
                 } else {
                     const int duration = std::max(4000, std::min(12000, int(text.size()) * 150));
                     showBubbleFor(text, duration);
-                    // 会话记录（M4-T11R）：看看屏幕/截图提问的回合进左侧对应会话。
-                    m_chat->switchToSession(entry, m_replySessionId);
-                    m_chat->appendUserMessage(
-                        kind == QLatin1String("look") ? QStringLiteral("【看看屏幕】看一眼当前屏幕")
-                                                      : QStringLiteral("【截图提问】看一眼当前屏幕截图"));
-                    m_chat->appendAssistantMessage(text);
+                    // 会话记录（M4-T11R）：看看屏幕/截图提问的回合进左侧对应会话；
+                    // 没有对话窗时同样不建窗（真相在 DSH）。
+                    if (m_chat != nullptr) {
+                        m_chat->switchToSession(entry, m_replySessionId);
+                        m_chat->appendUserMessage(
+                            kind == QLatin1String("look")
+                                ? QStringLiteral("【看看屏幕】看一眼当前屏幕")
+                                : QStringLiteral("【截图提问】看一眼当前屏幕截图"));
+                        m_chat->appendAssistantMessage(text);
+                    }
                     if (m_replyReader != nullptr) {
                         const QString sessionId =
                             m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
@@ -554,15 +515,19 @@ bool AppController::start() {
             m_replyText.clear();
             return;
         }
-        m_chat->finishAssistantReply(reason);
-        m_chat->setBusy(false);
+        // 对话窗回合收尾。有窗在飞时关窗会挂起销毁（等这一刻），所以从窗里发起的回合走到
+        // 这里窗一定还在；判空是为后台发起的文件解读（没有窗也能跑）兜底。
+        if (m_chat != nullptr) {
+            m_chat->finishAssistantReply(reason);
+            setChatBusy(false);  // 关过窗且现在空闲 → 排一轮销毁
+        }
         qInfo().noquote() << "DSH 回合结束：reason=" << reason;
         const QString reply = m_replyText.trimmed();
         // M4-T81（旧版 pet_link.reply / file_interpret._on_finished）：回复**全文**上屏
         // 桌宠头顶；会朗读的回复与语音绑定（最后一句念完才收、期间锁住点击互动）；
         // 对话窗不在前台时另发桌面通知。文件解读带「解读完成：」前缀、不通知。
         if (reason == QLatin1String("completed") && !reply.isEmpty()) {
-            m_chatLink.replyFinished(reply, m_chat->isActiveWindow(),
+            m_chatLink.replyFinished(reply, chatIsActiveWindow(),
                                      m_fileInterpretActive
                                          ? QStringLiteral("解读完成：")
                                          : QString());
@@ -619,8 +584,10 @@ bool AppController::start() {
             qWarning().noquote() << "快捷对话失败：" << message;
             return;
         }
-        m_chat->showError(message);
-        m_chat->setBusy(false);
+        if (m_chat != nullptr) {
+            m_chat->showError(message);
+            setChatBusy(false);
+        }
         if (m_quickChat != nullptr && m_quickChat->isVisible())
             m_quickChat->showError(message);
         if (m_fileInterpretActive) {
@@ -628,7 +595,7 @@ bool AppController::start() {
             showBubbleFor(QStringLiteral("解读失败了：%1").arg(message), 6000);
         } else {
             // M4-T81：错误状态泡（截 80 字）+ 对话窗不在前台时的桌面通知（认证类 →「需要授权」）。
-            m_chatLink.replyFailed(message, m_chat->isActiveWindow());
+            m_chatLink.replyFailed(message, chatIsActiveWindow());
         }
         qWarning().noquote() << "DSH 失败：" << message;
     });
@@ -638,20 +605,25 @@ bool AppController::start() {
     // 历史代次守卫（M4-T77）：一律用响应自带的 sessionId 对齐当前视图/待加载键，
     // 即使底层取消失败也不会把 A 的历史倒灌进 B 的会话视图。
     const auto historySessionMatches = [this](const QString &sessionId) {
-        const QString expected = m_pendingHistoryKey.isEmpty()
-                                     ? m_chat->activeSessionId()
-                                     : m_pendingHistoryKey;
+        const QString expected =
+            m_pendingHistoryKey.isEmpty()
+                ? (m_chat != nullptr ? m_chat->activeSessionId() : QString())
+                : m_pendingHistoryKey;
         return sessionId.isEmpty() || expected.isEmpty() || expected == sessionId;
     };
     connect(m_dsh, &DshClient::historyLoaded, this,
             [this, historySessionMatches](const QString &sessionId,
                                           const QList<dsh::HistoryRow> &rows) {
-                if (m_chat->isBusy())
-                    return;  // 用户在历史返回前已开始新一轮：不覆盖正在进行的对话
-                // 4.4.95/M4-T39 + M4-T77：切会话/旧响应晚到 → 丢弃（倒错视图）。
-                if (!historySessionMatches(sessionId))
-                    return;
-                m_chat->appendHistory(rows);
+                // M4-T89：对话窗关闭即销毁，历史回来时可能已经没有窗——视图那一步跳过，
+                // 只读缓存照存（下次开窗先用它垫）。
+                if (m_chat != nullptr) {
+                    if (m_chat->isBusy())
+                        return;  // 用户在历史返回前已开始新一轮：不覆盖正在进行的对话
+                    // 4.4.95/M4-T39 + M4-T77：切会话/旧响应晚到 → 丢弃（倒错视图）。
+                    if (!historySessionMatches(sessionId))
+                        return;
+                    m_chat->appendHistory(rows);
+                }
                 // 只读离线缓存（红线 6：绝不回写 DSH）：供下次冷启动/断线降级展示。
                 chathistory::save(m_paths.dataDir, sessionId, rows);
             });
@@ -659,6 +631,8 @@ bool AppController::start() {
     connect(m_dsh, &DshClient::historyMetaLoaded, this,
             [this, historySessionMatches](const QString &sessionId, bool hasMore,
                                           qint64 nextBefore) {
+                if (m_chat == nullptr)
+                    return;
                 if (m_chat->isBusy())
                     return;
                 if (!historySessionMatches(sessionId))
@@ -670,85 +644,30 @@ bool AppController::start() {
             [this, historySessionMatches](const QString &sessionId,
                                           const QList<dsh::HistoryRow> &rows,
                                           bool hasMore, qint64 nextBefore) {
-                if (!historySessionMatches(sessionId))
+                if (m_chat == nullptr || !historySessionMatches(sessionId))
                     return;
                 m_chat->prependHistory(sessionId.isEmpty() ? m_chat->activeSession() : sessionId,
                                        rows, hasMore, nextBefore);
             });
     // 4.4.95：侧栏 = DSH 会话投影（D103 口径）——打开窗口拉总览重建；
     // 拉不到（HTTP 失败/非 JSON）显式空态，不静默留旧内容。
-    connect(m_dsh, &DshClient::petOverviewLoaded, m_chat,
-            [this](const QList<PetSessionRow> &rows) {
-                m_petSessions = rows;
-                QList<ProjectedSession> sessions;
-                for (const PetSessionRow &row : rows) {
-                    ProjectedSession item;
-                    item.entry = row.entry;
-                    item.sessionId = row.sessionId;
-                    item.title = row.title;
-                    item.slotName = row.slotName;
-                    sessions.append(item);
-                }
-                m_chat->setPinnedSessions(m_sessionPins);
-                m_chat->setProjectedSessions(sessions);
-            });
-    connect(m_dsh, &DshClient::petOverviewFailed, m_chat,
-            [this](const QString &message) {
-                m_petSessions.clear();
-                m_chat->setProjectedSessions({}, message);
-                qWarning().noquote() << "DSH 会话投影失败：" << message;
-            });
-    connect(m_chat, &ChatWindow::sessionPinToggled, this,
-            [this](const QString &, const QString &sessionId, bool pinned) {
-                if (sessionId.isEmpty())
-                    return;
-                bool changed = false;
-                m_sessionPins = chattpins::toggle(m_sessionPins, sessionId, pinned, &changed);
-                if (!changed)
-                    return;
-                chattpins::save(m_paths.dataDir, m_sessionPins);
-                m_chat->setPinnedSessions(m_sessionPins);
-            });
-    // 切会话拉对应会话的 DSH 历史（旧版 D103：点侧栏哪条，消息/历史就进哪条）。
-    connect(m_chat, &ChatWindow::sessionSelected, this,
-            [this](const QString &entry, const QString &sessionId) {
-                // 钉会话（本地缓存，不联网）：之后的历史与发送都进这条会话。
-                if (m_dsh != nullptr && !sessionId.isEmpty()) {
-                    QString title;
-                    QString slotName;
-                    for (const PetSessionRow &row : m_petSessions) {
-                        if (row.entry == entry && row.sessionId == sessionId) {
-                            title = row.title;
-                            slotName = row.slotName;
-                            break;
-                        }
-                    }
-                    m_dsh->pinSession(entry, sessionId, title, slotName);
-                }
-                const Config &cfg = m_config.config();
-                if (!cfg.dshEnabled || !cfg.chatEnabled || m_dsh == nullptr || m_dsh->isBusy())
-                    return;
-                m_pendingHistoryEntry = entry;
-                m_pendingHistoryKey = m_chat->activeSession();
-                // 先展示本会话离线缓存（换会话立即可见），随后 DSH 成功覆盖；真相仍在 DSH。
-                const auto cached = chathistory::load(m_paths.dataDir, sessionId);
-                if (!cached.isEmpty())
-                    m_chat->appendHistory(cached);
-                m_dsh->fetchHistory(entry);
-            });
-    // M4-T16 翻页：点击「加载更早的消息」→ 带 before 游标拉上一页。
-    connect(m_chat, &ChatWindow::loadEarlierRequested, this,
-            [this](const QString &sessionKey, qint64 before) {
-                const Config &cfg = m_config.config();
-                if (!cfg.dshEnabled || !cfg.chatEnabled || m_dsh == nullptr || m_dsh->isBusy())
-                    return;
-                m_pendingHistoryEntry = m_chat->activeEntry();
-                m_pendingHistoryKey = sessionKey;
-                m_dsh->fetchOlderHistory(m_chat->activeEntry(), before);
-            });
+    // 接在控制器上而不是窗上（M4-T89）：会话清单是控制器要留着的账——窗关掉销毁了
+    // 回来也要记下，下次建窗由 applyChatWindowState() 直接套上去。
+    connect(m_dsh, &DshClient::petOverviewLoaded, this, [this](const QList<PetSessionRow> &rows) {
+        m_petSessions = rows;
+        applyPetSessions();
+    });
+    connect(m_dsh, &DshClient::petOverviewFailed, this, [this](const QString &message) {
+        m_petSessions.clear();
+        if (m_chat != nullptr)
+            m_chat->setProjectedSessions({}, message);
+        qWarning().noquote() << "DSH 会话投影失败：" << message;
+    });
     connect(m_dsh, &DshClient::operationFailed, this,
             [this](const QString &operation, const QString &message) {
                 if (operation == QLatin1String("history")) {
+                    if (m_chat == nullptr)
+                        return;  // 窗已关掉销毁：没有视图可兜底，缓存留着下次开窗用
                     // M4-T77：冷启动/断线时按会话载入上次缓存；没有缓存才直接报错。
                     const QList<dsh::HistoryRow> cached =
                         chathistory::load(m_paths.dataDir, m_chat->activeSessionId());
@@ -818,26 +737,8 @@ bool AppController::start() {
     m_replyReader->setIdle([this]() { return m_voice != nullptr && !m_voice->isBusy(); });
     m_replyReader->setEnabled([this]() { return m_config.config().chatReplyVoiceEnabled; });
     setupChatPetLink();
-    // D97：每条助手气泡的「朗读这条 / 再点停止」与一键复制原文。
-    m_chat->setSpeakAvailable(true);
-    connect(m_chat, &ChatWindow::bubbleSpeakToggled, this, [this](const QString &text) {
-        if (text.isEmpty())
-            return;
-        if (m_bubbleSpeakText == text) {
-            stopBubbleSpeak();  // 同一条再点 = 停止
-            return;
-        }
-        stopBubbleSpeak();  // 换一条 = 先停旧的，再念新的
-        const QString entry = m_chat->activeEntry();
-        const QString sessionId =
-            m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
-        m_bubbleSpeakText = text;
-        m_bubbleSpeakIdleTicks = 0;
-        m_chat->setSpeakingBubbleText(text);
-        if (m_replyReader != nullptr)
-            m_replyReader->speakNow(text, sessionId, entry);
-        m_bubbleSpeakWatch.start();
-    });
+    // D97：每条助手气泡的「朗读这条 / 再点停止」——接线随窗走，在 wireChatWindow()；
+    // 这里只管念完之后的收尾计时。
     m_bubbleSpeakWatch.setInterval(400);
     connect(&m_bubbleSpeakWatch, &QTimer::timeout, this, [this]() {
         if (m_bubbleSpeakText.isEmpty() || m_replyReader == nullptr ||
@@ -876,10 +777,6 @@ bool AppController::start() {
             m_chat->appendNotice(QStringLiteral("语音未朗读（插件档设置）：%1").arg(message));
     });
     m_voice->setVolume(m_config.config().chatReplyVoiceVolume);
-    connect(m_voice, &VoiceChannel::speakingChanged, m_chat, [this](bool speaking) {
-        if (speaking)
-            m_chat->setReadingState(true);
-    });
     connect(m_voice, &VoiceChannel::speechFinished, this, [this](const QString &spoken) {
         m_chatLink.speechSentenceFinished(spoken);  // 绑定气泡：最后一句念完才收（M4-T81）
         updateReadingState();
@@ -898,8 +795,6 @@ bool AppController::start() {
         speechDropped();
         updateReadingState();
     });
-    connect(m_chat, &ChatWindow::readAloudRequested, this, &AppController::onChatReadAloud);
-    connect(m_chat, &ChatWindow::stopReadRequested, this, &AppController::onChatStopRead);
 
     // 手动免打扰（M4-T18，旧版 quiet_mode.py）：进程级运行态、不落盘；唯一持久
     // 配置是默认档位 quiet_minutes_default（右键菜单只读标注「（默认）」）。
@@ -1808,6 +1703,205 @@ void AppController::refreshChatConnection() {
     m_chat->setConnectionState(cfg.dshEnabled && cfg.chatEnabled, cfg.dshBaseUrl, cfg.dshEntry);
 }
 
+// ── 对话窗的生老病死（M4-T89：旧版 pet/chat/lifecycle 关闭即销毁 + app.open_chat 按需重建）──
+//
+// 窗不再常驻：首次要用才建（ensureChatWindow），收起后由 m_chatHost 在空闲时销毁。
+// 控制器自己留着的账（会话清单 / 钉选 / 在飞回合 / 历史缓存）不随窗走；窗只是视图，
+// 重建时由 applyChatWindowState() 把这些账重新套上去。
+
+ChatWindow *AppController::ensureChatWindow() {
+    if (m_chat != nullptr)
+        return m_chat;
+    if (m_chatHost == nullptr)
+        return nullptr;
+    auto *window = qobject_cast<ChatWindow *>(m_chatHost->ensure());
+    if (window == nullptr)
+        return nullptr;
+    m_chat = window;  // QPointer：窗被销毁时自动变空
+    wireChatWindow(window);
+    applyChatWindowState();
+    return window;
+}
+
+void AppController::applyChatWindowState() {
+    if (m_chat == nullptr)
+        return;
+    const Config &cfg = m_config.config();
+    m_chat->setWindowPinned(cfg.chatAlwaysOnTop);
+    m_chat->setFollowPet(cfg.chatFollowPet);
+    // D97：每条助手气泡的「朗读这条 / 再点停止」与一键复制原文。
+    m_chat->setSpeakAvailable(true);
+    applyChatAppearance();  // 主题 / 窗口风格 / 背景
+    refreshChatConnection();
+    applyPetSessions();  // 钉选 + 上次拉到的会话投影
+}
+
+void AppController::applyPetSessions() {
+    if (m_chat == nullptr)
+        return;
+    m_chat->setPinnedSessions(m_sessionPins);
+    if (m_petSessions.isEmpty())
+        return;  // 还没拉到总览：保持窗刚建时的样子，等总览回来再套
+    QList<ProjectedSession> sessions;
+    for (const PetSessionRow &row : m_petSessions) {
+        ProjectedSession item;
+        item.entry = row.entry;
+        item.sessionId = row.sessionId;
+        item.title = row.title;
+        item.slotName = row.slotName;
+        sessions.append(item);
+    }
+    m_chat->setProjectedSessions(sessions);
+}
+
+void AppController::setChatBusy(bool busy) {
+    if (m_chat != nullptr)
+        m_chat->setBusy(busy);
+    // 回合结束：关过窗的等的就是这一刻（在飞期间不销毁）→ 排一轮销毁。
+    if (!busy && m_chatHost != nullptr)
+        m_chatHost->releaseIfIdle();
+}
+
+bool AppController::chatIsActiveWindow() const {
+    // 没有窗 = 对话窗不在前台（通知 / 气泡口径照常走）。
+    return m_chat != nullptr && m_chat->isActiveWindow();
+}
+
+void AppController::wireChatWindow(ChatWindow *window) {
+    Q_ASSERT(window != nullptr);
+    // 接线只在这里做、只在建窗之后：对空指针 connect 只告警并返回无效连接。带窗口
+    // 上下文的 lambda 一律捕 window——上下文对象就是窗本身，窗没了 lambda 不再被调。
+    connect(window, &ChatWindow::pinToggled, this, [this](bool on) {
+        Config next = m_config.config();
+        next.chatAlwaysOnTop = on;
+        m_config.config() = next;
+        if (!m_config.save())
+            qWarning().noquote() << "对话窗置顶配置落盘失败：" << m_config.lastError();
+    });
+    connect(window, &ChatWindow::followToggled, this, [this, window](bool on) {
+        Config next = m_config.config();
+        next.chatFollowPet = on;
+        m_config.config() = next;
+        if (!m_config.save())
+            qWarning().noquote() << "对话窗跟随配置落盘失败：" << m_config.lastError();
+        if (m_window != nullptr)
+            window->setPetGlobalPos(m_window->contentRect().topLeft());
+    });
+    connect(window, &ChatWindow::micToggleRequested, this, &AppController::onChatMicToggle);
+    connect(window, &ChatWindow::retryRequested, this, [this]() {
+        if (!m_lastChatText.isEmpty() || !m_lastChatImages.isEmpty())
+            onChatSend(m_lastChatText, m_lastChatImages, false);
+    });
+    connect(window, &ChatWindow::sendRequested, this,
+            [this](const QString &text, const QList<dsh::ImageAttachment> &images) {
+                onChatSend(text, images, false);
+            });
+    connect(window, &ChatWindow::interpretFilesRequested, this, &AppController::onInterpretFiles);
+    connect(window, &ChatWindow::sessionPinToggled, this,
+            [this, window](const QString &, const QString &sessionId, bool pinned) {
+                if (sessionId.isEmpty())
+                    return;
+                bool changed = false;
+                m_sessionPins = chattpins::toggle(m_sessionPins, sessionId, pinned, &changed);
+                if (!changed)
+                    return;
+                chattpins::save(m_paths.dataDir, m_sessionPins);
+                window->setPinnedSessions(m_sessionPins);
+            });
+    // 切会话拉对应会话的 DSH 历史（旧版 D103：点侧栏哪条，消息/历史就进哪条）。
+    connect(window, &ChatWindow::sessionSelected, this,
+            [this, window](const QString &entry, const QString &sessionId) {
+                // 钉会话（本地缓存，不联网）：之后的历史与发送都进这条会话。
+                if (m_dsh != nullptr && !sessionId.isEmpty()) {
+                    QString title;
+                    QString slotName;
+                    for (const PetSessionRow &row : m_petSessions) {
+                        if (row.entry == entry && row.sessionId == sessionId) {
+                            title = row.title;
+                            slotName = row.slotName;
+                            break;
+                        }
+                    }
+                    m_dsh->pinSession(entry, sessionId, title, slotName);
+                }
+                const Config &cfg = m_config.config();
+                if (!cfg.dshEnabled || !cfg.chatEnabled || m_dsh == nullptr || m_dsh->isBusy())
+                    return;
+                m_pendingHistoryEntry = entry;
+                m_pendingHistoryKey = window->activeSession();
+                // 先展示本会话离线缓存（换会话立即可见），随后 DSH 成功覆盖；真相仍在 DSH。
+                const auto cached = chathistory::load(m_paths.dataDir, sessionId);
+                if (!cached.isEmpty())
+                    window->appendHistory(cached);
+                m_dsh->fetchHistory(entry);
+            });
+    // M4-T16 翻页：点击「加载更早的消息」→ 带 before 游标拉上一页。
+    connect(window, &ChatWindow::loadEarlierRequested, this,
+            [this, window](const QString &sessionKey, qint64 before) {
+                const Config &cfg = m_config.config();
+                if (!cfg.dshEnabled || !cfg.chatEnabled || m_dsh == nullptr || m_dsh->isBusy())
+                    return;
+                m_pendingHistoryEntry = window->activeEntry();
+                m_pendingHistoryKey = sessionKey;
+                m_dsh->fetchOlderHistory(window->activeEntry(), before);
+            });
+    // D97：每条助手气泡的「朗读这条 / 再点停止」。
+    connect(window, &ChatWindow::bubbleSpeakToggled, this, [this, window](const QString &text) {
+        if (text.isEmpty())
+            return;
+        if (m_bubbleSpeakText == text) {
+            stopBubbleSpeak();  // 同一条再点 = 停止
+            return;
+        }
+        stopBubbleSpeak();  // 换一条 = 先停旧的，再念新的
+        const QString entry = window->activeEntry();
+        const QString sessionId =
+            m_dsh != nullptr ? m_dsh->cachedSession(entry) : QString();
+        m_bubbleSpeakText = text;
+        m_bubbleSpeakIdleTicks = 0;
+        window->setSpeakingBubbleText(text);
+        if (m_replyReader != nullptr)
+            m_replyReader->speakNow(text, sessionId, entry);
+        m_bubbleSpeakWatch.start();
+    });
+    connect(window, &ChatWindow::readAloudRequested, this, &AppController::onChatReadAloud);
+    connect(window, &ChatWindow::stopReadRequested, this, &AppController::onChatStopRead);
+    if (m_voice != nullptr) {
+        connect(m_voice, &VoiceChannel::speakingChanged, window, [window](bool speaking) {
+            if (speaking)
+                window->setReadingState(true);
+        });
+    }
+    if (m_dsh == nullptr)
+        return;
+    connect(window, &ChatWindow::stopRequested, m_dsh, &DshClient::cancelStream);
+    connect(m_dsh, &DshClient::sessionResolved, window,
+            [this, window](const QString &entry, const QString &sessionId, const QString &title,
+                           const QString &slotName, const QString &cardName) {
+                window->setSessionContext(slotName, cardName, title);
+                // M4-T39：解析结果对齐侧栏投影行（同入口多档时选中当前绑定档那条）；
+                // 占位行（尚未进投影）保持 entry 键，历史归属按入口比对。
+                if (window->activeEntry() == entry && !sessionId.isEmpty()) {
+                    window->selectProjectedSession(entry, sessionId);
+                    if (m_pendingHistoryEntry == entry)
+                        m_pendingHistoryKey = window->activeSession();
+                }
+            });
+    connect(m_dsh, &DshClient::tokenReceived, window, [this, window](const QString &text) {
+        if (m_replyFromVision || m_screenAskReply || m_replyFromQuickChat)
+            return;
+        // 流式气泡已归属发起回合的会话视图；不再每 token 强切回回复会话，
+        // 让用户可以在流式期间切去别的会话阅读（旧版 _stream_follow_output 口径）。
+        window->appendAssistantDelta(text);
+    });
+    connect(m_dsh, &DshClient::activityReceived, window, [this, window](const QString &label) {
+        if (m_replyFromVision || m_screenAskReply || m_replyFromQuickChat)
+            return;
+        window->switchToSession(m_replyEntry, m_replySessionId);
+        window->appendActivity(label);
+    });
+}
+
 void AppController::openChat() {
     showChatWindow(true);
 }
@@ -1815,7 +1909,8 @@ void AppController::openChat() {
 void AppController::openQuickChat() {
     // 快速对话气泡（M4-T25，旧版 app.open_quick_chat / _show_quick_chat 口径）：
     // chat.enabled 门；懒建单例常驻（关闭只 hide）；发送与流式回复复用 DSH 管线。
-    if (m_window == nullptr || m_chat == nullptr || m_dsh == nullptr)
+    // 与主聊天窗无关（M4-T77 彻底隔离）：主窗没建 / 已关掉销毁都能用。
+    if (m_window == nullptr || m_dsh == nullptr)
         return;
     if (!m_config.config().chatEnabled)
         return;
@@ -1873,25 +1968,32 @@ void AppController::onQuickChatSend(const QString &text) {
 }
 
 void AppController::showChatWindow(bool syncHistory) {
-    if (m_chat == nullptr)
+    if (m_dsh == nullptr)
+        return;
+    // M4-T89：窗关闭即销毁，打开时按需重建；挂起中的销毁（在飞回合期间关的）就此撤回。
+    const bool fresh = (m_chat == nullptr);
+    ChatWindow *window = ensureChatWindow();
+    if (window == nullptr)
         return;
     refreshChatConnection();
-    if (!m_chat->isVisible()) {
-        m_chat->show();
-        m_chat->raise();
-        m_chat->activateWindow();
+    if (!window->isVisible()) {
+        window->show();
+        window->raise();
+        window->activateWindow();
     } else {
-        m_chat->raise();
-        m_chat->activateWindow();
+        window->raise();
+        window->activateWindow();
     }
     const Config &cfg = m_config.config();
-    if (syncHistory && cfg.dshEnabled && cfg.chatEnabled && !m_dsh->isBusy()) {
+    // 刚重建的窗是空白的：不管带不带同步标记，首次露面都先同步一次（与冷启动后首次
+    // 打开同一条路径）。
+    if ((syncHistory || fresh) && cfg.dshEnabled && cfg.chatEnabled && !m_dsh->isBusy()) {
         // 打开即回到配置入口会话（旧版 D103：当前会话 = 插件当前绑定的档），
         // 同步 DSH 历史与当前档/角色/会话标题（真相在 DSH）。
-        m_chat->switchSession(cfg.dshEntry);
+        window->switchSession(cfg.dshEntry);
         m_pendingHistoryEntry = cfg.dshEntry;
         m_pendingHistoryKey =
-            (m_chat->activeEntry() == cfg.dshEntry) ? m_chat->activeSession() : QString();
+            (window->activeEntry() == cfg.dshEntry) ? window->activeSession() : QString();
         m_dsh->fetchHistory(cfg.dshEntry);
         // 4.4.95：侧栏 = DSH 会话投影（真实存在的会话才列出来）。
         m_dsh->fetchPetOverview();
@@ -1961,7 +2063,11 @@ void AppController::setupChatPetLink() {
 
 void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
                                bool fromQuickChat) {
-    if (m_chat == nullptr || m_dsh == nullptr)
+    if (m_dsh == nullptr)
+        return;
+    // 主聊天窗的回合要有窗（信号只来自窗，这里实际只是兜底）；快捷对话那条不碰窗，
+    // 主窗没建 / 已关掉销毁照发不误（M4-T77 彻底隔离）。
+    if (!fromQuickChat && ensureChatWindow() == nullptr)
         return;
     QString content = text.trimmed();
     if (content.isEmpty() && images.isEmpty())
@@ -1974,16 +2080,18 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
     }
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
-        m_chat->showError(dshNotEnabledMessage());
+        if (m_chat != nullptr)
+            m_chat->showError(dshNotEnabledMessage());
         if (!fromQuickChat)
-            m_chatLink.replyFailed(dshNotEnabledMessage(), m_chat->isActiveWindow());
+            m_chatLink.replyFailed(dshNotEnabledMessage(), chatIsActiveWindow());
         return;
     }
     if (m_dsh->isBusy()) {
-        m_chat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
+        if (m_chat != nullptr)
+            m_chat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
         if (!fromQuickChat) {
             m_chatLink.replyFailed(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"),
-                                   m_chat->isActiveWindow());
+                                   chatIsActiveWindow());
         }
         return;
     }
@@ -2019,9 +2127,9 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
             m_quickChat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
         } else {
             m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
-            m_chat->setBusy(false);
+            setChatBusy(false);
             m_chatLink.replyFailed(QStringLiteral("发送失败：DSH 客户端正忙"),
-                                   m_chat->isActiveWindow());
+                                   chatIsActiveWindow());
         }
     }
 }
@@ -2104,43 +2212,56 @@ void AppController::onInterpretFiles(const QStringList &paths) {
 }
 
 void AppController::startFileInterpret(const QStringList &paths) {
-    if (m_chat == nullptr || m_dsh == nullptr || paths.isEmpty())
+    if (m_dsh == nullptr || paths.isEmpty())
         return;
     if (!featureactivation::isActive(QStringLiteral("file_interpret"))) {
         qInfo().noquote() << "文件解读模块未激活：忽略解读请求";
         return;
     }
+    // M4-T89：解读是后台发起的回合（桌宠吃文件 / 拖拽），有没有对话窗都能跑——窗开着
+    // 就把回合写进「文件识别」会话视图，没窗不为摆本地标记去建一扇；真相在 DSH，
+    // 重开对话窗点那条会话就是完整记录。
+    const auto chatNotice = [this](const QString &text) {
+        if (m_chat != nullptr)
+            m_chat->appendNotice(text);
+    };
+    const auto chatError = [this](const QString &text) {
+        if (m_chat != nullptr)
+            m_chat->showError(text);
+    };
     const Config &cfg = m_config.config();
     if (!cfg.fileInterpretEnabled) {
-        m_chat->appendNotice(QStringLiteral("文件解读已在设置 → DSH 连接里关闭"));
+        chatNotice(QStringLiteral("文件解读已在设置 → DSH 连接里关闭"));
         return;
     }
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
-        m_chat->showError(dshNotEnabledMessage());
+        chatError(dshNotEnabledMessage());
         return;
     }
     if (m_dsh->isBusy()) {
-        m_chat->showError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
+        chatError(QStringLiteral("DSH 还在处理上一条消息，稍等或先点「停止」"));
         return;
     }
     const fileinterpret::Bundle bundle = fileinterpret::buildRequest(paths);
     if (!bundle.ok()) {
-        m_chat->showError(QStringLiteral("文件读不出文本内容：%1").arg(bundle.files.join(QStringLiteral("、"))));
+        chatError(QStringLiteral("文件读不出文本内容：%1").arg(bundle.files.join(QStringLiteral("、"))));
         return;
     }
     if (!bundle.skipped.isEmpty()) {
-        m_chat->appendNotice(QStringLiteral("以下文件超出预算或读不出，本次未读取：%1")
-                                 .arg(bundle.skipped.join(QStringLiteral("、"))));
+        chatNotice(QStringLiteral("以下文件超出预算或读不出，本次未读取：%1")
+                       .arg(bundle.skipped.join(QStringLiteral("、"))));
     }
-    m_chat->setBusy(true);
-    m_chat->switchSession(QStringLiteral("pet-files"));  // 写进「文件识别」会话
-    m_chat->appendUserMessage(QStringLiteral("【文件解读】%1（%2 字）")
-                                  .arg(bundle.files.join(QStringLiteral("、"))).arg(bundle.chars));
-    m_chat->beginAssistantReply();
+    if (m_chat != nullptr) {
+        m_chat->setBusy(true);
+        m_chat->switchSession(QStringLiteral("pet-files"));  // 写进「文件识别」会话
+        m_chat->appendUserMessage(QStringLiteral("【文件解读】%1（%2 字）")
+                                      .arg(bundle.files.join(QStringLiteral("、"))).arg(bundle.chars));
+        m_chat->beginAssistantReply();
+    }
     m_replyText.clear();
     m_replyFromVoice = false;
     m_replyEntry = QStringLiteral("pet-files");
-    m_replySessionId = m_chat->activeSessionId();
+    m_replySessionId = m_chat != nullptr ? m_chat->activeSessionId() : QString();
     // 心跳进度（M4-T43）：按配置的 progress_interval_seconds 冒泡汇报。
     m_fileInterpretActive = true;
     m_fileInterpretChars = 0;
@@ -2156,8 +2277,8 @@ void AppController::startFileInterpret(const QStringList &paths) {
     // D126：文件解读固定走 pet-files 入口（插件单列「桌宠·文件识别」会话），不混进 pet-ai。
     if (!m_dsh->sendMessage(bundle.userText, QStringLiteral("pet-files"))) {
         stopFileInterpretHeartbeat();
-        m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
-        m_chat->setBusy(false);
+        chatError(QStringLiteral("发送失败：DSH 客户端正忙"));
+        setChatBusy(false);
     }
 }
 
@@ -3199,7 +3320,7 @@ void AppController::onTranscriptionFailed(const QString &message) {
 void AppController::sendVoiceMessage(const QString &text,
                                      const QList<dsh::ImageAttachment> &images) {
     const Config &cfg = m_config.config();
-    if (m_dsh == nullptr || m_chat == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
+    if (m_dsh == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
         m_voiceState.failSend();
         showBubble(dshNotEnabledMessage());
         return;
@@ -3209,7 +3330,14 @@ void AppController::sendVoiceMessage(const QString &text,
         showBubble(QStringLiteral("DSH 还在处理上一条消息，语音未发送（已保留录音）"));
         return;
     }
+    // M4-T89：对话窗关闭即销毁；语音回合要写进窗，所以先按需重建（重建后首次露面自带
+    // 一次历史同步）。
     showChatWindow(false);
+    if (m_chat == nullptr) {
+        m_voiceState.failSend();
+        showBubble(QStringLiteral("对话窗没能打开，语音未发送（已保留录音，可再按发送键重试）"));
+        return;
+    }
     m_chat->switchSession(cfg.dshEntry);  // 语音回合固定写进「AI 对话」会话
     m_chat->setBusy(true);
     const QString content = text.trimmed().isEmpty() ? QStringLiteral("请看看这张图片。") : text.trimmed();
@@ -3223,7 +3351,7 @@ void AppController::sendVoiceMessage(const QString &text,
     m_dsh->setConnection(dshConnection());
     if (!m_dsh->sendMessage(content, cfg.dshEntry, images)) {
         m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
-        m_chat->setBusy(false);
+        setChatBusy(false);
         m_replyFromVoice = false;
         m_voiceState.failSend();
         showBubble(QStringLiteral("语音消息发送失败（已保留录音，可再按发送键重试）"));
@@ -3244,7 +3372,7 @@ void AppController::dispatchScreenshotOnly() {
         return;
     }
     const Config &cfg = m_config.config();
-    if (m_dsh == nullptr || m_chat == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
+    if (m_dsh == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
         showBubble(dshNotEnabledMessage());
         return;
     }
@@ -3256,7 +3384,12 @@ void AppController::dispatchScreenshotOnly() {
     image.name = QStringLiteral("screenshot.png");
     image.data = png;
     const QList<dsh::ImageAttachment> images{image};
+    // M4-T89：对话窗关闭即销毁；截图回合要写进窗，所以先按需重建。
     showChatWindow(false);
+    if (m_chat == nullptr) {
+        showBubble(QStringLiteral("对话窗没能打开，截图未发送"));
+        return;
+    }
     m_chat->switchSession(cfg.dshEntry);  // 截图回合固定写进「AI 对话」会话
     m_chat->setBusy(true);
     m_chat->appendUserMessage(QStringLiteral("📷 截图（%1 KB）").arg(png.size() / 1024));
@@ -3267,7 +3400,7 @@ void AppController::dispatchScreenshotOnly() {
     m_dsh->setConnection(dshConnection());
     if (!m_dsh->sendMessage(QStringLiteral("请看看这张图片。"), cfg.dshEntry, images)) {
         m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
-        m_chat->setBusy(false);
+        setChatBusy(false);
         m_replyFromVoice = false;
         showBubble(QStringLiteral("截图发送失败：DSH 客户端正忙"));
         return;
@@ -3873,7 +4006,8 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
         return;
     }
     const Config &cfg = m_config.config();
-    if (m_dsh == nullptr || m_chat == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
+    // 识屏回合不依赖对话窗（回复走气泡；有窗才顺带写进会话视图）。
+    if (m_dsh == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
         m_visionBusy = false;
         m_visionPng.clear();
         if (proactive) {
