@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.162` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.163` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T72) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T73) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.163: C++ M4-T73 - macOS native window behaviors (port remaining pet/platform_mac.py): new core/MacWindowSpec.{h,cpp} (noShadowFlag, NSWindow level 3/0, collectionBehavior CanJoinAllSpaces/MoveToActiveSpace, cocoa platform guard) + platform/WindowBehavior.h + macos/WindowBehavior.cpp (objc_msgSend setLevel/orderFrontRegardless/setHidesOnDeactivate:NO/setCollectionBehavior, WA_MacAlwaysShowToolWindow, strictly cocoa+winId guarded) + win/linux stubs; PetWindow flags/showEvent/applyConfig onTop replay; test_core +1 macWindowNativeHints, twelve suites 100/... core passed; setup 0.15.63; see ledger R32 T73;
   (a000000000) 4.4.162: C++ M4-T72 - single-pet lifecycle (gap #5, user approved): new core/PetLifecycle.{h,cpp} (startup decision, corrupt .corrupt-<ms>-<pid> backup without overwrite, pet naming <=24 chars with alias reuse, recovery diagnostic text); Config pet_active (fresh=false, legacy no-key=true, toJson always writes), legacy C++ import forces pet_active=false; AppController corrupt-config recovery QMessageBox (default quit-preserve-file), tray actions 生成/恢复桌宠 + 关闭这只桌宠 with enabled sync, spawnPet/closePet/qApp quit preserves active state; PetWindow::showBubbleNotice guard on suspended/hidden; test_core +1 petLifecycleStartupAndRecovery, fresh-install + legacy-upgrade --data-dir smoke OK; setup 0.15.62; see ledger R32 T72;
   (a000000000) 4.4.161: C++ M4-T68~T71 - Linux/macOS global hotkeys, macOS CoreAudio input, POSIX keyrings, POSIX packaging/CI (user: 做吧; close remaining cross-platform gaps): new core/PosixHotkeys.{h,cpp} (vk/X11 KeySym+mods, vk/Carbon keycode+CGEventFlags, exact match, 250ms dedupe) + linux RawInputHotkeys XGrabKey via QLibrary libX11.so.6 + macos RawInputHotkeys CGEventTap listen-only (AXIsProcessTrusted); new core/PosixAudio MacAudioFormat + macos/AudioIn AudioQueue 16k s16le WAV; new core/PosixSecrets.{h,cpp} + linux SecretStore libsecret-1.so.0 dlopen + macos SecretStore Keychain Services; CMake APPLE frameworks / UNIX dl; new cpp/scripts/package_posix.py + packaging/whale-pet-cpp.desktop + .github/workflows/cpp-build-platforms.yml; test_core +1 posixPlatformMapping, twelve suites 98/9/12/11/13/18/12/15/22/9/11/10 (240 passed, 0 failed), self-test OK; setup 0.15.61; see ledger R32 T68-T71;
   (a000000000) 4.4.160: C++ M4-T65~T67 - uninstall cleanup + weather settings/menu disabled + session pin/batch multi-select (user: 继续 / 请继续完成未完成的任务; re-audit gaps 2/3/4): new core/UninstallCleanup.{h,cpp} (--uninstall-cleanup [--purge], sibling agent protection, credential/temp/bridge/config purge, safe recursive delete) + main.cpp early branch + whale-pet-cpp.iss [Code] (taskkill before install/uninstall, purge prompt); SettingsDialog weather 3 rows + PetWindow::runtimeDisabledReason (weather/network_info Runtime Disabled) + onWeatherCityCommand showWeatherNow + CharacterAlias.cpp temporary-QJsonObject-iterator fix; new core/ChatSessionPins.{h,cpp} + ChatWindow session pin/batch multi-select/pinned-first sort + AppController wiring; new pet_cpp_uninstall_tests 10 passed, twelve suites 97/9/12/11/13/18/12/15/22/9/11/10 (239 passed, 0 failed), self-test OK; setup 0.15.60; see ledger R32 T65-T67;

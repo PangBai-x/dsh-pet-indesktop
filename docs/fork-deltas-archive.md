@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 332 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 333 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -345,6 +345,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T70——Linux libsecret / macOS Keychain 持久化（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T71——Linux/macOS 打包脚本与构建 CI（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T72——单宠生命周期（4.4.162，原差距清单第⑤项） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.162 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T73——macOS 原生窗口行为（4.4.163） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.163 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2673,6 +2674,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`AppController`**：启动前若 `ConfigStore::load()` 失败，弹「桌宠配置恢复诊断」窗（QMessageBox，默认按钮「退出并保留原文件」最保守；「备份并重新开始」改名原文件后才从空配置启动，绝不静默覆盖）；新装仅托盘不建可见窗（`m_window->setSuspended(true)` 挂起停定时器）；托盘新增「生成 / 恢复桌宠」与「关闭这只桌宠」，弹出前同步启用态。生成时按 `characterAliases` 复用旧名或弹「给桌宠起个名字：」（取消不写盘不出宠），写 `pet_active=true` 并恢复显示；关闭时写 `pet_active=false` 并挂起隐藏，应用留在托盘；桌宠右键「退出」仍退出应用且保留 `pet_active=true`，下次启动自动恢复（对齐 4.4.57）。
 - **`PetWindow::showBubbleNotice`**：挂起/隐藏时早退，避免桌宠关闭后弹孤儿气泡。
 - **验证**：`test_core.cpp` +1 `petLifecycleStartupAndRecovery`（启动决策 5 态、别名与起名边界、损坏备份与防覆盖、配置往返）；真实 `--data-dir` 新装冒烟日志记录「全新安装默认无桌宠」且 `pet_active=false`，老配置（无键）冒烟日志「主窗已显示」。**已知限制**：关闭单宠采用「挂起+隐藏」而非销毁重建 `PetWindow` 对象（避免 64 处引用悬空），外部表现与旧版一致；托盘模态起名与损坏恢复弹窗需真机人工验收。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T73——macOS 原生窗口行为（4.4.163）**。用户口径「继续」（复查发现旧版 `pet/platform_mac.py` 除 Dock 图标外仍有 4 类原生窗口行为未移植，此前差集扫描漏报）。对齐 `_keep_macos_tool_window_visible`、`_mac_no_window_shadow_flag`、`_mac_set_window_level`、`_mac_set_hides_on_deactivate`、`_mac_set_window_all_spaces`。
+
+- **`core/MacWindowSpec.{h,cpp}`**：纯口径（`noShadowFlag`、`kFloatingLevel=3`/`kNormalLevel=0`、`nextCollectionBehavior` 清 `MoveToActiveSpace` 置 `CanJoinAllSpaces`、`cocoaPlatformName`），Windows 侧可编译单测。
+- **`platform/WindowBehavior.h` + `platform/macos/WindowBehavior.cpp` + `win/linux` 空桩**：`prepareToolWindow` 置 `WA_MacAlwaysShowToolWindow`；`applyNativeWindowHints(WId, onTop)` 经 `objc_msgSend` 调 `[NSWindow setLevel:]` / `orderFrontRegardless` / `setHidesOnDeactivate:NO` / `setCollectionBehavior:`，并严格以 `QGuiApplication::platformName()=="cocoa"` 与 `winId!=0` 作双护栏（offscreen/minimal 下绝不碰 ObjC，避免 SIGSEGV）。沿用 `DockIcon.cpp` 的 `dlopen("/usr/lib/libobjc.A.dylib")` + `sel_registerName` 风格，无需 Objective-C++ 编译。
+- **`ui/PetWindow`**：构造 flags 追加 `macwindow::noShadowFlag()` 并 `prepareToolWindow(this)`；`applyConfig` 切换 onTop 与 `showEvent` 原生窗重建后重放 `applyNativeWindowHints`（覆盖直播捕获模式切窗与置顶切换）。
+- **验证**：`test_core.cpp` +1 `macWindowNativeHints`（层级/集合行为位/无阴影标志/offscreen 隔离不崩）；十二套测试 100 passed（core）；macOS 真机窗口层级、失活可见与跨 Spaces 未验收。至此旧版 `pet/platform_mac.py` 全部能力移植完毕，Windows 与三端功能差距清零，仅剩目标机真机验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

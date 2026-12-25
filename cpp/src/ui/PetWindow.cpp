@@ -60,6 +60,8 @@
 #include "ui/OjingjingMenuEntry.h"
 #include "ui/SpeechBubble.h"
 #include "ui/UiTheme.h"
+#include "core/MacWindowSpec.h"
+#include "platform/WindowBehavior.h"
 
 namespace pet {
 
@@ -428,7 +430,8 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     // 无边框 + 置顶 + 工具窗（Windows 上是 WS_EX_TOOLWINDOW，不进任务栏/Alt-Tab）
     // + 不抢焦点（点击桌宠不应把用户正在用的窗口顶掉前台）。
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool |
-                   Qt::WindowDoesNotAcceptFocus);
+                   Qt::WindowDoesNotAcceptFocus | macwindow::noShadowFlag());
+    macwindow::prepareToolWindow(this);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAcceptDrops(true);
@@ -594,6 +597,7 @@ void PetWindow::applyConfig(const Config &cfg) {
         setWindowFlag(Qt::WindowStaysOnTopHint, cfg.onTop);
         if (isVisible())
             show();  // setWindowFlag 会隐窗，恢复显示
+        macwindow::applyNativeWindowHints(winId(), cfg.onTop);
     }
     // 跨屏边界（M4-T27）与捕获排除（旧键 hide_from_capture）随配置即时生效。
     m_allowCrossScreen = cfg.allowCrossScreen;
@@ -2580,6 +2584,9 @@ void PetWindow::showEvent(QShowEvent *event) {
     }
     if (m_cfg.hideFromCapture)
         applyCaptureExclusion();  // 原生句柄重建后重放（M4-T27）
+    // macOS 原生窗口层级 / 失活不隐藏 / 全 Spaces：原生窗重建后重放（M4-T73）。
+    macwindow::applyNativeWindowHints(
+        winId(), (windowFlags() & Qt::WindowStaysOnTopHint) != Qt::WindowFlags{});
     if (m_cfg.edgeProbeEnabled && m_probeTimer != nullptr && !m_probeTimer->isActive())
         m_probeTimer->start();  // 边缘探头（M4-T28）
     if (m_idleLowFpsEnabled && !m_lowFpsTimer->isActive())

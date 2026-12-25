@@ -49,6 +49,8 @@
 #include "core/PosixHotkeys.h"
 #include "core/PosixSecrets.h"
 #include "core/PetLifecycle.h"
+#include "core/MacWindowSpec.h"
+#include "platform/WindowBehavior.h"
 #include "core/AnimationMenu.h"
 #include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
@@ -369,6 +371,7 @@ private slots:
     void chatSessionPinsAndBatchMultiSelect();
     void posixPlatformMapping();
     void petLifecycleStartupAndRecovery();
+    void macWindowNativeHints();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1270,7 +1273,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.62"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.63"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8473,6 +8476,31 @@ void TestCore::petLifecycleStartupAndRecovery() {
     QVERIFY(QFileInfo::exists(backup2));
     QVERIFY(lifecycle::backupCorruptFile(cfgPath, 123456, 777, &err).isEmpty());
     QVERIFY(!err.isEmpty());
+}
+
+void TestCore::macWindowNativeHints() {
+    using namespace pet;
+    QCOMPARE(macwindow::levelForOnTop(true), macwindow::kFloatingLevel);
+    QCOMPARE(macwindow::levelForOnTop(false), macwindow::kNormalLevel);
+    QCOMPARE(macwindow::kFloatingLevel, 3UL);
+    QCOMPARE(macwindow::kNormalLevel, 0UL);
+    // 清掉与 CanJoinAllSpaces 互斥的 MoveToActiveSpace，保留其它位。
+    QCOMPARE(macwindow::nextCollectionBehavior(macwindow::kMoveToActiveSpace | (1UL << 4)),
+             macwindow::kCanJoinAllSpaces | (1UL << 4));
+    QCOMPARE(macwindow::nextCollectionBehavior(0UL), macwindow::kCanJoinAllSpaces);
+#ifdef Q_OS_APPLE
+    QCOMPARE(macwindow::noShadowFlag(), Qt::NoDropShadowWindowHint);
+    QCOMPARE(macwindow::cocoaPlatformName(), QStringLiteral("cocoa"));
+#else
+    QCOMPARE(macwindow::noShadowFlag(), Qt::WindowType(0));
+    QVERIFY(macwindow::cocoaPlatformName().isEmpty());
+#endif
+    // offscreen 平台下绝不触碰 ObjC runtime（否则 SIGSEGV）。
+    QWidget w;
+    macwindow::prepareToolWindow(&w);
+    macwindow::applyNativeWindowHints(WId(0), true);
+    macwindow::applyNativeWindowHints(w.winId(), true);
+    QVERIFY(true);
 }
 
 QTEST_MAIN(TestCore)

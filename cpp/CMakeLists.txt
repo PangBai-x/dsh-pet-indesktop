@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.62
+    VERSION 0.15.63
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -72,7 +72,8 @@ if(WIN32)
         src/platform/win/AutoStart.cpp
         src/platform/win/Elevation.cpp
         src/platform/win/DockIcon.cpp
-        src/platform/win/SecretStore.cpp)
+        src/platform/win/SecretStore.cpp
+        src/platform/win/WindowBehavior.cpp)
 elseif(APPLE)
     set(PET_PLATFORM_SOURCES
         src/platform/macos/AudioOut.cpp
@@ -87,7 +88,8 @@ elseif(APPLE)
         src/platform/macos/AutoStart.cpp
         src/platform/macos/Elevation.cpp
         src/platform/macos/DockIcon.cpp
-        src/platform/macos/SecretStore.cpp)
+        src/platform/macos/SecretStore.cpp
+        src/platform/macos/WindowBehavior.cpp)
 else()
     set(PET_PLATFORM_SOURCES
         src/platform/linux/AudioOut.cpp
@@ -102,7 +104,8 @@ else()
         src/platform/linux/AutoStart.cpp
         src/platform/linux/Elevation.cpp
         src/platform/linux/DockIcon.cpp
-        src/platform/linux/SecretStore.cpp)
+        src/platform/linux/SecretStore.cpp
+        src/platform/linux/WindowBehavior.cpp)
 endif()
 
 # 可复用的核心库（窗口/配置/日志/动画/后续的语音、DSH、OCR 等都挂这里，便于单测）
@@ -213,6 +216,8 @@ add_library(pet_cpp_core STATIC
     src/core/PosixSecrets.h
     src/core/PetLifecycle.cpp
     src/core/PetLifecycle.h
+    src/core/MacWindowSpec.cpp
+    src/core/MacWindowSpec.h
     src/core/FeatureActivation.cpp
     src/core/FeatureActivation.h
     src/core/NetworkInfo.cpp
@@ -273,6 +278,7 @@ add_library(pet_cpp_core STATIC
     src/platform/MemoryTrim.h
     src/platform/AutoStart.h
     src/platform/SecretStore.h
+    src/platform/WindowBehavior.h
     src/platform/CaptureExclusion.h
     ${PET_PLATFORM_SOURCES}
     src/ui/TodoPanelDialog.cpp
