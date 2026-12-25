@@ -14,14 +14,15 @@
 namespace pet {
 
 namespace {
-constexpr int kMaxTextWidth = 240;
+constexpr int kMinBubbleWidth = 56;
 constexpr int kPadX = 12;
 constexpr int kPadY = 8;
 constexpr int kTailHeight = 10;
 constexpr int kRadius = 14;
-constexpr int kMinBubbleWidth = 56;
 constexpr int kButtonRowHeight = 24;
 constexpr int kButtonGap = 6;
+constexpr int kDotsRowHeight = 16;  ///< 多页气泡的页码行（单页不占位）
+constexpr int kDotsFontPx = 10;
 }  // namespace
 
 SpeechBubble::SpeechBubble(QWidget *parent) : QWidget(parent) {
@@ -41,19 +42,72 @@ SpeechBubble::SpeechBubble(QWidget *parent) : QWidget(parent) {
         if (!m_held)
             dismiss();
     });
+    m_pageTimer.setSingleShot(true);
+    connect(&m_pageTimer, &QTimer::timeout, this, &SpeechBubble::onPageTimeout);
 }
 
-void SpeechBubble::layoutForText() {
+void SpeechBubble::layoutForText(bool preservePaging) {
     const QFontMetrics fm(font());
-    const int maxTextWidth = qMax(1, qRound(kMaxTextWidth * m_textScalePercent / 100.0));
-    const QRect bounds = fm.boundingRect(QRect(0, 0, maxTextWidth, 10000),
-                                         Qt::TextWordWrap | Qt::AlignLeft, m_text);
-    const int textW = qBound(kMinBubbleWidth - 2 * kPadX, bounds.width(), maxTextWidth);
-    const int textH = qMax(fm.height(), bounds.height());
+    const double scale = m_textScalePercent / 100.0;
+    // 列宽随文案长度自适应放宽，整体乘「气泡文字大小」系数（字号同一系数）。
+    m_column = bubbletext::columnForText(m_rawText, scale);
+    const int slack = qMax(1, qRound(bubbletext::kSlack * scale));
+    const int budget = bubbletext::wrapWidth(m_column, slack);
+
+    // 常驻 / 带按钮的气泡（审批、提问、「知道了」提醒）强制单页：全文换行、不分页。
+    const bool single = m_stickyRequested || !m_buttonLabels.isEmpty();
+    if (single) {
+        m_pages = bubbletext::singlePage(fm, m_rawText, budget);
+        m_pageIndex = 0;
+        m_pageDwellMs.clear();
+        m_pageDots.clear();
+        m_totalMs = m_baseMs;
+    } else {
+        m_pages = bubbletext::paginate(fm, m_rawText, budget, bubbletext::maxLines(m_rawText));
+        if (m_pages.isEmpty())
+            m_pages = QStringList{QString()};
+        if (!preservePaging || m_pageIndex >= m_pages.size())
+            m_pageIndex = 0;
+        if (m_pages.size() > 1) {
+            if (!preservePaging || m_pageDwellMs.size() != m_pages.size()) {
+                m_pageDwellMs = bubbletext::pageDwellsMs(m_pages);
+                if (m_fixedPageDwellMs > 0) {
+                    for (int &dwell : m_pageDwellMs)
+                        dwell = m_fixedPageDwellMs;
+                }
+            }
+            m_pageDots = bubbletext::pageDots(m_pageIndex, m_pages.size());
+            // 总时长 = max(传入时长, 逐页停留之和)：翻完之前不许收。
+            int sum = 0;
+            for (int dwell : m_pageDwellMs)
+                sum += dwell;
+            m_totalMs = qMax(m_baseMs, sum);
+        } else {
+            m_pageDwellMs.clear();
+            m_pageDots.clear();
+            m_totalMs = m_baseMs;
+        }
+    }
+    m_displayText = m_pages.value(m_pageIndex);
+
+    // 尺寸按**所有页**量：宽取各页最长的一行 + 余量（夹在列宽内），高取行数最多的
+    // 那一页——页间切换不改尺寸，气泡不跳。
+    int widest = 0;
+    int lineCount = 1;
+    for (const QString &page : m_pages) {
+        const QStringList lines = page.split(QLatin1Char('\n'));
+        lineCount = qMax(lineCount, static_cast<int>(lines.size()));
+        for (const QString &line : lines)
+            widest = qMax(widest, fm.horizontalAdvance(line));
+    }
+    const int minTextWidth = qMax(1, kMinBubbleWidth - 2 * kPadX);
+    const int textW = qMax(minTextWidth, qMin(widest + slack, m_column));
+    const int textH = qMax(1, lineCount) * fm.lineSpacing();
     m_textRect = QRect(kPadX, kPadY, textW, textH);
+    m_dotsRect = QRect();
     m_buttonRects.clear();
     int contentW = textW;
-    int extraH = 0;
+    int bottom = m_textRect.bottom() + 1;  // 正文下沿（下一行的 y）
     if (!m_buttonLabels.isEmpty()) {
         QFont btnFont = font();
         btnFont.setPixelSize(12);
@@ -66,16 +120,19 @@ void SpeechBubble::layoutForText() {
             totalW += w;
         }
         contentW = qMax(textW, totalW);
-        extraH = 6 + kButtonRowHeight;
         int x = kPadX + (contentW - totalW) / 2;
-        const int y = kPadY + textH + 6;
+        const int y = bottom + 6;
         for (int i = 0; i < widths.size(); ++i) {
             m_buttonRects.append(QRect(x, y, widths.at(i), kButtonRowHeight));
             x += widths.at(i) + kButtonGap;
         }
+        bottom = y + kButtonRowHeight;
     }
-    setFixedSize(contentW + 2 * kPadX,
-                 textH + 2 * kPadY + kTailHeight + extraH);
+    if (!m_pageDots.isEmpty()) {
+        m_dotsRect = QRect(kPadX, bottom + 2, contentW, kDotsRowHeight);
+        bottom = m_dotsRect.bottom() + 1;
+    }
+    setFixedSize(contentW + 2 * kPadX, bottom + kPadY + kTailHeight);
 }
 
 void SpeechBubble::layoutForImage() {
@@ -88,9 +145,13 @@ void SpeechBubble::layoutForImage() {
 }
 
 void SpeechBubble::setButtons(const QStringList &labels) {
+    if (labels == m_buttonLabels)
+        return;
     m_buttonLabels = labels;
-    if (!m_text.isEmpty()) {
-        layoutForText();
+    if (!m_rawText.isEmpty()) {
+        // 带不带按钮决定单页 / 分页，整份重排（页码回首页）。
+        m_pageTimer.stop();
+        layoutForText(false);
         if (isVisible() && !m_anchor.isNull())
             moveAnchor(m_anchor);
         update();
@@ -106,8 +167,8 @@ void SpeechBubble::setTextScalePercent(int percent) {
     QFont f = font();
     f.setPixelSize(qMax(1, qRound(16.0 * m_textScalePercent / 100.0)));
     setFont(f);
-    if (!m_text.isEmpty()) {
-        layoutForText();
+    if (!m_rawText.isEmpty()) {
+        layoutForText(true);
         if (isVisible() && !m_anchor.isNull())
             moveAnchor(m_anchor);
         update();
@@ -151,18 +212,21 @@ void SpeechBubble::moveAnchor(const QPoint &anchorBottomCenter) {
 }
 
 void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCenter,
-                            int durationMs) {
+                            int durationMs, bool sticky) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) {
         dismiss();
         return;
     }
-    m_text = trimmed;
+    m_rawText = trimmed;
     m_image = QPixmap();
-    m_totalMs = qMax(200, durationMs);
-    m_remainingMs = m_totalMs;
+    m_stickyRequested = sticky;
+    m_pageIndex = 0;
+    m_baseMs = qMax(200, durationMs);
     m_held = false;
-    layoutForText();
+    m_pageTimer.stop();
+    layoutForText(false);
+    m_remainingMs = m_totalMs;
 
     moveAnchor(anchorBottomCenter);
     show();
@@ -170,6 +234,7 @@ void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCente
     m_anchor = anchorBottomCenter;
     m_elapsed.restart();
     m_hideTimer.start(m_totalMs);
+    startPageTimer();
 }
 
 void SpeechBubble::showImage(const QPixmap &image, const QPoint &anchorBottomCenter,
@@ -178,11 +243,17 @@ void SpeechBubble::showImage(const QPixmap &image, const QPoint &anchorBottomCen
         dismiss();
         return;
     }
-    m_text.clear();
+    m_pageTimer.stop();
+    m_rawText.clear();
+    m_displayText.clear();
+    m_pages.clear();
+    m_pageDwellMs.clear();
+    m_pageDots.clear();
     m_image = image;
     m_imageScale = scalePercent;
     m_anchor = anchorBottomCenter;
-    m_totalMs = qMax(200, durationMs);
+    m_baseMs = qMax(200, durationMs);
+    m_totalMs = m_baseMs;
     m_remainingMs = m_totalMs;
     m_held = false;
     layoutForImage();
@@ -194,8 +265,28 @@ void SpeechBubble::showImage(const QPixmap &image, const QPoint &anchorBottomCen
     m_hideTimer.start(m_totalMs);
 }
 
+void SpeechBubble::startPageTimer() {
+    m_pageTimer.stop();
+    if (m_pageIndex < m_pageDwellMs.size())
+        m_pageTimer.start(qMax(1, m_pageDwellMs.at(m_pageIndex)));
+}
+
+void SpeechBubble::onPageTimeout() {
+    // 末页停住：剩下的时间交给总倒计时收尾（暂停态下就一直停在这里）。
+    if (m_pageIndex + 1 >= m_pages.size() || m_pageDwellMs.isEmpty())
+        return;
+    ++m_pageIndex;
+    const QPoint anchor = m_anchor;
+    layoutForText(true);
+    if (isVisible() && !anchor.isNull())
+        moveAnchor(anchor);
+    update();
+    startPageTimer();
+}
+
 void SpeechBubble::dismiss() {
     m_hideTimer.stop();
+    m_pageTimer.stop();
     m_held = false;
     m_remainingMs = 0;
     if (isVisible())
@@ -294,9 +385,26 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
         return;
     }
 
+    // 正文：行是 `bubbletext` 逐字量出来的，这里逐行照画——不让 Qt 再折一次行
+    // （二次排版可以差一个字，行尾会被切掉），行高按 lineSpacing 走，与量高一致。
     painter.setPen(QColor(m_preset.foreground));
     painter.setFont(font());
-    painter.drawText(m_textRect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignVCenter, m_text);
+    const QFontMetrics fm(font());
+    const QStringList lines = m_displayText.split(QLatin1Char('\n'));
+    int y = m_textRect.top() + fm.ascent();
+    for (const QString &line : lines) {
+        painter.drawText(QPoint(m_textRect.left(), y), line);
+        y += fm.lineSpacing();
+    }
+    if (m_dotsRect.isValid()) {
+        QFont dotsFont = font();
+        dotsFont.setPixelSize(qMax(1, qRound(kDotsFontPx * m_textScalePercent / 100.0)));
+        QColor dotsColor(m_preset.foreground);
+        dotsColor.setAlpha(175);
+        painter.setFont(dotsFont);
+        painter.setPen(dotsColor);
+        painter.drawText(m_dotsRect, Qt::AlignCenter, m_pageDots);
+    }
     if (!m_buttonRects.isEmpty()) {
         QFont btnFont = font();
         btnFont.setPixelSize(12);
@@ -335,6 +443,7 @@ void SpeechBubble::mouseReleaseEvent(QMouseEvent *event) {
 
 void SpeechBubble::hideEvent(QHideEvent *event) {
     m_hideTimer.stop();
+    m_pageTimer.stop();
     m_held = false;
     m_remainingMs = 0;
     QWidget::hideEvent(event);

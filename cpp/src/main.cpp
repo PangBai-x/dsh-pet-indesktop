@@ -17,6 +17,7 @@
 
 #include "app/AppController.h"
 #include "core/AudioClip.h"
+#include "core/BubbleText.h"
 #include "core/CharacterLibrary.h"
 #include "core/Chime.h"
 #include "core/ClipPlayer.h"
@@ -142,6 +143,39 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
     check(heldRemaining >= 0 && heldRemaining <= 60000, QStringLiteral("暂停保留剩余时长"));
     check(bubble.releaseAutoHide(), QStringLiteral("气泡自动隐藏可恢复"));
     bubble.dismiss();
+
+    // ---- M4-T80：气泡长文本口径（旧版 speech_bubble_text）----
+    {
+        using namespace pet::bubbletext;
+        const QFontMetrics fm(bubble.font());
+        check(normalize(QStringLiteral("## 标题\n**加粗**")) == QStringLiteral("标题 加粗"),
+              QStringLiteral("气泡文本规整：去 Markdown 记号 + 折叠空白"));
+        const QString longText(300, QChar(0x5B57));  // 「字」
+        const QStringList pages = paginate(fm, longText, wrapWidth(columnForText(longText)),
+                                           maxLines(longText));
+        int totalChars = 0;
+        int maxPageLines = 0;
+        for (const QString &page : pages) {
+            totalChars += page.size() - page.count(QLatin1Char('\n'));
+            maxPageLines = qMax(maxPageLines, page.count(QLatin1Char('\n')) + 1);
+        }
+        check(pages.size() >= 2 && totalChars == longText.size() && maxPageLines <= 6,
+              QStringLiteral("长文分页不丢内容、每页 ≤6 行：%1 页").arg(pages.size()));
+        check(pageDots(0, pages.size()).startsWith(QStringLiteral("● ○")),
+              QStringLiteral("页码圆点 ● ○ …"));
+        pet::SpeechBubble paged;
+        paged.setFixedPageDwellMs(20);
+        paged.showText(longText, QPoint(400, 400), 3200);
+        check(paged.pageCount() == pages.size() && paged.pageIndex() == 0
+                  && paged.text() == longText && paged.height() <= 320,
+              QStringLiteral("长文气泡首页就位、不撑成一根长条（高 %1）").arg(paged.height()));
+        paged.dismiss();
+        pet::SpeechBubble timed;
+        timed.showText(longText, QPoint(400, 400), 3200);
+        check(timed.remainingAutoHideMs() > 3200,
+              QStringLiteral("多页气泡总时长 = max(入参, 逐页停留之和)"));
+        timed.dismiss();
+    }
 
     // ---- M2a：物理 / 移动纯函数 ----
     const QList<pet::physics::TrailSample> trail{

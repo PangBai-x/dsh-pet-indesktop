@@ -3,6 +3,7 @@
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QFrame>
@@ -277,6 +278,8 @@ private slots:
     void clipPlayerLoopKeepsProducingFrames();
     void speechBubbleHoldPausesAutoHide();
     void speechBubbleNewContentClearsHold();
+    void bubbleTextPagingAndElide();
+    void speechBubblePaginatesLongText();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -677,6 +680,175 @@ void TestCore::speechBubbleNewContentClearsHold() {
     bubble.dismiss();
     QVERIFY(!bubble.isHoldingAutoHide());
     QVERIFY(bubble.remainingAutoHideMs() == 0);
+}
+
+void TestCore::bubbleTextPagingAndElide() {
+    using namespace pet::bubbletext;
+    QFont font;
+    font.setPixelSize(16);
+    const QFontMetrics fm(font);
+
+    // 规整：去 markdown 记号、折叠空白；keepBreaks 保留调用方自己的换行
+    QCOMPARE(normalize(QStringLiteral("## 标题\n**加粗** `code`")), QStringLiteral("标题 加粗 code"));
+    QCOMPARE(normalize(QStringLiteral("- 列表项  多   空格")), QStringLiteral("列表项 多 空格"));
+    QCOMPARE(normalize(QStringLiteral("第一行\n\n第二行"), true), QStringLiteral("第一行\n第二行"));
+
+    // 行数上限：≤40 字 3 行，长文本 6 行
+    QCOMPARE(maxLines(QStringLiteral("短文本")), 3);
+    QCOMPARE(maxLines(QString(41, QChar(0x5B57))), 6);
+
+    // 自适应列宽：≤60 字保持基础列宽，长文逐步放宽到上限，随文字缩放等比放大
+    QCOMPARE(columnForText(QString(60, QLatin1Char('a'))), kColumn);
+    QCOMPARE(columnForText(QString(200, QLatin1Char('a'))), kColumnMax);
+    QCOMPARE(columnForText(QString(60, QLatin1Char('a')), 2.0), kColumn * 2);
+
+    // 逐字换行 + 避头尾：闭标点不落行首——上一行末字下沉陪它
+    const int wrapW = fm.horizontalAdvance(QString(10, QChar(0x5B57)));
+    QVERIFY(wrapW > 0);
+    const QStringList kinsoku =
+        wrapLines(fm, QString(10, QChar(0x5B57)) + QStringLiteral("！"), wrapW);
+    QCOMPARE(kinsoku.size(), 2);
+    QCOMPARE(kinsoku.at(0).size(), 9);
+    QCOMPARE(kinsoku.at(1), QStringLiteral("字！"));
+
+    // 分页：内容不丢、每页 ≤ 上限行数、末页孤行重平衡（6+2 → 5+3）
+    const QString text71 = QString(71, QChar(0x5B57));  // 10 字/行 → 8 行
+    QCOMPARE(wrapLines(fm, text71, wrapW).size(), 8);
+    const QStringList pages = paginate(fm, text71, wrapW, 6);
+    QCOMPARE(pages.size(), 2);
+    QCOMPARE(pages.at(0).count(QLatin1Char('\n')) + 1, 5);
+    QCOMPARE(pages.at(1).count(QLatin1Char('\n')) + 1, 3);
+    QCOMPARE(pages.join(QString()).remove(QLatin1Char('\n')), text71);
+    QCOMPARE(paginate(fm, QStringLiteral("短文本"), wrapW, 3).size(), 1);
+    QVERIFY(paginate(fm, QString(), wrapW, 3).isEmpty());
+
+    // 省略：超过行数上限时末行右省略
+    const QString elided = elide(fm, text71, wrapW, 3);
+    QCOMPARE(elided.count(QLatin1Char('\n')) + 1, 3);
+    QVERIFY(elided.endsWith(QStringLiteral("…")));
+    QCOMPARE(elide(fm, QString(20, QChar(0x5B57)), wrapW, 3).count(QLatin1Char('\n')) + 1, 2);
+
+    // 逐页停留：1200ms + 60ms/字，钳 2500–8000；末页多压一拍
+    QCOMPARE(pageDwellMs(QString(10, QChar(0x5B57))), 2500);
+    QCOMPARE(pageDwellMs(QString(100, QChar(0x5B57))), 7200);
+    QCOMPARE(pageDwellMs(QString(300, QChar(0x5B57))), 8000);
+    const QList<int> dwells = pageDwellsMs(pages);
+    QCOMPARE(dwells.size(), 2);
+    QCOMPARE(dwells.at(0), pageDwellMs(pages.at(0)));
+    QCOMPARE(dwells.at(1), pageDwellMs(pages.at(1)) + kPageReturnPauseMs);
+    QCOMPARE(pageDots(0, 3), QStringLiteral("● ○ ○"));
+    QCOMPARE(pageDots(2, 3), QStringLiteral("○ ○ ●"));
+    QVERIFY(pageDots(0, 1).isEmpty());
+
+    // 源头截断：limit ≤ 0 不限长
+    QCOMPARE(truncate(QStringLiteral("abcdef"), 3), QStringLiteral("abc…"));
+    QCOMPARE(truncate(QStringLiteral("abcdef"), 0), QStringLiteral("abcdef"));
+
+    // 性能留痕（只打印不断言）：逐字量宽是 O(字数 × 行宽) 的字符串累加，
+    // 纯 CPU、无 IO；每次气泡上屏 / 翻页各跑一次，量 300 字与 3000 字各 20 次取最小值。
+    {
+        QElapsedTimer timer;
+        for (const int n : {300, 3000}) {
+            const QString sample(n, QChar(0x5B57));
+            const int width = wrapWidth(columnForText(sample));
+            qint64 best = std::numeric_limits<qint64>::max();
+            int pagedCount = 0;
+            for (int i = 0; i < 20; ++i) {
+                timer.start();
+                pagedCount = paginate(fm, sample, width, 6).size();
+                best = qMin(best, timer.nsecsElapsed());
+            }
+            qInfo().noquote() << QStringLiteral("bubbletext::paginate %1 字 → %2 页，%3 µs")
+                                     .arg(n).arg(pagedCount).arg(best / 1000.0, 0, 'f', 1);
+        }
+    }
+}
+
+void TestCore::speechBubblePaginatesLongText() {
+    const QString longText = QString(300, QChar(0x5B57));
+
+    pet::SpeechBubble bubble;
+    bubble.setFixedPageDwellMs(80);  // 测试用：固定每页停留，免等自适应的 2.5–8 s
+    bubble.showText(longText, QPoint(500, 500), 3200);
+    QVERIFY(bubble.pageCount() >= 2);
+    QCOMPARE(bubble.text(), longText);  // 原文完整保留（提醒队列按 text() 对账）
+    QCOMPARE(bubble.pageIndex(), 0);
+    QVERIFY(bubble.displayText().size() < longText.size());
+    QVERIFY(bubble.pageDotsText().startsWith(QStringLiteral("● ")));
+    // 每页有行数上限：不再撑成一根长条
+    QVERIFY(bubble.height() <= 260);
+    // 测试用固定停留（80ms×N 页）压不过入参时长：总时长 = max(入参, 逐页停留之和) = 3200
+    QVERIFY(bubble.remainingAutoHideMs() > 3000 && bubble.remainingAutoHideMs() <= 3200);
+    const QImage firstShot = bubble.grab().toImage();
+    QVERIFY(!firstShot.isNull());
+    QTRY_COMPARE(bubble.pageIndex(), 1);           // 自动翻页
+    QCOMPARE(bubble.pageDotsText().at(2), QChar(0x25CF));
+    // 翻页不改尺寸；两页画出来的确是各自的字（正文像素有差异）。设了 PET_CPP_TEST_SHOT
+    // 就把首页 / 次页截图落盘供人工核对（沿用 petWindowShowsIdleAndClickByMouse 的约定）。
+    const QImage firstPage = firstShot;
+    const QImage secondPage = bubble.grab().toImage();
+    QCOMPARE(firstPage.size(), secondPage.size());
+    QCOMPARE(secondPage.size(),
+             (QSizeF(bubble.size()) * bubble.devicePixelRatioF()).toSize());
+    int changed = 0;
+    for (int py = 0; py < firstPage.height(); ++py) {
+        for (int px = 0; px < firstPage.width(); ++px) {
+            if (firstPage.pixel(px, py) != secondPage.pixel(px, py))
+                ++changed;
+        }
+    }
+    QVERIFY(changed > 200);
+    if (qEnvironmentVariableIsSet("PET_CPP_TEST_SHOT")) {
+        const QString dir = qEnvironmentVariable("PET_CPP_TEST_SHOT");
+        firstPage.save(QDir(dir).filePath(QStringLiteral("bubble-long-page1.png")));
+        secondPage.save(QDir(dir).filePath(QStringLiteral("bubble-long-page2.png")));
+    }
+    QTRY_COMPARE(bubble.pageIndex(), bubble.pageCount() - 1);
+    QTest::qWait(200);
+    QCOMPARE(bubble.pageIndex(), bubble.pageCount() - 1);  // 末页停住，等总倒计时收起
+    QVERIFY(bubble.isVisible());
+    QCOMPARE(bubble.text(), longText);
+    bubble.dismiss();
+
+    // 自适应停留下，逐页停留之和（2.5–8 s/页）远大于入参：翻完之前不许收
+    pet::SpeechBubble timed;
+    timed.showText(longText, QPoint(500, 500), 3200);
+    QVERIFY(timed.pageCount() >= 2);
+    QVERIFY(timed.remainingAutoHideMs() > 3200);
+    timed.dismiss();
+
+    // 翻页期间暂停自动隐藏：翻到末页后停住不收
+    pet::SpeechBubble held;
+    held.setFixedPageDwellMs(60);
+    held.showText(longText, QPoint(500, 500), 3200);
+    QVERIFY(held.holdAutoHide());
+    QTRY_COMPARE(held.pageIndex(), held.pageCount() - 1);
+    QTest::qWait(3300);
+    QVERIFY(held.isVisible());  // 暂停态下总倒计时走不到期
+    QVERIFY(held.releaseAutoHide());
+
+    // 常驻（sticky）与带按钮的气泡强制单页：全文换行（页内带 \n）、不分页
+    pet::SpeechBubble sticky;
+    sticky.showText(longText, QPoint(500, 500), 60000, true);
+    QCOMPARE(sticky.pageCount(), 1);
+    QCOMPARE(sticky.displayText().remove(QLatin1Char('\n')), sticky.text());
+    QVERIFY(sticky.displayText().contains(QLatin1Char('\n')));
+    QVERIFY(sticky.pageDotsText().isEmpty());
+    pet::SpeechBubble buttoned;
+    buttoned.setButtons({QStringLiteral("知道了")});
+    buttoned.showText(longText, QPoint(500, 500), 60000);
+    QCOMPARE(buttoned.pageCount(), 1);
+    QCOMPARE(buttoned.displayText().remove(QLatin1Char('\n')), buttoned.text());
+
+    // 文字缩放后重排分页：列宽与字号同系数放大，分页不变、页码不跳
+    pet::SpeechBubble scaled;
+    scaled.showText(longText, QPoint(500, 500), 60000);
+    const int pages = scaled.pageCount();
+    QVERIFY(pages >= 2);
+    scaled.setTextScalePercent(150);
+    QCOMPARE(scaled.pageCount(), pages);
+    QCOMPARE(scaled.pageIndex(), 0);
+    QCOMPARE(scaled.text(), longText);
 }
 
 void TestCore::petWindowClickGateAndBubble() {
@@ -1302,7 +1474,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.67"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.68"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。

@@ -3268,7 +3268,7 @@ void AppController::pumpAlerts() {
     const SpeechBubble *bubble = m_window->bubble();
     if (!bubble->isVisible() || bubble->text() != item.text
         || m_window->isBubbleHeld() != item.sticky)
-        m_window->showBubbleNotice(item.text, item.sticky, item.durationMs);
+        m_window->showBubbleNotice(item.text, item.sticky, item.durationMs, item.sticky);
     m_window->setAlertButtons(item.buttons);
     if (!item.sticky && item.durationMs > 0)
         m_alertDismissTimer.start(item.durationMs);

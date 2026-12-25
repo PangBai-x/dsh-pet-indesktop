@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 339 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 340 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -352,6 +352,7 @@
 | R33 / 12-25 · C++（Qt 6.12）重构 M4-T77——按「排查现在还差哪些旧版（不包含被删过的）的功能」逐项落地 20 余项差距（4.4.165） | 2026-12-25 | R33 C++ 重构版旧版差距全量修复（4.4.165） | v4.4.165 |
 | R34 / 12-25 · C++（Qt 6.12）重构 M4-T78——OCR 结果框非模态浮层化（4.4.166） | 2026-12-25 | R34 OCR 结果框非模态浮层化（4.4.166） | v4.4.166 |
 | R35 / 12-25 · C++（Qt 6.12）重构 M4-T79——补齐旧版 `result_panel.py` 的加载动画占位卡（4.4.167） | 2026-12-25 | R35 OCR/翻译结果浮层加载动画占位卡（4.4.167） | v4.4.167 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T80——气泡长文本：逐字换行（避头尾）/ 行数上限 / 自动分页翻页 / 列宽自适应（4.4.168） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.168 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2742,6 +2743,17 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`ui/TranslatePanel.{h,cpp}`**：新增 `LoadingFish`（20fps QTimer，品牌图标 `ds_whale.png` / 10% 彩蛋 `jingwa.png` 上下浮动 + 轻摇摆 + 上升喷泡泡，素材缺席回退三点跳动）；引入 `roundKey` 轮次身份——一次用户操作只抽一次图标，同轮过程更新（OCR 识别 → 翻译）不重抽，只有本轮终态或 `endLoading(roundKey)` 能收口停表，`hideEvent` 只停表不换脸；加载态隐藏复制/语言行/继续提问/状态文字（旧版实机反馈：动画即可，文字像卡死说明）。
 - **`app/AppController.{h,cpp}`**：`m_screenResultRound` 轮次计数 + `ensureOcrPanel()` / `ensureTranslatePanel()`；框选「提取文字」点下即 `showOcrLoading()` 在选区下方弹占位卡，「翻译」先弹过程态再复用同轮进「正在翻译」；OCR 启动失败/识别失败均 `endLoading()` 收口，终态自动收口。
 - **验证**：`test_core` 109 passed / 0 failed / 1 skipped（扩展 `translatePanelShowsResult` 覆盖占位动画真实素材绘制路径、同轮不重抽、异轮不可收口、终态自动停表），十二套测试、deploy 自检与 WIN 安装包 0.15.67 构建通过。**剩余仅** Windows 真机交互验收与 Linux/macOS 目标机编译/CI 实跑。
+
+### ▌R36 · C++ 重构版旧版差距二轮修复
+
+---
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T80——气泡长文本：逐字换行（避头尾）/ 行数上限 / 自动分页翻页 / 列宽自适应（4.4.168）**。承接 2026-12-26 第二轮差距审计（用户口径「排查现在还差哪些旧版（不包含被删过的）的功能」→「做吧」）：逐文件对照 Python `pet/` 与 `cpp/`，剔除已删功能、frameseq 有意不供与 Python 架构专属项后余 12 项，本轮按 A2 → A1 → A5/B2 → B1/B3 → A6 → A3 → A4 → B5/B6 → B4 逐项追加。本项补齐旧版 `speech_bubble_text.py`——C++ 气泡此前把整段文字交给 Qt 折行、无行数上限，长回复在桌宠头顶撑成一根长条。
+
+- **`core/BubbleText.{h,cpp}`（新增，纯函数）**：`normalize`（去围栏 / 行首标题号 / 行首列表符 / 强调记号，折叠空白；`keepBreaks` 保留调用方自己的换行）、`maxLines`（规整后 ≤40 字 3 行、否则 6 行）、`columnForText`（≤60 字 240px，之后线性放宽到 360px，随「气泡文字大小」等比缩放）、`wrapLines`（**逐字**按整数 `horizontalAdvance` 量宽换行，代理对不拆；避头尾——闭标点落行首时把上一行末字拉下来同行）、`paginate`（每页 ≤ 上限行、不丢内容；末页孤行 1–2 行时从前一页匀一行，6+2 → 5+3）、`elide` / `truncate`、`pageDwellMs`（1200ms + 60ms/字，钳 2500–8000）、`pageDwellsMs`（末页 +800ms「回首页」停顿）、`pageDots`（● ○ ○）。
+- **`ui/SpeechBubble.{h,cpp}`**：`showText` 增 `sticky` 形参；新增 `displayText()` / `pageCount()` / `pageIndex()` / `pageDotsText()` / `setFixedPageDwellMs()`，`text()` 始终是原文（提醒队列按它对账）；多页时总时长 = max(入参, 逐页停留之和)，`QTimer` 逐页翻、末页停住等总倒计时；尺寸按全部页量（宽取最长行 + 余量夹在列宽内、高取最多行），翻页不改尺寸不跳；页码行画在正文下；常驻（sticky）与带按钮气泡强制单页；文字缩放 / 改按钮重排且保持页码；绘制改逐行照画（不再让 Qt 二次折行——可差一个字、行尾被切；行高按 `lineSpacing`）；`showImage` / `dismiss` / `hideEvent` 同时停翻页计时。
+- **`ui/PetWindow` / `app/AppController`**：`showBubbleNotice` 增第 4 参 `sticky`（默认 false）——`hold` 只暂停倒计时、长文照旧分页（旧版语音绑定气泡就是「普通分页气泡 + begin_click_interaction」，为 M4-T81 留口），提醒队列 `pumpAlerts` 把 `item.sticky` 同时传给 hold 与 sticky。
+- **验证**：`test_core` 111 passed / 0 failed / 1 skipped（新增 `bubbleTextPagingAndElide` 纯函数 30 余断言、`speechBubblePaginatesLongText` 真实控件翻页 / 尺寸不变 / 两页像素有差异 / 暂停 / 单页 / 缩放），十二套 248 passed / 0 failed / 3 skipped，build 目录自检 104 PASS。实测（offscreen、16px、20 次取最小）：`paginate` 300 字 → 3 页 0.85 ms、3000 字 → 23 页 8.9 ms，纯 CPU 无 IO，每次上屏 / 缩放重排各一次。未打包；Windows 真机观感待验。
 
 ## ▌语音与视觉（桌宠 + 插件）
 
