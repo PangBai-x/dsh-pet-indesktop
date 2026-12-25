@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "core/PackInstall.h"
+#include "ui/SettingsSectionGuide.h"
 
 namespace pet {
 
@@ -65,6 +66,9 @@ PacksPanel::PacksPanel(const QString &userDataDir, const QString &currentCharact
     auto *installedTitle = makeLabel(QStringLiteral("settingsSectionTitle"), installedHost);
     installedTitle->setText(QStringLiteral("已安装的角色包"));
     installedBox->addWidget(installedTitle);
+    // M4-T88：分区标题下一句「这里是什么」（旧版 settings_page_guide 组描述）
+    if (QLabel *desc = settingsguide::makeDescriptionLabel(installedTitle->text(), installedHost))
+        installedBox->addWidget(desc);
     m_installedLayout = new QVBoxLayout;
     m_installedLayout->setSpacing(8);
     installedBox->addLayout(m_installedLayout);
@@ -77,6 +81,8 @@ PacksPanel::PacksPanel(const QString &userDataDir, const QString &currentCharact
     auto *section = makeLabel(QStringLiteral("settingsSectionTitle"), onlineHost);
     section->setText(QStringLiteral("可下载的角色包"));
     onlineBox->addWidget(section);
+    if (QLabel *desc = settingsguide::makeDescriptionLabel(section->text(), onlineHost))
+        onlineBox->addWidget(desc);
     auto *hint = makeLabel(QStringLiteral("packMeta"), onlineHost);
     hint->setText(QStringLiteral("清单随仓库更新，装新素材包无需更新应用；分件断点续传并校验 SHA-256。"));
     onlineBox->addWidget(hint);

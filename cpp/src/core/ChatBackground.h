@@ -66,6 +66,10 @@ constexpr qreal kMinCropWidth = 0.12;
 /// 裁切选区纵横比缺省值：C++ 对话窗默认尺寸 700×700（见 ChatWindow 构造）。
 constexpr qreal kDefaultViewAspect = 1.0;
 
+/// 裁切编辑器里选区的纵横比按对话窗口风格取（M4-T88，旧版 themes.CHAT_UI_VIEW_ASPECT）：
+/// classic = 经典手机窗默认 430×780；其余（modern / 脏值）= kDefaultViewAspect。
+qreal viewAspectFor(const QString &uiStyle);
+
 /// 把选区夹回画面内并按 viewAspect 保纵横比（裁切编辑器拖拽/缩放共用）。
 QRectF clampCropBox(qreal x, qreal y, qreal w, qreal artRatio, qreal viewAspect);
 /// 默认裁切选区：按 viewAspect 居中，宽度上限 0.9。

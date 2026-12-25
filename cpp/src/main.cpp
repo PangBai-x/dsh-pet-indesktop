@@ -23,6 +23,7 @@
 #include "core/AuthorAccounts.h"
 #include "core/BubbleText.h"
 #include "core/CharacterLibrary.h"
+#include "core/ChatBackground.h"
 #include "core/ChatLink.h"
 #include "core/Chime.h"
 #include "core/ClientVersion.h"
@@ -60,6 +61,7 @@
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDefaultMarks.h"
+#include "ui/SettingsSectionGuide.h"
 #include "ui/SpeechBubble.h"
 
 namespace {
@@ -348,6 +350,29 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                                    &combo, QVariant(QStringLiteral("b"))) == QStringLiteral("乙");
         check(readOk && writeOk && textOk,
               QStringLiteral("设置页标记：开关 / 下拉的取值、比较、默认值文案与写回"));
+    }
+
+    // ---- M4-T88：组描述查表 / 经典对话窗独立背景键 / 裁切选区形状跟随窗口风格 ----
+    {
+        pet::Config classic = pet::Config::defaults();
+        classic.classicChatBackground = QStringLiteral("builtin:harbor");
+        classic.classicChatBackgroundOpacity = 40;
+        const pet::Config round = pet::Config::fromJson(classic.toJson());
+        const bool keysOk = round.classicChatBackground == QStringLiteral("builtin:harbor")
+                            && round.classicChatBackgroundOpacity == 40
+                            && round.chatBackground.isEmpty();
+        const bool pickOk =
+            classic.chatWindowBackgroundFor(QStringLiteral("classic")).value
+                == QStringLiteral("builtin:harbor")
+            && classic.chatWindowBackgroundFor(QStringLiteral("modern")).value.isEmpty();
+        const bool aspectOk = pet::chatbg::viewAspectFor(QStringLiteral("classic")) < 1.0
+                              && pet::chatbg::viewAspectFor(QStringLiteral("modern"))
+                                     == pet::chatbg::kDefaultViewAspect;
+        const bool guideOk =
+            !pet::settingsguide::description(QStringLiteral("对话窗外观")).isEmpty()
+            && pet::settingsguide::description(QStringLiteral("没有这个分组")).isEmpty();
+        check(keysOk && pickOk && aspectOk && guideOk,
+              QStringLiteral("组描述查表 / 经典对话窗独立背景键 / 裁切选区形状跟随窗口风格"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

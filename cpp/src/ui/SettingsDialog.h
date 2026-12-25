@@ -193,17 +193,31 @@ private:
     QFrame *makeCard(const QString &sectionTitle, QWidget *formWidget);
     QWidget *makeHint(const QString &text);
 
-    // Chat-window style + appearance (M4-T32 / M4-T44): ui style + background value +
-    // opacity/fill/crop + card opacity.
+    // Chat-window style + appearance (M4-T32 / M4-T44 / M4-T88): ui style + background value +
+    // opacity/fill/crop + card opacity. 两种窗口风格各存一套背景（值 / 不透明度 /
+    // 填充），背景控件始终显示并编辑 m_chatBgStyle 那一套；切换风格时先把控件上的值
+    // 收回旧风格、再载入新风格（旧版 _background_values / _capture_background_value）。
+    struct ChatBgStyle {
+        QString value;
+        int opacity = 100;
+        QString fill = QStringLiteral("cover");
+    };
+    QMap<QString, ChatBgStyle> m_chatBgByStyle;  ///< 键 modern / classic
+    QString m_chatBgStyle = QStringLiteral("modern");  ///< 控件当前显示的风格
     QComboBox *m_chatUiStyle = nullptr;
     QComboBox *m_chatBgSelect = nullptr;
     QWidget *m_chatBgCustomRow = nullptr;
     QLineEdit *m_chatBgPath = nullptr;
     QSpinBox *m_chatBgOpacity = nullptr;
     QComboBox *m_chatBgFill = nullptr;
+    QLabel *m_chatBgCropLabel = nullptr;
     QPushButton *m_chatBgCropBtn = nullptr;
     QSpinBox *m_chatCardOpacity = nullptr;
     QMap<QString, QRectF> m_chatBgCrops;
+    QString chatBgStyleLabel() const;   ///< 控件当前风格的展示名（肥鱼版 DeepSeek / 肥鱼牌小手机）
+    void captureChatBg();               ///< 控件上的值 → 当前风格那套
+    void loadChatBg();                  ///< 当前风格那套 → 控件（静音，不算编辑）
+    void onChatUiStyleChanged();
     QString chatBgValueFromUi() const;
     void updateChatBgRows();
     void browseChatBg();

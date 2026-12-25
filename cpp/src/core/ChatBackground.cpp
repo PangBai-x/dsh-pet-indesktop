@@ -236,6 +236,12 @@ QRectF defaultCropBox(qreal artRatio, qreal viewAspect) {
                   provisional.width(), provisional.height());
 }
 
+qreal viewAspectFor(const QString &uiStyle) {
+    // 取景按背景值共用（两种窗口同一张背景共用 chat_bg_crops），纵横比只决定编辑器里
+    // 选区的形状 = 当前要调的那种窗口的形状。
+    return uiStyle == QLatin1String("classic") ? 430.0 / 780.0 : kDefaultViewAspect;
+}
+
 Background resolveBackground(const QString &value, int opacity, const QString &fill,
                              const QMap<QString, QRectF> &crops, const QString &assetsDir) {
     Background bg;

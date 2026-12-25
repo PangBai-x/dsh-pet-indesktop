@@ -1000,3 +1000,151 @@ PASS / 0 FAIL，新增「设置页标记：开关 / 下拉的取值、比较、�
 时那一行下面会有两行；控件可用态只在受支持控件改动或外部调用 `refreshDefaultMarks()` 时重算。
 
 **未打包、未发 Release**。
+---
+## 十三、第二轮追加 · M4-T88（4.4.176）· 组描述 + 经典对话窗独立背景键
+
+> **基线**：`9aaddd55`（M4-T87，4.4.175）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：审计 B6 项——新模块 1、实现 5（配置 / 导入 / 对话背景 / 设置窗 / 控制器）、素材面板 1、自检 1、测试 1、版本 2、文档 6
+
+### 13.1 核心特性
+
+**解决什么**：旧版设置页每个分区的标题下面有一句「这里是什么」的人话（`settings_page_guide.py`），
+C++ 的卡片只有标题，头一回打开只能靠行标题猜。另一个是旧版两种对话窗口各存一套背景
+（小手机窗 `chat_background*`、宽屏窗 `modern_chat_background*`），设置页的背景控件跟着所选
+窗口走；C++ 只有一套键，还写成了「modern 为空就借用经典键」——经典窗根本没有自己的背景。
+
+**用户看到的变化**：每张设置卡片的标题下多一行灰色小字说明这个卡片是干什么的；角色包页的
+两块、截图翻译的每家供应商小卡也各有一句。搜说明里的词（比如「缩回去」）能直接跳到对应卡片。
+在「对话窗外观」里切换「对话窗口」，下面的背景图 / 不透明度 / 填充方式会换成那种窗口自己
+的一套，各改各的、互不影响；「裁切取景」的行标题会写明当前调的是哪种窗口，裁切框的形状
+也跟着那种窗口走（经典窗是竖长的）。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 组描述 | 33 个分区标题各一句人话；「供应商 N · XX」这类动态标题走前缀兜底 |
+| 2 | 说明进搜索索引 | 搜说明里的词能落到那张卡片；说明行自身不算可搜索控件 |
+| 3 | 经典窗独立背景键 | `chat_background*` 三键归经典窗，与 `modern_chat_background*` 互不回退 |
+| 4 | 背景控件跟随窗口风格 | 切风格先收回再载入；保存两套各写各的键 |
+| 5 | 裁切选区形状跟随窗口风格 | 经典窗 430×780、现代窗 1:1（旧版 `CHAT_UI_VIEW_ASPECT` 口径） |
+
+**红线 / 不变量**：组描述只有一个来源（`settingsguide` 静态表），文案不在别处复制；带标题却
+没登记说明的分区会让用例变红；配置键集合与旧版一致（经典三键同名同义），`knownKeys()` =
+`toJson()` 写出的键全集这条不变量不变；取景 `chat_bg_crops` 仍按背景值两套共用。
+
+### 13.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/ui/SettingsSectionGuide.h/.cpp` | +157（新） | 标题 → 说明查表（33 条 + 「供应商 」前缀）、`makeDescriptionLabel` |
+| `cpp/src/ui/SettingsDialog.h/.cpp` | +123 / −29 | `makeCard` 挂说明；背景两套状态 + `captureChatBg` / `loadChatBg` / `onChatUiStyleChanged`；裁切行标题与编辑器纵横比；供应商小卡说明；搜索索引收说明 |
+| `cpp/src/ui/PacksPanel.cpp` | +6 / −0 | 「已安装的角色包」「可下载的角色包」两块标题下挂说明 |
+| `cpp/src/ui/UiTheme.cpp` | +2 / −1 | `settingSectionDesc` 并入 `settingHint` 的小灰字规则 |
+| `cpp/src/core/Config.h/.cpp` | +49 / −21 | `classicChatBackground*` 三字段、读写旧版三键、去回退、`chatWindowBackgroundFor` |
+| `cpp/src/core/LegacyConfigImport.cpp` | +5 / −1 | 三个经典键补进已识别清单 |
+| `cpp/src/core/ChatBackground.h/.cpp` | +10 / −0 | `viewAspectFor(uiStyle)` |
+| `cpp/src/app/AppController.cpp` | +5 / −3 | 对话窗 / 快速气泡背景按窗口风格取生效的那套 |
+| `cpp/src/main.cpp` | +25 / −0 | `--self-test` 增 1 条（查表 / 独立键往返 / 按风格取 / 纵横比） |
+| `cpp/tests/test_core.cpp` | +267 / −6 | 新增 `settingsSectionGuide`；`chatBackgroundSettingsAndConfig` 改口径并扩写；版本断言 `0.15.76` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +3 / −1、+1 / −1 | 新源文件入构建；`0.15.75 → 0.15.76`、`4.4.175 → 4.4.176` |
+| `AGENTS.md` | +2 / −2 | 版本快照 `v4.4.176`、C++ 重构行补 `M4-T88` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T88 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异
+
+- **「消息卡片不透明度」行**：旧版只在现代风格下显示（经典窗不生效）；C++ 两种窗口共用同一条
+  气泡管线、都生效，所以两种风格都显示，仍只有一个键 `modern_chat_card_opacity`。
+- **保存的粒度**：旧版按风格脏标记只回写动过的风格（防另一个设置窗口并发改磁盘）；C++ 设置窗
+  在保存时整体写回一份快照、没有并发写盘方，两套都从状态写回，没动过的那套 = 打开时读到的值。
+- **快速气泡**：旧版快速气泡不带背景；C++ 自 M4-T32 起与对话窗共用同一套背景，本次保持——
+  用的是当前所选窗口风格那套。
+- **裁切纵横比的现代值**：旧版现代窗默认 960×700，C++ 现代窗默认 700×700，所以现代保持 1:1，
+  只给经典窗补 430×780。
+- **折叠组**：旧版高级组折叠时描述照常显示；C++ 没有折叠组，说明恒在标题下。
+
+### 13.3 实现要点
+
+- **为什么说明行挂在 `makeCard` 而不是每张卡自己写**：31 张卡片都经 `makeCard` 出来，在那里
+  统一查表挂一行最省事也最不容易漏；角色包页两块（`PacksPanel` 自建卡框）和供应商小卡
+  （按配置动态生成）不走 `makeCard`，所以把「建说明行」收成 `settingsguide::makeDescriptionLabel`，
+  三处各调一次，没有登记的标题返回 nullptr、调用方不用判文案。
+- **前缀兜底而不是逐条登记**：供应商小卡标题是「供应商 1 · 百度通用文本翻译」这类动态串，静态表
+  按标题逐字对不上；用「供应商 」前缀兜一句通用的，加一家供应商不用回来补表。
+- **切换风格「先收后放」**：控件只有一个，背后是两套状态。切风格时先把控件上的值收回「刚才
+  那种窗口」（用的是记下来的当前风格，不是下拉已经变过去的新值），再把新选那种窗口的状态载入
+  控件；载入期间四个控件全部静音，程序化赋值不会触发任何「改了背景」的副作用。保存时同样先
+  收回当前这套，再两套各写各的键。
+- **去回退 = 回到旧版口径**：M4-T32 当初写回退是为了「旧小手机用户导入后现代窗仍能沿用背景」，
+  但旧版两种窗口本来就是各存一套；现在经典窗有了自己的键，回退只会让两套串掉。
+- **搜索索引**：索引把每张卡片的标题与行说明并进可搜索文本；说明行同样并进去，但在「可搜索
+  控件」那一轮按 objectName 跳过——命中落在卡片的控件上，而不是说明行自己。
+- **「已修改」标记**（M4-T87）对背景三控件比较的是控件当前显示的那套；两套默认值相同
+  （100 % / 填充裁剪 / 纯色），所以登记表不用改。
+
+### 13.4 性能分析
+
+| 指标 | 实测 / 估算 | 归属 |
+|---|---|---|
+| 组描述 | 构造设置窗时 33 次查表 + 33 个 QLabel，微秒级 | 打开设置时一次 |
+| 背景两套状态 | 两个 3 字段结构体，切换风格 1 次收 + 1 次放 | 用户切风格时 |
+| 稳态开销 | 零：无计时器 / 线程 / 磁盘 | — |
+
+逐条回答：
+
+- **稳态开销**：零。
+- **新增路径成本与触发频率**：设置窗构造多 33 个标签（随设置窗销毁）；切风格、保存各一次
+  状态拷贝。
+- **系统调用 / 网络 / 磁盘 / 线程**：无。`applyChatAppearance` 与改动前一样只解析一次背景。
+- **内存**：可忽略。
+
+### 13.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 128 passed, 0 failed, 1 skipped, 0 blacklisted, 26657ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1839ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 869ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4912ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1998ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 6698ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 136ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 8ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 103ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 116ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 70ms
+```
+
+十二套合计 275 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+
+- **测试先行**：先写用例后实现，首次构建在编译期就红（缺 `classicChatBackground` /
+  `viewAspectFor` / `settingsguide::description`）。
+- **首轮运行抓到的两处口径缺口**（都在测试里先暴露）：角色包页「已安装的角色包」
+  「可下载的角色包」两块和截图翻译的供应商小卡也带分区标题，但不走 `makeCard`，用例按「每个
+  分区标题下都要有说明」判红——旧版对这两处同样有组描述（供应商走前缀兜底），一并补上。
+- **测试自身的错**：裁切选区的纵横比断言一开始按归一化宽高直接比，实际应按像素比
+  （宽 × 图宽高比 ÷ 高），改对后变绿；一处测试数据把 75 % 写进了另一个 JSON。
+- **编译期**：`QLatin1Char('（')` 截断（全角括号不是 Latin-1）→ 改 `QStringLiteral`。
+- **反证**：组描述不进搜索索引 → 搜「缩回去」变「未找到匹配的设置」；切风格不回收控件值 →
+  另一种窗口的改动丢失（期望 65、实际 100）；`chatWindowBackgroundFor` 去掉经典分支 →
+  经典窗取不到自己的背景；三处都变红，还原后变绿。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：116 条
+PASS / 0 FAIL，新增「组描述查表 / 经典对话窗独立背景键 / 裁切选区形状跟随窗口风格」。
+版本 `whale-pet-cpp 0.15.76`。
+
+**未能自动验证的**：组描述在真机上的观感（标题与说明的间距、窄窗口下的换行）；「裁切取景
+（肥鱼牌小手机）」行标题与裁切编辑器里竖长选区的实际观感；经典窗背景在真机上的呈现。
+
+**行为变化**：此前「只有经典键有值、modern 键为空、窗口风格选现代」的配置，现代窗会借用经典
+背景；现在现代窗按自己的键显示（空 = 纯色）。这与旧版口径一致；本机旧版配置两套都是出厂值，
+无实际影响。
+
+**已知限制**：「已修改」标记对背景三控件比较的是控件当前显示的那种窗口的值，另一种窗口若
+改过、要切过去才看得到标记。
+
+**未打包、未发 Release**。

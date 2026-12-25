@@ -230,7 +230,8 @@ QString settingsStyleSheet(const Theme &theme) {
                "    border-radius: 12px; }"
                "QLabel#settingsSectionTitle { color: %2; font-size: 14px;"
                "    font-weight: 600; background: transparent; }"
-               "QLabel#settingHint { color: #8a8f99; font-size: 12px;"
+               // 行说明与卡片标题下的组描述（M4-T88）同一种小灰字
+               "QLabel#settingHint, QLabel#settingSectionDesc { color: #8a8f99; font-size: 12px;"
                "    background: transparent; }"
                "QScrollArea#settingsScroll, QScrollArea#settingsScroll > QWidget"
                "> QWidget { background: transparent; }"

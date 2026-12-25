@@ -213,16 +213,21 @@ struct Config {
     bool fileInterpretEnabled = true;
     /// 解读进度汇报间隔秒数（旧版 `file_interpret.progress_interval_seconds`，5–120，默认 15）。
     double fileInterpretProgressInterval = 15.0;
-    /// 对话窗背景（M4-T32，旧版键 `modern_chat_background` 主键；读取时为空则回退
-    /// 旧版经典窗键 `chat_background`）：空=纯色；`builtin:<key>`=内置主题；否则
-    /// 自定义图片路径。渲染规则见 core/ChatBackground.h。
+    /// 对话窗背景（M4-T32，旧版键 `modern_chat_background`，肥鱼版 DeepSeek 宽屏窗
+    /// 那一套）：空=纯色；`builtin:<key>`=内置主题；否则自定义图片路径。
+    /// 渲染规则见 core/ChatBackground.h。
     QString chatBackground;
-    /// 背景图片不透明度（10–100，旧版键 `modern_chat_background_opacity`，回退
-    /// `chat_background_opacity`；默认 100）。
+    /// 背景图片不透明度（10–100，旧版键 `modern_chat_background_opacity`；默认 100）。
     int chatBackgroundOpacity = 100;
-    /// 背景填充方式（旧版键 `modern_chat_background_fill`，回退 `chat_background_fill`：
-    /// cover=填充裁剪 / contain=完整适应 / stretch=拉伸铺满；默认 cover）。
+    /// 背景填充方式（旧版键 `modern_chat_background_fill`：cover=填充裁剪 /
+    /// contain=完整适应 / stretch=拉伸铺满；默认 cover）。
     QString chatBackgroundFill = QStringLiteral("cover");
+    /// 经典对话窗（肥鱼牌小手机）独立的一套背景键（M4-T88，旧版 `chat_background` /
+    /// `chat_background_opacity` / `chat_background_fill`）：与上面 modern_* 那套
+    /// 互不相干，各归各的窗口；设置页的背景控件跟随所选窗口风格编辑对应的那套。
+    QString classicChatBackground;
+    int classicChatBackgroundOpacity = 100;
+    QString classicChatBackgroundFill = QStringLiteral("cover");
     /// 消息卡片不透明度（旧版键 `modern_chat_card_opacity`，10–100，默认 84）：
     /// 对话窗有背景图时气泡卡片透出背景的程度。
     int chatCardOpacity = 84;
@@ -328,6 +333,17 @@ struct Config {
     /// 主动识屏的原始配置（旧版 `proactive_screen` 嵌套 dict 语义的平铺键集合
     /// 组装成同名 JSON dict；喂给 proactive::effectiveProactiveConfig）。
     QJsonObject proactiveScreenRaw() const;
+
+    /// 某一种对话窗口风格生效的背景三件套（见 chatWindowBackgroundFor）。
+    struct ChatBackgroundSet {
+        QString value;
+        int opacity = 100;
+        QString fill = QStringLiteral("cover");
+    };
+    /// 按对话窗口风格取生效的那套背景（M4-T88）：classic = 经典小手机那套
+    /// （`chat_background*`）；其余（modern / 脏值）= `modern_chat_background*` 那套。
+    /// 两种窗口各存各的，互不回退（旧版口径）。
+    ChatBackgroundSet chatWindowBackgroundFor(const QString &uiStyle) const;
 };
 
 /// 配置读写（`<dataDir>/cpp-config.json`，原子替换写盘）。

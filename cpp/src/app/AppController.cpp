@@ -2616,11 +2616,13 @@ void AppController::onFullscreenTick() {
 }
 
 void AppController::applyChatAppearance() {
-    // M4-T32：对话窗与快速气泡共用同一套背景配置（主题/取景/不透明度/卡片透出）。
+    // M4-T32 / M4-T88：对话窗背景跟随所选窗口风格各取各的那套（经典小手机 =
+    // chat_background*，宽屏现代 = modern_chat_background*，互不回退）；快速气泡
+    // 与对话窗共用同一套（主题/取景/不透明度/卡片透出），取景按背景值共用。
     const Config &cfg = m_config.config();
+    const Config::ChatBackgroundSet windowBg = cfg.chatWindowBackgroundFor(cfg.chatUiStyle);
     const chatbg::Background background = chatbg::resolveBackground(
-        cfg.chatBackground, cfg.chatBackgroundOpacity, cfg.chatBackgroundFill,
-        cfg.chatBgCrops, m_paths.assetsDir);
+        windowBg.value, windowBg.opacity, windowBg.fill, cfg.chatBgCrops, m_paths.assetsDir);
     if (m_chat != nullptr) {
         // M4-T44：设置页「对话窗口」风格切换即时生效（宽屏现代 / 紧凑经典）。
         m_chat->setUiStyle(cfg.chatUiStyle);

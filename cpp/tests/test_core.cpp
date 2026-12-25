@@ -131,6 +131,7 @@
 #include "ui/SelectionOverlay.h"
 #include "ui/MenuLayoutEditor.h"
 #include "ui/SettingsDefaultMarks.h"
+#include "ui/SettingsSectionGuide.h"
 #include "ui/TranslatePanel.h"
 #include "ui/ScreenAskDialog.h"
 #include "ui/UiTheme.h"
@@ -311,6 +312,8 @@ private slots:
     void contextMenuIconsAndCheckLayer();
     // M4-T87 设置页「已修改」标记 / 默认值小字 / 单项「改回默认」
     void settingsDefaultMarks();
+    // M4-T88 组描述（每张卡片标题下一句人话）+ 经典对话窗独立背景键（控件跟随窗口风格）
+    void settingsSectionGuide();
     void petWindowClickGateAndBubble();
     void petWindowShowsIdleAndClickByMouse();
     void configBehaviorFieldsRoundTripAndClamp();
@@ -2167,7 +2170,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.75"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.76"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7172,19 +7175,76 @@ void TestCore::chatBackgroundSettingsAndConfig() {
     QCOMPARE(Config::fromJson(dirty).chatCardOpacity, 10);
     QCOMPARE(Config::fromJson(dirty).chatBackgroundFill, QStringLiteral("cover"));
 
-    // 2) 旧版经典键回退（旧小手机风格用户导入后仍能沿用背景）
+    // 2) 经典小手机窗的背景键独立（M4-T88，旧版口径：chat_background* 归经典窗、
+    //    modern_chat_background* 归宽屏现代窗，各存一套、互不回退）。
     QJsonObject classic;
     classic.insert(QStringLiteral("chat_background"), QStringLiteral("builtin:harbor"));
     classic.insert(QStringLiteral("chat_background_opacity"), 75);
     classic.insert(QStringLiteral("chat_background_fill"), QStringLiteral("stretch"));
     const Config fromClassic = pet::legacy::importConfig(classic);
-    QCOMPARE(fromClassic.chatBackground, QStringLiteral("builtin:harbor"));
-    QCOMPARE(fromClassic.chatBackgroundOpacity, 75);
-    QCOMPARE(fromClassic.chatBackgroundFill, QStringLiteral("stretch"));
+    QCOMPARE(fromClassic.classicChatBackground, QStringLiteral("builtin:harbor"));
+    QCOMPARE(fromClassic.classicChatBackgroundOpacity, 75);
+    QCOMPARE(fromClassic.classicChatBackgroundFill, QStringLiteral("stretch"));
+    QVERIFY(fromClassic.chatBackground.isEmpty());  // 不再串到宽屏窗那套
+    QCOMPARE(fromClassic.chatBackgroundOpacity, 100);
+    QCOMPARE(fromClassic.chatBackgroundFill, QStringLiteral("cover"));
+    int imported = 0;
+    int ignored = 0;
+    pet::legacy::importConfig(classic, &imported, &ignored);
+    QCOMPARE(imported, 3);  // 三个经典键都计入已识别
+    QCOMPARE(ignored, 0);
     QJsonObject both;
     both.insert(QStringLiteral("chat_background"), QStringLiteral("builtin:harbor"));
     both.insert(QStringLiteral("modern_chat_background"), QStringLiteral("builtin:miku"));
-    QCOMPARE(pet::legacy::importConfig(both).chatBackground, QStringLiteral("builtin:miku"));
+    const Config fromBoth = pet::legacy::importConfig(both);
+    QCOMPARE(fromBoth.chatBackground, QStringLiteral("builtin:miku"));
+    QCOMPARE(fromBoth.classicChatBackground, QStringLiteral("builtin:harbor"));
+    // 往返 + 脏值夹取（经典键与 modern 键同一套清洗）
+    Config two = Config::defaults();
+    two.classicChatBackground = QStringLiteral("custom/x.png");
+    two.classicChatBackgroundOpacity = 33;
+    two.classicChatBackgroundFill = QStringLiteral("contain");
+    const Config twoBack = Config::fromJson(two.toJson());
+    QCOMPARE(twoBack.classicChatBackground, QStringLiteral("custom/x.png"));
+    QCOMPARE(twoBack.classicChatBackgroundOpacity, 33);
+    QCOMPARE(twoBack.classicChatBackgroundFill, QStringLiteral("contain"));
+    QVERIFY(twoBack.chatBackground.isEmpty());
+    QJsonObject classicDirty;
+    classicDirty.insert(QStringLiteral("chat_background"), QString(1200, QLatin1Char('a')));
+    classicDirty.insert(QStringLiteral("chat_background_opacity"), 999);
+    classicDirty.insert(QStringLiteral("chat_background_fill"), QStringLiteral("bogus"));
+    const Config classicClean = Config::fromJson(classicDirty);
+    QCOMPARE(classicClean.classicChatBackground.size(), 1000);
+    QCOMPARE(classicClean.classicChatBackgroundOpacity, 100);
+    QCOMPARE(classicClean.classicChatBackgroundFill, QStringLiteral("cover"));
+    // 按窗口风格取生效的那套：classic 取经典键，其余（modern / 脏值）取 modern 键
+    const Config::ChatBackgroundSet classicSet =
+        fromClassic.chatWindowBackgroundFor(QStringLiteral("classic"));
+    QCOMPARE(classicSet.value, QStringLiteral("builtin:harbor"));
+    QCOMPARE(classicSet.opacity, 75);
+    QCOMPARE(classicSet.fill, QStringLiteral("stretch"));
+    const Config::ChatBackgroundSet noModern = fromClassic.chatWindowBackgroundFor(QStringLiteral("modern"));
+    QVERIFY(noModern.value.isEmpty());  // 只有经典键时，宽屏窗那套保持默认、不借用
+    QCOMPARE(noModern.opacity, 100);
+    QCOMPARE(noModern.fill, QStringLiteral("cover"));
+    for (const QString &style : {QStringLiteral("modern"), QString(), QStringLiteral("bogus")}) {
+        const Config::ChatBackgroundSet set = fromBoth.chatWindowBackgroundFor(style);
+        QCOMPARE(set.value, QStringLiteral("builtin:miku"));
+        QCOMPARE(set.opacity, 100);
+        QCOMPARE(set.fill, QStringLiteral("cover"));
+    }
+    QCOMPARE(fromBoth.chatWindowBackgroundFor(QStringLiteral("classic")).value,
+             QStringLiteral("builtin:harbor"));
+    // 裁切取景框的形状跟随窗口风格（旧版 themes.CHAT_UI_VIEW_ASPECT：经典窗 430×780）
+    QCOMPARE(chatbg::viewAspectFor(QStringLiteral("modern")), chatbg::kDefaultViewAspect);
+    QVERIFY(std::abs(chatbg::viewAspectFor(QStringLiteral("classic")) - 430.0 / 780.0) < 1e-9);
+    QCOMPARE(chatbg::viewAspectFor(QString()), chatbg::kDefaultViewAspect);
+    QCOMPARE(chatbg::viewAspectFor(QStringLiteral("bogus")), chatbg::kDefaultViewAspect);
+    const QRectF tallBox = chatbg::defaultCropBox(2.0, chatbg::viewAspectFor(QStringLiteral("classic")));
+    // 选区在画面上的像素纵横比（归一化宽 × 图宽高比 ÷ 归一化高）= 窗口纵横比
+    QVERIFY(std::abs(tallBox.width() * 2.0 / tallBox.height() - 430.0 / 780.0) < 1e-6);
+    const QRectF squareBox = chatbg::defaultCropBox(2.0, chatbg::viewAspectFor(QStringLiteral("modern")));
+    QVERIFY(std::abs(squareBox.width() * 2.0 / squareBox.height() - 1.0) < 1e-6);
 
     // 3) 设置页「对话窗外观」控件与保存
     const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
@@ -7215,6 +7275,207 @@ void TestCore::chatBackgroundSettingsAndConfig() {
     QCOMPARE(applied.chatCardOpacity, 70);
     QVERIFY(applied.chatBgCrops.contains(QStringLiteral("builtin:whale")));
     QVERIFY(!applied.chatBgCrops.contains(QStringLiteral("bad")));
+
+    // 3b) 背景控件跟随「对话窗口」所选风格（M4-T88）：两种窗口各改各的，互不串。
+    {
+        Config styled = Config::defaults();
+        styled.chatUiStyle = QStringLiteral("classic");
+        styled.chatBackground = QStringLiteral("builtin:whale");  // 现代这套除背景外都是默认值
+        styled.classicChatBackground = QStringLiteral("builtin:miku");
+        styled.classicChatBackgroundOpacity = 40;
+        styled.classicChatBackgroundFill = QStringLiteral("stretch");
+        SettingsDialog dialog2(theme, QString(), styled);
+        auto *style = dialog2.findChild<QComboBox *>(QStringLiteral("chatUiStyle"));
+        auto *bgSelect = dialog2.findChild<QComboBox *>(QStringLiteral("chatBgSelect"));
+        auto *bgOpacity = dialog2.findChild<QSpinBox *>(QStringLiteral("chatBgOpacity"));
+        auto *bgFill = dialog2.findChild<QComboBox *>(QStringLiteral("chatBgFill"));
+        auto *bgCrop = dialog2.findChild<QPushButton *>(QStringLiteral("chatBgCropBtn"));
+        QVERIFY(style != nullptr && bgSelect != nullptr && bgOpacity != nullptr);
+        QVERIFY(bgFill != nullptr && bgCrop != nullptr);
+        auto *cropForm = qobject_cast<QFormLayout *>(bgCrop->parentWidget()->parentWidget()->layout());
+        QVERIFY(cropForm != nullptr);
+        QLabel *cropLabel = qobject_cast<QLabel *>(cropForm->labelForField(bgCrop->parentWidget()));
+        QVERIFY(cropLabel != nullptr);
+        // 打开时显示所选风格（经典）那套；取景行标题点明是哪种窗口
+        QCOMPARE(bgSelect->currentData().toString(), QStringLiteral("builtin:miku"));
+        QCOMPARE(bgOpacity->value(), 40);
+        QCOMPARE(bgFill->currentData().toString(), QStringLiteral("stretch"));
+        QCOMPARE(cropLabel->text(), QStringLiteral("裁切取景（肥鱼牌小手机）"));
+        // 「已修改」标记跟控件当前显示的那套走：经典不透明度 40 ≠ 默认 100 → 亮
+        QWidget *markRow = dialog2.defaultMarkRow(bgOpacity);
+        QVERIFY(markRow != nullptr);
+        QVERIFY(!markRow->isHidden());
+        // 切到宽屏现代：控件换成现代那套（默认值 → 标记灭）
+        style->setCurrentIndex(style->findData(QStringLiteral("modern")));
+        QCOMPARE(bgSelect->currentData().toString(), QStringLiteral("builtin:whale"));
+        QCOMPARE(bgOpacity->value(), 100);
+        QCOMPARE(bgFill->currentData().toString(), QStringLiteral("cover"));
+        QCOMPARE(cropLabel->text(), QStringLiteral("裁切取景（肥鱼版 DeepSeek）"));
+        QVERIFY(markRow->isHidden());
+        // 在现代风格下改不透明度 → 现代这套也亮；切回经典仍是经典自己的值
+        bgOpacity->setValue(65);
+        QVERIFY(!markRow->isHidden());
+        style->setCurrentIndex(style->findData(QStringLiteral("classic")));
+        QCOMPARE(bgOpacity->value(), 40);
+        QCOMPARE(bgSelect->currentData().toString(), QStringLiteral("builtin:miku"));
+        QVERIFY(!markRow->isHidden());
+        bgSelect->setCurrentIndex(bgSelect->findData(QStringLiteral("builtin:cyber-night")));
+        bgFill->setCurrentIndex(bgFill->findData(QStringLiteral("cover")));
+        // 再切回现代 = 现代自己改过的值，没被经典那套盖掉
+        style->setCurrentIndex(style->findData(QStringLiteral("modern")));
+        QCOMPARE(bgOpacity->value(), 65);
+        QCOMPARE(bgSelect->currentData().toString(), QStringLiteral("builtin:whale"));
+        QCOMPARE(bgFill->currentData().toString(), QStringLiteral("cover"));
+        QVERIFY(!markRow->isHidden());
+        style->setCurrentIndex(style->findData(QStringLiteral("classic")));
+        QCOMPARE(bgSelect->currentData().toString(), QStringLiteral("builtin:cyber-night"));
+        QCOMPARE(bgOpacity->value(), 40);
+        QCOMPARE(bgFill->currentData().toString(), QStringLiteral("cover"));
+        // 保存：两套各写各的键
+        Config applied2;
+        bool gotApplied2 = false;
+        connect(&dialog2, &SettingsDialog::settingsApplied, &dialog2,
+                [&](const Config &next) { applied2 = next; gotApplied2 = true; });
+        dialog2.accept();
+        QVERIFY(gotApplied2);
+        QCOMPARE(applied2.chatUiStyle, QStringLiteral("classic"));
+        QCOMPARE(applied2.classicChatBackground, QStringLiteral("builtin:cyber-night"));
+        QCOMPARE(applied2.classicChatBackgroundOpacity, 40);
+        QCOMPARE(applied2.classicChatBackgroundFill, QStringLiteral("cover"));
+        QCOMPARE(applied2.chatBackground, QStringLiteral("builtin:whale"));
+        QCOMPARE(applied2.chatBackgroundOpacity, 65);
+        QCOMPARE(applied2.chatBackgroundFill, QStringLiteral("cover"));
+    }
+}
+
+// M4-T88：每个带标题的设置分区，标题下面有一句「这里是什么」的说明（旧版
+// settings_page_guide.SECTION_GUIDE 口径）；说明进搜索索引；动态标题走前缀兜底。
+void TestCore::settingsSectionGuide() {
+    using namespace pet;
+    const uitheme::Theme theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+
+    // 1) 纯查表：C++ 现有分区标题都有且只有一句（非空、不换行、像人话的长度）。
+    const QStringList titles{
+        QStringLiteral("应用启动"),        QStringLiteral("窗口与系统"),
+        QStringLiteral("显示"),            QStringLiteral("动画与移动"),
+        QStringLiteral("拖拽与弹射"),      QStringLiteral("边缘探头"),
+        QStringLiteral("点击与音效"),      QStringLiteral("自言自语"),
+        QStringLiteral("全局快捷键"),      QStringLiteral("菜单外观"),
+        QStringLiteral("浅色主题"),        QStringLiteral("深色主题"),
+        QStringLiteral("彩蛋入口"),        QStringLiteral("菜单编排"),
+        QStringLiteral("AI 对话"),         QStringLiteral("对话窗外观"),
+        QStringLiteral("回复朗读（TTS）"), QStringLiteral("截图翻译"),
+        QStringLiteral("文件识别"),        QStringLiteral("语音报时"),
+        QStringLiteral("节日提醒"),        QStringLiteral("每日一签"),
+        QStringLiteral("待办提醒"),        QStringLiteral("天气"),
+        QStringLiteral("主动识屏"),        QStringLiteral("功能模块激活"),
+        QStringLiteral("表达风格"),        QStringLiteral("Agent 联动"),
+        QStringLiteral("在线更新"),        QStringLiteral("关于鲸鱼娘 C++ 桌宠"),
+        QStringLiteral("作者账号"),        QStringLiteral("已安装的角色包"),
+        QStringLiteral("可下载的角色包")};
+    for (const QString &title : titles) {
+        const QString text = settingsguide::description(title);
+        QVERIFY2(!text.isEmpty(), qPrintable(title));
+        QVERIFY2(!text.contains(QLatin1Char('\n')), qPrintable(title));
+        QVERIFY2(text.size() <= 80, qPrintable(title + QStringLiteral("：") + text));
+        QVERIFY2(text.endsWith(QStringLiteral("。")), qPrintable(text));
+    }
+    QVERIFY(settingsguide::description(QString()).isEmpty());
+    QVERIFY(settingsguide::description(QStringLiteral("没有这个分组")).isEmpty());
+    // 动态标题（「供应商 1 · 百度通用文本翻译」）走前缀兜底；不带编号前缀的不命中
+    const QString providerGuide = settingsguide::description(QStringLiteral("供应商 1 · 百度通用文本翻译"));
+    QVERIFY(!providerGuide.isEmpty());
+    QCOMPARE(settingsguide::description(QStringLiteral("供应商 3 · 阿里云机器翻译通用版")), providerGuide);
+    QVERIFY(settingsguide::description(QStringLiteral("供应商")).isEmpty());
+
+    // 每个带标题的分区：标题正下方挂着它的说明行（同一个父控件、文案 = 查表结果、
+    // 自动换行）。角色包页的两块与截图翻译的供应商小卡不走 makeCard，一并守。
+    const auto checkDialog = [](SettingsDialog &dialog, int expectedTitles) {
+        const QList<QLabel *> sectionTitles =
+            dialog.findChildren<QLabel *>(QStringLiteral("settingsSectionTitle"));
+        QCOMPARE(sectionTitles.size(), expectedTitles);
+        for (QLabel *title : sectionTitles) {
+            QVERIFY2(!title->text().isEmpty(), "分区标题不该为空");
+            const QString want = settingsguide::description(title->text());
+            QVERIFY2(!want.isEmpty(), qPrintable(title->text()));
+            QLabel *desc = nullptr;
+            for (QLabel *candidate :
+                 title->parentWidget()->findChildren<QLabel *>(QStringLiteral("settingSectionDesc"))) {
+                if (candidate->parentWidget() == title->parentWidget()) {
+                    QVERIFY(desc == nullptr);  // 一个分区只有一行说明
+                    desc = candidate;
+                }
+            }
+            QVERIFY2(desc != nullptr, qPrintable(title->text()));
+            QCOMPARE(desc->text(), want);
+            QVERIFY(desc->wordWrap());
+        }
+    };
+    {
+        SettingsDialog dialog(theme, QString(), Config::defaults());
+        checkDialog(dialog, 33);  // 31 张卡片 + 角色包页两块
+        // makeCard 的卡片：说明紧跟标题（同一布局里的下一项）
+        int checked = 0;
+        for (QLabel *title : dialog.findChildren<QLabel *>(QStringLiteral("settingsSectionTitle"))) {
+            QWidget *card = title->parentWidget();
+            if (card->objectName() != QLatin1String("settingsCard"))
+                continue;
+            auto *layout = qobject_cast<QVBoxLayout *>(card->layout());
+            QVERIFY(layout != nullptr);
+            QLabel *desc = nullptr;
+            for (QLabel *candidate : card->findChildren<QLabel *>(QStringLiteral("settingSectionDesc"))) {
+                if (candidate->parentWidget() == card)
+                    desc = candidate;
+            }
+            QVERIFY(desc != nullptr);
+            QCOMPARE(layout->indexOf(title) + 1, layout->indexOf(desc));
+            ++checked;
+        }
+        QCOMPARE(checked, 31);
+    }
+    {
+        // 配置里有一家翻译供应商 → 供应商小卡也带说明（34 = 33 + 1）
+        Config withProvider = Config::defaults();
+        TranslationProvider provider;
+        provider.id = QStringLiteral("baidu");
+        provider.type = QStringLiteral("baidu");
+        withProvider.translationProviders.append(provider);
+        SettingsDialog dialog(theme, QString(), withProvider);
+        checkDialog(dialog, 34);
+    }
+
+    // 3) 说明进搜索索引：「缩回去」只出现在「边缘探头」的说明里（标题与控件文案里都没有），
+    //    搜它要能落到那张卡片上。
+    SettingsDialog dialog(theme, QString(), Config::defaults());
+    auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("settingsSearch"));
+    auto *status = dialog.findChild<QLabel *>(QStringLiteral("searchStatus"));
+    auto *pages = dialog.findChild<QStackedWidget *>();
+    QVERIFY(search != nullptr && status != nullptr && pages != nullptr);
+    search->setText(QStringLiteral("缩回去"));
+    QVERIFY2(status->text().startsWith(QStringLiteral("找到")), qPrintable(status->text()));
+    QWidget *matched = nullptr;
+    for (QWidget *widget : dialog.findChildren<QWidget *>()) {
+        if (!widget->property("searchMatch").toBool())
+            continue;
+        QVERIFY(matched == nullptr);  // 当前高亮只有一处
+        matched = widget;
+    }
+    QVERIFY(matched != nullptr);
+    QWidget *card = matched;
+    while (card != nullptr && card->objectName() != QLatin1String("settingsCard"))
+        card = card->parentWidget();
+    QVERIFY(card != nullptr);
+    auto *cardTitle = card->findChild<QLabel *>(QStringLiteral("settingsSectionTitle"));
+    QVERIFY(cardTitle != nullptr);
+    QCOMPARE(cardTitle->text(), QStringLiteral("边缘探头"));
+    // 这张卡片所在的页被翻到前台
+    QWidget *page = card;
+    while (page != nullptr && page->parentWidget() != pages)
+        page = page->parentWidget();
+    QVERIFY(page != nullptr);
+    QCOMPARE(pages->currentWidget(), page);
+    search->clear();
+    QVERIFY(status->text().isEmpty());
 }
 
 void TestCore::clickTalkBindingsAndPrecache() {

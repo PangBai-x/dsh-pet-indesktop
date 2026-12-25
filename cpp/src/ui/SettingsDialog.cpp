@@ -34,6 +34,7 @@
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTimer>
 #include <QStackedWidget>
@@ -73,6 +74,7 @@
 #include "ui/MenuLayoutEditor.h"
 #include "ui/PacksPanel.h"
 #include "ui/SettingsDefaultMarks.h"
+#include "ui/SettingsSectionGuide.h"
 #include "core/ProactiveScreen.h"
 #include "core/ClientVersion.h"
 #include "core/AuthorAccounts.h"
@@ -298,6 +300,9 @@ QFrame *SettingsDialog::makeCard(const QString &sectionTitle, QWidget *formWidge
         auto *label = new QLabel(sectionTitle, card);
         label->setObjectName(QStringLiteral("settingsSectionTitle"));
         layout->addWidget(label);
+        // M4-T88：标题下一句「这里是什么」（旧版 settings_page_guide 组描述）；没登记的不挂。
+        if (QLabel *desc = settingsguide::makeDescriptionLabel(sectionTitle, card))
+            layout->addWidget(desc);
     }
     formWidget->setParent(card);
     layout->addWidget(formWidget);
@@ -1379,6 +1384,20 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
 
         // ---- 对话窗外观（M4-T32）：背景（纯色/内置主题/自定义图片）+ 不透明度 +
         // 填充方式 + 裁切取景 + 消息卡片不透明度（旧版 AI 设置「外观」行）。----
+        // M4-T88：两种窗口风格各存一套背景（旧版 chat_background* / modern_chat_background*），
+        // 下面的背景控件跟随「对话窗口」所选风格显示与编辑；两套从配置各读各的。
+        m_chatBgByStyle.insert(
+            QStringLiteral("modern"),
+            {current.chatBackground.trimmed(), chatbg::clampOpacity(current.chatBackgroundOpacity),
+             chatbg::normalizeFill(current.chatBackgroundFill)});
+        m_chatBgByStyle.insert(
+            QStringLiteral("classic"),
+            {current.classicChatBackground.trimmed(),
+             chatbg::clampOpacity(current.classicChatBackgroundOpacity),
+             chatbg::normalizeFill(current.classicChatBackgroundFill)});
+        m_chatBgStyle =
+            current.chatUiStyle == QLatin1String("classic") ? QStringLiteral("classic")
+                                                             : QStringLiteral("modern");
         QWidget *chatBgHost = formHost(this);
         auto *chatBgForm = new QFormLayout(chatBgHost);
         // M4-T44：对话窗口双样式（旧版 chat_ui_style，展示名与顺序对齐旧版
@@ -1387,15 +1406,13 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_chatUiStyle->setObjectName(QStringLiteral("chatUiStyle"));
         m_chatUiStyle->addItem(QStringLiteral("肥鱼版 DeepSeek（宽屏现代）"), QStringLiteral("modern"));
         m_chatUiStyle->addItem(QStringLiteral("肥鱼牌小手机（紧凑经典）"), QStringLiteral("classic"));
-        const int uiStyleIndex =
-            m_chatUiStyle->findData(current.chatUiStyle == QLatin1String("classic")
-                                        ? QStringLiteral("classic")
-                                        : QStringLiteral("modern"));
+        const int uiStyleIndex = m_chatUiStyle->findData(m_chatBgStyle);
         m_chatUiStyle->setCurrentIndex(uiStyleIndex >= 0 ? uiStyleIndex : 0);
         chatBgForm->addRow(QStringLiteral("对话窗口"), m_chatUiStyle);
         chatBgForm->addRow(makeHint(QStringLiteral(
             "宽屏现代窗带左侧会话列表；紧凑经典窗为手机式小窗，会话改在顶部下拉选择。"
-            "切换风格后点「保存」即生效，两种风格共用同一份会话与外观配置。")));
+            "切换风格后点「保存」即生效。两种窗口各存一套自己的背景（背景图 / 不透明度 / "
+            "填充方式），下面的背景设置跟随这里选中的窗口；会话和消息卡片不透明度两者共用。")));
 
         m_chatBgSelect = new QComboBox(chatBgHost);
         m_chatBgSelect->setObjectName(QStringLiteral("chatBgSelect"));
@@ -1404,17 +1421,6 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
             m_chatBgSelect->addItem(bgTheme.name, QStringLiteral("builtin:") + bgTheme.key);
         m_chatBgSelect->addItem(QStringLiteral("自定义图片"), QStringLiteral("custom"));
         m_chatBgCrops = chatbg::cleanCrops(chatbg::cropsToJson(current.chatBgCrops));
-        const QString chatBgValue = current.chatBackground.trimmed();
-        bool chatBgCustom = false;
-        if (chatBgValue.isEmpty()) {
-            m_chatBgSelect->setCurrentIndex(0);
-        } else if (chatBgValue.startsWith(QLatin1String("builtin:"))
-                   && m_chatBgSelect->findData(chatBgValue) >= 0) {
-            m_chatBgSelect->setCurrentIndex(m_chatBgSelect->findData(chatBgValue));
-        } else {
-            chatBgCustom = true;
-            m_chatBgSelect->setCurrentIndex(m_chatBgSelect->findData(QStringLiteral("custom")));
-        }
         chatBgForm->addRow(QStringLiteral("对话背景"), m_chatBgSelect);
 
         m_chatBgCustomRow = new QWidget(chatBgHost);
@@ -1423,7 +1429,6 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_chatBgPath = new QLineEdit(m_chatBgCustomRow);
         m_chatBgPath->setObjectName(QStringLiteral("chatBgPath"));
         m_chatBgPath->setPlaceholderText(QStringLiteral("背景图片路径（绝对路径，支持常见图片格式）"));
-        m_chatBgPath->setText(chatBgCustom ? chatBgValue : QString());
         auto *chatBgBrowse = new QPushButton(QStringLiteral("浏览…"), m_chatBgCustomRow);
         connect(chatBgBrowse, &QPushButton::clicked, this, &SettingsDialog::browseChatBg);
         chatBgCustomLayout->addWidget(m_chatBgPath, 1);
@@ -1434,10 +1439,10 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         auto *chatBgOpacityLayout = new QHBoxLayout(chatBgOpacityRow);
         chatBgOpacityLayout->setContentsMargins(0, 0, 0, 0);
         m_chatBgOpacity = new QSpinBox(chatBgOpacityRow);
+        m_chatBgOpacity->setObjectName(QStringLiteral("chatBgOpacity"));
         m_chatBgOpacity->setRange(10, 100);
         m_chatBgOpacity->setSingleStep(5);
         m_chatBgOpacity->setSuffix(QStringLiteral(" %"));
-        m_chatBgOpacity->setValue(chatbg::clampOpacity(current.chatBackgroundOpacity));
         chatBgOpacityLayout->addWidget(m_chatBgOpacity);
         chatBgOpacityLayout->addStretch(1);
         chatBgForm->addRow(QStringLiteral("图片不透明度"), chatBgOpacityRow);
@@ -1447,9 +1452,6 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_chatBgFill->addItem(QStringLiteral("填充裁剪（可自定义取景）"), QStringLiteral("cover"));
         m_chatBgFill->addItem(QStringLiteral("完整适应"), QStringLiteral("contain"));
         m_chatBgFill->addItem(QStringLiteral("拉伸铺满"), QStringLiteral("stretch"));
-        const int chatBgFillIndex =
-            m_chatBgFill->findData(chatbg::normalizeFill(current.chatBackgroundFill));
-        m_chatBgFill->setCurrentIndex(chatBgFillIndex >= 0 ? chatBgFillIndex : 0);
         chatBgForm->addRow(QStringLiteral("填充方式"), m_chatBgFill);
 
         auto *chatBgCropRow = new QWidget(chatBgHost);
@@ -1461,6 +1463,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         chatBgCropLayout->addWidget(m_chatBgCropBtn);
         chatBgCropLayout->addStretch(1);
         chatBgForm->addRow(QStringLiteral("裁切取景"), chatBgCropRow);
+        // 行标题点明当前调的是哪种窗口的取景（旧版「裁切取景（风格名）」）。
+        m_chatBgCropLabel = qobject_cast<QLabel *>(chatBgForm->labelForField(chatBgCropRow));
 
         auto *chatCardOpacityRow = new QWidget(chatBgHost);
         auto *chatCardOpacityLayout = new QHBoxLayout(chatCardOpacityRow);
@@ -1475,15 +1479,19 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         chatBgForm->addRow(QStringLiteral("消息卡片不透明度"), chatCardOpacityRow);
 
         chatBgForm->addRow(makeHint(QStringLiteral(
-            "背景在对话窗与快速对话气泡中生效：内置主题带默认取景与纱罩；自定义图片可裁切取景"
+            "背景跟随上面选中的对话窗口，在对话窗与快速对话气泡中生效；另一种窗口有它自己"
+            "的一套背景，切过去再调。内置主题带默认取景与纱罩；自定义图片可裁切取景"
             "（拖拽移动选区、滚轮缩放）。消息卡片不透明度调节气泡透出背景的程度。")));
 
+        connect(m_chatUiStyle, &QComboBox::currentIndexChanged, this,
+                &SettingsDialog::onChatUiStyleChanged);
         connect(m_chatBgSelect, &QComboBox::currentIndexChanged, this,
                 [this](int) { updateChatBgRows(); });
         connect(m_chatBgPath, &QLineEdit::textChanged, this,
                 [this](const QString &) { updateChatBgRows(); });
         connect(m_chatBgFill, &QComboBox::currentIndexChanged, this,
                 [this](int) { updateChatBgRows(); });
+        loadChatBg();  // 控件显示所选风格那套
         updateChatBgRows();
 
         m_pages->addWidget(makePage(
@@ -2574,6 +2582,9 @@ void SettingsDialog::rebuildTranslationCards() {
         connect(down, &QPushButton::clicked, this, [this, id]() { moveTranslationProvider(id, +1); });
         connect(remove, &QPushButton::clicked, this, [this, id]() { removeTranslationProvider(id); });
         v->addLayout(titleRow);
+        // M4-T88：供应商小卡的组描述（标题带编号，走「供应商 」前缀兜底那句）
+        if (QLabel *desc = settingsguide::makeDescriptionLabel(title->text(), frame))
+            v->addWidget(desc);
 
         auto *orderHint = new QLabel(frame);
         orderHint->setObjectName(QStringLiteral("settingHint"));
@@ -2961,6 +2972,8 @@ void SettingsDialog::updateChatBgRows() {
     const QString value = m_chatBgSelect->currentData().toString();
     if (m_chatBgCustomRow != nullptr)
         m_chatBgCustomRow->setVisible(value == QLatin1String("custom"));
+    if (m_chatBgCropLabel != nullptr)
+        m_chatBgCropLabel->setText(QStringLiteral("裁切取景（%1）").arg(chatBgStyleLabel()));
     if (m_chatBgCropBtn != nullptr) {
         // 仅「填充裁剪」支持自定义取景；有有效背景值才可点（旧版同口径）。
         const bool cover = m_chatBgFill == nullptr
@@ -2968,6 +2981,61 @@ void SettingsDialog::updateChatBgRows() {
         const bool hasImage = !chatBgValueFromUi().isEmpty();
         m_chatBgCropBtn->setEnabled(cover && hasImage);
     }
+}
+
+QString SettingsDialog::chatBgStyleLabel() const {
+    // 展示名取自「对话窗口」下拉的文案，去掉括号里的补充（肥鱼牌小手机（紧凑经典）→
+    // 肥鱼牌小手机），与旧版 CHAT_UI_STYLE_LABELS 一致。
+    const QString text = m_chatUiStyle != nullptr ? m_chatUiStyle->currentText() : QString();
+    const int paren = text.indexOf(QStringLiteral("（"));
+    return paren > 0 ? text.left(paren) : text;
+}
+
+void SettingsDialog::captureChatBg() {
+    if (m_chatBgSelect == nullptr || m_chatBgOpacity == nullptr || m_chatBgFill == nullptr)
+        return;
+    m_chatBgByStyle.insert(m_chatBgStyle,
+                           {chatBgValueFromUi().left(1000),
+                            chatbg::clampOpacity(m_chatBgOpacity->value()),
+                            chatbg::normalizeFill(m_chatBgFill->currentData().toString())});
+}
+
+void SettingsDialog::loadChatBg() {
+    if (m_chatBgSelect == nullptr || m_chatBgPath == nullptr || m_chatBgOpacity == nullptr
+        || m_chatBgFill == nullptr) {
+        return;
+    }
+    const ChatBgStyle state = m_chatBgByStyle.value(m_chatBgStyle);
+    // 程序化赋值全部静音：切换风格不算编辑（旧版 _loading_background 同义）。
+    const QSignalBlocker selectBlocker(m_chatBgSelect);
+    const QSignalBlocker pathBlocker(m_chatBgPath);
+    const QSignalBlocker opacityBlocker(m_chatBgOpacity);
+    const QSignalBlocker fillBlocker(m_chatBgFill);
+    int index = m_chatBgSelect->findData(state.value);
+    if (!state.value.isEmpty() && index < 0) {
+        // 内置主题列表里没有的值（自定义图片路径 / 已下线的内置主题）按自定义图片处理
+        index = m_chatBgSelect->findData(QStringLiteral("custom"));
+    }
+    m_chatBgSelect->setCurrentIndex(index >= 0 ? index : 0);
+    m_chatBgPath->setText(m_chatBgSelect->currentData().toString() == QLatin1String("custom")
+                              ? state.value
+                              : QString());
+    m_chatBgOpacity->setValue(state.opacity);
+    const int fillIndex = m_chatBgFill->findData(state.fill);
+    m_chatBgFill->setCurrentIndex(fillIndex >= 0 ? fillIndex : 0);
+}
+
+void SettingsDialog::onChatUiStyleChanged() {
+    if (m_chatUiStyle == nullptr)
+        return;
+    // 旧版 _on_chat_ui_style_changed：先把控件上的值收回「刚才那种窗口」，再载入新选的
+    // 那种窗口自己的一套。
+    captureChatBg();
+    m_chatBgStyle = m_chatUiStyle->currentData().toString() == QLatin1String("classic")
+                        ? QStringLiteral("classic")
+                        : QStringLiteral("modern");
+    loadChatBg();
+    updateChatBgRows();
 }
 
 QString SettingsDialog::chatBgValueFromUi() const {
@@ -3000,7 +3068,9 @@ void SettingsDialog::cropChatBg() {
     // 初始选区：已保存的自定义取景 > 主题默认焦点 > 中央竖条；结果记入工作副本
     // m_chatBgCrops，保存设置时一并落盘（重置 = 删除该背景的自定义条目）。
     const QRectF initial = chatbg::focusRect(value, m_chatBgCrops);
-    CropDialog dialog(pixmap, initial, chatbg::kDefaultViewAspect, this);
+    // 选区形状 = 当前要调的那种窗口的形状（旧版按风格传 CHAT_UI_VIEW_ASPECT）。
+    CropDialog dialog(pixmap, initial, chatbg::viewAspectFor(m_chatBgStyle), this);
+    dialog.setWindowTitle(QStringLiteral("裁切聊天背景 · %1").arg(chatBgStyleLabel()));
     if (dialog.exec() != QDialog::Accepted)
         return;
     if (dialog.resetRequested()) {
@@ -3033,13 +3103,19 @@ void SettingsDialog::accept() {
 #else
     out.runElevated = false;
 #endif
-    // 对话窗外观（M4-T32）：背景值 + 不透明度/填充/取景/卡片不透明度。
+    // 对话窗外观（M4-T32 / M4-T88）：风格 + 两种窗口各写各的背景键 + 卡片不透明度/取景。
+    captureChatBg();  // 控件上当前的值先收回它所属的那种窗口
     out.chatUiStyle = m_chatUiStyle->currentData().toString() == QLatin1String("classic")
                           ? QStringLiteral("classic")
                           : QStringLiteral("modern");
-    out.chatBackground = chatBgValueFromUi().left(1000);
-    out.chatBackgroundOpacity = chatbg::clampOpacity(m_chatBgOpacity->value());
-    out.chatBackgroundFill = chatbg::normalizeFill(m_chatBgFill->currentData().toString());
+    const ChatBgStyle modernBg = m_chatBgByStyle.value(QStringLiteral("modern"));
+    out.chatBackground = modernBg.value;
+    out.chatBackgroundOpacity = modernBg.opacity;
+    out.chatBackgroundFill = modernBg.fill;
+    const ChatBgStyle classicBg = m_chatBgByStyle.value(QStringLiteral("classic"));
+    out.classicChatBackground = classicBg.value;
+    out.classicChatBackgroundOpacity = classicBg.opacity;
+    out.classicChatBackgroundFill = classicBg.fill;
     out.chatCardOpacity = chatbg::clampCardOpacity(m_chatCardOpacity->value());
     out.chatBgCrops = chatbg::cleanCrops(chatbg::cropsToJson(m_chatBgCrops));
 #ifdef Q_OS_WIN
@@ -3695,6 +3771,9 @@ void SettingsDialog::rebuildSearchIndex() {
             QStringList cardText{title};
             if (auto *section = card->findChild<QLabel *>(QStringLiteral("settingsSectionTitle")))
                 cardText << section->text();
+            // 组描述（标题下那句「这里是什么」）算进卡片文本：搜说明里的词也能到
+            for (QLabel *desc : card->findChildren<QLabel *>(QStringLiteral("settingSectionDesc")))
+                cardText << desc->text();
             for (QLabel *hint : card->findChildren<QLabel *>(QStringLiteral("settingHint"))) {
                 // 「已修改」标记行里的小字不进索引（随控件值变，不是设置项）
                 if (hint->parentWidget() != nullptr
@@ -3708,6 +3787,7 @@ void SettingsDialog::rebuildSearchIndex() {
                 const QString objName = widget->objectName();
                 if (objName == QLatin1String("settingsPageTitle")
                     || objName == QLatin1String("settingsSectionTitle")
+                    || objName == QLatin1String("settingSectionDesc")
                     || objName == QLatin1String("settingHint")
                     || objName == QLatin1String("settingMarkRow")
                     || objName == QLatin1String("settingDefaultReset")
