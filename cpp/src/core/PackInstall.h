@@ -18,6 +18,14 @@ using Fetcher = std::function<bool(const QString &url, qint64 rangeFrom,
 /// 进度回调（已收字节 / 总字节）。
 using Progress = std::function<void(qint64 received, qint64 total)>;
 
+/// 取消谓词（M4-T84）：返回 true = 调用方已经不要这次结果了（设置页关掉、进程要退出）。
+/// 在途请求每 100ms 轮询一次，命中就中止请求、不再换源重试；取消的调用返回失败，
+/// error 写 `cancelledText()`，与超时 / 网络失败区分得开。空谓词 = 不取消（行为同此前）。
+using Cancel = std::function<bool()>;
+
+/// 取消时的错误文案。
+QString cancelledText();
+
 /// 一条已安装角色包（对齐旧版 installed_packs 的 row）。
 struct InstalledPack {
     QString id;
@@ -36,17 +44,20 @@ struct InstalledPack {
 };
 
 /// 拉清单正文（可信 URL + 1 MiB 上限），多源按序尝试，全灭写 error。
+/// `cancel` 命中：在途请求中止、不再换下一个源，返回 false 且 error 为 `cancelledText()`。
 bool fetchRegistry(const QStringList &urls, QList<packreg::PackEntry> *out,
-                   QString *error = nullptr);
+                   QString *error = nullptr, const Cancel &cancel = {});
 
 /// 计算文件 SHA-256 小写十六进制。
 QString hashFile(const QString &path);
 
 /// 下载一个分件（Range 断点续传 + 字节数/sha256 双重校验 + 多地址重试），
 /// 返回已校验的正式文件路径；progress 可为 nullptr；fetcher 为空用 QNetworkAccessManager。
+/// `cancel` 命中：在途请求中止、不再重试换地址，返回空串且 error 为 `cancelledText()`；
+/// 已收的半成品照旧留在磁盘上，下次续传。
 QString downloadPart(const packreg::PackPart &part, const QString &targetDir,
                      const Progress &progress = nullptr, const Fetcher &fetcher = nullptr,
-                     QString *error = nullptr);
+                     QString *error = nullptr, const Cancel &cancel = {});
 
 /// 校验 `.part` 文件字节数与 sha256，通过后原子改名为正式文件。
 bool verifyAndCommit(const QString &partialPath, const QString &finalPath,

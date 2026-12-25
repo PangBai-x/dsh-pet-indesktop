@@ -9,6 +9,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShowEvent>
 #include <QVBoxLayout>
 
 #include <atomic>
@@ -46,9 +47,12 @@ QLabel *makeLabel(const QString &objectName, QWidget *parent) {
 }  // namespace
 
 PacksPanel::PacksPanel(const QString &userDataDir, const QString &currentCharacter,
-                       const QString &currentAppVersion, QWidget *parent)
-    : QWidget(parent), m_userDataDir(userDataDir),
-      m_currentCharacter(currentCharacter), m_appVersion(currentAppVersion) {
+                       const QString &currentAppVersion, const RegistryFetch &registryFetch,
+                       QWidget *parent)
+    : QWidget(parent), m_userDataDir(userDataDir), m_currentCharacter(currentCharacter),
+      m_appVersion(currentAppVersion),
+      m_registryFetch(registryFetch ? registryFetch
+                                    : RegistryFetch(&packinst::fetchRegistry)) {
     setStyleSheet(kStyle);
     m_root = new QVBoxLayout(this);
     m_root->setContentsMargins(0, 0, 0, 0);
@@ -83,13 +87,53 @@ PacksPanel::PacksPanel(const QString &userDataDir, const QString &currentCharact
 
     m_root->addStretch(1);
     rebuildInstalled();
-    startFetchRegistry();
+    // 清单不在这里拉：等页面露面（showEvent）。
 }
 
 PacksPanel::~PacksPanel() {
-    // 后台线程只经 QMetaObject::invokeMethod(this, ...) 回主线程；receiver 销毁
-    // 时 Qt 丢弃排队调用。m_alive 供线程在发起回调前做一次存活判断（缩小窗口）。
+    // 后台线程归面板所有：先撤回在途请求（取消谓词翻过来 → 阻塞抓取 100ms 内中止），
+    // 再逐条 join——不留分离线程活过面板。
     m_alive->store(false);
+    for (Worker &worker : m_workers) {
+        if (worker.thread.joinable())
+            worker.thread.join();
+    }
+}
+
+void PacksPanel::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    // 页面真正露面时才拉清单：设置页一打开就联网，等于每个建设置页的场景都在后台
+    // 起一条网络线程（关得快的话进程退出时它还在途）。
+    if (m_shownOnce)
+        return;
+    m_shownOnce = true;
+    startFetchRegistry();
+}
+
+void PacksPanel::spawnWorker(std::function<void()> body,
+                             const std::shared_ptr<std::atomic<bool>> &alive) {
+    Q_ASSERT(alive == m_alive);
+    pruneFinished();
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    m_workers.push_back(Worker{std::thread([body = std::move(body), done]() {
+                                   body();
+                                   done->store(true);
+                               }),
+                               done});
+}
+
+void PacksPanel::pruneFinished() {
+    std::vector<Worker> running;
+    running.reserve(m_workers.size());
+    for (Worker &worker : m_workers) {
+        if (worker.done->load()) {
+            if (worker.thread.joinable())
+                worker.thread.join();
+        } else {
+            running.push_back(std::move(worker));
+        }
+    }
+    m_workers = std::move(running);
 }
 
 void PacksPanel::refresh() {
@@ -157,16 +201,19 @@ void PacksPanel::startFetchRegistry() {
     m_fetching = true;
     const QStringList urls = packreg::registryUrls();
     const auto alive = m_alive;
-    std::thread([this, urls, alive] {
+    const RegistryFetch fetch = m_registryFetch;
+    // 线程体只碰自己拷贝的东西：`this` 只用来排队回调，排队前先看 alive；主线程此时若正卡在
+    // 析构的 join 里，`this` 就一定还活着——排队窗口被 join 关死。
+    spawnWorker([this, urls, alive, fetch]() {
         QList<packreg::PackEntry> packs;
         QString error;
-        const bool ok = packinst::fetchRegistry(urls, &packs, &error);
+        const bool ok = fetch(urls, &packs, &error, [alive]() { return !alive->load(); });
         if (!alive->load())
             return;
         QMetaObject::invokeMethod(this, "onRegistryReady", Qt::QueuedConnection,
                                   Q_ARG(QList<pet::packreg::PackEntry>, packs),
                                   Q_ARG(QString, ok ? QString() : error));
-    }).detach();
+    }, alive);
 }
 
 void PacksPanel::onRegistryReady(const QList<packreg::PackEntry> &packs, const QString &error) {
@@ -253,8 +300,7 @@ void PacksPanel::startDownload(int index) {
     const QString targetDir = QDir(m_userDataDir).filePath(
         QStringLiteral("characters/%1/%2").arg(card.pack.id, card.pack.folderName()));
     const auto alive = m_alive;
-    std::thread([this, index, part, dlDir, targetDir, alive] {
-        QString error;
+    spawnWorker([this, index, part, dlDir, targetDir, alive]() {
         auto progress = [this, index, alive](qint64 received, qint64 total) {
             if (!alive->load())
                 return;
@@ -262,7 +308,10 @@ void PacksPanel::startDownload(int index) {
                                       Q_ARG(int, index), Q_ARG(qint64, received),
                                       Q_ARG(qint64, total));
         };
-        const QString archive = packinst::downloadPart(part, dlDir, progress, nullptr, &error);
+        QString error;
+        const QString archive =
+            packinst::downloadPart(part, dlDir, progress, nullptr, &error,
+                                   [alive]() { return !alive->load(); });
         bool ok = !archive.isEmpty();
         if (ok) {
             ok = packinst::installPart(archive, targetDir, true, &error);
@@ -275,7 +324,7 @@ void PacksPanel::startDownload(int index) {
                                   Q_ARG(int, index), Q_ARG(bool, ok),
                                   Q_ARG(QString, ok ? QStringLiteral("安装完成，可在「已安装」点「使用这套」")
                                                     : error));
-    }).detach();
+    }, alive);
 }
 
 void PacksPanel::onDownloadProgress(int index, qint64 received, qint64 total) {

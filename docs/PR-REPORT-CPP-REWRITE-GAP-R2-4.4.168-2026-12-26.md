@@ -488,3 +488,121 @@ pet_cpp_uninstall_tests  exit=0          Totals: 10 passed, 0 failed, 0 skipped,
 offscreen 只能断言账本与对象关系。
 
 **未打包、未发 Release**。
+---
+
+## 九、审计外追加 · M4-T84（4.4.172）· 进程关停安全：角色包后台线程归面板所有
+
+> **基线**：`8eff5ae9`（M4-T83，4.4.171）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：实现 3（核心 1 + 面板 1 + 调用点 1）、测试 1、文档 6；另撤回一项未获证实的设想（见 9.3）
+
+### 9.1 核心特性
+
+**解决什么**：8.4 记录的关停异常，根因是 `ui/PacksPanel` 在**构造函数**里起一条**分离 `std::thread`** 去拉在线角色包清单
+（真实网络请求，单源 20 s 超时），析构只置存活标志、不收线程。面板没了它还在跑；进程跟着退出时它被硬杀在网络栈半路，
+Qt 静态析构随即撞上被占着的互斥量。测试里「建完设置页立刻退出」把它放大到约半数；产品里「打开设置页后清单还在拉时
+退出桌宠」是同一个隐患。
+
+**用户看到的变化**：功能不变。「角色与素材」页的在线清单改为**翻到这一页时**才开始拉（此前设置页一打开就在后台拉）；
+关设置页 / 退出桌宠时，在途的清单请求与分件下载会被立刻撤回，并等线程收工。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 阻塞抓取可取消 | `packinst::Cancel` 谓词：进门看一眼，在途每 100 ms 轮询，命中 `abort()`；不换源、不重试 |
+| 2 | 「已取消」可区分 | 统一写 `cancelledText()`，与「下载超时」/ 网络错误分开；半成品留给下次续传 |
+| 3 | 后台线程归面板所有 | `m_workers` 账本；析构 = 翻存活标志（取消）+ 逐条 `join`，没有分离线程活过面板 |
+| 4 | 清单露面才拉 + 出口可注入 | `showEvent` 首次触发；`RegistryFetch` 注入，测试不碰真实网络 |
+
+**红线 / 不变量**：不给取消谓词时 `fetchRegistry` / `downloadPart` 的行为与此前相同（重试次数、换源、错误文案）；已收的
+半成品不因取消而删除；清单地址白名单校验不变；取消不在 UI 上留「失败」提示（此时面板已在销毁）。
+
+### 9.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/core/PackInstall.h` | +13 / −2 | `Cancel` / `cancelledText()`；`fetchRegistry` / `downloadPart` 增末位默认实参 |
+| `cpp/src/core/PackInstall.cpp` | +62 / −11 | `fetchOne` 进门检查 + 100 ms 轮询中止；`fetchRegistry` 取消即返回；`downloadPart` 三处取消检查、默认抓取器带上谓词 |
+| `cpp/src/ui/PacksPanel.h` | +34 / −1 | `RegistryFetch` 注入；`Worker` 账本、`spawnWorker` / `pruneFinished`；`showEvent` 重写；类注释写明线程归属 |
+| `cpp/src/ui/PacksPanel.cpp` | +62 / −13 | 构造不再拉清单；析构取消 + join；两处 `.detach()` 改 `spawnWorker`；线程体把取消谓词喂给抓取 |
+| `cpp/src/ui/SettingsDialog.cpp` | +1 / −1 | 构造调用点补上空的注入参数 |
+| `cpp/src/main.cpp` | +14 / −0 | `--self-test` 增 1 条（已取消的分件下载立刻返回、不发请求） |
+| `cpp/tests/test_core.cpp` | +149 / −1 | 新增 `packFetchCancelStopsPromptly`、`packsPanelOwnsWorkersAndFetchesWhenShown`；版本断言 `0.15.72` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +1 / −1 各 | `0.15.71 → 0.15.72`、`4.4.171 → 4.4.172` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T84 段）、`docs/fork-deltas.md`、本报告、
+`docs/INDEX.md`。
+
+### 9.3 实现要点与一次撤回
+
+- **取消靠轮询而不是靠中断**：阻塞抓取是「栈上 `QNetworkAccessManager` + 局部 `QEventLoop`」，没有可打断的句柄；
+  在途时起一个 100 ms 的 `QTimer` 看谓词、命中就 `reply->abort()`，`finished` 让事件循环退出。实测在途取消 332 ms 收口
+  （取消位 300 ms 才翻转），不取消要等满 30 s 超时。
+- **join 关死的是两个窗口**：① 进程退出时不再有线程被硬杀在半路；② 线程体 `invokeMethod(this, …)` 与面板析构赛跑的
+  use-after-free——主线程卡在析构的 `join` 里时 `this` 必然还活着，排进来的调用随 `QObject` 析构一并丢弃。
+- **撤回：退出期消息处理器**。排查途中提过「卸载日志后不还原 Qt 默认处理器，留一个只用 CRT 的极简处理器」。两个理由
+  不做：① 实测 Qt 6.12 的 `qInstallMessageHandler(nullptr)` 会归一化成 Qt 自己的 `qDefaultMessageHandler`（非空），
+  启动时记下的「上一级」就是它，这个设计在产品里不会生效；② 支撑它的假设「默认处理器在静态析构期打印会卡死」从未被
+  单独验证——当时那组实验同时多了几十毫秒延迟，而时间窗实验（8.4）证明延迟本身就能让进程干净退出。
+
+### 未改动（故意）
+
+- `core/ProactiveWatcher.cpp:170`：主动识屏也是分离线程（截图 + dHash，本地短任务，无网络）。同一类写法，但前台窗口
+  查询没有可注入出口，测不到它的析构路径，也未观察到由它引起的退出异常；记为后续项，不在这一笔里盲改。
+- `core/Logging`：保持原样（见上）。
+
+### 9.4 性能分析
+
+**方法**：用测试里的留痕数字（`QINFO`）与退出码循环；没有微基准——路径上没有循环或热点。
+
+| 指标 | 实测 / 归属 |
+|---|---|
+| 在途取消 → 抓取返回 | **332 ms**（取消位 300 ms 翻转、轮询 100 ms）；不取消 = 等 `kFetchTimeoutMs` 30 s | 用户关设置页 / 退出时的在途请求 |
+| 面板析构（清单请求在途） | **4 ms**（假出口 5 ms 轮询取消位）；真实网络下 ≈ 100 ms 轮询 + 中止延迟 | 每次关设置页，仅当有在途请求 |
+| 设置页打开 | **少一条**网络线程（清单等翻到「角色与素材」页才拉） | 每次打开设置页 |
+| 轮询定时器 | 只在抓取在途期间存在，100 ms 一跳，随 `QEventLoop` 销毁 | 在途期间 |
+
+逐条回答：
+
+- **稳态开销**：无新增常驻计时器 / 线程；不碰角色包页时零开销，且比此前少一次后台联网。
+- **新增路径成本与触发频率**：取消轮询只在抓取在途时发生；析构 join 只在有关闭时仍在途的请求时发生。
+- **系统调用 / 网络 / 磁盘 / 线程**：网络请求次数不增反降；每次后台任务多一个 `std::thread` 账本条目，收工即回收。
+- **内存**：`Worker`（一个 `std::thread` + 一个共享标志）按在途任务数，收工回收。
+
+### 9.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 119 passed, 0 failed, 1 skipped, 0 blacklisted, 25372ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1898ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 927ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4938ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 2068ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 7208ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 148ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 11ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 161ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 128ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 79ms
+```
+
+十二套合计 266 passed / 0 failed / 3 skipped，**十二个进程退出码全部为 0**。两个新用例到绿之前唯一的「红」是测试写法
+（`packreg::` 少写了外层命名空间 `pet::`）。先红后绿的留痕：临时恢复「构造即拉清单」后，
+`packsPanelOwnsWorkersAndFetchesWhenShown` 在「构造不联网」处失败（started 1、期望 0）。
+
+**退出码循环**（修复针对的那条路径）：
+
+| 场景 | 修复前（M4-T83 记录，同一二进制） | 修复后 |
+|---|---|---|
+| 只跑 `settingsDialogWeatherRows` 再立刻退出 | 16 次：9 次 `0xC0000409`、3 次卡死不散、4 次带 `QMutex` 警告 | **40/40** 退出码 0，零警告 |
+| 整套天气套件 | 用例全绿但进程退出码 `0xC000041D` | **20/20** 退出码 0，零警告 |
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：110 条 PASS / 0 FAIL，新增
+「已取消的分件下载立刻返回，不发请求」。版本 `dsh-pet-cpp 0.15.72`。
+
+**未能自动验证的**：产品真机上「打开设置页后清单在拉时退出桌宠，不再残留进程」——本机不启动第二个产品实例；
+`ProactiveWatcher` 的同类分离线程（见上）。
+
+**未打包、未发 Release**。

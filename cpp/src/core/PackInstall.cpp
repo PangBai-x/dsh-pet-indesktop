@@ -33,6 +33,10 @@
 
 namespace pet::packinst {
 
+QString cancelledText() {
+    return QStringLiteral("已取消");
+}
+
 namespace {
 
 const QString kPartSuffix = QStringLiteral(".part");
@@ -44,11 +48,17 @@ const QString kUserAgent = QStringLiteral("dsh-pet-pack/1");
 constexpr int kTransientRetries = 10;
 constexpr int kFetchTimeoutMs = 30000;
 constexpr int kRegistryTimeoutMs = 20000;
+constexpr int kCancelPollMs = 100;  ///< 在途请求多久看一眼取消谓词
 const QRegularExpression kShaRe(QStringLiteral("^[0-9a-f]{64}$"));
 const QRegularExpression kPartNameRe(QStringLiteral("^[A-Za-z0-9_-]{1,32}$"));
 
 bool fetchOne(QNetworkAccessManager &nam, const QString &url, qint64 rangeFrom,
-              QIODevice *out, int *statusOut, QString *errorOut, int timeoutMs) {
+              QIODevice *out, int *statusOut, QString *errorOut, int timeoutMs,
+              const Cancel &cancel = {}) {
+    if (cancel && cancel()) {  // 进门就取消：连请求都不发
+        if (errorOut) *errorOut = cancelledText();
+        return false;
+    }
     QNetworkRequest req{url};
     req.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
     if (rangeFrom > 0) {
@@ -66,9 +76,26 @@ bool fetchOne(QNetworkAccessManager &nam, const QString &url, qint64 rangeFrom,
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
     timer.start(timeoutMs);
+    // 取消谓词：在途期间轮询，命中就 abort 让事件循环退出（否则要等到超时才收口）。
+    QTimer cancelPoll;
+    bool cancelled = false;
+    if (cancel) {
+        QObject::connect(&cancelPoll, &QTimer::timeout, &loop, [&] {
+            if (!cancelled && cancel()) {
+                cancelled = true;
+                reply->abort();
+            }
+        });
+        cancelPoll.start(kCancelPollMs);
+    }
     loop.exec();
     bool ok = false;
-    if (!reply->isFinished()) {
+    if (cancelled || (cancel && cancel())) {
+        cancelled = true;
+        if (!reply->isFinished())
+            reply->abort();
+        if (errorOut) *errorOut = cancelledText();
+    } else if (!reply->isFinished()) {
         reply->abort();
         if (errorOut) *errorOut = QStringLiteral("下载超时");
     } else {
@@ -86,11 +113,11 @@ bool fetchOne(QNetworkAccessManager &nam, const QString &url, qint64 rangeFrom,
     return ok;
 }
 
-Fetcher defaultFetcher(int timeoutMs) {
-    return [timeoutMs](const QString &url, qint64 rangeFrom, QIODevice *out,
-                       int *statusOut, QString *errorOut) {
+Fetcher defaultFetcher(int timeoutMs, const Cancel &cancel = {}) {
+    return [timeoutMs, cancel](const QString &url, qint64 rangeFrom, QIODevice *out,
+                               int *statusOut, QString *errorOut) {
         QNetworkAccessManager nam;
-        return fetchOne(nam, url, rangeFrom, out, statusOut, errorOut, timeoutMs);
+        return fetchOne(nam, url, rangeFrom, out, statusOut, errorOut, timeoutMs, cancel);
     };
 }
 
@@ -363,7 +390,8 @@ bool verifyAndCommit(const QString &partialPath, const QString &finalPath,
 }
 
 QString downloadPart(const packreg::PackPart &part, const QString &targetDir,
-                     const Progress &progress, const Fetcher &fetcher, QString *error) {
+                     const Progress &progress, const Fetcher &fetcher, QString *error,
+                     const Cancel &cancel) {
     QDir().mkpath(targetDir);
     const QString final = QDir(targetDir).filePath(part.archiveName());
     const QString partial = final + kPartSuffix;
@@ -371,11 +399,22 @@ QString downloadPart(const packreg::PackPart &part, const QString &targetDir,
     if (QFileInfo::exists(final) && QFileInfo(final).size() == part.bytes
         && hashFile(final).compare(part.sha256, Qt::CaseInsensitive) == 0)
         return final;
-    const Fetcher fn = fetcher ? fetcher : defaultFetcher(kFetchTimeoutMs);
+    // 取消 = 立刻收口：不换地址、不重试；半成品留给下次续传。
+    const auto cancelledNow = [&]() {
+        if (!cancel || !cancel())
+            return false;
+        if (error) *error = cancelledText();
+        return true;
+    };
+    if (cancelledNow())
+        return QString();
+    const Fetcher fn = fetcher ? fetcher : defaultFetcher(kFetchTimeoutMs, cancel);
     QStringList errors;
     for (const QString &url : part.urls) {
         QString lastError;
         for (int attempt = 1; attempt <= kTransientRetries; ++attempt) {
+            if (cancelledNow())
+                return QString();
             qint64 have = QFileInfo::exists(partial) ? QFileInfo(partial).size() : 0;
             if (have > part.bytes) {
                 QFile::remove(partial);
@@ -398,8 +437,11 @@ QString downloadPart(const packreg::PackPart &part, const QString &targetDir,
             int status = 0;
             const bool ok = fn(url, have, &out, &status, &lastError);
             out.close();
-            if (!ok)
+            if (!ok) {
+                if (cancelledNow())
+                    return QString();
                 continue;  // 瞬断：保留半成品，Range 续传重试
+            }
             if (have > 0 && status != 206) {
                 // 服务端不支持续传（回 200）：丢弃已收字节，从头下。
                 out.close();
@@ -427,10 +469,15 @@ QString downloadPart(const packreg::PackPart &part, const QString &targetDir,
     return QString();
 }
 
-bool fetchRegistry(const QStringList &urls, QList<packreg::PackEntry> *out, QString *error) {
+bool fetchRegistry(const QStringList &urls, QList<packreg::PackEntry> *out, QString *error,
+                   const Cancel &cancel) {
     QString lastError;
     QNetworkAccessManager nam;
     for (const QString &url : urls) {
+        if (cancel && cancel()) {  // 取消：不换下一个源
+            if (error) *error = cancelledText();
+            return false;
+        }
         if (!packreg::isTrustedPackUrl(url)) {
             lastError = QStringLiteral("清单地址不在可信白名单：%1").arg(url);
             continue;
@@ -439,8 +486,12 @@ bool fetchRegistry(const QStringList &urls, QList<packreg::PackEntry> *out, QStr
         QByteArray body;
         QBuffer buffer(&body);
         buffer.open(QIODevice::WriteOnly);
-        const bool ok = fetchOne(nam, url, 0, &buffer, &status, &lastError, kRegistryTimeoutMs);
+        const bool ok = fetchOne(nam, url, 0, &buffer, &status, &lastError, kRegistryTimeoutMs, cancel);
         buffer.close();
+        if (cancel && cancel()) {
+            if (error) *error = cancelledText();
+            return false;
+        }
         if (!ok || status != 200)
             continue;
         if (body.size() > static_cast<int>(packreg::kMaxRegistryBytes)) {

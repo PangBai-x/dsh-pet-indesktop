@@ -2420,7 +2420,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     // ════ 角色与素材：已安装角色包 + 在线清单分件下载安装（M4-T46）════
     {
         auto *packs = new PacksPanel(
-            m_userDataDir, current.character, QStringLiteral(PET_CPP_VERSION), this);
+            m_userDataDir, current.character, QStringLiteral(PET_CPP_VERSION), {}, this);
         m_packsPanel = packs;
         connect(packs, &PacksPanel::packsChanged, this, [this]() {
             // 装/激活后角色 id 目录可能新增，同步「角色」下拉（保留当前选中）。

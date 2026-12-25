@@ -38,6 +38,7 @@
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
 #include "core/Logging.h"
+#include "core/PackInstall.h"
 #include "core/Movement.h"
 #include "core/OcrService.h"
 #include "core/Paths.h"
@@ -244,6 +245,19 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                   && !userHidden.isVisible(),
               QStringLiteral("抓屏前只藏可见窗口，事后只还原自己藏过的（藏 %1 还 %2）")
                   .arg(hid).arg(restored));
+    }
+
+    // ---- M4-T84：已取消的抓取不碰网络、立刻收口 ----
+    {
+        const pet::packreg::PackPart part{
+            QStringLiteral("core"),
+            {QStringLiteral("https://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/x.zip")},
+            1, QString(64, QLatin1Char('0')), 0, QStringLiteral("x.zip"), 1};
+        QString error;
+        const QString got = pet::packinst::downloadPart(
+            part, QDir::tempPath(), nullptr, nullptr, &error, []() { return true; });
+        check(got.isEmpty() && error == pet::packinst::cancelledText(),
+              QStringLiteral("已取消的分件下载立刻返回，不发请求"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

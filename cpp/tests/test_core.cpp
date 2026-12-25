@@ -41,12 +41,14 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtEndian>
 #include <QtMath>
 
 #include "platform/AutoStart.h"
 #include "platform/SecretStore.h"
 
+#include <atomic>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -385,6 +387,9 @@ private slots:
     void packZipStoredValidationAndUnpack();
     void packInstallDownloadVerifyAndUse();
     void settingsPacksPageAndUseThis();
+    // M4-T84 进程关停安全：阻塞抓取可取消 / 面板认领后台线程
+    void packFetchCancelStopsPromptly();
+    void packsPanelOwnsWorkersAndFetchesWhenShown();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -1988,7 +1993,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.71"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.72"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7553,6 +7558,149 @@ void TestCore::settingsPacksPageAndUseThis() {
                                   .filePath(QStringLiteral("../active.json"))));
     QVERIFY(pet::packinst::isActive(versionDir));
     qunsetenv("PET_PACK_REGISTRY");
+}
+
+void TestCore::packFetchCancelStopsPromptly() {
+    using namespace pet::packinst;
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString fakeSha(64, QLatin1Char('a'));
+    const pet::packinst::Cancel never = []() { return false; };
+
+    // 1) 进门就取消：连请求都不发，立刻返回「已取消」，不动出参、不留半成品。
+    {
+        const pet::packreg::PackPart part{QStringLiteral("core"),
+                                     {QStringLiteral("http://127.0.0.1:9/core.zip")},
+                                     10, fakeSha, 0, QStringLiteral("core.zip"), 1};
+        QString err = QStringLiteral("untouched");
+        QVERIFY(downloadPart(part, tmp.path(), nullptr, nullptr, &err,
+                             []() { return true; }).isEmpty());
+        QCOMPARE(err, cancelledText());
+        QVERIFY(!QFileInfo::exists(QDir(tmp.path()).filePath(QStringLiteral("core.zip.part"))));
+
+        QList<pet::packreg::PackEntry> out{pet::packreg::PackEntry{}};
+        QString registryError;
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(!fetchRegistry(pet::packreg::registryUrls(), &out, &registryError,
+                               []() { return true; }));
+        QCOMPARE(registryError, cancelledText());
+        QCOMPARE(out.size(), 1);
+        QVERIFY2(timer.elapsed() < 1000, "进门就取消不该有任何网络等待");
+    }
+
+    // 2) 在途取消：本地一个只握手、不回一字节的服务器——默认抓取器在等它的响应
+    //    （不取消要等满 30s 超时）；300ms 后翻取消位，应在轮询周期内收口。
+    QTcpServer stall;
+    QVERIFY(stall.listen(QHostAddress::LocalHost, 0));
+    QList<QTcpSocket *> held;
+    connect(&stall, &QTcpServer::newConnection, &stall, [&stall, &held]() {
+        while (stall.hasPendingConnections())
+            held.append(stall.nextPendingConnection());
+    });
+    std::atomic<bool> cancelFlag{false};
+    QTimer::singleShot(300, &stall, [&cancelFlag]() { cancelFlag.store(true); });
+    const QString url = QStringLiteral("http://127.0.0.1:%1/core.zip").arg(stall.serverPort());
+    const pet::packreg::PackPart hanging{QStringLiteral("core"), {url, url}, 10, fakeSha, 0,
+                                    QStringLiteral("hang.zip"), 1};
+    QString err;
+    QElapsedTimer timer;
+    timer.start();
+    const QString got = downloadPart(hanging, tmp.path(), nullptr, nullptr, &err,
+                                     [&cancelFlag]() { return cancelFlag.load(); });
+    const qint64 elapsed = timer.elapsed();
+    QVERIFY(got.isEmpty());
+    QCOMPARE(err, cancelledText());
+    QVERIFY2(elapsed >= 250 && elapsed < 5000,
+             qPrintable(QStringLiteral("取消后 %1 ms 才收口").arg(elapsed)));
+    qInfo().noquote() << QStringLiteral("在途取消：%1 ms 收口（取消位 300 ms 翻转，轮询 100 ms）")
+                            .arg(elapsed);
+    // 服务器始终没回过一个字节：取消之前这条请求只会等到 30s 超时（对照不真等）。
+    QVERIFY(!held.isEmpty());
+
+    // 3) 重试之间取消：假抓取器一直失败，第 2 次调用时翻取消位 → 不再换地址重试
+    //    （不取消的话是 2 个地址 × 10 次瞬断重试）。
+    std::atomic<int> calls{0};
+    std::atomic<bool> flip{false};
+    const Fetcher failing = [&calls, &flip](const QString &, qint64, QIODevice *, int *, QString *) {
+        if (++calls == 2)
+            flip.store(true);
+        return false;
+    };
+    const pet::packreg::PackPart two{QStringLiteral("core"),
+                                {QStringLiteral("https://a.example/x.zip"),
+                                 QStringLiteral("https://b.example/x.zip")},
+                                10, fakeSha, 0, QStringLiteral("two.zip"), 1};
+    err.clear();
+    QVERIFY(downloadPart(two, tmp.path(), nullptr, failing, &err,
+                         [&flip]() { return flip.load(); }).isEmpty());
+    QCOMPARE(err, cancelledText());
+    QCOMPARE(calls.load(), 2);
+
+    // 4) 不给取消谓词：行为同此前（假抓取器失败到底，逐地址逐次重试后报错）。
+    calls.store(0);
+    err.clear();
+    QVERIFY(downloadPart(two, tmp.path(), nullptr, failing, &err, never).isEmpty());
+    QCOMPARE(calls.load(), 2 * 10);
+    QVERIFY2(err != cancelledText() && err.contains(QStringLiteral("https://b.example")),
+             qPrintable(err));
+    // 清单地址不可信：在发请求之前就被挡下，报的是白名单错误而不是「已取消」。
+    QString registryError;
+    QVERIFY(!fetchRegistry({QStringLiteral("https://invalid.example.com/packs-index.json")},
+                           nullptr, &registryError, never));
+    QVERIFY2(registryError != cancelledText()
+                 && registryError.contains(QStringLiteral("可信白名单")),
+             qPrintable(registryError));
+}
+
+void TestCore::packsPanelOwnsWorkersAndFetchesWhenShown() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    // 假清单抓取：一直阻塞到被取消（模拟在途的网络请求），并记下进来 / 收工次数。
+    auto started = std::make_shared<std::atomic<int>>(0);
+    auto finished = std::make_shared<std::atomic<int>>(0);
+    pet::PacksPanel::RegistryFetch blocking =
+        [started, finished](const QStringList &, QList<pet::packreg::PackEntry> *, QString *error,
+                            const pet::packinst::Cancel &cancel) {
+        started->fetch_add(1);
+        while (!cancel())
+            QThread::msleep(5);
+        finished->fetch_add(1);
+        *error = pet::packinst::cancelledText();
+        return false;
+    };
+    auto *panel = new pet::PacksPanel(tmp.path(), QStringLiteral("dafeiyu"),
+                                      QStringLiteral("0.0.0-test"), blocking);
+    // 构造不联网：等 200ms，抓取没被叫过。
+    QTest::qWait(200);
+    QCOMPARE(started->load(), 0);
+    // 页面露面才拉。
+    panel->show();
+    QTRY_COMPARE(started->load(), 1);
+    // 请求在途时销毁面板：撤回请求并等线程收工，析构应及时返回。
+    QElapsedTimer timer;
+    timer.start();
+    delete panel;
+    QVERIFY2(timer.elapsed() < 2000,
+             qPrintable(QStringLiteral("析构等了 %1 ms").arg(timer.elapsed())));
+    qInfo().noquote() << QStringLiteral("面板析构（清单请求在途）：%1 ms").arg(timer.elapsed());
+    QCOMPARE(finished->load(), 1);
+
+    // 清单回来的正常路径没被改坏：后台线程 → 排队回调 → 卡片区。
+    pet::PacksPanel::RegistryFetch failing = [](const QStringList &, QList<pet::packreg::PackEntry> *,
+                                                QString *error, const pet::packinst::Cancel &) {
+        *error = QStringLiteral("没有可用的清单地址");
+        return false;
+    };
+    pet::PacksPanel fed(tmp.path(), QStringLiteral("dafeiyu"), QStringLiteral("0.0.0-test"), failing);
+    fed.show();
+    bool sawError = false;
+    for (int i = 0; i < 50 && !sawError; ++i) {
+        QTest::qWait(20);
+        for (const QLabel *label : fed.findChildren<QLabel *>(QStringLiteral("packMeta")))
+            sawError = sawError || label->text().startsWith(QStringLiteral("拉取清单失败"));
+    }
+    QVERIFY2(sawError, "清单抓取失败应显示在卡片区");
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {
