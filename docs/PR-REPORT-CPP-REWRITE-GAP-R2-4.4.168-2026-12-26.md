@@ -89,7 +89,7 @@ frameseq 素材有意不供、Python 架构专属的性能与诊断项不算差�
 | `bubbletext::paginate` 300 字（3 页） | 0.85 ms | 新增路径；每次气泡上屏 / 文字缩放重排各 1 次 |
 | `bubbletext::paginate` 3000 字（23 页） | 8.9 ms | 同上的量级上限（真实回复一般 < 1000 字） |
 | 长文气泡高度（300 字） | 164 px（改前 ≈ 14 行 × 行高，一根长条） | 用户可见 |
-| 十二套测试总耗时（258 passed / 0 failed / 3 skipped；初稿误写 248，M4-T82 更正） | ≈ 42 s（核心套件 23.6 s，新增两个用例占 ≈ 5 s：两次真实翻页 + 3.3 s 暂停等待） | 测试期，不进运行期 |
+| 十二套测试总耗时（258 passed / 0 failed / 4 skipped；passed 初稿误写 248，M4-T82 更正；skipped 初稿误写 3，M4-T90 更正） | ≈ 42 s（核心套件 23.6 s，新增两个用例占 ≈ 5 s：两次真实翻页 + 3.3 s 暂停等待） | 测试期，不进运行期 |
 
 逐条回答：
 
@@ -227,7 +227,7 @@ pet_cpp_uninstall_tests  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 
 |---|---|---|
 | `ChatPetLink::replyDelta` 节流命中 | 1000 次取最小 0 ns（低于 `QElapsedTimer` 分辨率，即 < 1 µs） | 新增；`tokenReceived` 每个 token 一次 |
 | `SpeechBubble::showText` 60 字状态泡 | 200 次取最小 159 µs | 新增；节流放行时每 150ms 至多一次 |
-| 十二套测试总耗时（260 passed / 0 failed / 3 skipped；初稿误写 250，M4-T82 更正） | ≈ 43 s（核心套件 23.6 s；两个新用例 ≈ 1.5 s，主要是 200 次气泡上屏的性能留痕） | 测试期，不进运行期 |
+| 十二套测试总耗时（260 passed / 0 failed / 4 skipped；passed 初稿误写 250，M4-T82 更正；skipped 初稿误写 3，M4-T90 更正） | ≈ 43 s（核心套件 23.6 s；两个新用例 ≈ 1.5 s，主要是 200 次气泡上屏的性能留痕） | 测试期，不进运行期 |
 
 逐条回答：
 
@@ -457,7 +457,7 @@ pet_cpp_hdr_tests        exit=0          Totals: 9 passed, 0 failed, 0 blacklist
 pet_cpp_uninstall_tests  exit=0          Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 73ms
 ```
 
-十二套合计 264 passed / 0 failed / 3 skipped。两个新用例到绿之前的几处「红」：`findChild<QRegularExpression>` 与
+十二套合计 264 passed / 0 failed / 4 skipped。两个新用例到绿之前的几处「红」：`findChild<QRegularExpression>` 与
 `QAnyStringView` 重载二义（测试写法）、按旧文案断言「匹配」而状态栏实际是「找到 3 项 · 第 1/3 项」（测试写法），
 以及第一版账号标签四行同名导致搜索只收进第一行——这一条是**实现缺陷**，改成行号后缀。
 
@@ -588,7 +588,7 @@ pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blackl
 pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 79ms
 ```
 
-十二套合计 266 passed / 0 failed / 3 skipped，**十二个进程退出码全部为 0**。两个新用例到绿之前唯一的「红」是测试写法
+十二套合计 266 passed / 0 failed / 4 skipped，**十二个进程退出码全部为 0**。两个新用例到绿之前唯一的「红」是测试写法
 （`packreg::` 少写了外层命名空间 `pet::`）。先红后绿的留痕：临时恢复「构造即拉清单」后，
 `packsPanelOwnsWorkersAndFetchesWhenShown` 在「构造不联网」处失败（started 1、期望 0）。
 
@@ -706,7 +706,7 @@ pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blackl
 pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 84ms
 ```
 
-十二套合计 269 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前的「红」有两处：一处是测试写法
+十二套合计 269 passed / 0 failed / 4 skipped，进程退出码全部为 0。到绿之前的「红」有两处：一处是测试写法
 （`dismissBubble` 是私有成员、lambda 漏捕获、offscreen 顶层窗的 `pos()` 是边框上沿——夹具里混用了边框 y 与客户区高度，
 差 2px）；另一处是**实现缺陷**——隐藏着的快速对话换形态时也会去落位，从而替主窗申请了头顶余量；新断言
 `requests.isEmpty()` 先失败，改成「原本可见才重落位」后通过。
@@ -840,7 +840,7 @@ pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blackl
 pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 110ms
 ```
 
-十二套合计 273 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+十二套合计 273 passed / 0 failed / 4 skipped，进程退出码全部为 0。到绿之前：
 
 - **实现缺陷（测试抓到）**：`memory_trim` 的默认图标「清除」漏画——默认表里有这个名字、
   `drawGlyph` 里没有对应分支，`hasGlyph` 断言直接失败；补上垃圾桶图形。
@@ -979,7 +979,7 @@ pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blackl
 pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 98ms
 ```
 
-十二套合计 274 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+十二套合计 274 passed / 0 failed / 4 skipped，进程退出码全部为 0。到绿之前：
 
 - **语义修正（用例抓到）**：`QVariant::operator==` 会把 `"0.5"` 和 `0.5` 判等，原实现先走
   `current == default` 再走数值分支，等于字符串能和数字互认；改成「同为数字才按数值比，
@@ -1119,7 +1119,7 @@ pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blackl
 pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 70ms
 ```
 
-十二套合计 275 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+十二套合计 275 passed / 0 failed / 4 skipped，进程退出码全部为 0。到绿之前：
 
 - **测试先行**：先写用例后实现，首次构建在编译期就红（缺 `classicChatBackground` /
   `viewAspectFor` / `settingsguide::description`）。
@@ -1267,7 +1267,7 @@ pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blackl
 pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 69ms
 ```
 
-十二套合计 276 passed / 0 failed / 3 skipped，进程退出码全部为 0。到绿之前：
+十二套合计 276 passed / 0 failed / 4 skipped，进程退出码全部为 0。到绿之前：
 
 - **空 sender 的行为实测**：先写了一条临时用例确认 Qt 6.12 对 `connect(nullptr, …)` 是
   「告警 + 无效连接」而不是崩溃，据此判定旧接线是死的；用例量完即删。
@@ -1297,5 +1297,152 @@ PASS / 0 FAIL，新增「对话窗关闭即销毁：收起后空闲即销毁、�
 
 **已知限制**：重开回到配置入口会话，不记得关窗前看的是哪条（旧版同理）；输入框草稿随窗
 销毁。
+
+**未打包、未发 Release**。
+---
+## 十五、第二轮追加 · M4-T90（4.4.178）· 桥接安装坏依赖自动修正
+
+> **基线**：`9d73b2f5`（M4-T89，4.4.177）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：审计 B4 项（本轮最后一项）——实现 1（`core/DshBridge`）、自检 1、测试 1、版本 2、文档 6
+
+### 15.1 核心特性
+
+**解决什么**：dsh profile 的 `package.json` 里可能带着指向本地磁盘的依赖（`link:` / `file:` /
+裸路径），路径里嵌着会变的东西——打包构建目录名、文件名里的版本号。目录改名或版本升级后，
+那条 spec 指向不存在的路径，`pnpm add` 就一直失败；旧版现场是「package.json 指着不存在的
+0.12.80，磁盘上是 0.13.6」。C++ 这边的报错只说「pnpm add 失败」加一段 pnpm 输出尾巴，看不出
+是哪条依赖在拦路，更不会自己修。
+
+**用户看到的变化**：安装桥接失败时，报错末尾多一句「依赖路径缺失：某某 指向不存在的路径：
+…（疑似应改为 …）」，一眼看得出是哪条。能找到替代路径的（同目录的新版本包、改名后的构建
+目录下的同一相对位置），装不上时会自动改写掉、原 `package.json` 先备份成
+`package.json.bak-<时间戳>`，然后重试一次；装成功后结果里写明改了什么。启动时刷新陈旧
+link 走同一条路，不会再每次都在同一处静默失败。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 体检 | 指向不存在路径的本地依赖逐条列出，能找到替代的带上「疑似应改为」 |
+| 2 | 报错拼提示 | 失败信息末尾带体检结果（最多 2 条，其余并成「另有 N 条」） |
+| 3 | 自动修正 + 重试 | 只改找得到替代路径的；改前备份、只留 5 份；改完重试一次 |
+| 4 | 刷新 link 同款 | 启动时刷新陈旧 link 也先修正再重试 |
+
+**红线 / 不变量**：只在安装 / 刷新的恢复动作里改用户的 `package.json`（旧版注释：用户此刻
+的意图就是「装上」）；找不到替代路径的一律不动（宁可不修，不可乱改）；备份不了就不改、
+写不回去返回空表原文件保留；lockfile 不碰；远端 / 版本型规格永不当成路径。
+
+### 15.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/core/DshBridge.h/.cpp` | +298 / −17 | 体检 / 提示 / 修正 / 重试四个入口 + 替代路径探测；`pathSpecTarget` 换成旧版口径；安装与刷新两条路径接上 |
+| `cpp/src/main.cpp` | +44 / −0 | `--self-test` 增 1 条（体检提示 + 备份后修正，不跑 pnpm） |
+| `cpp/tests/test_core.cpp` | +226 / −1 | 新增 `dshBridgeRepairDependencySpecs`；版本断言 `0.15.78` |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +1 / −1、+1 / −1 | `0.15.77 → 0.15.78`、`4.4.177 → 4.4.178` |
+| `AGENTS.md` | +2 / −2 | 版本快照 `v4.4.178`、C++ 重构行补 `M4-T90` |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T90 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异
+
+- **写回格式**：C++ 用既有的原子写（`QSaveFile`、4 空格缩进），旧版是 2 空格的
+  `json.dumps`——与 C++ 其它写 manifest 的地方一致。
+- **盘符前多斜杠**：`file:///C:/x`、`/C:/x` 这类写法 C++ 先剥掉多余斜杠再解析；旧版这条
+  按代码推断会解析到盘符下的错误路径（pathlib 把它当成无盘符的根相对路径）。
+- **输出顺序**：C++ 的依赖按名字排序（QJsonObject 键序），旧版按 JSON 里的书写顺序。
+- **备份时间戳**：两版都是秒级，同一秒内两次修正写进同一份备份。
+
+### 15.3 实现要点
+
+- **为什么修正只敢动「找得到替代路径」的**：用户的 `package.json` 可能有任何形状的坏
+  spec，自动乱改比不改更糟。所以体检是全量的（看得见问题在哪），修正是保守的（只有探测
+  到唯一候选才改写）；探测给不出候选的，原样留在报错里让人自己处理。
+- **替代路径的两类场景**：(1) 文件名里带版本号——在同一个目录里找「前缀 + 版本 + 后缀」
+  对得上的兄弟，按数字段挑最新的（字符串排序会把 0.9.9 排到 0.13.6 后面，所以单独写了
+  版本键）；(2) 上层目录改名——失效路径往上最多 5 层，每层祖先的各个子目录里拼同一段相对
+  尾巴，存在就算候选，取 mtime 最新的。祖先路径用 `QFileInfo::absolutePath` 纯词法往上数：
+  失效路径的中间几层本来就可能已经不在了，用 `cdUp()` 会在第一层不存在的地方就断掉。
+- **读句柄先关再写回**：Windows 上原 `package.json` 还开着读句柄时，`QSaveFile` 的原子替换
+  会失败——备份用的 `QFile` 放在独立作用域里，读完就关。旧版 `read_text()` 天然是这样。
+- **有界扫描**：目录列举封顶 200 项、往上最多 5 层——这套探测跑在「安装失败的报错文案」
+  路径上，不能被一个超大目录卡住。
+- **`staleLinks` 的解析换掉**：`pathSpecTarget` 原来是一份简化解析——`link:` 之外，以 `.` /
+  `/` / `\` 开头或带 `:/` 的规格都当路径（`file:` 前缀不认，远端 URL 反被当成路径），
+  `staleLinks` 会把远端 URL 型的桥接依赖算成一个不存在的路径、误判成陈旧 link。换成旧版
+  口径后远端规格直接跳过（「版本型 spec 视为用户有意为之，不动」那条注释这才名副其实）。
+
+### 15.4 性能分析
+
+| 指标 | 估算 | 归属 |
+|---|---|---|
+| 一次体检 | 每条坏依赖最多 5 层 × 200 项目录列举（`entryInfoList`） | 只在 pnpm 失败后 / 报错拼提示时 |
+| 一次修正 | 一次备份写 + 一次原子写 | 只在失败且找得到替代路径时 |
+| 稳态开销 | 零：安装 / 刷新成功时与改动前完全一样，无计时器 / 线程 | — |
+
+逐条回答：
+
+- **稳态开销**：零。
+- **新增路径成本与触发频率**：只在「安装失败」这条本来就罕见的路径上多一次体检；pnpm
+  成功时与改动前完全一样。
+- **系统调用 / 网络 / 磁盘 / 线程**：失败路径上多若干次目录列举与至多两次文件写；无网络、
+  无线程。重试多跑一次 pnpm（旧版同款）。
+- **内存**：可忽略。
+
+### 15.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 130 passed, 0 failed, 1 skipped, 0 blacklisted, 26511ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1879ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 906ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4971ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 2038ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 6864ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 154ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 12ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 104ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 114ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 69ms
+```
+
+十二套合计 277 passed / 0 failed / 4 skipped，进程退出码全部为 0。4 条跳过都是需要真实服务的
+探针（未设 `PET_CPP_DSH_URL` / `PET_CPP_EDGE_LIVE` 时跳过）：`TestCore::dshRealServerProbe`、
+`TestVoice::dshTtsRealServerProbe`、`TestM3b::dshTranscribeRealServerProbe`、
+`TestM3b2::edgeTtsLiveProbe`。到绿之前：
+
+- **测试自身的错**：3b 段一开始从「装成功后的 manifest」去造「只有修不了的坏依赖」那份，
+  但上一段装的本来就是可修正的版本、根本没带那条——补上那条才成立。
+- **实现上的两处**（都是用例先红）：(1) 祖先路径用 `QDir::cdUp()` 往上数，第一层目录不存在
+  就断，改名场景找不到替代 → 改成 `QFileInfo::absolutePath` 纯词法；(2) 备份用的 `QFile`
+  读句柄没关就写回，Windows 上原子替换失败（「依赖路径修正写入失败」）→ 读句柄收进独立
+  作用域。
+- **编译期**：`fromPercentEncoding` 在 `QByteArray` 上；测试里替身 pnpm 的局部对象少了
+  `const` 以致不能 `insert`；`QTemporaryDir` 当 `QDir` 用。
+- **反证**：版本挑选用字典序 → 选到 0.9.9 变红；修正时不备份 → 备份数量变红；失败后不
+  重试 → 安装失败变红；还原后变绿。既有的 `dshBridgeInstallAndUninstall` 不受解析口径
+  变化影响，照常绿。
+- **stderr 上的解码器噪声**：`pet_cpp_tests` / `pet_cpp_voice_tests` 的 stderr 只有 FFmpeg 解码
+  测试素材时的提示行（145 行 libvpx 版本、6 行 mp3 探测），与断言无关，不是失败信号；
+  没有 Qt 告警。
+
+**全文更正（skipped 笔误）**：本报告第四节起各处「十二套合计」写的 skipped 数是 3，而逐套
+`Totals` 行相加一直是 4——M4-T78 起各套的跳过点没有变过（逐提交核对 `QSKIP` 调用点：
+`test_core` 1、`test_voice` 1、`test_m3b` 1 条用例、`test_m3b2` 1，后三套源码自 M4-T78 起
+未改）。passed / failed 数字不受影响。本次把报告里的 9 处与台账 R36 各段的 10 处一并改正。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：118 条
+PASS / 0 FAIL，新增「桥接坏依赖路径：体检提示 + 备份后修正」（临时目录里造一个旧版本号
+的 `file:` 依赖与两个新版本包，不跑 pnpm）。版本 `whale-pet-cpp 0.15.78`。
+
+**未能自动验证的**：真实 pnpm 遇到坏 spec 的现场——用例用替身 pnpm 模拟「manifest 里只要
+还有指向不存在路径的本地依赖就失败」，真 pnpm 的实际表现与报错文案未对过；修正说明在
+设置页结果提示里的换行呈现。
+
+**已知限制**：替代路径探测只认两类场景（同目录换版本、上层目录改名），其它形状的坏路径
+只报不修；备份时间戳秒级，同一秒内两次修正共用一份备份。
 
 **未打包、未发 Release**。

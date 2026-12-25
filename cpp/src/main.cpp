@@ -10,6 +10,7 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QDialog>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -31,6 +32,7 @@
 #include "core/ClientVersion.h"
 #include "core/ClipPlayer.h"
 #include "core/Config.h"
+#include "core/DshBridge.h"
 #include "core/Divination.h"
 #include "core/Festival.h"
 #include "core/FestivalCalendar.h"
@@ -392,6 +394,48 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
         check(pending && alive.isNull() && second != nullptr && host.window() == second
                   && !host.releasePending(),
               QStringLiteral("对话窗关闭即销毁：收起后空闲即销毁、要用时重建"));
+    }
+
+    // ---- M4-T90：桥接安装的坏依赖路径——体检提示 + 备份后修正（不跑 pnpm）----
+    {
+        QTemporaryDir dir;
+        bool bridgeOk = dir.isValid();
+        const QString dist = dir.filePath(QStringLiteral("dist"));
+        const QString profile = dir.filePath(QStringLiteral("profile"));
+        bridgeOk = bridgeOk && QDir().mkpath(dist) && QDir().mkpath(profile);
+        for (const QString &name : {QStringLiteral("dsh-pet-bridge-0.9.9.tgz"),
+                                    QStringLiteral("dsh-pet-bridge-0.13.6.tgz")}) {
+            QFile file(QDir(dist).filePath(name));
+            bridgeOk = bridgeOk && file.open(QIODevice::WriteOnly);
+        }
+        const QJsonObject pkg{{QStringLiteral("dependencies"),
+                               QJsonObject{{QStringLiteral("old"),
+                                            QStringLiteral("file:../dist/dsh-pet-bridge-0.12.80.tgz")},
+                                           {QStringLiteral("registry"), QStringLiteral("^1.2.3")}}}};
+        const QStringList findings = pet::dshbridge::missingDependencySpecs(profile, pkg);
+        const QString hint = pet::dshbridge::dependencySpecHint(profile, pkg);
+        bridgeOk = bridgeOk && findings.size() == 1
+                   && hint.startsWith(QStringLiteral("；依赖路径缺失：old 指向不存在的路径"))
+                   && hint.contains(QStringLiteral("dsh-pet-bridge-0.13.6.tgz"));
+        {
+            QFile manifest(QDir(profile).filePath(QStringLiteral("package.json")));
+            bridgeOk = bridgeOk && manifest.open(QIODevice::WriteOnly);
+            manifest.write(QJsonDocument(pkg).toJson(QJsonDocument::Indented));
+        }
+        const QStringList changes = pet::dshbridge::repairMissingDependencySpecs(profile, pkg);
+        const QString manifestPath = QDir(profile).filePath(QStringLiteral("package.json"));
+        QFile manifest(manifestPath);
+        bridgeOk = bridgeOk && changes.size() == 1
+                   && changes.first().startsWith(
+                       QStringLiteral("old: file:../dist/dsh-pet-bridge-0.12.80.tgz → file:"))
+                   && changes.first().endsWith(QStringLiteral("dsh-pet-bridge-0.13.6.tgz"))
+                   && manifest.open(QIODevice::ReadOnly);
+        const QJsonObject repaired =
+            QJsonDocument::fromJson(manifest.readAll()).object();
+        bridgeOk = bridgeOk && pet::dshbridge::missingDependencySpecs(profile, repaired).isEmpty()
+                   && QDir(profile).entryList({QStringLiteral("package.json.bak-*")}, QDir::Files).size() == 1
+                   && pet::dshbridge::repairMissingDependencySpecs(profile, repaired).isEmpty();
+        check(bridgeOk, QStringLiteral("桥接坏依赖路径：体检提示 + 备份后修正"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

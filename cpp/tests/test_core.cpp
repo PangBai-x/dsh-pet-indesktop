@@ -396,6 +396,8 @@ private slots:
     void chatWindowPinFollowMicAndRetry();
     void bubbleStylePresetsAndConfig();
     void dshBridgeInstallAndUninstall();
+    // M4-T90 桥接安装：坏依赖路径体检 + 失败后自动修正重试
+    void dshBridgeRepairDependencySpecs();
     void voiceInputMaxSecondsSetting();
     void sessionEndingAndSuspendGuard();
     void personaTemplateAndScopedPhrases();
@@ -2176,7 +2178,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.77"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.78"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -10108,6 +10110,229 @@ void TestCore::dshBridgeInstallAndUninstall() {
     dialog.syncDshBridgeCheck(true);
     auto *dshCheck = dialog.findChild<QCheckBox *>(QStringLiteral("agentDshCheck"));
     QVERIFY(dshCheck != nullptr && dshCheck->isChecked());
+}
+
+// M4-T90：桥接安装——坏依赖路径体检 + 失败后自动修正重试（旧版 _missing_dependency_specs /
+// _dependency_spec_hint / _repair_missing_dependency_specs / _run_pnpm_repairing_specs）。
+// 现场：profile 的 package.json 指着不存在的 0.12.80，磁盘上是 0.13.6，pnpm 一直装不上。
+void TestCore::dshBridgeRepairDependencySpecs() {
+    using namespace pet;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto putFile = [](const QString &path, const QByteArray &bytes) {
+        if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+            return false;
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == qint64(bytes.size());
+    };
+    const auto readJson = [](const QString &path) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return QJsonObject();
+        return QJsonDocument::fromJson(file.readAll()).object();
+    };
+    const auto manifestPath = [](const QString &profile) {
+        return QDir(profile).filePath(QStringLiteral("package.json"));
+    };
+    const QString home = dir.filePath(QStringLiteral(".dsh"));
+    const QString profile = QDir(home).filePath(QStringLiteral("profiles/web"));
+    QVERIFY(dshbridge::ensureProfile(profile));
+    const QString dist = dir.filePath(QStringLiteral("dist"));
+    // 版本号写在文件名里的压缩包：旧的 0.12.80 已不在，磁盘上有 0.9.9 与 0.13.6
+    QVERIFY(putFile(QDir(dist).filePath(QStringLiteral("dsh-pet-bridge-0.9.9.tgz")), "a"));
+    QVERIFY(putFile(QDir(dist).filePath(QStringLiteral("dsh-pet-bridge-0.13.6.tgz")), "b"));
+    // 上层目录改名：builds/old-build/... → builds/new-build/...（同一相对尾巴）
+    const QString newBuildPlugin =
+        dir.filePath(QStringLiteral("builds/new-build/plugins/dsh-pet-bridge"));
+    QVERIFY(putFile(QDir(newBuildPlugin).filePath(QStringLiteral("package.json")), "{}"));
+    // 没有候选的缺失路径 + 仍然存在的本地依赖
+    const QString keptPlugin = dir.filePath(QStringLiteral("kept/plugin-x"));
+    QVERIFY(putFile(QDir(keptPlugin).filePath(QStringLiteral("package.json")), "{}"));
+
+    const QString tgzSpec =
+        QStringLiteral("file:") + QDir(profile).relativeFilePath(
+            QDir(dist).filePath(QStringLiteral("dsh-pet-bridge-0.12.80.tgz")));
+    const QString renamedSpec =
+        QStringLiteral("link:") + QDir(profile).relativeFilePath(
+            dir.filePath(QStringLiteral("builds/old-build/plugins/dsh-pet-bridge")));
+    QCOMPARE(tgzSpec, QStringLiteral("file:../../../dist/dsh-pet-bridge-0.12.80.tgz"));
+    QJsonObject deps;
+    deps.insert(QStringLiteral("tgz-old"), tgzSpec);
+    deps.insert(QStringLiteral("renamed"), renamedSpec);
+    deps.insert(QStringLiteral("lost"), QStringLiteral("link:./nope/no-candidate"));
+    // 远端 / 版本型规格不是路径，不体检
+    deps.insert(QStringLiteral("registry"), QStringLiteral("^1.2.3"));
+    deps.insert(QStringLiteral("npm-alias"), QStringLiteral("npm:foo@1"));
+    deps.insert(QStringLiteral("remote"), QStringLiteral("https://example.com/x.tgz"));
+    deps.insert(QStringLiteral("git"), QStringLiteral("git+https://github.com/a/b.git"));
+    deps.insert(QStringLiteral("kept"), QStringLiteral("link:") + keptPlugin);
+    QJsonObject pkg;
+    pkg.insert(QStringLiteral("name"), QStringLiteral("dsh-profile-web"));
+    pkg.insert(QStringLiteral("dependencies"), deps);
+    pkg.insert(QStringLiteral("private"), true);
+    const QString tgzNew = QDir(dist).absoluteFilePath(QStringLiteral("dsh-pet-bridge-0.13.6.tgz"));
+    const QString lostLine = QStringLiteral("lost 指向不存在的路径：link:./nope/no-candidate");
+    const QString renamedLine =
+        QStringLiteral("renamed 指向不存在的路径：%1（疑似应改为 %2）").arg(renamedSpec, newBuildPlugin);
+    const QString tgzLine = QStringLiteral("tgz-old 指向不存在的路径：%1（疑似应改为 %2）")
+                                .arg(tgzSpec, tgzNew);
+
+    // 1) 体检：按依赖名排序，一行一条；能找到替代路径的带上「疑似应改为」
+    QCOMPARE(dshbridge::missingDependencySpecs(profile, pkg),
+             (QStringList{lostLine, renamedLine, tgzLine}));
+    QJsonObject healthy;
+    healthy.insert(QStringLiteral("dependencies"), QJsonObject{
+        {QStringLiteral("registry"), QStringLiteral("^1.2.3")},
+        {QStringLiteral("kept"), QStringLiteral("link:") + keptPlugin},
+        {QStringLiteral("npm-alias"), QStringLiteral("npm:foo@1")}});
+    QVERIFY(dshbridge::missingDependencySpecs(profile, healthy).isEmpty());
+    QVERIFY(dshbridge::missingDependencySpecs(profile, QJsonObject()).isEmpty());
+    // 压成一句提示：默认最多 2 条，其余并成「另有 N 条」
+    QCOMPARE(dshbridge::dependencySpecHint(profile, pkg),
+             QStringLiteral("；依赖路径缺失：%1；%2（另有 1 条同类问题）").arg(lostLine, renamedLine));
+    QCOMPARE(dshbridge::dependencySpecHint(profile, pkg, 5),
+             QStringLiteral("；依赖路径缺失：%1；%2；%3").arg(lostLine, renamedLine, tgzLine));
+    QVERIFY(dshbridge::dependencySpecHint(profile, healthy).isEmpty());
+
+    // 2) 修正：只改找得到替代路径的；改前备份 package.json（只留最近 5 份）；其余键不动
+    QVERIFY(putFile(manifestPath(profile), QJsonDocument(pkg).toJson(QJsonDocument::Indented)));
+    for (int i = 0; i < 6; ++i) {
+        QVERIFY(putFile(QDir(profile).filePath(QStringLiteral("package.json.bak-20200101-00000%1").arg(i)),
+                        "old"));
+    }
+    const QStringList changes = dshbridge::repairMissingDependencySpecs(profile, pkg);
+    QCOMPARE(changes, (QStringList{
+        QStringLiteral("renamed: %1 → link:%2").arg(renamedSpec, newBuildPlugin),
+        QStringLiteral("tgz-old: %1 → file:%2").arg(tgzSpec, tgzNew)}));
+    const QJsonObject repaired = readJson(manifestPath(profile));
+    const QJsonObject repairedDeps = repaired.value(QStringLiteral("dependencies")).toObject();
+    QCOMPARE(repairedDeps.value(QStringLiteral("tgz-old")).toString(),
+             QStringLiteral("file:") + tgzNew);
+    QCOMPARE(repairedDeps.value(QStringLiteral("renamed")).toString(),
+             QStringLiteral("link:") + newBuildPlugin);
+    QCOMPARE(repairedDeps.value(QStringLiteral("lost")).toString(),
+             QStringLiteral("link:./nope/no-candidate"));  // 没有候选的不动（宁可不修，不可乱改）
+    QCOMPARE(repairedDeps.value(QStringLiteral("kept")).toString(),
+             QStringLiteral("link:") + keptPlugin);
+    QCOMPARE(repairedDeps.value(QStringLiteral("registry")).toString(), QStringLiteral("^1.2.3"));
+    QCOMPARE(repaired.value(QStringLiteral("name")).toString(), QStringLiteral("dsh-profile-web"));
+    QVERIFY(repaired.value(QStringLiteral("private")).toBool());
+    QCOMPARE(dshbridge::missingDependencySpecs(profile, repaired), (QStringList{lostLine}));
+    const QDir profileDir(profile);
+    const QStringList backups =
+        profileDir.entryList({QStringLiteral("package.json.bak-*")}, QDir::Files, QDir::Name);
+    QCOMPARE(backups.size(), 5);  // 6 份旧的 + 1 份新的 → 只留 5 份
+    QVERIFY(!backups.contains(QStringLiteral("package.json.bak-20200101-000000")));
+    // 最新那份备份 = 改之前的原文
+    QCOMPARE(readJson(profileDir.filePath(backups.last())), pkg);
+    QVERIFY(dshbridge::repairMissingDependencySpecs(profile, repaired).isEmpty());  // 没得改了
+
+    // 3) 安装：pnpm 因坏依赖失败 → 修正 → 重试一次 → 成功，并把修正说明带在结果里
+    const QString pnpmCli = dir.filePath(QStringLiteral("pnpm/bin/pnpm.cjs"));
+    QVERIFY(putFile(pnpmCli, "// pnpm"));
+    QString err;
+    const QStringList cmd = dshbridge::resolvePnpmCommand(pnpmCli, &err);
+    QVERIFY(!cmd.isEmpty());
+    // 替身 pnpm：manifest 里只要还有指向不存在路径的本地依赖就失败（真实 pnpm 同款表现）
+    int calls = 0;
+    const dshbridge::Runner strictRunner =
+        [&calls](const QString &, const QStringList &args, const QString &workDir, QString *output) {
+            ++calls;
+            const QString manifest = QDir(workDir).filePath(QStringLiteral("package.json"));
+            QFile file(manifest);
+            if (!file.open(QIODevice::ReadOnly)) {
+                if (output)
+                    *output = QStringLiteral("manifest missing");
+                return 1;
+            }
+            QJsonObject current = QJsonDocument::fromJson(file.readAll()).object();
+            file.close();
+            if (!dshbridge::missingDependencySpecs(workDir, current).isEmpty()) {
+                if (output)
+                    *output = QStringLiteral("ERR_PNPM_NO_MATCH 指向不存在的路径");
+                return 1;
+            }
+            const QString op = args.value(args.size() - 2);
+            QJsonObject deps = current.value(QStringLiteral("dependencies")).toObject();
+            if (op == QLatin1String("add")) {
+                deps.insert(QString::fromLatin1(dshbridge::kPluginName),
+                            QStringLiteral("link:") + args.last());
+            } else if (op == QLatin1String("remove")) {
+                deps.remove(QString::fromLatin1(dshbridge::kPluginName));
+            } else {
+                return 1;
+            }
+            current.insert(QStringLiteral("dependencies"), deps);
+            QSaveFile out(manifest);
+            if (!out.open(QIODevice::WriteOnly))
+                return 1;
+            out.write(QJsonDocument(current).toJson(QJsonDocument::Indented));
+            return out.commit() ? 0 : 1;
+        };
+    const QString pluginDir = dir.filePath(QStringLiteral("integrations/dsh-pet-bridge"));
+    QVERIFY(putFile(QDir(pluginDir).filePath(QStringLiteral("package.json")),
+                    R"({"name":"@dsh-pet/bridge","version":"0.3.0"})"));
+    // 装「都能修正」的那份：坏依赖全修好 → 重试成功
+    QJsonObject fixable = pkg;
+    QJsonObject fixableDeps = fixable.value(QStringLiteral("dependencies")).toObject();
+    fixableDeps.remove(QStringLiteral("lost"));
+    fixable.insert(QStringLiteral("dependencies"), fixableDeps);
+    QVERIFY(putFile(manifestPath(profile), QJsonDocument(fixable).toJson(QJsonDocument::Indented)));
+    const int backupsBefore = profileDir.entryList({QStringLiteral("package.json.bak-*")}).size();
+    calls = 0;
+    const dshbridge::Result installed = dshbridge::installBridge(pluginDir, home, pnpmCli, strictRunner);
+    QVERIFY2(installed.ok, qPrintable(installed.message));
+    QCOMPARE(calls, 2);  // 失败一次，修正后重试一次
+    QVERIFY(installed.message.contains(
+        QStringLiteral("已自动修正失效的依赖路径（原文件备份为 package.json.bak-*）：")));
+    QVERIFY(installed.message.contains(QStringLiteral("tgz-old: %1 → file:%2").arg(tgzSpec, tgzNew)));
+    QVERIFY(installed.message.contains(QStringLiteral("renamed: %1 → link:%2").arg(renamedSpec, newBuildPlugin)));
+    const QJsonObject afterInstall = readJson(manifestPath(profile));
+    QVERIFY(dshbridge::manifestHasPlugin(afterInstall));
+    QCOMPARE(afterInstall.value(QStringLiteral("dependencies")).toObject()
+                 .value(QStringLiteral("kept")).toString(),
+             QStringLiteral("link:") + keptPlugin);
+    QCOMPARE(profileDir.entryList({QStringLiteral("package.json.bak-*")}).size(), backupsBefore);
+
+    // 3b) 修不了的坏依赖：安装失败，报错里拼上体检提示，让人看得出是哪条依赖
+    QJsonObject onlyLost = afterInstall;
+    QJsonObject onlyLostDeps = onlyLost.value(QStringLiteral("dependencies")).toObject();
+    onlyLostDeps.remove(QString::fromLatin1(dshbridge::kPluginName));
+    onlyLostDeps.insert(QStringLiteral("lost"), QStringLiteral("link:./nope/no-candidate"));
+    onlyLost.insert(QStringLiteral("dependencies"), onlyLostDeps);
+    QVERIFY(putFile(manifestPath(profile), QJsonDocument(onlyLost).toJson(QJsonDocument::Indented)));
+    calls = 0;
+    const dshbridge::Result failed = dshbridge::installBridge(pluginDir, home, pnpmCli, strictRunner);
+    QVERIFY(!failed.ok);
+    QCOMPARE(calls, 1);  // 没有可修正的，不重试
+    QVERIFY2(failed.message.contains(QStringLiteral("pnpm add 失败")), qPrintable(failed.message));
+    QVERIFY2(failed.message.contains(QStringLiteral("；依赖路径缺失：") + lostLine),
+             qPrintable(failed.message));
+    QCOMPARE(readJson(manifestPath(profile)), onlyLost);  // 原文件没被动过
+
+    // 4) 启动时刷新陈旧 link 走同一条路：先修正坏依赖再重试，否则每次都在同一处静默失败
+    const QString oldPlugin = dir.filePath(QStringLiteral("old-plugin"));
+    QVERIFY(putFile(QDir(oldPlugin).filePath(QStringLiteral("package.json")),
+                    R"({"name":"@dsh-pet/bridge","version":"0.1.0"})"));
+    QJsonObject stalePkg = fixable;  // 带着两条可修正的坏依赖
+    QJsonObject staleDeps = stalePkg.value(QStringLiteral("dependencies")).toObject();
+    staleDeps.insert(QString::fromLatin1(dshbridge::kPluginName),
+                     QStringLiteral("link:") + oldPlugin);  // 指向旧版插件目录（存在但不是当前）
+    stalePkg.insert(QStringLiteral("dependencies"), staleDeps);
+    QVERIFY(putFile(manifestPath(profile), QJsonDocument(stalePkg).toJson(QJsonDocument::Indented)));
+    QCOMPARE(dshbridge::staleLinks(pluginDir, home), (QStringList{QStringLiteral("web")}));
+    calls = 0;
+    QCOMPARE(dshbridge::refreshStaleLinks(pluginDir, home, pnpmCli, strictRunner),
+             (QStringList{QStringLiteral("web")}));
+    QCOMPARE(calls, 2);
+    const QJsonObject afterRefresh = readJson(manifestPath(profile));
+    QCOMPARE(afterRefresh.value(QStringLiteral("dependencies")).toObject()
+                 .value(QString::fromLatin1(dshbridge::kPluginName)).toString(),
+             QStringLiteral("link:") + pluginDir);
+    QCOMPARE(afterRefresh.value(QStringLiteral("dependencies")).toObject()
+                 .value(QStringLiteral("tgz-old")).toString(),
+             QStringLiteral("file:") + tgzNew);
+    QVERIFY(dshbridge::staleLinks(pluginDir, home).isEmpty());
 }
 
 void TestCore::voiceInputMaxSecondsSetting() {
