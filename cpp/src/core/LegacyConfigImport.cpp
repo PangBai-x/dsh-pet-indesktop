@@ -78,6 +78,7 @@ QStringList knownKeys() {
         QStringLiteral("on_top"),
         QStringLiteral("auto_hide_fullscreen"),
         QStringLiteral("show_dock_icon"),
+        QStringLiteral("pet_active"),
         QStringLiteral("fullscreen_passthrough"),
         QStringLiteral("hide_from_capture"),
         QStringLiteral("allow_cross_screen"),

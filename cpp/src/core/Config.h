@@ -88,6 +88,9 @@ struct Config {
     /// 显示 macOS Dock 图标（M4-T53，旧版键 show_dock_icon，默认开；仅 macOS 生效：
     /// 关 = NSApplicationActivationPolicyAccessory，Dock 无图标、不进 Cmd-Tab）。
     bool showDockIcon = true;
+    /// 单宠活跃状态（M4-T72，旧版 overlay-active-pets.json 的 slot0 语义）：
+    /// 全新安装默认无宠；关闭这只桌宠后写 false，托盘生成后写 true。
+    bool petActive = false;
     /// 不出现在截屏/录屏中（旧版键 hide_from_capture，默认关；仅 Windows 生效）。
     bool hideFromCapture = false;
     /// 允许桌宠跨到其他显示器（旧版键 allow_cross_screen，默认关）。

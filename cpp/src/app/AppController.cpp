@@ -47,6 +47,7 @@
 #include "core/AgentLink.h"
 #include "core/AgentLinkMonitors.h"
 #include "core/PersonaPhrases.h"
+#include "core/PetLifecycle.h"
 #include "core/LiveRelay.h"
 #include "core/Logging.h"
 #include "core/MemoryTrim.h"
@@ -166,8 +167,28 @@ bool AppController::start() {
         }
     }
 
-    if (!m_config.load()) {
+    const bool configExists = m_config.configFileExists();
+    const bool configLoaded = m_config.load();
+    const lifecycle::StartupDecision startup = lifecycle::decideStartup(
+        configExists, configLoaded,
+        configLoaded ? m_config.config().toJson() : QJsonObject{},
+        m_config.filePath(), QDateTime::currentMSecsSinceEpoch(),
+        quint64(QCoreApplication::applicationPid()));
+    if (!configLoaded) {
         qWarning().noquote() << "配置读取失败，已回退默认值：" << m_config.lastError();
+        // 损坏档案绝不静默覆盖：弹恢复诊断窗，用户选择「退出并保留原文件」时直接返回 false。
+        if (!showCorruptConfigRecovery(m_config.lastError()))
+            return false;
+        QString backupError;
+        const QString backup = lifecycle::backupCorruptFile(
+            m_config.filePath(), QDateTime::currentMSecsSinceEpoch(),
+            quint64(QCoreApplication::applicationPid()), &backupError);
+        if (backup.isEmpty()) {
+            qWarning().noquote() << "损坏配置备份失败，保持原文件不覆盖：" << backupError;
+            return false;
+        }
+        qInfo().noquote() << "损坏配置已备份（原文件未覆盖）：" << backup;
+        m_config.config() = Config::defaults();
     } else {
         // 首次启动（cpp-config.json 尚不存在）：一次性导入旧 Python 版 config.json
         // （M4-T8；同名键容错导入，档/绑定/记忆等 AI 配置不导入，红线 1/2/8）。
@@ -176,8 +197,13 @@ bool AppController::start() {
             int importedKeys = 0;
             int ignoredKeys = 0;
             if (m_config.importLegacyFrom(legacy::candidatePaths(legacy::roamingBaseDir()),
-                                          &sourcePath, &importedKeys, &ignoredKeys) &&
-                m_config.save()) {
+                                          &sourcePath, &importedKeys, &ignoredKeys)) {
+                // 全新 C++ 安装仍遵守「默认无宠」：导入旧别名/偏好后不自动出宠。
+                Config imported = m_config.config();
+                imported.petActive = false;
+                m_config.config() = imported;
+                if (!m_config.save())
+                    qWarning().noquote() << "导入配置落盘失败：" << m_config.lastError();
                 qInfo().noquote() << "已从旧版配置导入：" << sourcePath << "| 可导入键"
                                   << importedKeys << "项 / 忽略" << ignoredKeys << "项 →"
                                   << m_config.filePath();
@@ -312,7 +338,14 @@ bool AppController::start() {
             qInfo().noquote() << "目标屏幕已上线，恢复桌宠位置：" << wanted;
         }
     });
-    m_window->show();
+    // 单宠生命周期（M4-T72）：新装默认无宠，仅托盘；已有 C++ 配置/已保存有宠态自动出宠。
+    m_petSpawned = startup.spawnPet && m_config.config().petActive;
+    if (m_petSpawned) {
+        m_window->show();
+    } else {
+        m_window->setSuspended(true);
+        qInfo().noquote() << startup.reason;
+    }
     // 外部手改 config.json 热重载：盯目录 + 文件，300ms 去抖，SHA1 签名过滤自事件。
     m_configWatcher = new ConfigWatcher(this);
     if (m_configWatcher->install(m_config.filePath())) {
@@ -1264,6 +1297,11 @@ void AppController::setupTray() {
     QAction *updateAct = menu->addAction(QStringLiteral("检查更新"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
+    QAction *spawnAct = menu->addAction(QStringLiteral("生成 / 恢复桌宠"));
+    QAction *closePetAct = menu->addAction(QStringLiteral("关闭这只桌宠"));
+    m_spawnPetAct = spawnAct;
+    m_closePetAct = closePetAct;
+    menu->addSeparator();
     QAction *quitAct = menu->addAction(QStringLiteral("退出"));
 
     connect(chatAct, &QAction::triggered, this, &AppController::openChat);
@@ -1323,11 +1361,15 @@ void AppController::setupTray() {
         m_window->resetToDefaultCorner();
         savePosition(m_window->pos());
     });
+    connect(spawnAct, &QAction::triggered, this, &AppController::spawnPet);
+    connect(closePetAct, &QAction::triggered, this, &AppController::closePet);
     connect(quitAct, &QAction::triggered, qApp, &QCoreApplication::quit);
+    syncPetTrayActions();
     // 弹出前同步勾选态（鼠标穿透/全屏隐藏/开机自启/当前角色），并收起头顶气泡；
     // 勾选态接线走 triggered，程序化 setChecked 不会触发副作用（旧版同口径）。
     connect(menu, &QMenu::aboutToShow, this,
             [this, mouseThroughAct, autoHideAct, autostartAct, charActions]() {
+                syncPetTrayActions();
                 if (m_window != nullptr && m_window->bubble() != nullptr)
                     m_window->bubble()->dismiss();
                 mouseThroughAct->setChecked(m_config.config().mouseThrough);
@@ -1349,8 +1391,87 @@ void AppController::setupTray() {
     m_tray = tray;
 }
 
-void AppController::toggleWindow() {
+void AppController::syncPetTrayActions() {
+    if (m_spawnPetAct != nullptr)
+        m_spawnPetAct->setEnabled(!m_petSpawned);
+    if (m_closePetAct != nullptr)
+        m_closePetAct->setEnabled(m_petSpawned);
+}
+
+bool AppController::showCorruptConfigRecovery(const QString &error) {
+    QMessageBox box;
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QStringLiteral("桌宠配置恢复诊断"));
+    box.setText(lifecycle::recoveryMessage(m_config.filePath(), error));
+    QPushButton *resetBtn = box.addButton(QStringLiteral("备份并重新开始"),
+                                          QMessageBox::AcceptRole);
+    QPushButton *quitBtn = box.addButton(QStringLiteral("退出并保留原文件"),
+                                         QMessageBox::RejectRole);
+    box.setDefaultButton(quitBtn);  // 默认最保守：不改动原文件
+    box.exec();
+    return box.clickedButton() == resetBtn;
+}
+
+void AppController::spawnPet() {
+    if (m_petSpawned) {
+        if (m_window != nullptr) {
+            m_window->show();
+            m_window->raise();
+        }
+        return;
+    }
     if (m_window == nullptr)
+        return;
+    Config cfg = m_config.config();
+    const QString cid = CharacterLibrary::canonicalId(cfg.character);
+    const QString existing = cfg.characterAliases.value(cid, QString());
+    QString name = existing;
+    if (existing.trimmed().isEmpty()) {
+        bool ok = false;
+        const QString input = QInputDialog::getText(
+            nullptr, QStringLiteral("给桌宠起个名字"), QStringLiteral("给桌宠起个名字："),
+            QLineEdit::Normal, QString(), &ok);
+        name = lifecycle::resolvePetName(existing, input, ok);
+        if (!ok)
+            return;  // 取消：不写盘、不出宠
+    }
+    if (!name.isEmpty())
+        charalias::setAlias(&cfg.characterAliases, cid, name);
+    cfg.petActive = true;
+    m_config.config() = cfg;
+    if (!m_config.save())
+        qWarning().noquote() << "桌宠活跃状态落盘失败：" << m_config.lastError();
+    m_window->applyConfig(cfg);
+    m_window->setMouseThrough(cfg.mouseThrough);
+    m_petSpawned = true;
+    m_window->setSuspended(false);
+    m_window->show();
+    m_window->raise();
+    syncPetTrayActions();
+    qInfo().noquote() << "桌宠已生成：" << charalias::displayName(cid, cid, cfg.characterAliases);
+}
+
+void AppController::closePet() {
+    if (!m_petSpawned)
+        return;
+    m_petSpawned = false;
+    Config cfg = m_config.config();
+    cfg.petActive = false;
+    m_config.config() = cfg;
+    if (!m_config.save())
+        qWarning().noquote() << "桌宠关闭状态落盘失败：" << m_config.lastError();
+    if (m_window != nullptr) {
+        if (m_window->bubble() != nullptr)
+            m_window->bubble()->dismiss();
+        m_window->setSuspended(true);
+        m_window->hide();
+    }
+    syncPetTrayActions();
+    qInfo() << "已关闭这只桌宠（应用仍在托盘，退出不会清除活跃状态）";
+}
+
+void AppController::toggleWindow() {
+    if (m_window == nullptr || !m_petSpawned)
         return;
     if (m_window->isVisible()) {
         m_window->hide();

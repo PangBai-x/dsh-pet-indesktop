@@ -1318,6 +1318,9 @@ SpeechBubble *PetWindow::bubble() {
 }
 
 void PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs) {
+    // 桌宠已关闭/挂起时不弹孤儿气泡（M4-T72；关闭走 setSuspended(true)）。
+    if (m_suspended)
+        return;
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty())
         return;

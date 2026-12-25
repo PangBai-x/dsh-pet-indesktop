@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.61
+    VERSION 0.15.62
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -211,6 +211,8 @@ add_library(pet_cpp_core STATIC
     src/core/PosixHotkeys.h
     src/core/PosixSecrets.cpp
     src/core/PosixSecrets.h
+    src/core/PetLifecycle.cpp
+    src/core/PetLifecycle.h
     src/core/FeatureActivation.cpp
     src/core/FeatureActivation.h
     src/core/NetworkInfo.cpp

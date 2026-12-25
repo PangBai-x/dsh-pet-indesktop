@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 331 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 332 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -344,6 +344,7 @@
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T69——macOS CoreAudio 麦克风录音（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T70——Linux libsecret / macOS Keychain 持久化（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
 | R32 / 12-25 · C++（Qt 6.12）重构 M4-T71——Linux/macOS 打包脚本与构建 CI（4.4.161） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.161 |
+| R32 / 12-25 · C++（Qt 6.12）重构 M4-T72——单宠生命周期（4.4.162，原差距清单第⑤项） | 2026-12-25 | R32 素材包上架与改名、程序改名（4.4.67） | v4.4.162 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2664,6 +2665,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **`cpp/scripts/package_posix.py`**：复用 `package_windows.py` 的版本读取、模型 SHA256 校验与素材随包；Release 构建 + 12 套测试 + `ctest` + 部署目录 `--self-test` 冒烟；Linux 发 `whale-pet-cpp-<ver>-linux-<arch>.tar.gz`（含 `run.sh`、Qt/FFmpeg/ONNX 运行库与插件）和可选 AppImage（`linuxdeploy`/`appimagetool`），macOS 发 `.app` + `.zip` + `.dmg`（`macdeployqt` / `hdiutil`）；附 `cpp/packaging/whale-pet-cpp.desktop`。
 - **`.github/workflows/cpp-build-platforms.yml`**：手动触发的 `ubuntu-22.04` + `macos-14` 矩阵，安装 Qt 6.12.1、FFmpeg/ONNXRuntime 开发包、X11/libsecret 运行库，跑打包并上传产物；与旧版 Python 的三条 `build-*.yml` 隔离，不增加 tag 推送开销。
 - **验证**：Python 语法、`--help` 导入与 YAML 解析通过；目标机实际构建、打包与 CI run 尚未执行（需 Linux/macOS 环境）。**已知限制**：Wayland 原生会话无全局热键（需 X11/XWayland）；两端新代码未做目标机编译与真机验收；⑤单宠生命周期仍按用户此前决定暂缓。
+
+**R32 / 2026-12-25 追加：C++（Qt 6.12）重构 M4-T72——单宠生命周期（4.4.162，原差距清单第⑤项）**。用户明确改口选择「做⑤单宠生命周期（推荐）」，推翻此前暂缓决定。对齐旧版 4.4.56/4.4.57 与 slot0 损坏保护口径，但**严守 C++ 独立 `cpp-config.json` 数据隔离红线**：不接管 Python 的 `config-slot-0.json` 与 `overlay-active-pets.json`。
+
+- **`core/PetLifecycle.{h,cpp}`**：纯逻辑 `decideStartup`（损坏→需恢复诊断且禁止覆盖；无文件→新装无宠；有配置且无 `pet_active` 键→兼容旧版「启动即出宠」；显式 `pet_active` 按值）、`corruptBackupPath` / `backupCorruptFile`（`<file>.corrupt-<ms>-<pid>`，与旧版同形，重复调用追加序号不覆盖既有备份）、`resolvePetName`（已有别名直接沿用、取消不写、去首尾空白并截断 24 字）、`recoveryMessage`。
+- **配置**：`Config` 增 `pet_active`（默认 false；`fromJson` 对无该键的既有 C++ 配置解析为 true 保证升级兼容；`toJson` 恒写出）。首次启动从旧版导入别名/偏好后强制 `pet_active=false`，仍默认无宠。
+- **`AppController`**：启动前若 `ConfigStore::load()` 失败，弹「桌宠配置恢复诊断」窗（QMessageBox，默认按钮「退出并保留原文件」最保守；「备份并重新开始」改名原文件后才从空配置启动，绝不静默覆盖）；新装仅托盘不建可见窗（`m_window->setSuspended(true)` 挂起停定时器）；托盘新增「生成 / 恢复桌宠」与「关闭这只桌宠」，弹出前同步启用态。生成时按 `characterAliases` 复用旧名或弹「给桌宠起个名字：」（取消不写盘不出宠），写 `pet_active=true` 并恢复显示；关闭时写 `pet_active=false` 并挂起隐藏，应用留在托盘；桌宠右键「退出」仍退出应用且保留 `pet_active=true`，下次启动自动恢复（对齐 4.4.57）。
+- **`PetWindow::showBubbleNotice`**：挂起/隐藏时早退，避免桌宠关闭后弹孤儿气泡。
+- **验证**：`test_core.cpp` +1 `petLifecycleStartupAndRecovery`（启动决策 5 态、别名与起名边界、损坏备份与防覆盖、配置往返）；真实 `--data-dir` 新装冒烟日志记录「全新安装默认无桌宠」且 `pet_active=false`，老配置（无键）冒烟日志「主窗已显示」。**已知限制**：关闭单宠采用「挂起+隐藏」而非销毁重建 `PetWindow` 对象（避免 64 处引用悬空），外部表现与旧版一致；托盘模态起名与损坏恢复弹窗需真机人工验收。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

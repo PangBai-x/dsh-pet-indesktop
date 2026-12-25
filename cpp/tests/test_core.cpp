@@ -48,6 +48,7 @@
 #include "core/PosixAudio.h"
 #include "core/PosixHotkeys.h"
 #include "core/PosixSecrets.h"
+#include "core/PetLifecycle.h"
 #include "core/AnimationMenu.h"
 #include "core/AnimationThumbnail.h"
 #include "core/CharacterLibrary.h"
@@ -367,6 +368,7 @@ private slots:
     void showDockIconConfigAndPlatform();
     void chatSessionPinsAndBatchMultiSelect();
     void posixPlatformMapping();
+    void petLifecycleStartupAndRecovery();
 };
 
 void TestCore::configDefaultsWhenMissing() {
@@ -1268,7 +1270,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.61"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.62"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -8390,6 +8392,87 @@ void TestCore::posixPlatformMapping() {
     QCOMPARE(posixsecret::schemaAttributePairs(QStringLiteral("r")),
              QStringList({QStringLiteral("service"), QStringLiteral("whale-pet-standalone"),
                           QStringLiteral("ref"), QStringLiteral("r")}));
+}
+
+void TestCore::petLifecycleStartupAndRecovery() {
+    using namespace pet;
+    const QString path = QStringLiteral("C:/data/cpp-config.json");
+
+    // 全新安装：无文件 → 无宠、不弹恢复窗。
+    const lifecycle::StartupDecision fresh =
+        lifecycle::decideStartup(false, true, {}, path, 1000, 42);
+    QVERIFY(!fresh.spawnPet);
+    QVERIFY(!fresh.needsRecovery);
+    QVERIFY(!fresh.configCorrupt);
+
+    // 已有 C++ 配置且无 pet_active 键 → 兼容旧版「启动即出宠」。
+    const lifecycle::StartupDecision legacy =
+        lifecycle::decideStartup(true, true, {}, path, 1000, 42);
+    QVERIFY(legacy.spawnPet);
+    QVERIFY(!legacy.needsRecovery);
+    QVERIFY(Config::fromJson({}).petActive);
+    QVERIFY(!Config::defaults().petActive);
+    QVERIFY(!Config::defaults().toJson().value(QStringLiteral("pet_active")).toBool(true));
+
+    // 显式 pet_active 决定出宠与否。
+    QJsonObject active;
+    active.insert(QStringLiteral("pet_active"), true);
+    QVERIFY(lifecycle::decideStartup(true, true, active, path, 1000, 42).spawnPet);
+    QVERIFY(Config::fromJson(active).petActive);
+    active.insert(QStringLiteral("pet_active"), false);
+    QVERIFY(!lifecycle::decideStartup(true, true, active, path, 1000, 42).spawnPet);
+    QVERIFY(!Config::fromJson(active).petActive);
+
+    // 损坏档案：禁止覆盖、需恢复诊断、给出 .corrupt-<ms>-<pid> 备份名。
+    const lifecycle::StartupDecision corrupt =
+        lifecycle::decideStartup(true, false, {}, path, 1000, 42);
+    QVERIFY(corrupt.configCorrupt);
+    QVERIFY(corrupt.needsRecovery);
+    QVERIFY(!corrupt.spawnPet);
+    QCOMPARE(corrupt.backupPath,
+             QStringLiteral("C:/data/cpp-config.json.corrupt-1000-42"));
+    QVERIFY(lifecycle::recoveryMessage(path, QStringLiteral("bad json"))
+                .contains(QStringLiteral("未覆盖原文件")));
+
+    // 起名：已有别名直接沿用、取消不写、空串沿用默认、超长截断 24 字。
+    QCOMPARE(lifecycle::resolvePetName(QStringLiteral("小鲸"), QStringLiteral("别的"), true),
+             QStringLiteral("小鲸"));
+    QVERIFY(lifecycle::resolvePetName(QString(), QStringLiteral("小鲸"), false).isEmpty());
+    QVERIFY(lifecycle::resolvePetName(QString(), QStringLiteral("   "), true).isEmpty());
+    QCOMPARE(lifecycle::resolvePetName(QString(), QStringLiteral("  海沫  "), true),
+             QStringLiteral("海沫"));
+    QCOMPARE(lifecycle::resolvePetName(QString(), QString(40, QLatin1Char('A')), true).size(),
+             24);
+
+    // 损坏文件备份：保留原内容、不覆盖既有备份。
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString cfgPath = QDir(root.path()).filePath(QStringLiteral("cpp-config.json"));
+    QFile f(cfgPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("{broken");
+    f.close();
+    QString err;
+    const QString backup1 = lifecycle::backupCorruptFile(cfgPath, 123456, 777, &err);
+    QVERIFY(err.isEmpty());
+    QVERIFY(!backup1.isEmpty());
+    QVERIFY(!QFileInfo::exists(cfgPath));
+    QVERIFY(QFileInfo::exists(backup1));
+    QFile b1(backup1);
+    QVERIFY(b1.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(b1.readAll()), QStringLiteral("{broken"));
+    b1.close();
+
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("{broken-2");
+    f.close();
+    const QString backup2 = lifecycle::backupCorruptFile(cfgPath, 123456, 777, &err);
+    QVERIFY(err.isEmpty());
+    QVERIFY(backup2 != backup1);
+    QVERIFY(QFileInfo::exists(backup1));
+    QVERIFY(QFileInfo::exists(backup2));
+    QVERIFY(lifecycle::backupCorruptFile(cfgPath, 123456, 777, &err).isEmpty());
+    QVERIFY(!err.isEmpty());
 }
 
 QTEST_MAIN(TestCore)

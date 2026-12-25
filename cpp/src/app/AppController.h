@@ -31,6 +31,7 @@
 #include "ui/TranslatePanel.h"
 #include "ui/UiTheme.h"
 
+class QAction;
 class QSystemTrayIcon;
 class QTimer;
 
@@ -87,6 +88,10 @@ public:
 private:
     void setupTray();
     void toggleWindow();
+    void spawnPet();
+    void closePet();
+    void syncPetTrayActions();
+    bool showCorruptConfigRecovery(const QString &error);
     void savePosition(const QPoint &pos);
     void saveFacing(const QString &facing);
     void openSettings();
@@ -224,6 +229,9 @@ private:
     ConfigStore m_config;
     PetWindow *m_window = nullptr;
     QSystemTrayIcon *m_tray = nullptr;
+    QAction *m_spawnPetAct = nullptr;   ///< 托盘「生成 / 恢复桌宠」
+    QAction *m_closePetAct = nullptr;   ///< 托盘「关闭这只桌宠」
+    bool m_petSpawned = true;           ///< 单宠活跃态（M4-T72）
     SettingsDialog *m_settings = nullptr;
     QPointer<NetworkInfoDialog> m_networkInfoDialog;  ///< 网络信息弹窗（M4-T37，非模态单例）
     QPointer<ScreenAskDialog> m_screenAsk;  ///< 截图问答浮窗（M4-T54，复用窗）

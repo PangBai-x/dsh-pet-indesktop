@@ -102,6 +102,7 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("auto_hide_fullscreen"), autoHideFullscreen);
     root.insert(QStringLiteral("fullscreen_passthrough"), fullscreenPassthrough);
     root.insert(QStringLiteral("show_dock_icon"), showDockIcon);
+    root.insert(QStringLiteral("pet_active"), petActive);
     root.insert(QStringLiteral("hide_from_capture"), hideFromCapture);
     root.insert(QStringLiteral("allow_cross_screen"), allowCrossScreen);
     root.insert(QStringLiteral("system_notifications_enabled"),
@@ -434,6 +435,10 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.fullscreenPassthrough =
             obj.value(QStringLiteral("fullscreen_passthrough")).toBool(false);
         cfg.showDockIcon = obj.value(QStringLiteral("show_dock_icon")).toBool(true);
+        // 无 pet_active 键 = 升级自旧版「启动即出宠」，不打断既有 C++ 用户。
+        cfg.petActive = obj.contains(QStringLiteral("pet_active"))
+                            ? obj.value(QStringLiteral("pet_active")).toBool(false)
+                            : true;
         cfg.hideFromCapture =
             obj.value(QStringLiteral("hide_from_capture")).toBool(false);
         cfg.allowCrossScreen =
