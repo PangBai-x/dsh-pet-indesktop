@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
 #include <QEvent>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -13,6 +15,8 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
+#include <QRandomGenerator>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
@@ -20,12 +24,15 @@
 #include <QSizeGrip>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <cmath>
 
 namespace pet {
 
 namespace {
 constexpr int kPanelWidth = 440;
 constexpr int kHeaderDragHeight = 46;
+constexpr double kIconBox = 48.0;
+constexpr double kPi = 3.14159265358979323846;
 
 /// 按文本估算高度并夹在 [minH, maxH] 之间（一行结果不撑出满高卡片）。
 void setViewText(QPlainTextEdit *view, const QString &text, int maxH) {
@@ -41,7 +48,132 @@ void setViewText(QPlainTextEdit *view, const QString &text, int maxH) {
     const int h = lines * fm.lineSpacing() + 14;
     view->setFixedHeight(qBound(34, h, maxH));
 }
+
+QPixmap loadBrandIcon(const QString &assetsDir, const QString &name) {
+    QStringList roots;
+    if (!assetsDir.trimmed().isEmpty())
+        roots << assetsDir;
+    roots << QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("assets"));
+    for (const QString &root : roots) {
+        const QString path = QDir(root).filePath(QStringLiteral("chat/") + name);
+        QPixmap icon(path);
+        if (!icon.isNull())
+            return icon;
+    }
+    return QPixmap();
+}
 }  // namespace
+
+/// 品牌图标浮动 + 喷泡泡（移植自旧版 `result_panel.py` 的 `_LoadingFish`）。
+/// 每轮只抽一次图标（鲸蛙 10% 彩蛋、其余 DS logo），整轮保持不变；素材全缺席
+/// 回退三点跳动，绝不让加载动画自己成为故障点。 owning panel 的 hideEvent 负责停表。
+class LoadingFish : public QWidget {
+public:
+    explicit LoadingFish(QWidget *parent = nullptr) : QWidget(parent) {
+        setObjectName(QStringLiteral("translateLoadingFish"));
+        setFixedHeight(64);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_timer.setInterval(50);  // 20fps，顺滑且省电
+        connect(&m_timer, &QTimer::timeout, this, [this]() {
+            m_phase += 0.13;
+            update();
+        });
+    }
+
+    void start(int roundKey, const QString &assetsDir) {
+        if (!m_hasRound || roundKey != m_roundKey) {
+            m_roundKey = roundKey;
+            m_hasRound = true;
+            m_phase = 0.0;
+            const QPixmap whale = loadBrandIcon(assetsDir, QStringLiteral("ds_whale.png"));
+            const QPixmap jingwa = loadBrandIcon(assetsDir, QStringLiteral("jingwa.png"));
+            const bool whaleOk = !whale.isNull();
+            const bool jingwaOk = !jingwa.isNull();
+            if (whaleOk && jingwaOk)
+                m_icon = (QRandomGenerator::global()->generateDouble() < 0.1) ? jingwa : whale;
+            else
+                m_icon = whaleOk ? whale : jingwa;
+        }
+        setVisible(true);
+        if (!m_timer.isActive())
+            m_timer.start();
+    }
+
+    bool stop(int roundKey) {
+        if (!m_hasRound || roundKey != m_roundKey)
+            return false;
+        m_hasRound = false;
+        m_icon = QPixmap();
+        m_timer.stop();
+        setVisible(false);
+        return true;
+    }
+
+    bool isLoading() const { return m_hasRound; }
+    int roundKey() const { return m_roundKey; }
+
+protected:
+    void hideEvent(QHideEvent *event) override {
+        // 只停表、留着轮次身份：被收起不是换了件事，终态/endLoading 才收口。
+        m_timer.stop();
+        QWidget::hideEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *event) override {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        const double cx = width() / 2.0;
+        const double cy = height() / 2.0 + 10.0;
+        const double phase = m_phase;
+
+        if (m_icon.isNull()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(QStringLiteral("#1677e8")));
+            for (int i = 0; i < 3; ++i) {
+                const double lift = qMax(0.0, std::sin(phase * 2.2 - i * 0.9)) * 8.0;
+                painter.drawEllipse(QPointF(cx + (i - 1) * 22, cy - 6 - lift), 5, 5);
+            }
+            return;
+        }
+
+        // 泡泡：从图标头顶往上升、越来越淡（新生实心 accent 蓝，避免小尺寸被抗锯齿糊掉）
+        for (int i = 0; i < 3; ++i) {
+            const double t = std::fmod(phase * 0.5 + i / 3.0, 1.0);
+            const double bx = cx - 6 + std::sin(t * kPi * 2 + i) * 4;
+            const double by = cy - 24 - t * 30;
+            const double r = 2.2 + t * 1.8;
+            if (t < 0.2) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(QStringLiteral("#1677e8")));
+            } else {
+                const int alpha = static_cast<int>(220 * (1.0 - t * 0.75));
+                painter.setPen(QPen(QColor(22, 119, 232, alpha), 1.4));
+                painter.setBrush(Qt::NoBrush);
+            }
+            painter.drawEllipse(QPointF(bx, by), r, r);
+        }
+
+        const double bob = std::sin(phase) * 2.4;
+        const double tilt = std::sin(phase * 0.7) * 0.06;
+        const double scale = qMin(kIconBox / m_icon.width(), kIconBox / m_icon.height());
+        const QRectF box(-m_icon.width() * scale / 2.0, -m_icon.height() * scale / 2.0,
+                         m_icon.width() * scale, m_icon.height() * scale);
+        painter.save();
+        painter.translate(cx, cy + bob);
+        painter.rotate(tilt * 180.0 / kPi);
+        painter.drawPixmap(box, m_icon, QRectF(m_icon.rect()));
+        painter.restore();
+    }
+
+private:
+    QTimer m_timer;
+    QPixmap m_icon;
+    double m_phase = 0.0;
+    int m_roundKey = 0;
+    bool m_hasRound = false;
+};
 
 void TranslatePanel::keyPressEvent(QKeyEvent *event) {
     // 旧版 result_panel.py：Esc 关闭翻译浮层。
@@ -53,8 +185,9 @@ void TranslatePanel::keyPressEvent(QKeyEvent *event) {
     QFrame::keyPressEvent(event);
 }
 
-TranslatePanel::TranslatePanel(const uitheme::Theme &theme, QWidget *parent)
-    : QFrame(parent) {
+TranslatePanel::TranslatePanel(const uitheme::Theme &theme, const QString &assetsDir,
+                               QWidget *parent)
+    : QFrame(parent), m_assetsDir(assetsDir) {
     setObjectName(QStringLiteral("translatePanel"));
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
@@ -126,6 +259,11 @@ TranslatePanel::TranslatePanel(const uitheme::Theme &theme, QWidget *parent)
     m_primaryView->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     m_primaryView->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     layout->addWidget(m_primaryView);
+
+    // 过程态加载动画（品牌图标浮动喷泡泡；素材缺席回退三点跳动）
+    m_loading = new LoadingFish(this);
+    m_loading->setVisible(false);
+    layout->addWidget(m_loading);
 
     m_divider = new QFrame(this);
     m_divider->setObjectName(QStringLiteral("translateDivider"));
@@ -209,6 +347,7 @@ void TranslatePanel::fitPanel() {
 }
 
 void TranslatePanel::showOcrResult(const QString &text, const QString &status) {
+    m_loading->stop(m_roundKey);
     m_title->setText(QStringLiteral("截图提取文字"));
     const bool hasText = !text.trimmed().isEmpty();
     m_primaryLabel->setVisible(false);
@@ -230,10 +369,9 @@ void TranslatePanel::showOcrResult(const QString &text, const QString &status) {
     fitPanel();
 }
 
-void TranslatePanel::showLoading(const QString &primary) {
+void TranslatePanel::startLoading(int roundKey) {
+    m_roundKey = roundKey;
     m_title->setText(QStringLiteral("截图翻译"));
-    m_primaryLabel->setVisible(!primary.trimmed().isEmpty());
-    setViewText(m_primaryView, primary, 150);
     m_copyPrimary->setVisible(false);
     m_divider->setVisible(false);
     m_secondaryLabel->setVisible(false);
@@ -244,15 +382,57 @@ void TranslatePanel::showLoading(const QString &primary) {
     m_askMore->setVisible(false);
     resetLanguageToAuto();
     m_status->setText(QStringLiteral("正在翻译…"));
-    m_status->setVisible(true);
+    // 旧版实机反馈：加载态动画即可，摆「正在识别…」文字像卡死说明。
+    m_status->setVisible(false);
+    m_loading->start(m_roundKey, m_assetsDir);
+    fitPanel();
+}
+
+void TranslatePanel::showOcrLoading(int roundKey) {
+    m_roundKey = roundKey;
+    m_title->setText(QStringLiteral("截图提取文字"));
+    m_primaryLabel->setVisible(false);
+    m_primaryView->setPlainText(QString());
+    m_primaryView->setVisible(false);
+    m_copyPrimary->setVisible(false);
+    m_divider->setVisible(false);
+    m_secondaryLabel->setVisible(false);
+    m_secondaryView->setVisible(false);
+    m_secondaryView->setPlainText(QString());
+    m_copySecondary->setVisible(false);
+    m_languageRow->setVisible(false);
+    m_askMore->setVisible(false);
+    m_status->setText(QString());
+    m_status->setVisible(false);
+    m_loading->start(m_roundKey, m_assetsDir);
+    fitPanel();
+}
+
+void TranslatePanel::endLoading(int roundKey) {
+    if (m_loading->stop(roundKey))
+        fitPanel();
+}
+
+bool TranslatePanel::isLoading() const {
+    return m_loading != nullptr && m_loading->isLoading();
+}
+
+void TranslatePanel::showLoading(const QString &primary) {
+    startLoading(m_roundKey);
+    const bool hasPrimary = !primary.trimmed().isEmpty();
+    m_primaryLabel->setVisible(hasPrimary);
+    m_primaryView->setVisible(hasPrimary);
+    setViewText(m_primaryView, primary, 150);
     fitPanel();
 }
 
 void TranslatePanel::showResult(const QString &primary, const QString &secondary,
                                 const QString &status, bool languageSelector) {
+    m_loading->stop(m_roundKey);
     m_title->setText(QStringLiteral("截图翻译"));
     const bool hasPrimary = !primary.trimmed().isEmpty();
     m_primaryLabel->setVisible(hasPrimary);
+    m_primaryView->setVisible(hasPrimary);
     setViewText(m_primaryView, primary, 150);
     m_copyNormalText = QStringLiteral("复制原文");
     m_copyPrimary->setText(m_copyNormalText);
@@ -276,9 +456,11 @@ void TranslatePanel::showResult(const QString &primary, const QString &secondary
 
 void TranslatePanel::showStatus(const QString &primary, const QString &status,
                                 bool languageSelector) {
+    m_loading->stop(m_roundKey);
     m_title->setText(QStringLiteral("截图翻译"));
     const bool hasPrimary = !primary.trimmed().isEmpty();
     m_primaryLabel->setVisible(hasPrimary);
+    m_primaryView->setVisible(hasPrimary);
     setViewText(m_primaryView, primary, 150);
     m_copyNormalText = QStringLiteral("复制");
     m_copyPrimary->setText(m_copyNormalText);

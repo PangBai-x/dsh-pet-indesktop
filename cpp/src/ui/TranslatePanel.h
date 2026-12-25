@@ -9,15 +9,20 @@
 #include "ui/UiTheme.h"
 
 class QComboBox;
+class QHideEvent;
 class QKeyEvent;
 class QLabel;
 class QMouseEvent;
 class QPlainTextEdit;
 class QPushButton;
 class QResizeEvent;
+class QShowEvent;
 class QSizeGrip;
+class QWidget;
 
 namespace pet {
+
+class LoadingFish;
 
 /// 截图结果浮层（M4-T20 翻译，M4-T78 起统一承载旧版 `result_panel.py`
 /// 的「截图提取文字」）：无边框圆角卡片浮窗——标题 + 状态行 + 复制按钮 / 关闭；
@@ -26,12 +31,24 @@ namespace pet {
 /// 位置：`showBelow(anchorGlobal)` 摆到选区正下方（贴屏幕边时夹回可用区域）；
 /// 头部可拖动、右下角 `QSizeGrip` 可缩放，用户拉过的尺寸在本实例内记住；
 /// 不抢焦点、`WA_ShowWithoutActivating`，显示期间全局 Esc 可关闭（旧版同口径）。
+///
+/// 过程态：`startLoading(roundKey)` / `showOcrLoading(roundKey)` 展示品牌图标
+/// 浮动喷泡泡动画（M4-T79，对齐旧版 `_LoadingFish`）；一轮操作一个 roundKey，
+/// 同轮过程更新不重抽图标，终态或 `endLoading(roundKey)` 收口停表。
 class TranslatePanel : public QFrame {
     Q_OBJECT
 
 public:
-    explicit TranslatePanel(const uitheme::Theme &theme, QWidget *parent = nullptr);
+    explicit TranslatePanel(const uitheme::Theme &theme, const QString &assetsDir = QString(),
+                            QWidget *parent = nullptr);
 
+    /// 过程态：品牌图标浮动 + 喷泡泡动画（素材缺席回退三点跳动）；隐藏复制/语言/状态行。
+    void startLoading(int roundKey);
+    /// OCR 过程态：标题「截图提取文字」+ 加载动画，等本地识别完成后切 showOcrResult。
+    void showOcrLoading(int roundKey);
+    /// 失败/取消时显式收口自己那一轮的加载动画（键不合不动别人的轮）。
+    void endLoading(int roundKey);
+    bool isLoading() const;
     /// OCR 终态：标题「截图提取文字」+ 识别正文 + 状态行 + 「复制全文」/「继续提问…」。
     void showOcrResult(const QString &text, const QString &status);
 
@@ -88,6 +105,9 @@ private:
     QComboBox *m_language = nullptr;
     QPushButton *m_askMore = nullptr;
     QSizeGrip *m_grip = nullptr;
+    LoadingFish *m_loading = nullptr;
+    QString m_assetsDir;
+    int m_roundKey = 0;
     QSize m_userSize;       ///< 用户用 grip 拉过的尺寸（进程内记忆，不碰配置）
     QString m_copyNormalText;  ///< 「复制」按钮的常态文案（「复制」/「复制原文」/「复制全文」）
     bool m_applyingSize = false;

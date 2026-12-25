@@ -3479,8 +3479,12 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
         m_overlayCrop = crop;
         m_overlayAnchor = globalSelection;
         m_overlayOcrPending = true;
+        ++m_screenResultRound;
+        showOcrLoading();
         if (!m_ocr->recognizeAsync(crop)) {
             m_overlayOcrPending = false;
+            if (m_ocrPanel != nullptr)
+                m_ocrPanel->endLoading(m_screenResultRound);
             showBubbleFor(QStringLiteral("本地 OCR 启动失败"), 4000);
         }
         break;
@@ -3495,8 +3499,16 @@ void AppController::onSelectionAction(SelectionOverlay::Action action,
         if (m_translate != nullptr)
             m_translate->cancel();
         m_translateOcrPending = true;
+        ++m_screenResultRound;
+        if (m_translatePanel == nullptr) {
+            ensureTranslatePanel();
+        }
+        // M4-T79：先过程态加载动画（与后续「正在翻译」同轮，不重抽图标）。
+        m_translatePanel->startLoading(m_screenResultRound);
+        m_translatePanel->showBelow(globalSelection);
         if (!m_ocr->recognizeAsync(crop)) {
             m_translateOcrPending = false;
+            m_translatePanel->endLoading(m_screenResultRound);
             showBubbleFor(QStringLiteral("本地 OCR 启动失败"), 4000);
         }
         break;
@@ -3518,15 +3530,20 @@ bool AppController::translationConfigured() const {
     return false;
 }
 
-void AppController::startTranslateFromSource(const QString &source) {
+TranslatePanel *AppController::ensureTranslatePanel() {
     if (m_translatePanel == nullptr) {
-        m_translatePanel = new TranslatePanel(currentTheme());
+        m_translatePanel = new TranslatePanel(currentTheme(), m_paths.assetsDir);
         connect(m_translatePanel, &TranslatePanel::languageChanged, this,
                 &AppController::retranslate);
         connect(m_translatePanel, &TranslatePanel::askRequested, this, [this]() {
             openScreenAsk(m_translateCrop, m_translateSource, m_translateAnchor);
         });
     }
+    return m_translatePanel;
+}
+
+void AppController::startTranslateFromSource(const QString &source) {
+    ensureTranslatePanel();
     if (m_translate != nullptr)
         m_translate->cancel();  // 新一次翻译覆盖在飞的那一次
     m_translateSource = source;
@@ -3584,12 +3601,9 @@ void AppController::retranslate(const QString &target) {
     m_translate->translate(source, m_config.config().translationProviders, target);
 }
 
-void AppController::showOcrResultDialog(const QString &text) {
-    // M4-T78：对齐旧版 `result_panel.py`——非模态、可拖动可缩放、摆在选区下方的
-    // 结果浮层（不再是居中模态 QDialog）。复用 `TranslatePanel` 的浮层骨架，
-    // 切到 OCR 展示态：复制全文不关窗 + 继续提问带本卡快照的图与选区。
+TranslatePanel *AppController::ensureOcrPanel() {
     if (m_ocrPanel == nullptr) {
-        m_ocrPanel = new TranslatePanel(currentTheme());
+        m_ocrPanel = new TranslatePanel(currentTheme(), m_paths.assetsDir);
         connect(m_ocrPanel, &TranslatePanel::askRequested, this, [this]() {
             if (m_ocrPanel == nullptr)
                 return;
@@ -3598,12 +3612,27 @@ void AppController::showOcrResultDialog(const QString &text) {
             openScreenAsk(m_overlayCrop, current, m_overlayAnchor);
         });
     }
+    return m_ocrPanel;
+}
+
+void AppController::showOcrLoading() {
+    // M4-T79：点下「提取文字」即弹加载动画占位卡（旧版 result_panel.py 同口径）。
+    TranslatePanel *panel = ensureOcrPanel();
+    panel->showOcrLoading(m_screenResultRound);
+    panel->showBelow(m_overlayAnchor);
+}
+
+void AppController::showOcrResultDialog(const QString &text) {
+    // M4-T78：对齐旧版 `result_panel.py`——非模态、可拖动可缩放、摆在选区下方的
+    // 结果浮层（不再是居中模态 QDialog）。复用 `TranslatePanel` 的浮层骨架，
+    // 切到 OCR 展示态：复制全文不关窗 + 继续提问带本卡快照的图与选区。
+    TranslatePanel *panel = ensureOcrPanel();
     const QString trimmed = text.trimmed();
     const QString status = trimmed.isEmpty()
                                ? QStringLiteral("没有识别到文字")
                                : QStringLiteral("本地识别 · %1 字").arg(trimmed.size());
-    m_ocrPanel->showOcrResult(trimmed, status);
-    m_ocrPanel->showBelow(m_overlayAnchor);
+    panel->showOcrResult(trimmed, status);
+    panel->showBelow(m_overlayAnchor);
 }
 
 void AppController::startVisionPipeline(const QString &kind, const QImage &screen,
@@ -3673,6 +3702,8 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
                               .arg(pet::ocr::truncateForBubble(result.error, 60)),
                           5000);
             qWarning().noquote() << "框选翻译：本地 OCR 失败：" << result.error;
+            if (m_translatePanel != nullptr)
+                m_translatePanel->endLoading(m_screenResultRound);
             return;
         }
         startTranslateFromSource(result.text.trimmed());
@@ -3686,6 +3717,8 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
                               .arg(pet::ocr::truncateForBubble(result.error, 60)),
                           5000);
             qWarning().noquote() << "框选提取文字：本地 OCR 失败：" << result.error;
+            if (m_ocrPanel != nullptr)
+                m_ocrPanel->endLoading(m_screenResultRound);
             return;
         }
         showOcrResultDialog(result.text);

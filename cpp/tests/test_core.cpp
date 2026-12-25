@@ -1302,7 +1302,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.66"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.67"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -2901,6 +2901,33 @@ void TestCore::translatePanelShowsResult() {
     panel.showStatus(QStringLiteral("你好，世界"), pet::translate::unavailableReason());
     QCOMPARE(panel.statusText(), pet::translate::unavailableReason());
     QVERIFY(panel.secondaryText().isEmpty());
+
+    // M4-T79：过程态加载动画占位卡（品牌图标浮动喷泡泡 / 素材缺席三点回退），
+    // 同轮过程更新不重抽、只有本轮能收口、终态自动收口停表。
+    panel.startLoading(7);
+    auto *fish = panel.findChild<QWidget *>(QStringLiteral("translateLoadingFish"));
+    QVERIFY(fish != nullptr);
+    QVERIFY(!fish->isHidden());
+    QVERIFY(panel.isLoading());
+    QVERIFY(panel.findChild<QPushButton *>(QStringLiteral("translateCopy"))->isHidden());
+    panel.startLoading(7);
+    QVERIFY(panel.isLoading());
+    panel.endLoading(8);  // 别人的轮收不得
+    QVERIFY(panel.isLoading());
+    panel.endLoading(7);
+    QVERIFY(!panel.isLoading());
+    QVERIFY(fish->isHidden());
+    // 带真实素材目录跑一轮 OCR 加载动画（paintEvent 图标/泡泡路径 + QTimer 空转检查）
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::TranslatePanel loadingPanel(theme, assets);
+    loadingPanel.showOcrLoading(11);
+    QVERIFY(loadingPanel.isLoading());
+    loadingPanel.showBelow(QRect(100, 100, 200, 80));
+    QTest::qWait(120);
+    QVERIFY(loadingPanel.isLoading());
+    loadingPanel.showOcrResult(QStringLiteral("就绪"), QStringLiteral("本地识别 · 2 字"));
+    QVERIFY(!loadingPanel.isLoading());
+    QVERIFY(loadingPanel.findChild<QWidget *>(QStringLiteral("translateLoadingFish"))->isHidden());
 
     // M4-T78：OCR 态复用同一非模态浮层——可缩放、摆在选区下方、复制全文不关窗、
     // 不抢焦点时全局 Esc 也能关（对齐旧版 result_panel.py）。

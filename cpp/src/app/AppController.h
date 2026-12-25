@@ -162,7 +162,11 @@ private:
     // 冻结帧 → 框选覆盖层 → 动作条（提取文字/问问肥鱼/复制图像/取消）。
     void startScreenshotSelection();
     void onSelectionAction(SelectionOverlay::Action action, const QRect &selection);
+    TranslatePanel *ensureOcrPanel();
+    TranslatePanel *ensureTranslatePanel();
     void showOcrResultDialog(const QString &text);
+    /// M4-T79：框选「提取文字」点下即弹出加载动画占位卡（等本地 OCR 完成/失败收口）。
+    void showOcrLoading();
     // 截图翻译（M4-T20，旧版「翻译」动作）：框选 → OCR 原文 → 官方翻译 API（按
     // 供应商顺序降级）→ 结果面板（原文/译文/语言行重翻）；未配服务显式提示。
     bool translationConfigured() const;
@@ -371,6 +375,7 @@ private:
     QRect m_overlayAnchor;    ///< 提取文字卡片的选区全局矩形
     QImage m_overlayCrop;     ///< 提取文字卡片绑定的选区图
     QPointer<TranslatePanel> m_ocrPanel;  ///< 非模态「截图提取文字」浮层（M4-T78）
+    int m_screenResultRound = 0;  ///< 截图结果浮层轮次身份（M4-T79：加载动画每轮抽一次图标）
 };
 
 }  // namespace pet
