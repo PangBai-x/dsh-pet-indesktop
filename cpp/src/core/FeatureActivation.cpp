@@ -122,62 +122,70 @@ Normalized normalizeEnabled(const QJsonValue &raw)
 
 QStringList resolveDependencies(const QStringList &enabled)
 {
-    QSet<QString> result;
+    // M4-T95：对齐旧版 features.py::resolve_dependencies —— requested 原样（归一化已知
+    // id、保序去重），satisfied = requested ∪ pinned；任一硬依赖不在 satisfied 的模块
+    // 进 blocked 不计入 active。**不替用户启用前置**（启用 A 依赖 B ≠ 自动启用 B）。
+    QSet<QString> requestedSet;
+    QStringList requested;
+    for (const QString &raw : enabled) {
+        const QString id = raw.trimmed();
+        if (id.isEmpty() || !idSet().contains(id) || requestedSet.contains(id))
+            continue;
+        requestedSet.insert(id);
+        requested.append(id);
+    }
+    QSet<QString> satisfied = requestedSet;
     for (const FeatureSpec &spec : features()) {
         if (spec.pinned)
-            result.insert(spec.id);
+            satisfied.insert(spec.id);
     }
-    for (const QString &id : enabled)
-        result.insert(id);
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        const QStringList snapshot = result.values();
-        for (const QString &id : snapshot) {
-            for (const FeatureSpec &spec : features()) {
-                if (spec.id != id)
-                    continue;
-                for (const QString &req : spec.hardRequires) {
-                    if (!result.contains(req)) {
-                        result.insert(req);
-                        changed = true;
-                    }
+    QStringList active;
+    for (const QString &id : requested) {
+        for (const FeatureSpec &spec : features()) {
+            if (spec.id != id)
+                continue;
+            bool blocked = false;
+            for (const QString &req : spec.hardRequires) {
+                if (!satisfied.contains(req)) {
+                    blocked = true;
+                    break;
                 }
             }
+            if (!blocked)
+                active.append(id);
+            break;
         }
     }
-    QStringList out = result.values();
-    out.sort();
-    return out;
+    return active;
 }
 
 QStringList decideAndFreeze(const QString &dataDir, const QJsonValue &raw)
 {
     if (raw.isNull() || raw.isUndefined()) {
         const QStringList initial = isUpgradeInstall(dataDir) ? baseline() : QStringList();
-        g_snapshot = resolveDependencies(initial);
+        g_snapshot = initial;  // 快照 = 初始启用集原样（不补 pinned / 不补前置）
         g_frozen = true;
         return g_snapshot;
     }
     if (!raw.isObject()) {
-        g_snapshot = resolveDependencies(baseline());  // 损坏：保守全基线
+        g_snapshot = baseline();  // 损坏：保守全基线
         g_frozen = true;
         return g_snapshot;
     }
     const QJsonObject obj = raw.toObject();
     if (obj.value(QStringLiteral("version")).toInt(-1) != g_version
         || !obj.value(QStringLiteral("enabled")).isArray()) {
-        g_snapshot = resolveDependencies(baseline());
+        g_snapshot = baseline();
         g_frozen = true;
         return g_snapshot;
     }
     const Normalized norm = normalizeEnabled(obj.value(QStringLiteral("enabled")));
     if (!norm.valid) {
-        g_snapshot = resolveDependencies(baseline());
+        g_snapshot = baseline();
         g_frozen = true;
         return g_snapshot;
     }
-    g_snapshot = resolveDependencies(norm.enabled);
+    g_snapshot = norm.enabled;  // 用户选择原样（未知 id 不进快照，pinned/前置不代写）
     g_frozen = true;
     return g_snapshot;
 }
@@ -189,8 +197,12 @@ bool isActive(const QString &featureId)
     if (!g_frozen)
         return true;
     for (const FeatureSpec &spec : features()) {
-        if (spec.id == featureId)
-            return spec.pinned || g_snapshot.contains(featureId);
+        if (spec.id == featureId) {
+            if (spec.pinned)
+                return true;
+            // 旧版 feature_activation.is_active：feature_id ∈ resolve_dependencies(snapshot).active
+            return resolveDependencies(g_snapshot).contains(featureId);
+        }
     }
     return true;
 }
@@ -237,7 +249,8 @@ QJsonObject makeActivationBlock(const QStringList &enabled)
     const Normalized norm = normalizeEnabled(QJsonArray::fromStringList(enabled));
     QJsonObject out;
     out.insert(QStringLiteral("version"), g_version);
-    out.insert(QStringLiteral("enabled"), QJsonArray::fromStringList(resolveDependencies(norm.enabled)));
+    // M4-T95：只写归一化后的用户选择原样（旧版 write_enabled）；不代写 pinned / 前置依赖。
+    out.insert(QStringLiteral("enabled"), QJsonArray::fromStringList(norm.enabled));
     return out;
 }
 

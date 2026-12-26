@@ -4,8 +4,11 @@
 /// - 清单：13 个模块（8 个 pinned 恒激活，5 个可停用），硬依赖 requires；
 /// - 配置块 `feature_activation: {"version": 1, "enabled": [...]}`：
 ///   新装默认纯核心（空集）、升级继承 MIGRATION_BASELINE、损坏保留原数据并按全基线运行；
+///   快照保存**归一化后的用户选择原样**（M4-T95：不加 pinned、不替用户补齐前置）；
 /// - 进程级快照 `decide_and_freeze` 一次，之后 `isActive` 只读快照（重启生效），
-///   未冻结时（测试/工具）恒 true；pinned 与不在清单中的 id 恒 true。
+///   未冻结时（测试/工具）恒 true；pinned 与不在清单中的 id 恒 true；
+///   可停用模块 = 快照里有 ∧ 硬依赖全满足（旧版 `features.py::resolve_dependencies`
+///   的 `active` 口径：缺前置进 blocked 不可用，**启用 A 不等于替用户启用 B**）。
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
@@ -36,12 +39,17 @@ struct Normalized {
     QStringList unknown;
 };
 Normalized normalizeEnabled(const QJsonValue &raw);
-/// 解依赖闭包：补齐 pinned 与 requires 中缺失的前置模块。
+/// 按硬依赖解算「可运行集合」（旧版 `features.py::resolve_dependencies` 的 `active`）：
+/// requested = 归一化已知 id（保序去重）；satisfied = requested ∪ pinned；
+/// 任一硬依赖不在 satisfied 里的模块进 blocked 不计入 active——**不替用户启用前置**
+/// （启用 A 依赖 B ≠ 自动启用 B；A 仍不可用，直到用户自己也勾了 B）。
 QStringList resolveDependencies(const QStringList &enabled);
 
 /// 启动早期判定并冻结本次运行快照（不主动写盘，随下一次自然配置保存落盘）。
+/// 快照 = 用户启用集原样（新装空集 / 升级 baseline / 损坏保守 baseline）。
 QStringList decideAndFreeze(const QString &dataDir, const QJsonValue &raw);
-/// 本次运行该模块是否可用（快照 ∧ 硬依赖；快照未冻结恒 true）。
+/// 本次运行该模块是否可用：清单外 id 恒 true；未冻结恒 true；pinned 恒 true；
+/// 其余 = `resolveDependencies(snapshot).contains(id)`（快照 ∧ 硬依赖满足）。
 bool isActive(const QString &featureId);
 
 /// 运行期门控汇总（M4-T38）：模块停用后运行时零活动（旧版「未激活零活动」口径）。
@@ -58,7 +66,8 @@ RuntimeGates runtimeGates();
 QMap<QString, QString> filterHotkeyBindings(const QMap<QString, QString> &bindings);
 /// live 轮询双闸：live 模块激活 ∧ DSH 启用（旧版 `_live_relay_wanted`）。
 bool liveRelayWanted(bool dshEnabled);
-/// 生成写入配置的 `feature_activation` 块（校验后整值提交）。
+/// 生成写入配置的 `feature_activation` 块（校验后整值提交）：只存归一化后的用户选择
+/// （未知 id 丢弃、去重；pinned 与前置不代写，与旧版 `write_enabled` 同口径）。
 QJsonObject makeActivationBlock(const QStringList &enabled);
 
 }  // namespace pet::featureactivation

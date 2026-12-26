@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 354 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 355 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -367,6 +367,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T92——对话窗发图回显缩略图 + 点击放大查看（4.4.180） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.180 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T93——旧版数据目录已装角色 / 角色包发现（4.4.181） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.181 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T94——提醒队列 / 气泡副标题 / 托盘交互修复（4.4.182） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.182 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T95——功能模块激活依赖语义对齐（4.4.183） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.183 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2875,6 +2876,11 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **提醒定时器/优先级/「知道了」**：`model_access` / `llm_error` 优先级 2 → 1（旧版 `_MODEL_ACCESS_PRIORITY = 1`）；去掉两处 `m_alertDismissTimer.start(15000)` 手动共用定时器，改按提醒 id `QTimer::singleShot` 精确 `resolveAlert(alertId)`（排队中告警不再关掉在屏审批气泡）；`model_access` 记 `m_modelAccessFirstMs` 按旧版「基础 15s、同一 session 首次触发起 30s 硬上限」算 delay（`max(200ms, min(15s, 剩余))`）；`ModelAccessTracker::dismissAlert(key)` 在点「知道了」时摘掉该会话告警轮次（连续计数保留）；`resolveAlert` 在队列清空时把仍 hold 在屏的提醒气泡 `dismiss()`（此前「知道了」后常驻气泡会停在屏上）。
 - **恢复显示补投 + 托盘点击**：`spawnPet()` / `toggleWindow()` 显示分支 / `suspendChanged(false)` 电源恢复后调用 `pumpAlerts()`（隐藏/挂起期间到达的审批/提问恢复显示时自动补投）；托盘 `activated` 只在 `DoubleClick` 时 `toggleWindow()`（旧版口径，左键单击不再切换显隐）。
 - **验证**：`test_core` 134 passed（新增 `bubbleSubtitleQuietHideAndModelAlertDismiss`：副标题占位/单独更新/清空回落/配图清空；`hideQuietly` 不发 hidden、`dismiss` 发；AlertQueue 审批 0 在前、file_interpret 1 排队、resolve 后轮转、同 id 就地替换保留 subtitle/buttons；`ModelAccessTracker::dismissAlert` 摘轮次且 streak 保留；PetWindow 透传副标题 + 抑制静默不触发 bubbleHidden）。十二套 281 passed / 0 failed / 4 skipped（134/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS（顺带同步 `cpp/build/deploy/assets` 里过期的 `events/` 与 `text_clips.json`/`manifest.json` 副本，此前 deploy 素材副本停在 12-25 21:41 缺 `events/balance`）。未打包。**已知限制**：`FileInterpretPrompt` 类保留未删（既有控件单测仍测它）；托盘单击不切换行为未自动化（托盘 activated 需真机事件）。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T95——功能模块激活依赖语义对齐（4.4.183）**。承接第四轮差距审计 A3：C++ `FeatureActivation::resolveDependencies` 此前把缺失的硬依赖 `insert` 进启用集，`makeActivationBlock` 又把补齐后的集合写盘——用户在功能页取消勾选「看看屏幕」而「主动识屏」还勾着时，`vision` 会被依赖闭包强制加回启用集并落盘（前置模块根本关不掉），且 pinned 模块也被代写进 `enabled`。旧版 `pet/features.py:689` 的规则是「硬依赖没在启用集 → 本模块进 `blocked`；**启用 A 不等于替用户启用 B——激活集合是用户的选择**」，`pet/feature_activation.py::write_enabled` 只存用户勾选原样。
+- **解算与冻结**：`resolveDependencies(enabled)` 改为旧版 `active` 口径——requested = 归一化已知 id（保序去重），satisfied = requested ∪ pinned，任一硬依赖不在 satisfied 的模块进 blocked 不计入 active（不自动补前置）；`decideAndFreeze` 快照 = 归一化后的用户选择原样（新装空集 / 升级 baseline / 损坏保守 baseline），不再补 pinned 或前置；`isActive` = 清单外恒 true、未冻结恒 true、pinned 恒 true，其余 = `resolveDependencies(snapshot).contains(id)`（快照 ∧ 硬依赖满足）。
+- **落盘**：`makeActivationBlock` 只写归一化后的用户选择（未知 id 丢弃、去重；pinned 与前置不代写，旧版 `write_enabled` 同口径）。
+- **验证**：`test_core` 134 passed（更新 `featureActivationAndNetworkInfo`：只开 proactive 缺 vision → resolve 空、isActive 两者皆 false；只开 proactive 保存不把 vision 代写回启用集（SettingsDialog accept 捕获 settingsApplied 验证）；makeActivationBlock 不再写 chat；RuntimeGates 缺前置 blocked、用户勾了前置才可用）。十二套 281 passed / 0 failed / 4 skipped。自检 124 PASS。未打包。**已知限制**：功能页「看看屏幕未勾时主动识屏勾选框禁用 + 依赖提示小字」的 UI 联动留给 M4-T100（功能页卡片信息对齐）；既有配置若曾被旧版 C++ 代写过前置 id，本次不做清理（`normalizeEnabled` 保留已知 id，下次用户在功能页保存即回归用户选择）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

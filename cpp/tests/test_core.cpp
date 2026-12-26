@@ -2188,7 +2188,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.82"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.83"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -7867,33 +7867,43 @@ void TestCore::featureActivationAndNetworkInfo() {
     QVERIFY(!featureactivation::normalizeEnabled(QJsonValue(QStringLiteral("x"))).valid);
     QVERIFY(!featureactivation::normalizeEnabled(QJsonArray{QJsonValue(3)}).valid);
 
-    // 2) 依赖闭包：pinned 恒在；proactive 自动补 chat + vision。
-    const QStringList closed = featureactivation::resolveDependencies(
+    // 2) 依赖解算（M4-T95，旧版 features.py::resolve_dependencies 口径）：
+    //    缺硬依赖 → 进 blocked 不计入 active；不替用户启用前置。
+    const QStringList blockedOnly = featureactivation::resolveDependencies(
         QStringList{QStringLiteral("proactive")});
-    QVERIFY(closed.contains(QStringLiteral("proactive")));
-    QVERIFY(closed.contains(QStringLiteral("vision")));
-    QVERIFY(closed.contains(QStringLiteral("chat")));
-    QVERIFY(closed.contains(QStringLiteral("weather")));  // pinned
+    QVERIFY2(blockedOnly.isEmpty(), "proactive 缺 vision → blocked；不自动补前置");
+    const QStringList satisfied = featureactivation::resolveDependencies(
+        QStringList{QStringLiteral("proactive"), QStringLiteral("vision")});
+    QVERIFY(satisfied.contains(QStringLiteral("proactive")));
+    QVERIFY(satisfied.contains(QStringLiteral("vision")));
+    QVERIFY(!satisfied.contains(QStringLiteral("chat")));  // pinned 不代写进 active 集
 
     // 3) 判定与冻结：新装纯核心 / 升级基线 / 损坏保守基线 / 显式空集不回落。
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QStringList fresh =
         featureactivation::decideAndFreeze(dir.path(), QJsonValue());
-    // 新装：纯核心——闭包只含 pinned 恒激活模块，可停用模块全部缺席。
-    QVERIFY(fresh.contains(QStringLiteral("weather")));
-    QVERIFY(fresh.contains(QStringLiteral("chat")));
-    QVERIFY(!fresh.contains(QStringLiteral("vision")));
-    QVERIFY(!fresh.contains(QStringLiteral("agent_link")));
+    // 新装：纯核心——快照 = 用户选择空集原样（不补 pinned）。
+    QVERIFY(fresh.isEmpty());
     QVERIFY(featureactivation::isActive(QStringLiteral("weather")));  // pinned 恒激活
+    QVERIFY(featureactivation::isActive(QStringLiteral("chat")));     // pinned 恒激活
     QVERIFY(!featureactivation::isActive(QStringLiteral("vision")));
+    QVERIFY(!featureactivation::isActive(QStringLiteral("agent_link")));
     QVERIFY(featureactivation::isActive(QStringLiteral("quit")));  // 清单外恒 true
 
     featureactivation::decideAndFreeze(dir.path(), QJsonObject{
         {QStringLiteral("version"), 1},
         {QStringLiteral("enabled"), QJsonArray{QStringLiteral("proactive")}}});
-    QVERIFY(featureactivation::isActive(QStringLiteral("vision")));  // requires 补齐
+    QVERIFY(!featureactivation::isActive(QStringLiteral("vision")));     // 不替用户补前置
+    QVERIFY(!featureactivation::isActive(QStringLiteral("proactive")));  // 缺 vision → blocked 不可用
     QVERIFY(!featureactivation::isActive(QStringLiteral("live")));
+    QVERIFY(featureactivation::isActive(QStringLiteral("chat")));  // pinned 恒激活
+    featureactivation::decideAndFreeze(dir.path(), QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("enabled"),
+         QJsonArray{QStringLiteral("proactive"), QStringLiteral("vision")}}});
+    QVERIFY(featureactivation::isActive(QStringLiteral("vision")));
+    QVERIFY(featureactivation::isActive(QStringLiteral("proactive")));  // 用户自己勾了前置才可用
 
     const QJsonObject block = featureactivation::makeActivationBlock(
         QStringList{QStringLiteral("vision"), QStringLiteral("nope")});
@@ -7903,6 +7913,7 @@ void TestCore::featureActivationAndNetworkInfo() {
     QVERIFY(round.valid);
     QVERIFY(!round.enabled.contains(QStringLiteral("nope")));
     QVERIFY(round.enabled.contains(QStringLiteral("vision")));
+    QVERIFY(!round.enabled.contains(QStringLiteral("chat")));  // 不代写 pinned / 前置
 
     // 4) 网络信息纯逻辑：属地判定 / GBK 解码 / 字段映射。
     QCOMPARE(networkinfo::isChinaGeo(QString(), QStringLiteral("CN")), 1);
@@ -7943,18 +7954,38 @@ void TestCore::featureActivationAndNetworkInfo() {
         featureactivation::normalizeEnabled(cfgRound.featureActivation.value(QStringLiteral("enabled")));
     QVERIFY(saved.valid);
     QVERIFY(saved.enabled.contains(QStringLiteral("vision")));
-    QVERIFY(saved.enabled.contains(QStringLiteral("chat")));  // 依赖闭包落盘
+    QVERIFY(!saved.enabled.contains(QStringLiteral("chat")));  // M4-T95：不代写 pinned / 前置
 
     SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
                           QString(), cfg);
     auto *netCheck = dialog.findChild<QCheckBox *>(QStringLiteral("networkInfoMenuEnabled"));
     QVERIFY(netCheck != nullptr);
     QVERIFY(!netCheck->isChecked());
-    QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("feature_vision")) != nullptr);
-    QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("feature_agent_link")) != nullptr);
-    QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("feature_proactive")) != nullptr);
+    auto *visionCheck = dialog.findChild<QCheckBox *>(QStringLiteral("feature_vision"));
+    auto *agentLinkCheck = dialog.findChild<QCheckBox *>(QStringLiteral("feature_agent_link"));
+    auto *proactiveCheck = dialog.findChild<QCheckBox *>(QStringLiteral("feature_proactive"));
+    QVERIFY(visionCheck != nullptr);
+    QVERIFY(agentLinkCheck != nullptr);
+    QVERIFY(proactiveCheck != nullptr);
     netCheck->setChecked(true);
     QVERIFY(netCheck->isChecked());
+    // M4-T95：功能页保存时取消勾选前置（看看屏幕）但保留主动识屏 → 不把前置代写回去。
+    Config savedCfg;
+    bool savedCalled = false;
+    QObject::connect(&dialog, &SettingsDialog::settingsApplied, [&](const Config &out) {
+        savedCfg = out;
+        savedCalled = true;
+    });
+    visionCheck->setChecked(false);
+    proactiveCheck->setChecked(true);
+    dialog.accept();
+    QVERIFY(savedCalled);
+    const featureactivation::Normalized applied =
+        featureactivation::normalizeEnabled(savedCfg.featureActivation.value(QStringLiteral("enabled")));
+    QVERIFY(applied.valid);
+    QVERIFY(applied.enabled.contains(QStringLiteral("proactive")));
+    QVERIFY2(!applied.enabled.contains(QStringLiteral("vision")),
+             "取消勾选的前置模块不得被依赖闭包代写回启用集");
 
     NetworkInfoDialog netDialog(nullptr, false);  // 不发真实网络请求
     QVERIFY(netDialog.findChild<QPushButton *>(QStringLiteral("networkInfoRefresh")) != nullptr);
@@ -8012,8 +8043,20 @@ void TestCore::featureActivationAndNetworkInfo() {
                                     QStringLiteral("agent_link")}));
     {
         const featureactivation::RuntimeGates g = featureactivation::runtimeGates();
-        QVERIFY(g.proactive);
-        QVERIFY(g.vision);  // proactive requires vision（依赖闭包补齐）
+        QVERIFY(!g.proactive);  // M4-T95：缺前置 vision → blocked 不可用（不再自动补）
+        QVERIFY(!g.vision);
+        QVERIFY(g.fileInterpret);
+        QVERIFY(g.agentLink);
+        QVERIFY(!g.live);
+    }
+    featureactivation::decideAndFreeze(
+        dir.path(), featureactivation::makeActivationBlock(
+                        QStringList{QStringLiteral("proactive"), QStringLiteral("vision"),
+                                    QStringLiteral("file_interpret"), QStringLiteral("agent_link")}));
+    {
+        const featureactivation::RuntimeGates g = featureactivation::runtimeGates();
+        QVERIFY(g.proactive);  // 用户自己勾了前置 vision 才可用
+        QVERIFY(g.vision);
         QVERIFY(g.fileInterpret);
         QVERIFY(g.agentLink);
         QVERIFY(!g.live);
