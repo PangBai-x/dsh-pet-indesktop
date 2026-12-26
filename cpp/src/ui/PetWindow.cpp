@@ -1567,7 +1567,7 @@ SpeechBubble *PetWindow::bubble() {
 }
 
 bool PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs,
-                                 bool sticky, const QString &subtitle) {
+                                 bool sticky, const QString &subtitle, const QString &accent) {
     // 桌宠已关闭/挂起时不弹孤儿气泡（M4-T72）；设置页打开期间暂停普通气泡（M4-T77）。
     if (m_suspended || m_bubbleSuppressed)
         return false;
@@ -1579,7 +1579,7 @@ bool PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs,
                                   : qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
     // sticky（常驻提醒）强制单页；hold 只是暂停倒计时，长文照旧分页翻着看
     // （M4-T80；旧版语音绑定气泡 = 普通分页气泡 + begin_click_interaction）。
-    speech->showText(trimmed, bubbleAnchorGlobal(), ms, sticky, subtitle);
+    speech->showText(trimmed, bubbleAnchorGlobal(), ms, sticky, subtitle, accent);
     if (hold)
         speech->holdAutoHide();
     return true;

@@ -115,8 +115,10 @@ public:
     /// （录音/识别期间常驻，调用 `releaseBubbleHold()` 或新内容替换收尾）。
     /// `sticky=true`（常驻提醒）强制单页；长文默认分页（M4-T80）。
     /// `subtitle`（M4-T94）：正文下方小字说明行（提醒队列 subtitle 口径）。
+    /// `accent`（4.4.194，D67/D69）：#RRGGBB 分源配色，染徽标与气泡边框。
     bool showBubbleNotice(const QString &text, bool hold = false, int durationMs = 0,
-                          bool sticky = false, const QString &subtitle = QString());
+                          bool sticky = false, const QString &subtitle = QString(),
+                          const QString &accent = QString());
     /// 设置窗口打开期间暂停普通气泡并立即隐藏当前气泡（旧版
     /// `window_alerts.set_bubble_suppressed`）；点击回应是唯一例外（4.4.73）。
     void setBubbleSuppressed(bool suppressed);

@@ -845,11 +845,13 @@ void TestM3b2::voiceChannelUsesEdgeFallbackWhenDshDisabled() {
         });
     QSignalSpy finished(&channel, &pet::VoiceChannel::speechFinished);
     QSignalSpy failed(&channel, &pet::VoiceChannel::speechFailed);
+    QSignalSpy fallbackNotice(&channel, &pet::VoiceChannel::speechFallbackNotice);
 
     QVERIFY(channel.speak(QStringLiteral("你好。"), QStringLiteral("s1"),
                           QStringLiteral("pet-ai"), QStringLiteral("测试")));
     QTRY_COMPARE_WITH_TIMEOUT(player.plays, 1, 10000);
     QVERIFY(fallbackCalled);
+    QCOMPARE(fallbackNotice.count(), 0);  // DSH 未启用（纯本地）不冒泡降级说明
     QVERIFY(channel.isSpeaking());
     QCOMPARE(player.lastClip.sampleRate, 8000);
     QCOMPARE(player.lastClip.channels, 1);
@@ -893,14 +895,16 @@ void TestM3b2::voiceChannelDoesNotFallbackOnRefusedOrSkipped() {
     pet::VoiceChannel channel(cacheDir.path(), &player);
     channel.setConnection({true, srv.baseUrl(), QString(), QStringLiteral("pet-ai")});
     int fallbackCalls = 0;
+    bool fallbackOk = true;
     channel.setFallbackSynth(
         [&](const QString &, std::function<void(bool, const QString &, const QString &)> done) {
             ++fallbackCalls;
-            done(true, fallbackWav, QString());
+            done(fallbackOk, fallbackWav, fallbackOk ? QString() : QStringLiteral("本地也失败"));
         });
     QSignalSpy refused(&channel, &pet::VoiceChannel::speechRefused);
     QSignalSpy skipped(&channel, &pet::VoiceChannel::speechSkipped);
     QSignalSpy failed(&channel, &pet::VoiceChannel::speechFailed);
+    QSignalSpy fallbackNotice(&channel, &pet::VoiceChannel::speechFallbackNotice);
 
     QVERIFY(channel.speak(QStringLiteral("拒")));
     QTRY_COMPARE_WITH_TIMEOUT(refused.count(), 1, 10000);
@@ -912,12 +916,23 @@ void TestM3b2::voiceChannelDoesNotFallbackOnRefusedOrSkipped() {
     QCOMPARE(fallbackCalls, 0);
     QVERIFY(!channel.isBusy());
 
-    // Failed（502）才触发兜底。
+    // Failed（502 tts-failed）才触发兜底，并带出人话分类供一次性说明气泡消费。
     QVERIFY(channel.speak(QStringLiteral("坏")));
     QTRY_COMPARE_WITH_TIMEOUT(player.plays, 1, 10000);
     QCOMPARE(fallbackCalls, 1);
     QCOMPARE(failed.count(), 0);
+    QCOMPARE(fallbackNotice.count(), 1);
+    QCOMPARE(fallbackNotice.at(0).at(0).toString(),
+             QStringLiteral("插件合成失败（重试后仍失败）"));
     player.completePlayback();
+    QVERIFY(!channel.isBusy());
+
+    // 双链都失败 → speechFailed（AppController 据此冒头顶气泡）。
+    fallbackOk = false;
+    QVERIFY(channel.speak(QStringLiteral("再坏")));
+    QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
+    QCOMPARE(fallbackCalls, 2);
+    QCOMPARE(fallbackNotice.count(), 1);  // 兜底没出声，不发「改用本地语音」
     QVERIFY(!channel.isBusy());
 }
 

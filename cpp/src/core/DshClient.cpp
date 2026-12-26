@@ -343,8 +343,8 @@ bool DshClient::sendMessage(const QString &text, const QString &entryRaw,
         return false;
     if (content.isEmpty() && images.isEmpty())
         return false;
-    if (images.size() > fileinterpret::kMaxImagesPerMessage) {
-        emit streamFailed(QStringLiteral("单条消息最多附带 %1 张图片").arg(fileinterpret::kMaxImagesPerMessage));
+    if (images.size() > kMaxChatAttachments) {
+        emit streamFailed(QStringLiteral("单条消息最多附带 %1 个附件").arg(kMaxChatAttachments));
         return true;
     }
     for (const dsh::ImageAttachment &image : images) {

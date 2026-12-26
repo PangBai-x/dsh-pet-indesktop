@@ -6,9 +6,11 @@
 #include <QMap>
 #include <QPointer>
 #include <QSet>
+#include <QStringList>
 
 #include "core/ChatBackground.h"
 #include "core/DshProtocol.h"
+#include "core/FileInterpret.h"
 #include "ui/UiTheme.h"
 
 class QComboBox;
@@ -35,7 +37,8 @@ struct ProjectedSession {
 /// 输入框发送/停止由控制器转给 DshClient。
 ///
 /// M2b-2：拖入图片文件 / 从剪贴板粘贴图片 → 作为待发送附件随下一条消息发出；
-/// 拖入文本文件 → 通过 `interpretFilesRequested` 交给控制器走 pet-files 文件解读。
+/// 4.4.194：图片 + 9 种文本文件混排作为当前会话的消息附件（文本读成代码块拼进
+/// 请求上下文，不再转去独立的 pet-files 文件解读链路）。
 ///
 /// M4-T11R：对齐重构前 chat 的左侧会话列表——按 DSH 入口分会话
 /// （pet-ai「AI 对话」/ pet-files「文件识别」/ pet-screen「看看屏幕」/
@@ -136,13 +139,18 @@ public:
     /// 输入栏麦克风状态（录音中 / 识别中），按钮文案随之切换。
     void setRecording(bool recording, bool transcribing = false);
 
-    // ---- 待发送图片附件（最多 5 张、单张 ≤10 MiB）----
+    // ---- 待发送附件（图片 + 文本，合计 ≤10；文本按代码块拼进请求）----
     bool addImageFile(const QString &path, QString *error = nullptr);
     bool addImageData(const QString &name, const QByteArray &bytes, QString *error = nullptr);
-    void clearPendingImages();
+    bool addTextFile(const QString &path, QString *error = nullptr);
+    void clearPendingAttachments();
+    void clearPendingImages() { clearPendingAttachments(); }
     QList<dsh::ImageAttachment> pendingImages() const { return m_pendingImages; }
+    QStringList pendingTextFiles() const { return m_pendingTextFiles; }
+    QString pendingAttachmentPrompt() const;
+    QString pendingAttachmentSummary() const;
 
-    /// 处理本地路径（拖放 / 选择文件）：文本 → 请求解读；图片 → 加入待发送；其余提示。
+    /// 处理本地路径（拖放 / 选择文件）：图片与文本 → 加入待发送附件；其余提示。
     void handlePaths(const QStringList &paths);
 
     void clearInput();
@@ -174,7 +182,9 @@ private slots:
     void setMultiSelectMode(bool on);
 
 signals:
-    void sendRequested(const QString &text, const QList<pet::dsh::ImageAttachment> &images);
+    /// `requestText` 非空时为发给 DSH 的完整请求（含文本附件代码块）；空则回退 `text`。
+    void sendRequested(const QString &text, const QList<pet::dsh::ImageAttachment> &images,
+                       const QString &requestText = QString());
     void stopRequested();
     void interpretFilesRequested(const QStringList &paths);
     void readAloudRequested();
@@ -289,6 +299,8 @@ private:
     void updateFollowPosition();
 
     QList<dsh::ImageAttachment> m_pendingImages;
+    QStringList m_pendingTextFiles;
+    int m_pendingTextChars = 0;
     QString m_lastAssistantText;
     uitheme::Theme m_theme;
     bool m_busy = false;

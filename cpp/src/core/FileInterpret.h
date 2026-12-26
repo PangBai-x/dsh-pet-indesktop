@@ -1,7 +1,29 @@
 #pragma once
 
+#include <QSet>
 #include <QString>
 #include <QStringList>
+
+namespace pet {
+
+/// 聊天窗附件口径（对齐旧版 `pet/chat/widgets.py:69-73`）：图片+文本合计 ≤10、
+/// 图片单张 ≤10 MB、图片总字节 ≤20 MB、文本总长 ≤20 万字符。
+/// 与文件解读的 `fileinterpret::kMaxImagesPerMessage`（5 张）是两套独立预算。
+inline constexpr int kMaxChatAttachments = 10;
+inline constexpr int kMaxChatImageBytes = 10 * 1024 * 1024;
+inline constexpr int kMaxChatImageTotalBytes = 20 * 1024 * 1024;
+inline constexpr int kMaxChatTextChars = 200000;
+
+/// 聊天窗附件支持的文本后缀（与旧版 `_TEXT_EXTENSIONS` 一致）。
+inline const QSet<QString> &chatTextExtensions() {
+    static const QSet<QString> set{
+        QStringLiteral("txt"),  QStringLiteral("md"),   QStringLiteral("json"),
+        QStringLiteral("csv"),  QStringLiteral("py"),   QStringLiteral("log"),
+        QStringLiteral("yaml"), QStringLiteral("yml"),  QStringLiteral("xml")};
+    return set;
+}
+
+}  // namespace pet
 
 namespace pet::fileinterpret {
 

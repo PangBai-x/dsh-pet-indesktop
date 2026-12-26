@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 366 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 367 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -379,6 +379,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T104——EdgeTts 失败分类人话与诊断行（4.4.192） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.192 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T105——第四轮差距收尾 / 工程验收清单（C17，4.4.192，不 bump 版本） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.192 |
 | R37 / 12-26 · C++（Qt 6.12）重构 M4-T106——第五轮旧版差距审计余下 4 项代码差异逐项落地（4.4.193） | 2026-12-26 | R37 第五轮旧版差距 4 项代码收尾（4.4.193） | v4.4.193 |
+| R38 / 12-26 · C++（Qt 6.12）重构 M4-T107——第六轮旧版差距 4 项代码收尾（4.4.194） | 2026-12-26 | R38 第六轮旧版差距 4 项代码收尾（4.4.194） | v4.4.194 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2964,6 +2965,18 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **5 个解码/预热性能键**：`Config` / `LegacyConfigImport` / `SettingsIO` 接入 `media_prewarm`（full/balanced/minimal）、`first_frame_cache_max_mb`（4–64，旧哨兵 32→8）、`predict_prewarm_lead_ms`（200–600）、`ffmpeg_recycle_minutes`（0=关，否则 2–120）、`experimental_shared_decode`（默认开）；新增 `core/MediaCache.{h,cpp}` 进程内首帧字节预算 LRU，`ClipPlayer::playFile` 命中缓存时用缓存首帧直接起播（共享解码关闭时退回只探容器 + worker 解码），`PetWindow` 按预热力度预解首帧、按提前量预解候选动作、在动作圈边界定期清缓存并重开解码器。
 - **`cpp/README.md` 过期口径同步 + 打包修正**：修正 6 处与现状矛盾的旧限制（Linux/macOS 桩、events/frameseq、包体 178 MB、只截主屏、deploy 未复制模型、SoundPlayer 桩说明）；`cpp/scripts/package_windows.py` 的 `CORE_VIDEO_DIRS` 补 `events`（M4-T82 已并入随机动作池、自检亦校验，否则干净部署自检修 1 项不过）。
 - **验证**：`test_core` 145 passed / 0 failed / 1 skipped（新增 `crashDiagnosticsWritesReportAndRestores`、`mediaCacheAndPerfTuningConfig`），`test_m3b` 扩 `hotkeySpecParseNormalize`、`test_core` 扩 `packRegistryHelpersIdentityAndLock`；十二套 QtTest **293 passed / 0 failed / 4 skipped**（145/9/12/12/13/18/12/15/27/9/11/10），部署自检 124 PASS，WIN 安装包 0.15.93 构建通过（115.3 MB）。**剩余仅** R36 C17 真机/目标机验收项。
+
+### ▌R38 · 第六轮旧版差距 4 项代码收尾（4.4.194）
+
+---
+
+**R38 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T107——第六轮旧版差距 4 项代码收尾（4.4.194）**。用户口径「排查现在还差哪些旧版(不包含被删过的)的功能」→「逐个开始做吧」。本轮按聊天附件流 / 语音报时服务链 / live 呈现细节做只读差集，逐项关闭余下 4 项真实代码差异（自定义台词逐事件文本框属可选交互优化，本轮不动）。
+
+- **聊天窗文本附件（旧版 `pet/chat/widgets.py:69-151, 1337-1367, 3632-3668`）**：`core/FileInterpret.h` 新增聊天附件独立预算（图片+文本合计 ≤10、图片单张 ≤10 MB / 总 ≤20 MB、文本 ≤20 万字符）与 9 种文本后缀白名单；`ChatWindow` 新增 `addTextFile` / `pendingAttachmentPrompt` / `pendingAttachmentSummary` / `clearPendingAttachments`，附件按钮改「附件…」、过滤器同步，「附件：name（mime）\\n```内容```」代码块拼进当前会话请求正文（显示行附「附件：文件名」、空输入+纯文本附件兜底「请分析这些附件。」），不再误转 `pet-files` 文件解读；`sendRequested` 增 `requestText` 参数，`AppController::onChatSend` 区分展示文本与发送正文（「重试」保留原正文），`DshClient::sendMessage` 图片上限对齐 10 个附件。
+- **TTS 本地兜底一次性说明气泡（4.4.69 / 红线 7）**：`DshTts::failOutcome` 把插件错误码纳入 `fallbackCategory`（502 `tts-failed` 归「插件合成失败（重试后仍失败）」）；`VoiceChannel` 新增 `speechFallbackNotice(category)`，仅当 DSH 链确实尝试过并失败、本地 Edge 最终出声时发（DshTts 未启用的纯本地模式不发）；`AppController` 按完整文案每进程只冒一次「DSH 语音合成没成功（分类），这句改用本地语音」（气泡让路/桌宠隐藏时改道桌面通知）。
+- **语音彻底失败头顶气泡（红线 7）**：`AppController` 的 `speechFailed` 除写日志与聊天窗状态行外，头顶冒泡「语音合成失败（前 40 字…）」；`tts-disabled` 拒绝仍只记日志不冒泡（用户设置，非故障）。
+- **live 来源徽标与分源配色（D67 / D69）**：`SpeechBubble` 新增 `#RRGGBB` 校验与 `setAccent` / `showText(..., accent)`，强调色染徽标与气泡边框、正文仍用预设前景色；`PetWindow::showBubbleNotice` 透传 `subtitle` / `accent`；`AppController::onReply` 用 `subtitle=event.sourceLabel` + `event.accent` 替掉正文「【来源】」前缀，合并窗与 `accents` 解析此前已就绪。
+- **验证**：`test_core` 145 passed / 0 failed / 1 skipped（扩 `chatWindowStreamsAndDisplays` 覆盖文本附件混排/代码块上下文/空输入/10 个上限/附件按钮，扩 `bubbleSubtitleQuietHideAndModelAlertDismiss` 覆盖 accent 校验与透传），`test_m3b2` 扩 `voiceChannelUsesEdgeFallbackWhenDshDisabled` / `voiceChannelDoesNotFallbackOnRefusedOrSkipped` 覆盖降级说明与双链失败，`test_voice` 同步 502 人话分类断言；十二套 QtTest **293 passed / 0 failed / 4 skipped**（145/9/12/12/13/18/12/15/27/9/11/10），全量构建、部署自检与 WIN 安装包 0.15.94 构建通过。**剩余仅** R36 C17 真机/目标机验收项。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

@@ -351,7 +351,7 @@ void TestVoice::dshTtsFakeServerAndVerdicts() {
     out = spy.at(4).at(0).value<pet::TtsOutcome>();
     QCOMPARE(out.kind, pet::TtsOutcome::Kind::Failed);
     QVERIFY(out.message.contains(QStringLiteral("HTTP 502")));
-    QCOMPARE(out.category, QStringLiteral("插件返回 HTTP 502"));
+    QCOMPARE(out.category, QStringLiteral("插件合成失败（重试后仍失败）"));
 
     QVERIFY(ts.synthesize(QStringLiteral("坏音频"), {}, cacheDir.path()));
     QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 6, 10000);

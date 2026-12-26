@@ -128,7 +128,7 @@ private:
     /// 对话窗 ↔ 桌宠联动（M4-T81）：把气泡 / 点击锁 / 桌面通知 / 朗读器接到 `m_chatLink`。
     void setupChatPetLink();
     void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
-                    bool fromQuickChat = false);
+                    bool fromQuickChat = false, const QString &requestText = QString());
     /// D97：停止气泡级朗读并复位按钮高亮。
     void stopBubbleSpeak();
     void onChatReadAloud();
@@ -307,6 +307,7 @@ private:
     QPointer<ScreenAskDialog> m_screenAsk;  ///< 截图问答浮窗（M4-T54，复用窗）
     QString m_lastChatText;  ///< 对话窗最近一次发送（「重试」按钮用）
     QList<dsh::ImageAttachment> m_lastChatImages;
+    QString m_lastChatRequestText;  ///< 最近一次发送的 DSH 请求正文（含文本附件代码块）
     bool m_chatMicDictation = false;  ///< 当前录音来自对话窗麦克风（转写只填输入框）
     bool m_screenAskReply = false;  ///< 当前 DSH 流属于截图问答窗
     int m_screenAskGeneration = 0;  ///< 问答窗会话代号（换图/旧回复丢弃）
@@ -377,6 +378,7 @@ private:
     /// 最近一次 DSH 会话总览（钉会话时补标题/档名；M4-T39）。
     QList<PetSessionRow> m_petSessions;
     QSet<QString> m_sessionPins;  ///< M4-T67：本地会话置顶（按 DSH sessionId）
+    QSet<QString> m_announcedVoiceNotes;  ///< 4.4.194：同一条降级说明每进程只冒一次
     OcrService *m_ocr = nullptr;
     WeatherService *m_weather = nullptr;
     QString m_pendingCityAdd;  ///< 添加城市：检索中的名字（回调对账用）

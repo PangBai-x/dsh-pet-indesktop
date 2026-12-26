@@ -792,6 +792,22 @@ bool AppController::start() {
         qWarning().noquote() << "语音没念出来：" << message;
         if (m_chat != nullptr)
             m_chat->appendNotice(QStringLiteral("语音没念出来：%1").arg(message));
+        // 4.4.194（红线 7 降级不静默）：双链都失败时头顶冒泡；聊天窗没开时改道桌面通知。
+        const QString brief = message.size() > 40 ? message.left(40) + QStringLiteral("…") : message;
+        showBubbleOrNotify(QStringLiteral("语音合成失败（%1）").arg(brief), 6000,
+                           QStringLiteral("语音提示"));
+    });
+    connect(m_voice, &VoiceChannel::speechFallbackNotice, this, [this](const QString &category) {
+        // 4.4.69：本地引擎替 DSH 出声时每进程一次性冒泡说明「为什么音色变了」。
+        const QString note =
+            QStringLiteral("DSH 语音合成没成功（%1），这句改用本地语音").arg(category);
+        if (m_announcedVoiceNotes.contains(note)) {
+            qWarning().noquote() << "已提示过：" << note;
+            return;
+        }
+        m_announcedVoiceNotes.insert(note);
+        qWarning().noquote() << note;
+        showBubbleOrNotify(note, 6000, QStringLiteral("语音提示"));
     });
     connect(m_voice, &VoiceChannel::speechRefused, this, [this](const QString &, const QString &message) {
         qInfo().noquote() << "语音未朗读（插件档设置）：" << message;
@@ -908,13 +924,13 @@ bool AppController::start() {
     });
 
     // live 桌宠半表达侧（M4-T10-6）：三窗轮询 + 仲裁 + 呈现。呈现 = 头顶气泡
-    // （来源徽标前缀，分源配色 SpeechBubble 暂不支持，记已知限制）+ 朗读投喂
-    // （speak 门）；聊天窗不动（红线 6），轮询即在线心跳。
+    // （来源徽标 subtitle + 分源配色 accent，4.4.194 对齐 D67/D69；聊天窗不动）+ 朗读投喂
+    // （speak 门）；轮询即在线心跳。
     m_liveRelay = new LiveRelay(m_dsh, this);
     m_liveRelay->onReply = [this](const LiveReplyEvent &event) {
         if (m_window != nullptr)
-            m_window->showBubbleNotice(
-                QStringLiteral("【%1】%2").arg(event.sourceLabel, event.text), false, 8000);
+            m_window->showBubbleNotice(event.text, false, 8000, false, event.sourceLabel,
+                                       event.accent);
         if (event.speak && m_replyReader != nullptr)
             m_replyReader->feed(event.text, event.sessionId, event.entry);
         qInfo().noquote() << QStringLiteral("live 回复（%1）：%2")
@@ -1844,11 +1860,12 @@ void AppController::wireChatWindow(ChatWindow *window) {
     connect(window, &ChatWindow::micToggleRequested, this, &AppController::onChatMicToggle);
     connect(window, &ChatWindow::retryRequested, this, [this]() {
         if (!m_lastChatText.isEmpty() || !m_lastChatImages.isEmpty())
-            onChatSend(m_lastChatText, m_lastChatImages, false);
+            onChatSend(m_lastChatText, m_lastChatImages, false, m_lastChatRequestText);
     });
     connect(window, &ChatWindow::sendRequested, this,
-            [this](const QString &text, const QList<dsh::ImageAttachment> &images) {
-                onChatSend(text, images, false);
+            [this](const QString &text, const QList<dsh::ImageAttachment> &images,
+                   const QString &requestText) {
+                onChatSend(text, images, false, requestText);
             });
     connect(window, &ChatWindow::interpretFilesRequested, this, &AppController::onInterpretFiles);
     connect(window, &ChatWindow::sessionPinToggled, this,
@@ -2116,21 +2133,21 @@ void AppController::setupChatPetLink() {
 }
 
 void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
-                               bool fromQuickChat) {
+                               bool fromQuickChat, const QString &requestText) {
     if (m_dsh == nullptr)
         return;
     // 主聊天窗的回合要有窗（信号只来自窗，这里实际只是兜底）；快捷对话那条不碰窗，
     // 主窗没建 / 已关掉销毁照发不误（M4-T77 彻底隔离）。
     if (!fromQuickChat && ensureChatWindow() == nullptr)
         return;
-    QString content = text.trimmed();
+    const QString content = text.trimmed();
+    const QString wireText = requestText.trimmed().isEmpty() ? content : requestText.trimmed();
     if (content.isEmpty() && images.isEmpty())
         return;
-    if (content.isEmpty())
-        content = QStringLiteral("请看看这张图片。");
     if (!fromQuickChat) {
-        m_lastChatText = text.trimmed();
+        m_lastChatText = content;
         m_lastChatImages = images;
+        m_lastChatRequestText = wireText;
     }
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
@@ -2155,7 +2172,7 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
     QString entry = cfg.dshEntry;
     QString sessionId;
     if (fromQuickChat) {
-        m_quickChat->beginReply(content);
+        m_quickChat->beginReply(content.isEmpty() ? QStringLiteral("请看看这张图片。") : content);
     } else {
         m_chat->clearInput();
         m_chat->setBusy(true);
@@ -2164,10 +2181,8 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
         sessionId = m_chat->activeSessionId();
         if (!sessionId.isEmpty())
             m_dsh->pinSession(entry, sessionId);  // 已由 sessionSelected 钉过；兜底
-        m_chat->appendUserMessage(images.isEmpty()
-                                      ? content
-                                      : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()),
-                                  imagesFromAttachments(images));
+        // display 已由 ChatWindow 拼好「附件：…」（图片+文本名）；wireText 带文本代码块。
+        m_chat->appendUserMessage(content, imagesFromAttachments(images));
         m_chat->beginAssistantReply();
         m_chatLink.replyStarted();  // 头顶「正在想怎么回答…」（M4-T81）
     }
@@ -2176,7 +2191,7 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
     m_replyEntry = entry;
     m_replySessionId = sessionId;
     m_dsh->setConnection(dshConnection());
-    if (!m_dsh->sendMessage(content, entry, images)) {
+    if (!m_dsh->sendMessage(wireText, entry, images)) {
         if (fromQuickChat) {
             m_replyFromQuickChat = false;
             m_quickChat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));

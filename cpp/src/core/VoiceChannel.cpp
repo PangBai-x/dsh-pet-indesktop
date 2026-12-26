@@ -59,6 +59,8 @@ bool VoiceChannel::speak(const QString &text, const QString &sessionId, const QS
     m_entry = entry.trimmed();
     m_logTag = logTag.trimmed().isEmpty() ? QStringLiteral("朗读") : logTag.trimmed();
     m_fallbackTried = false;
+    m_triedDsh = false;
+    m_fallbackCategory.clear();
     m_state = State::Synthesizing;
     emit speechStarted(m_text);
     qInfo().noquote() << QStringLiteral("%1开始：%2").arg(m_logTag, m_text);
@@ -67,6 +69,7 @@ bool VoiceChannel::speak(const QString &text, const QString &sessionId, const QS
         handleFailure(dshNotEnabledMessage());
         return true;
     }
+    m_triedDsh = true;
     if (!m_tts->synthesize(m_text, TtsScope{m_sessionId, m_entry}, m_cacheDir))
         handleFailure(QStringLiteral("DSH 语音合成客户端忙"));
     else
@@ -100,6 +103,7 @@ void VoiceChannel::onTtsFinished(const TtsOutcome &outcome) {
         return;
     }
     case TtsOutcome::Kind::Failed:
+        m_fallbackCategory = outcome.category;
         handleFailure(outcome.message.isEmpty() ? QStringLiteral("DSH 语音合成失败") : outcome.message);
         return;
     }
@@ -146,14 +150,17 @@ void VoiceChannel::handleFailure(const QString &message) {
     if (m_fallback && !m_fallbackTried) {
         m_fallbackTried = true;
         const QString text = m_text;
+        const QString category = m_triedDsh ? m_fallbackCategory : QString();
         m_watchdog->start(kFallbackWatchdogMs);
         qWarning().noquote() << QStringLiteral("%1 DSH 语音不可用（%2），改用本地兜底").arg(m_logTag, message);
-        m_fallback(text, [this, text, message](bool ok, const QString &audioPath, const QString &error) {
+        m_fallback(text, [this, text, message, category](bool ok, const QString &audioPath, const QString &error) {
             if (m_state != State::Synthesizing || m_text != text)
                 return;  // 已取消或被新请求作废
             if (ok && !audioPath.isEmpty()) {
                 if (m_watchdog->isActive())
                     m_watchdog->stop();
+                if (!category.isEmpty())
+                    emit speechFallbackNotice(category);
                 startPlayback(audioPath);
                 return;
             }

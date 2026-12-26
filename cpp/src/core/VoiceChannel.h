@@ -71,6 +71,9 @@ signals:
     void speechFailed(const QString &text, const QString &message);
     void speechRefused(const QString &text, const QString &message);
     void speechSkipped(const QString &text, const QString &reason);
+    /// DSH 链尝试过但没成功、本地兜底最终出声（4.4.69 / 红线 7）：
+    /// `category` 是给用户看的一句人话原因；未连接 DSH 的纯本地模式不发。
+    void speechFallbackNotice(const QString &category);
 
 private slots:
     void onTtsFinished(const pet::TtsOutcome &outcome);
@@ -98,6 +101,8 @@ private:
     QString m_entry;
     QString m_logTag;
     bool m_fallbackTried = false;
+    bool m_triedDsh = false;
+    QString m_fallbackCategory;
 };
 
 }  // namespace pet

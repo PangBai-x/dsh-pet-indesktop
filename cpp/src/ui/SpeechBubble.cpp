@@ -24,6 +24,19 @@ constexpr int kButtonGap = 6;
 constexpr int kDotsRowHeight = 16;  ///< 多页气泡的页码行（单页不占位）
 constexpr int kDotsFontPx = 10;
 
+/// 插件 presentation.accents 的合法色值：#RRGGBB（非法 / 空串回退预设色）。
+QString normalizeAccent(const QString &raw) {
+    const QString s = raw.trimmed();
+    if (s.size() != 7 || s.at(0) != QLatin1Char('#'))
+        return QString();
+    for (int i = 1; i < 7; ++i) {
+        const ushort c = s.at(i).unicode();
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+            return QString();
+    }
+    return s;
+}
+
 /// 独立窗口形态的旗标（直播捕获兼容切回时复位用）。
 constexpr Qt::WindowFlags kTopLevelFlags = Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
                                            Qt::Tool | Qt::WindowDoesNotAcceptFocus;
@@ -175,6 +188,14 @@ void SpeechBubble::setButtons(const QStringList &labels) {
     }
 }
 
+void SpeechBubble::setAccent(const QString &color) {
+    const QString normalized = normalizeAccent(color);
+    if (normalized == m_accent)
+        return;
+    m_accent = normalized;
+    update();
+}
+
 void SpeechBubble::setSubtitle(const QString &subtitle) {
     const QString trimmed = subtitle.trimmed();
     if (trimmed == m_subtitle)
@@ -279,7 +300,8 @@ void SpeechBubble::moveAnchor(const QPoint &anchorBottomCenter) {
 }
 
 void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCenter,
-                            int durationMs, bool sticky, const QString &subtitle) {
+                            int durationMs, bool sticky, const QString &subtitle,
+                            const QString &accent) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) {
         dismiss();
@@ -287,6 +309,7 @@ void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCente
     }
     m_rawText = trimmed;
     m_subtitle = subtitle.trimmed();
+    m_accent = normalizeAccent(accent);
     m_image = QPixmap();
     m_stickyRequested = sticky;
     m_pageIndex = 0;
@@ -319,6 +342,7 @@ void SpeechBubble::showImage(const QPixmap &image, const QPoint &anchorBottomCen
     m_pageDots.clear();
     m_subtitle.clear();
     m_subtitleRect = QRect();
+    m_accent.clear();
     m_image = image;
     m_imageScale = scalePercent;
     m_anchor = anchorBottomCenter;
@@ -410,6 +434,8 @@ bool SpeechBubble::releaseAutoHide() {
 void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    // 分源强调色（D67/D69）：只染边框与来源徽标，正文仍用预设前景色。
+    const QColor border = m_accent.isEmpty() ? QColor(m_preset.border) : QColor(m_accent);
 
     const qreal bubbleBottom = height() - kTailHeight;
     const qreal radius = m_preset.breath
@@ -427,10 +453,10 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
         tail.lineTo(cx + 3.0, height() - 0.5);
         tail.closeSubpath();
         path = path.united(tail);
-        painter.setPen(QPen(QColor(m_preset.border), 1.6));
+        painter.setPen(QPen(border, 1.6));
         painter.setBrush(QColor(m_preset.background));
         painter.drawPath(path);
-        painter.setPen(QPen(QColor(m_preset.border), 1.1));
+        painter.setPen(QPen(border, 1.1));
         painter.setBrush(QColor(m_preset.background));
         painter.drawEllipse(QRectF(width() - 12.0, 3.0, 7.0, 7.0));
         painter.drawEllipse(QRectF(width() - 4.0, 12.0, 4.0, 4.0));
@@ -450,7 +476,7 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(shadow);
         painter.drawPath(path.translated(0, 2));
-        painter.setPen(QPen(QColor(m_preset.border), 1.4));
+        painter.setPen(QPen(border, 1.4));
         painter.setBrush(QColor(m_preset.background));
         painter.drawPath(path);
     }
@@ -481,7 +507,7 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
         QFont subFont = font();
         subFont.setPixelSize(qMax(1, qRound(12.0 * m_textScalePercent / 100.0)));
         painter.setFont(subFont);
-        painter.setPen(QColor(m_preset.foreground));
+        painter.setPen(m_accent.isEmpty() ? QColor(m_preset.foreground) : QColor(m_accent));
         painter.drawText(m_subtitleRect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,
                          m_subtitle);
         painter.setFont(font());

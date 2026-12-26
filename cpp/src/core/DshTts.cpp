@@ -122,12 +122,16 @@ void DshTts::failOutcome(const QString &message, const QByteArray &rawBody, int 
     TtsOutcome out;
     out.kind = TtsOutcome::Kind::Failed;
     out.message = message;
-    out.category = fallbackCategory(message);
+    QString code;
+    QString pluginMessage;
+    if (!rawBody.isEmpty())
+        parsePluginError(rawBody, &code, &pluginMessage);
+    // 分类优先看插件错误码（如 502 tts-failed → 「插件合成失败（重试后仍失败）」，
+    // 对齐旧版 fallback_category），完整原因仍按下面的插件 message 口径进日志。
+    out.category = fallbackCategory(code.isEmpty() ? message
+                                                   : code + QStringLiteral(" ") + message);
     if (out.category == QStringLiteral("连不上 DSH") && !rawBody.isEmpty() && status > 0) {
         // 插件错误体里有明确 message 的，给用户看插件那句（不含地址 / 口令）。
-        QString code;
-        QString pluginMessage;
-        parsePluginError(rawBody, &code, &pluginMessage);
         if (!pluginMessage.isEmpty())
             out.message = status > 0 ? QStringLiteral("DSH /pet/v1/tts HTTP %1：%2").arg(status).arg(pluginMessage)
                                      : pluginMessage;

@@ -23,11 +23,13 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QStringDecoder>
 #include <QSet>
 #include <QShowEvent>
 #include <QStackedWidget>
@@ -258,7 +260,7 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_retryButton->setCursor(Qt::PointingHandCursor);
     m_retryButton->setToolTip(QStringLiteral("重发上一条消息"));
     m_retryButton->setVisible(false);
-    m_pickImage = new QPushButton(QStringLiteral("图片…"), composerArea);
+    m_pickImage = new QPushButton(QStringLiteral("附件…"), composerArea);
     m_readAloud = new QPushButton(QStringLiteral("朗读"), composerArea);
     m_readAloud->setToolTip(QStringLiteral("朗读最近一条 AI 回复（不受自动朗读开关影响）"));
     m_readAloud->setEnabled(false);
@@ -273,6 +275,8 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_followButton->setToolTip(QStringLiteral("桌宠移动时对话窗跟随到旁边"));
     for (QPushButton *button : {m_pickImage, m_readAloud, m_stopRead})
         button->setObjectName(QStringLiteral("chatToolButton"));
+    m_pickImage->setObjectName(QStringLiteral("chatAttachButton"));
+    m_pickImage->setToolTip(QStringLiteral("添加图片或文本附件"));
     toolRow->addWidget(m_retryButton);
     toolRow->addWidget(m_pickImage);
     toolRow->addWidget(m_readAloud);
@@ -335,9 +339,10 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     });
     connect(m_pickImage, &QPushButton::clicked, this, [this]() {
         const QStringList paths = QFileDialog::getOpenFileNames(
-            this, QStringLiteral("选择图片"),
+            this, QStringLiteral("选择附件"),
             QString(),
-            QStringLiteral("图片 (*.png *.jpg *.jpeg *.webp *.gif);;文本文件 (*.txt *.md *.json *.csv *.log *.py *.js *.ts *.cpp *.h);;所有文件 (*)"));
+            QStringLiteral("支持的文件 (*.txt *.md *.json *.csv *.py *.log *.yaml *.yml *.xml "
+                           "*.png *.jpg *.jpeg *.webp *.gif);;所有文件 (*)"));
         if (!paths.isEmpty())
             handlePaths(paths);
     });
@@ -1421,7 +1426,7 @@ QString ChatWindow::transcriptPlainText() const {
     return lines.join(QLatin1Char('\n'));
 }
 
-// ── 待发送图片与文件拖放（M2b-2）────────────────────────────────────────
+// ── 待发送附件（图片 + 文本，对齐旧版 widgets.py）────────────────────────
 
 bool ChatWindow::addImageData(const QString &name, const QByteArray &bytes, QString *error) {
     if (bytes.isEmpty()) {
@@ -1429,14 +1434,22 @@ bool ChatWindow::addImageData(const QString &name, const QByteArray &bytes, QStr
             *error = QStringLiteral("图片内容为空：%1").arg(name);
         return false;
     }
-    if (bytes.size() > fileinterpret::kMaxImageBytes) {
+    if (bytes.size() > kMaxChatImageBytes) {
         if (error != nullptr)
-            *error = QStringLiteral("图片超过 10 MB 上限：%1").arg(name);
+            *error = QStringLiteral("图片超过 10MB，未添加：%1").arg(name);
         return false;
     }
-    if (m_pendingImages.size() >= fileinterpret::kMaxImagesPerMessage) {
+    int imageBytes = 0;
+    for (const dsh::ImageAttachment &existing : m_pendingImages)
+        imageBytes += existing.data.size();
+    if (imageBytes + bytes.size() > kMaxChatImageTotalBytes) {
         if (error != nullptr)
-            *error = QStringLiteral("单条消息最多附带 %1 张图片").arg(fileinterpret::kMaxImagesPerMessage);
+            *error = QStringLiteral("图片总大小超过 20MB，未添加：%1").arg(name);
+        return false;
+    }
+    if (m_pendingImages.size() + m_pendingTextFiles.size() >= kMaxChatAttachments) {
+        if (error != nullptr)
+            *error = QStringLiteral("附件最多 %1 个，%2 未添加").arg(kMaxChatAttachments).arg(name);
         return false;
     }
     dsh::ImageAttachment image;
@@ -1459,31 +1472,104 @@ bool ChatWindow::addImageFile(const QString &path, QString *error) {
             *error = QStringLiteral("读取图片失败：%1").arg(file.errorString());
         return false;
     }
-    const QByteArray bytes = file.read(fileinterpret::kMaxImageBytes + 1);
+    const QByteArray bytes = file.read(kMaxChatImageBytes + 1);
     return addImageData(QFileInfo(path).fileName(), bytes, error);
 }
 
-void ChatWindow::clearPendingImages() {
+bool ChatWindow::addTextFile(const QString &path, QString *error) {
+    const QString name = QFileInfo(path).fileName();
+    if (!chatTextExtensions().contains(QFileInfo(path).suffix().toLower())) {
+        if (error != nullptr)
+            *error = QStringLiteral("暂不支持 %1 的文件格式（支持：文本和图片）").arg(name);
+        return false;
+    }
+    if (m_pendingTextFiles.contains(path))  // 重复路径忽略（同旧版 seen）
+        return true;
+    if (m_pendingImages.size() + m_pendingTextFiles.size() >= kMaxChatAttachments) {
+        if (error != nullptr)
+            *error = QStringLiteral("附件最多 %1 个，%2 未添加").arg(kMaxChatAttachments).arg(name);
+        return false;
+    }
+    const int remaining = kMaxChatTextChars - m_pendingTextChars;
+    if (remaining <= 0) {
+        if (error != nullptr)
+            *error = QStringLiteral("文本总长超过 20 万字符，%1 未添加").arg(name);
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error != nullptr)
+            *error = QStringLiteral("读取文本失败：%1").arg(file.errorString());
+        return false;
+    }
+    const QByteArray raw = file.read(static_cast<qint64>(remaining) * 4 + 4);
+    const bool moreBytes = !file.atEnd();
+    QStringDecoder decoder(QStringDecoder::Utf8);
+    const QString text = decoder(raw);
+    if (text.size() > remaining || moreBytes) {
+        if (error != nullptr)
+            *error = QStringLiteral("文本总长超过 20 万字符，%1 未添加").arg(name);
+        return false;
+    }
+    m_pendingTextFiles.append(path);
+    m_pendingTextChars += text.size();
+    updateAttachLabel();
+    return true;
+}
+
+void ChatWindow::clearPendingAttachments() {
     m_pendingImages.clear();
+    m_pendingTextFiles.clear();
+    m_pendingTextChars = 0;
     updateAttachLabel();
 }
 
+QString ChatWindow::pendingAttachmentSummary() const {
+    QStringList names;
+    for (const dsh::ImageAttachment &image : m_pendingImages)
+        names.append(image.name);
+    for (const QString &path : m_pendingTextFiles)
+        names.append(QFileInfo(path).fileName());
+    return names.join(QStringLiteral("、"));
+}
+
+QString ChatWindow::pendingAttachmentPrompt() const {
+    QStringList blocks;
+    int budget = kMaxChatTextChars;
+    const QMimeDatabase mimeDb;
+    for (const QString &path : m_pendingTextFiles) {
+        const QString header = QStringLiteral("附件：%1（%2）")
+                                   .arg(QFileInfo(path).fileName(),
+                                        mimeDb.mimeTypeForFile(path).name());
+        QFile file(path);
+        QString content;
+        if (file.open(QIODevice::ReadOnly)) {
+            const QByteArray raw = file.read(static_cast<qint64>(budget) * 4 + 4);
+            QStringDecoder decoder(QStringDecoder::Utf8);
+            content = decoder(raw);
+            if (content.size() > budget)
+                content = content.left(budget);
+        } else {
+            content = QStringLiteral("[读取失败]");
+        }
+        budget = qMax(0, budget - content.size());
+        blocks.append(header + QStringLiteral("\n```\n") + content + QStringLiteral("\n```"));
+    }
+    return blocks.join(QStringLiteral("\n\n"));
+}
+
 void ChatWindow::updateAttachLabel() {
-    if (m_pendingImages.isEmpty()) {
+    const QString summary = pendingAttachmentSummary();
+    if (summary.isEmpty()) {
         m_attachLabel->clear();
         m_attachLabel->setVisible(false);
         return;
     }
-    QStringList names;
-    for (const dsh::ImageAttachment &image : m_pendingImages)
-        names.append(image.name);
-    m_attachLabel->setText(QStringLiteral("已附加图片：%1（发送时上传）")
-                               .arg(names.join(QStringLiteral("、"))));
+    m_attachLabel->setText(QStringLiteral("已附加：%1（发送时随消息发出）").arg(summary));
     m_attachLabel->setVisible(true);
 }
 
 void ChatWindow::handlePaths(const QStringList &paths) {
-    QStringList textFiles;
     for (const QString &path : paths) {
         const QFileInfo info(path);
         if (!info.isFile()) {
@@ -1496,14 +1582,14 @@ void ChatWindow::handlePaths(const QStringList &paths) {
                 appendNotice(QStringLiteral("⚠ ").append(error));
             continue;
         }
-        if (fileinterpret::isInterpretableTextFile(path)) {
-            textFiles.append(path);
+        if (chatTextExtensions().contains(info.suffix().toLower())) {
+            QString error;
+            if (!addTextFile(path, &error))
+                appendNotice(QStringLiteral("⚠ ").append(error));
             continue;
         }
         appendNotice(QStringLiteral("⚠ 不支持的文件类型：%1（可拖入图片或文本类文件）").arg(info.fileName()));
     }
-    if (!textFiles.isEmpty())
-        emit interpretFilesRequested(textFiles);
 }
 
 void ChatWindow::dragEnterEvent(QDragEnterEvent *event) {
@@ -1607,10 +1693,18 @@ bool ChatWindow::sendEnabled() const {
 void ChatWindow::submitInput() {
     if (m_busy)
         return;
-    const QString text = m_input->text().trimmed();
-    if (text.isEmpty() && m_pendingImages.isEmpty())
+    const QString raw = m_input->text().trimmed();
+    if (raw.isEmpty() && m_pendingImages.isEmpty() && m_pendingTextFiles.isEmpty())
         return;
-    emit sendRequested(text, m_pendingImages);
+    const QString summary = pendingAttachmentSummary();
+    QString display = raw.isEmpty() ? QStringLiteral("请查看附件") : raw;
+    if (!summary.isEmpty())
+        display += QStringLiteral("\n\n附件：") + summary;
+    QString request = raw.isEmpty() ? QStringLiteral("请分析这些附件。") : raw;
+    const QString context = pendingAttachmentPrompt();
+    if (!context.isEmpty())
+        request += QStringLiteral("\n\n") + context;
+    emit sendRequested(display, m_pendingImages, request);
 }
 
 void ChatWindow::setPinnedSessions(const QSet<QString> &pins) {

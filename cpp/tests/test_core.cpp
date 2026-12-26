@@ -2215,7 +2215,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.93"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.94"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -2397,8 +2397,9 @@ void TestCore::chatWindowStreamsAndDisplays() {
     window.restoreInput(QStringLiteral("看图"));
     window.submitInput();
     QCOMPARE(sendSpy.count(), 2);
-    QCOMPARE(sendSpy.at(1).at(0).toString(), QStringLiteral("看图"));
+    QCOMPARE(sendSpy.at(1).at(0).toString(), QStringLiteral("看图\n\n附件：a.png"));
     QCOMPARE(sendSpy.at(1).at(1).value<QList<pet::dsh::ImageAttachment>>().size(), 1);
+    QCOMPARE(sendSpy.at(1).at(2).toString(), QStringLiteral("看图"));
     window.clearInput();
     QVERIFY(window.pendingImages().isEmpty());
 
@@ -2435,7 +2436,8 @@ void TestCore::chatWindowStreamsAndDisplays() {
     window.showError(QStringLiteral("boom"));
     QVERIFY(window.transcriptPlainText().contains(QStringLiteral("⚠ boom")));
 
-    // 路径分流：文本文件 → interpretFilesRequested；不支持的类型 → 提示；图片 → 待发送。
+    // 路径分流（4.4.194 对齐旧版 widgets.py）：图片与 9 种文本都作为当前会话的待发送
+    // 附件；不支持的类型提示；文本文件不再转去独立的 pet-files 文件解读链路。
     QTemporaryDir dropDir;
     QVERIFY(dropDir.isValid());
     const QString txtPath = QDir(dropDir.path()).filePath(QStringLiteral("note.txt"));
@@ -2447,10 +2449,62 @@ void TestCore::chatWindowStreamsAndDisplays() {
     }
     QSignalSpy interpretSpy(&window, &pet::ChatWindow::interpretFilesRequested);
     window.clearTranscript();
+    window.clearInput();
     window.handlePaths({txtPath, binPath});
-    QCOMPARE(interpretSpy.count(), 1);
-    QCOMPARE(interpretSpy.at(0).at(0).toStringList(), (QStringList{txtPath}));
+    QCOMPARE(interpretSpy.count(), 0);
+    QCOMPARE(window.pendingTextFiles(), (QStringList{txtPath}));
     QVERIFY(window.transcriptPlainText().contains(QStringLiteral("不支持的文件类型：blob.bin")));
+    QPushButton *attachBtn = nullptr;
+    for (QPushButton *button : window.findChildren<QPushButton *>()) {
+        if (button->objectName() == QStringLiteral("chatAttachButton"))
+            attachBtn = button;
+    }
+    QVERIFY(attachBtn != nullptr);
+    QCOMPARE(attachBtn->text(), QStringLiteral("附件…"));
+    QVERIFY(window.pendingAttachmentPrompt().contains(QStringLiteral("附件：note.txt")));
+    QVERIFY(window.pendingAttachmentPrompt().contains(QStringLiteral("```\nhello\n```")));
+    QVERIFY(window.pendingAttachmentSummary().contains(QStringLiteral("note.txt")));
+
+    // 图片 + 文本混排：显示行带「附件：a.png、note.txt」，请求正文带文本代码块。
+    QVERIFY(window.addImageData(QStringLiteral("a.png"), QByteArray("PNGDATA"), &imageError));
+    window.restoreInput(QStringLiteral("看看这份笔记"));
+    window.submitInput();
+    QCOMPARE(sendSpy.count(), 3);
+    QCOMPARE(sendSpy.at(2).at(0).toString(),
+             QStringLiteral("看看这份笔记\n\n附件：a.png、note.txt"));
+    QCOMPARE(sendSpy.at(2).at(1).value<QList<pet::dsh::ImageAttachment>>().size(), 1);
+    QVERIFY(sendSpy.at(2).at(2).toString().contains(QStringLiteral("```\nhello\n```")));
+    window.clearInput();  // 控制器在 onChatSend 里调 clearInput 收口附件
+    QVERIFY(window.pendingTextFiles().isEmpty());
+    QVERIFY(window.pendingImages().isEmpty());
+
+    // 空输入 + 纯文本附件也能发送；重复路径忽略；上限按合计 10 个约束。
+    window.handlePaths({txtPath, txtPath});
+    QCOMPARE(window.pendingTextFiles().size(), 1);
+    window.submitInput();
+    QCOMPARE(sendSpy.count(), 4);
+    QCOMPARE(sendSpy.at(3).at(0).toString(), QStringLiteral("请查看附件\n\n附件：note.txt"));
+    QVERIFY(sendSpy.at(3).at(2).toString().contains(QStringLiteral("请分析这些附件。")));
+    window.clearInput();
+    for (int i = 0; i < pet::kMaxChatAttachments; ++i) {
+        const QString p = QDir(dropDir.path()).filePath(QStringLiteral("t%1.txt").arg(i));
+        QFile f(p);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        window.handlePaths({p});
+    }
+    QCOMPARE(window.pendingTextFiles().size(), pet::kMaxChatAttachments);
+    const QString extra = QDir(dropDir.path()).filePath(QStringLiteral("extra.txt"));
+    {
+        QFile f(extra);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+    window.clearTranscript();
+    window.handlePaths({extra});
+    QCOMPARE(window.pendingTextFiles().size(), pet::kMaxChatAttachments);
+    QVERIFY(window.transcriptPlainText().contains(QStringLiteral("附件最多 10 个")));
+    window.clearInput();
     window.clearTranscript();
     window.appendHistory({pet::dsh::HistoryRow{QStringLiteral("user"), QStringLiteral("旧问"), 1, 1},
                           pet::dsh::HistoryRow{QStringLiteral("assistant"), QStringLiteral("旧答"), 2, 2}});
@@ -12532,8 +12586,13 @@ void TestCore::bubbleSubtitleQuietHideAndModelAlertDismiss() {
     const QString subtitle =
         QStringLiteral("内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传");
     withSub.showText(QStringLiteral("要解读刚吃掉的 a.txt 吗？"), QPoint(200, 300), 60000, true,
-                     subtitle);
+                     subtitle, QStringLiteral("#ff8800"));
     QCOMPARE(withSub.subtitle(), subtitle);
+    QCOMPARE(withSub.accent(), QStringLiteral("#ff8800"));
+    withSub.setAccent(QStringLiteral("#123456"));
+    QCOMPARE(withSub.accent(), QStringLiteral("#123456"));
+    withSub.setAccent(QStringLiteral("#GGGGGG"));  // 非法色值回退预设
+    QVERIFY(withSub.accent().isEmpty());
     QVERIFY2(withSub.height() > baseSize.height(), "副标题应占正文下方高度");
     QVERIFY2(withSub.width() >= baseSize.width(), "副标题列宽不小于正文");
     const int tallH = withSub.height();
@@ -12545,6 +12604,7 @@ void TestCore::bubbleSubtitleQuietHideAndModelAlertDismiss() {
     pm.fill(Qt::red);
     withSub.showImage(pm, QPoint(200, 300), 5000);
     QVERIFY(withSub.subtitle().isEmpty());
+    QVERIFY(withSub.accent().isEmpty());
 
     // 2) hideQuietly 不发 hidden（设置页抑制 / 关闭桌宠让位不丢提醒队列），dismiss 正常发。
     SpeechBubble quiet;
@@ -12617,8 +12677,9 @@ void TestCore::bubbleSubtitleQuietHideAndModelAlertDismiss() {
     cfg.selfTalkEnabled = false;
     window.applyConfig(cfg);
     QVERIFY(window.showBubbleNotice(QStringLiteral("审批提醒"), true, 60000, true,
-                                    QStringLiteral("副标题说明")));
+                                    QStringLiteral("副标题说明"), QStringLiteral("#8fd07a")));
     QCOMPARE(window.bubble()->subtitle(), QStringLiteral("副标题说明"));
+    QCOMPARE(window.bubble()->accent(), QStringLiteral("#8fd07a"));
     QSignalSpy bubbleHidden(&window, &PetWindow::bubbleHidden);
     window.setBubbleSuppressed(true);
     QVERIFY(!window.bubble()->isVisible());
