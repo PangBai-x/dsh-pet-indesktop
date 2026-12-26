@@ -676,7 +676,8 @@ QWidget *ChatWindow::makeBubbleActions(QWidget *parent, const QString &rawText,
 
 QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
                                    const QString &escapedBody, const QString &rawText,
-                                   const QString &transcriptRow, bool userSide) {
+                                   const QString &transcriptRow, bool userSide,
+                                   const QList<QImage> &images) {
     auto *column = new QWidget(view.host);
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -702,6 +703,31 @@ QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
     }
     bubble->setProperty("transcriptRow", transcriptRow);
     layout->addWidget(bubble);
+    // M4-T92：用户发出去的图片在气泡里回显缩略图，点击放大（旧版 4.4.69 口径）。
+    if (!images.isEmpty()) {
+        auto *imageRow = new QWidget(column);
+        imageRow->setObjectName(QStringLiteral("bubbleImages"));
+        auto *imageLayout = new QHBoxLayout(imageRow);
+        imageLayout->setContentsMargins(0, 4, 0, 0);
+        imageLayout->setSpacing(6);
+        for (const QImage &image : images) {
+            auto *thumb = new QLabel(imageRow);
+            thumb->setObjectName(QStringLiteral("chatImageThumb"));
+            thumb->setCursor(Qt::PointingHandCursor);
+            thumb->setToolTip(QStringLiteral("点击查看大图"));
+            thumb->setProperty("imageData", image);
+            const QPixmap pixmap = QPixmap::fromImage(image);
+            if (pixmap.isNull())
+                thumb->setText(QStringLiteral("（图片无法显示）"));
+            else
+                thumb->setPixmap(pixmap.scaled(96, 96, Qt::KeepAspectRatio,
+                                               Qt::SmoothTransformation));
+            thumb->installEventFilter(this);
+            imageLayout->addWidget(thumb);
+        }
+        imageLayout->addStretch(1);
+        layout->addWidget(imageRow);
+    }
     if (!rawText.isEmpty())
         layout->addWidget(makeBubbleActions(column, rawText, userSide));
     auto *row = new QWidget(view.host);
@@ -716,8 +742,45 @@ QWidget *ChatWindow::makeBubbleRow(SessionView &view, const QString &metaText,
 
 void ChatWindow::addBubble(SessionView &view, const QString &metaText,
                            const QString &escapedBody, const QString &rawText,
-                           const QString &transcriptRow, bool userSide) {
-    addRow(view, makeBubbleRow(view, metaText, escapedBody, rawText, transcriptRow, userSide));
+                           const QString &transcriptRow, bool userSide,
+                           const QList<QImage> &images) {
+    addRow(view, makeBubbleRow(view, metaText, escapedBody, rawText, transcriptRow, userSide,
+                               images));
+}
+
+void ChatWindow::openImageViewer(const QImage &image) {
+    auto *viewer = new QDialog(this);
+    viewer->setObjectName(QStringLiteral("chatImageViewer"));
+    viewer->setWindowTitle(QStringLiteral("图片预览"));
+    viewer->setAttribute(Qt::WA_DeleteOnClose, true);
+    viewer->setModal(false);
+    viewer->setProperty("chatImageViewerClose", true);
+    auto *layout = new QVBoxLayout(viewer);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *scroll = new QScrollArea(viewer);
+    scroll->setObjectName(QStringLiteral("chatImageViewerScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setAlignment(Qt::AlignCenter);
+    auto *label = new QLabel(scroll);
+    label->setObjectName(QStringLiteral("chatImageViewerImage"));
+    label->setAlignment(Qt::AlignCenter);
+    label->setProperty("chatImageViewerClose", true);
+    const QPixmap pixmap = QPixmap::fromImage(image);
+    if (pixmap.isNull())
+        label->setText(QStringLiteral("图片无法显示（文件可能已移动或删除）"));
+    else
+        label->setPixmap(pixmap);
+    scroll->setWidget(label);
+    layout->addWidget(scroll);
+    viewer->installEventFilter(this);
+    label->installEventFilter(this);
+    scroll->viewport()->installEventFilter(this);
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    const QSize avail = screen != nullptr ? screen->availableGeometry().size()
+                                          : QSize(1280, 800);
+    viewer->resize(qMin(avail.width() * 8 / 10, qMax(360, pixmap.width() + 24)),
+                   qMin(avail.height() * 8 / 10, qMax(260, pixmap.height() + 24)));
+    viewer->show();
 }
 
 void ChatWindow::showEvent(QShowEvent *event) {
@@ -921,7 +984,7 @@ bool ChatWindow::stopReadEnabled() const {
     return m_stopRead != nullptr && m_stopRead->isEnabled();
 }
 
-void ChatWindow::appendUserMessage(const QString &text) {
+void ChatWindow::appendUserMessage(const QString &text, const QList<QImage> &images) {
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
     m_streamingActivityToggle = nullptr;
@@ -929,7 +992,7 @@ void ChatWindow::appendUserMessage(const QString &text) {
     m_streamingActivityLayout = nullptr;
     m_streamingText.clear();
     addBubble(sessionView(m_activeKey), QString(), bubbleBodyHtml(text), text,
-              QStringLiteral("你：") + text, true);
+              QStringLiteral("你：") + text, true, images);
 }
 
 void ChatWindow::appendAssistantMessage(const QString &text) {
@@ -1495,6 +1558,21 @@ bool ChatWindow::eventFilter(QObject *watched, QEvent *event) {
                     return true;
                 }
             }
+        }
+    }
+    if (event->type() == QEvent::MouseButtonRelease) {
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (widget != nullptr && widget->objectName() == QLatin1String("chatImageThumb")) {
+            const QImage image = widget->property("imageData").value<QImage>();
+            if (!image.isNull())
+                openImageViewer(image);
+            return true;
+        }
+        // 放大查看：点击任意处关闭（旧版 ChatImageViewer 口径）。
+        if (widget != nullptr && widget->property("chatImageViewerClose").toBool()) {
+            if (QWidget *top = widget->window())
+                top->close();
+            return true;
         }
     }
     return QDialog::eventFilter(watched, event);

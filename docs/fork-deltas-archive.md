@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 351 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 352 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -364,6 +364,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T89——对话窗关闭即销毁（4.4.177） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.177 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T90——桥接安装坏依赖自动修正（4.4.178） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.178 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T91——设置保存前读盘吸收外部改动 + 保存失败留在窗口（4.4.179） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.179 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T92——对话窗发图回显缩略图 + 点击放大查看（4.4.180） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.180 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2850,6 +2851,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **保存失败留在窗口**（旧版 `settings_close_flow`）：`SettingsDialog::setSaveHandler(std::function<bool(const Config&)>)` 由 `AppController::openSettings` 注入 `applySettingsFromDialog`（`applySettingsInternal(cfg, fromDialog=true)`：落盘失败时把内存配置回滚到旧值并返回 false，不再弹控制器自己的警告框）。失败时设置窗弹「保存失败」框：「继续编辑」（默认 / Esc，留在窗口，改动一个字节不丢）或「放弃未保存的改动并关闭」（只关窗、不再写盘、不应用）。`settingsApplied` 信号照旧在保存成功后发出（独立构造的设置窗测试不受影响）。
 - **与旧版的差异**：旧版失败框按类别给不同文案（写盘失败 / 布局无效 / 自启失败 / 档案过期）；C++ 这条出口只覆盖「写盘失败」（布局校验与自启失败在 C++ 各有自己的提示，不走这条）。旧版保存前 `reload()` 合并，C++ 直接以磁盘配置为底，效果同口径。
 - **验证**：`test_core` 131 passed（新增 `settingsSaveRereadsDiskAndKeepsDialogOnFailure`：磁盘上有外部改动的 `mouse_through` 时保存 → 保留磁盘值、对话框改的标题以对话框为准、`Accepted`；保存回调失败点「继续编辑」→ 不发 `settingsApplied`、不关窗；点「放弃未保存的改动并关闭」→ `Rejected`、不发信号）。自检 +1（119 PASS）。十二套 278 passed / 0 failed / 4 skipped。未打包。
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T92——对话窗发图回显缩略图 + 点击放大查看（4.4.180）**。承接第三轮差距审计第 2 条（旧版 4.4.69 的 `ChatImageThumb` / `ChatImageViewer`，`pet/chat/widgets.py`）。现场：C++ 对话窗把发出去的图片只写成一行「内容（附 N 张图片）」文字，气泡里看不到图、更点不开；旧版把发送的图片复制进会话、气泡里显示缩略图，点开是原尺寸可滚动的大图（类 DSH Web）。
+
+- **缩略图回显**：`ChatWindow::appendUserMessage(text, images = {})` 增可选图片列表；`makeBubbleRow` / `addBubble` 透传。有图时在气泡正文下面挂一行缩略图（`bubbleImages`，每张 `chatImageThumb`，96px 等比缩放、手形光标、悬停提示「点击查看大图」）。`AppController` 在三个发图出口把 `dsh::ImageAttachment` 解成 `QImage` 传进去（普通带图发送 / 语音带截图 / 纯截图发送）。
+- **点击放大**：`ChatWindow::openImageViewer(QImage)` —— 非模态 `QDialog`（`chatImageViewer`，`WA_DeleteOnClose`），`QScrollArea` 里放原尺寸图（可滚动看大图），初始尺寸按屏幕可用区 80% 封顶；**点击图片任意处 / Esc 关闭**（旧版 `ChatImageViewer` 口径）。事件走 `ChatWindow::eventFilter`（缩略图 `MouseButtonRelease` 开查看器；带 `chatImageViewerClose` 属性的控件点一下关窗）。
+- **与旧版的差异**：旧版把发送的图片复制到会话附件目录并随消息落盘（会话缓存带 `images` 路径，重开窗还在）；C++ 的历史消息来自 DSH（图片行只有 `[图片 名]` 占位），缩略图只在本次会话的这条气泡里、窗关即随窗销毁（T89 关闭即销毁口径）。这是 DSH 投影架构下的取舍，未改会话缓存格式。
+- **验证**：`test_core` 132 passed（新增 `chatUserImageEchoAndViewer`：无图消息不挂缩略图；发图后 1 张 ≤96px 缩略图、正文进转写行；点缩略图开查看器且为原尺寸 200×120；点图片任意处关闭并销毁；Esc 也能关）。自检 +1（120 PASS）。十二套 279 passed / 0 failed / 4 skipped。未打包。
+
 
 ## ▌语音与视觉（桌宠 + 插件）
 

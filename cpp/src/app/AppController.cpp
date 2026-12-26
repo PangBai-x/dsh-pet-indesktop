@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QIcon>
+#include <QImage>
 #include <QMenu>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -99,6 +100,19 @@
 #include "ui/TodoPanelDialog.h"
 
 namespace pet {
+
+namespace {
+/// M4-T92：把要发出去的图片附件解成 QImage，供对话窗气泡回显缩略图（解不出的跳过）。
+QList<QImage> imagesFromAttachments(const QList<dsh::ImageAttachment> &images) {
+    QList<QImage> out;
+    for (const dsh::ImageAttachment &image : images) {
+        const QImage decoded = QImage::fromData(image.data);
+        if (!decoded.isNull())
+            out.append(decoded);
+    }
+    return out;
+}
+}  // namespace
 
 AppController::AppController(LaunchPaths paths, QObject *parent)
     : QObject(parent), m_paths(std::move(paths)), m_config(m_paths.dataDir) {
@@ -2114,7 +2128,8 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
             m_dsh->pinSession(entry, sessionId);  // 已由 sessionSelected 钉过；兜底
         m_chat->appendUserMessage(images.isEmpty()
                                       ? content
-                                      : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()));
+                                      : QStringLiteral("%1（附 %2 张图片）").arg(content).arg(images.size()),
+                                  imagesFromAttachments(images));
         m_chat->beginAssistantReply();
         m_chatLink.replyStarted();  // 头顶「正在想怎么回答…」（M4-T81）
     }
@@ -3360,7 +3375,8 @@ void AppController::sendVoiceMessage(const QString &text,
     const QString content = text.trimmed().isEmpty() ? QStringLiteral("请看看这张图片。") : text.trimmed();
     m_chat->appendUserMessage(images.isEmpty()
                                   ? QStringLiteral("🎤 %1").arg(content)
-                                  : QStringLiteral("🎤 %1（附 %2 张截图）").arg(content).arg(images.size()));
+                                  : QStringLiteral("🎤 %1（附 %2 张截图）").arg(content).arg(images.size()),
+                              imagesFromAttachments(images));
     m_chat->beginAssistantReply();
     m_replyText.clear();
     m_replyEntry = cfg.dshEntry;
@@ -3409,7 +3425,8 @@ void AppController::dispatchScreenshotOnly() {
     }
     m_chat->switchSession(cfg.dshEntry);  // 截图回合固定写进「AI 对话」会话
     m_chat->setBusy(true);
-    m_chat->appendUserMessage(QStringLiteral("📷 截图（%1 KB）").arg(png.size() / 1024));
+    m_chat->appendUserMessage(QStringLiteral("📷 截图（%1 KB）").arg(png.size() / 1024),
+                              imagesFromAttachments(images));
     m_chat->beginAssistantReply();
     m_replyText.clear();
     m_replyEntry = cfg.dshEntry;

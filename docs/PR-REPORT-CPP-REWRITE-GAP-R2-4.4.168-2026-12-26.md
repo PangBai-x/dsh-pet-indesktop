@@ -1543,3 +1543,96 @@ pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 black
 链路——用例用替身保存回调（返回 false）覆盖了弹框分支；真机保存失败未构造。
 
 **未打包、未发 Release**。
+---
+## 十七、第三轮追加 · M4-T92（4.4.180）· 对话窗发图回显缩略图 + 点击放大查看
+
+> **基线**：`f0380d48`（M4-T91，4.4.179）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：第三轮差距审计确认缺口 2/3
+> **关联**：旧版 `pet/chat/widgets.py`（`ChatImageThumb` / `ChatImageViewer`，4.4.69）
+
+### 17.1 核心特性
+
+**解决什么**：C++ 对话窗把发出去的图片只写成一行「内容（附 N 张图片）」文字，气泡里看不到图、
+更点不开。旧版 4.4.69 起把发送的图片复制进会话、气泡里显示缩略图，点开是原尺寸可滚动的大图。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 缩略图回显 | 用户气泡正文下挂一行 96px 等比缩略图（手形光标、悬停「点击查看大图」） |
+| 2 | 点击放大 | 非模态查看器，原尺寸可滚动，初始尺寸按屏幕 80% 封顶 |
+| 3 | 两种关闭 | 点击图片任意处 / Esc；`WA_DeleteOnClose` 关闭即销毁 |
+| 4 | 三个发图出口都接上 | 普通带图发送、语音带截图、纯截图发送 |
+
+**红线 / 不变量**：转写行（`transcriptPlainText`）内容不变；`appendUserMessage` 旧签名默认空图，
+既有调用方零改动。
+
+### 17.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/ui/ChatWindow.h` | +13 / −4 | `appendUserMessage` 增图片参数；`makeBubbleRow` / `addBubble` 透传；`openImageViewer`；`<QImage>` |
+| `cpp/src/ui/ChatWindow.cpp` | +79 / −6 | 缩略图行、放大查看器、`eventFilter` 两条分支 |
+| `cpp/src/app/AppController.cpp` | +25 / −3 | `imagesFromAttachments` 助手；三个发图出口传图 |
+| `cpp/src/main.cpp` | +37 / −0 | 自检 +1（缩略图 + 点击放大 + 关闭销毁） |
+| `cpp/tests/test_core.cpp` | +60 / −1 | 新增 `chatUserImageEchoAndViewer`；版本断言 0.15.80 |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +1 / −1、+1 / −1 | 0.15.79 → 0.15.80、4.4.179 → 4.4.180 |
+| `AGENTS.md` | +2 / −2 | 版本快照 v4.4.180、M4-T92 |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T92 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异
+
+- 旧版把发送的图片复制到会话附件目录并随消息落盘（会话缓存带 `images` 路径，重开窗还在）；
+  C++ 的历史消息来自 DSH（图片行只有 `[图片 名]` 占位），缩略图只在本条气泡里、窗关即随窗销毁
+  （M4-T89 关闭即销毁口径）。DSH 投影架构下的取舍，未改会话缓存格式。
+- 旧版查看器按图片原始像素建滚动区；C++ 相同，只是初始窗口尺寸按屏幕 80% 封顶。
+
+### 17.3 实现要点
+
+- **不在会话缓存里落图**：C++ 的历史来自 DSH 历史接口，本地再存一份会与 DSH 的 `[图片 名]`
+  占位两套口径打架；缩略图数据挂在控件属性上（`QVariant::fromValue(QImage)`），随气泡生灭。
+- **事件过滤而不是新 QObject 子类**：`ChatWindow::eventFilter` 已经装着输入框的粘贴处理；
+  缩略图按 objectName 认、查看器按属性 `chatImageViewerClose` 认，避免为一个小控件加
+  `Q_OBJECT` 类与 moc 文件。
+
+### 17.4 性能分析
+
+| 指标 | 估算 | 归属 |
+|---|---|---|
+| 发一张图 | 一次 `QImage::fromData` 解码 + 96px 缩放（已有附件字节） | 只在发图时 |
+| 稳态开销 | 零 | — |
+
+- **稳态开销**：零（无计时器 / 线程）。
+- **新增路径成本与触发频率**：只在带图发送时多一次解码 + 缩放（图片本来就要上传，字节已在内存）。
+- **内存**：每张缩略图按 96×96 计；原图随查看器关闭释放。
+
+### 17.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 132 passed, 0 failed, 1 skipped, 0 blacklisted, 26113ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1950ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 874ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4915ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1976ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 6583ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 139ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 8ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 97ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 115ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 70ms
+```
+
+十二套合计 279 passed / 0 failed / 4 skipped（4 条跳过都是需要真实服务的探针），进程退出码全部为 0。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：120 条 PASS /
+0 FAIL，新增「对话窗发图回显缩略图 + 点击放大查看（原尺寸、关闭即销毁）」。版本 `whale-pet-cpp 0.15.80`。
+
+**未能自动验证的**：真机桌面上带图对话的缩略图观感（96px 大小是否合适）、大图滚动手感与窗口
+初始尺寸；用例在 offscreen 下验的是控件与查看器行为。
+
+**未打包、未发 Release**。

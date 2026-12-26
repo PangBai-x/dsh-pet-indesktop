@@ -439,6 +439,7 @@ private slots:
     void chatHistoryCacheRoundTrip();
     void chatStreamFollowAndActivityPanel();
     void settingsSaveRereadsDiskAndKeepsDialogOnFailure();
+    void chatUserImageEchoAndViewer();
 };
 
 void TestCore::initTestCase() {
@@ -2181,7 +2182,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.79"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.80"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -11448,6 +11449,56 @@ void TestCore::settingsSaveRereadsDiskAndKeepsDialogOnFailure() {
         QCOMPARE(applied.size(), 0);
         QCOMPARE(dialog.result(), int(QDialog::Rejected));
     }
+}
+
+void TestCore::chatUserImageEchoAndViewer() {
+    using namespace pet;
+    ChatWindow chat(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+    QImage image(200, 120, QImage::Format_ARGB32);
+    image.fill(QColor(200, 40, 40));
+
+    // 无图消息不挂缩略图
+    chat.appendUserMessage(QStringLiteral("纯文字"));
+    QCOMPARE(chat.findChildren<QLabel *>(QStringLiteral("chatImageThumb")).size(), 0);
+
+    // 1) 发图：气泡里回显缩略图（≤96px 等比），正文照旧进转写行
+    chat.appendUserMessage(QStringLiteral("看这张图"), {image});
+    const QList<QLabel *> thumbs = chat.findChildren<QLabel *>(QStringLiteral("chatImageThumb"));
+    QCOMPARE(thumbs.size(), 1);
+    QLabel *thumb = thumbs.first();
+    QVERIFY(!thumb->pixmap().isNull());
+    QVERIFY(thumb->pixmap().width() <= 96 && thumb->pixmap().height() <= 96);
+    QVERIFY(chat.transcriptPlainText().contains(QStringLiteral("看这张图")));
+
+    auto visibleViewer = []() -> QPointer<QDialog> {
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            if (w->objectName() == QLatin1String("chatImageViewer") && w->isVisible())
+                return qobject_cast<QDialog *>(w);
+        }
+        return nullptr;
+    };
+
+    // 2) 点击缩略图 → 打开放大查看（原尺寸，可滚动）
+    QTest::mouseClick(thumb, Qt::LeftButton);
+    QPointer<QDialog> viewer = visibleViewer();
+    QVERIFY(viewer != nullptr);
+    auto *viewerImage = viewer->findChild<QLabel *>(QStringLiteral("chatImageViewerImage"));
+    QVERIFY(viewerImage != nullptr && !viewerImage->pixmap().isNull());
+    QCOMPARE(viewerImage->pixmap().size(), QSize(200, 120));
+    // 3) 点击图片任意处 → 关闭并销毁
+    QTest::mouseClick(viewerImage, Qt::LeftButton);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+    QVERIFY(viewer.isNull());
+
+    // 4) Esc 也能关
+    QTest::mouseClick(thumb, Qt::LeftButton);
+    viewer = visibleViewer();
+    QVERIFY(viewer != nullptr);
+    QTest::keyClick(viewer, Qt::Key_Escape);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+    QVERIFY(viewer.isNull());
 }
 
 QTEST_MAIN(TestCore)

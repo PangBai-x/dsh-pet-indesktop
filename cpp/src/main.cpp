@@ -14,6 +14,10 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QColor>
+#include <QImage>
+#include <QLabel>
+#include <QMouseEvent>
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QLockFile>
@@ -470,6 +474,38 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
         saveOk = saveOk && emitted.mouseThrough
                  && emitted.menuEasterEggTitle == QStringLiteral("改过的标题");
         check(saveOk, QStringLiteral("设置保存前读盘：未暴露字段取磁盘新值、暴露字段以对话框为准"));
+    }
+
+    // ---- M4-T92：对话窗发图回显缩略图 + 点击放大查看（不弹真窗：直接发事件后收口）----
+    {
+        bool echoOk = true;
+        pet::ChatWindow chat(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+        QImage image(160, 90, QImage::Format_ARGB32);
+        image.fill(QColor(30, 120, 200));
+        chat.appendUserMessage(QStringLiteral("看这张图"), {image});
+        const QList<QLabel *> thumbs = chat.findChildren<QLabel *>(QStringLiteral("chatImageThumb"));
+        echoOk = echoOk && thumbs.size() == 1 && !thumbs.first()->pixmap().isNull()
+                 && thumbs.first()->pixmap().width() <= 96;
+        if (!thumbs.isEmpty()) {
+            QMouseEvent click(QEvent::MouseButtonRelease, QPointF(4, 4), QPointF(4, 4),
+                              Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(thumbs.first(), &click);
+            QDialog *viewer = nullptr;
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                if (w->objectName() == QLatin1String("chatImageViewer") && w->isVisible())
+                    viewer = qobject_cast<QDialog *>(w);
+            }
+            auto *label = viewer != nullptr
+                              ? viewer->findChild<QLabel *>(QStringLiteral("chatImageViewerImage"))
+                              : nullptr;
+            echoOk = echoOk && viewer != nullptr && label != nullptr
+                     && label->pixmap().size() == QSize(160, 90);
+            if (viewer != nullptr)
+                viewer->close();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QCoreApplication::processEvents();
+        }
+        check(echoOk, QStringLiteral("对话窗发图回显缩略图 + 点击放大查看（原尺寸、关闭即销毁）"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----

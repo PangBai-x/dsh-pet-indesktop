@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QImage>
 #include <QList>
 #include <QMap>
 #include <QPointer>
@@ -99,7 +100,8 @@ public:
 
     // ---- 转写区 ----
     void clearTranscript();
-    void appendUserMessage(const QString &text);
+    /// M4-T92：用户发出去的图片在气泡里回显缩略图（点击放大查看，旧版 4.4.69 口径）。
+    void appendUserMessage(const QString &text, const QList<QImage> &images = QList<QImage>());
     void appendAssistantMessage(const QString &text);
     void appendHistory(const QList<dsh::HistoryRow> &rows);
     /// M4-T16 翻页：最新一页历史（替换视图）+ 分页元数据——hasMore 时顶部出现
@@ -218,12 +220,16 @@ private:
     /// 组一个气泡行 widget（不加进布局、不滚动；prepend 与 addRow 共用）。
     QWidget *makeBubbleRow(SessionView &view, const QString &metaText,
                            const QString &escapedBody, const QString &rawText,
-                           const QString &transcriptRow, bool userSide);
+                           const QString &transcriptRow, bool userSide,
+                           const QList<QImage> &images = QList<QImage>());
+    /// M4-T92：图片放大查看（滚动看大图；点击任意处 / Esc 关闭；关闭即销毁）。
+    void openImageViewer(const QImage &image);
     /// 气泡动作行（一键复制原文 + 助手气泡的朗读这条；返回动作行供流式气泡先藏后显）。
     QWidget *makeBubbleActions(QWidget *parent, const QString &rawText, bool userSide);
     /// 气泡行：署名（可空）+ 圆角气泡文本；transcriptRow 存「署名：正文」行。
     void addBubble(SessionView &view, const QString &metaText, const QString &escapedBody,
-                   const QString &rawText, const QString &transcriptRow, bool userSide);
+                   const QString &rawText, const QString &transcriptRow, bool userSide,
+                   const QList<QImage> &images = QList<QImage>());
     /// M4-T16：维护「加载更早的消息」行（hasMore 时插在行区顶部）。
     void applyPaging(SessionView &view, const QString &sessionKey);
     void appendNoticeWithColor(const QString &text, const QString &color);
