@@ -1559,6 +1559,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         rebuildTranslationCards();
 
         QWidget *fileHost = formHost(this);
+        fileHost->setObjectName(QStringLiteral("featureSettings_file_interpret"));
         auto *fileForm = new QFormLayout(fileHost);
         fileForm->addRow(makeHint(
             QStringLiteral("拖入文本文件到桌宠 → 自动汇总后交 DSH「pet-files」入口解读；"
@@ -1976,6 +1977,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
 
         // 主动识屏（M4-T12d）：白名单 + 预设 + 频控参数（旧版 proactive 分组口径）
         QWidget *proHost = formHost(this);
+        proHost->setObjectName(QStringLiteral("featureSettings_proactive"));
         auto *proForm = new QFormLayout(proHost);
         proForm->addRow(makeHint(
             QStringLiteral("桌宠在白名单窗口停留够久且画面明显变化时，主动看一眼并冒泡回应"
@@ -3935,6 +3937,29 @@ QWidget *SettingsDialog::defaultMarkRow(const QWidget *control) const
 void SettingsDialog::rebuildSearchIndex() {
     m_searchEntries.clear();
     m_searchWidgets.clear();
+    m_searchFeatureByKey.clear();
+    // 控件所属功能模块（featureCard_<id> / featureSettings_<id>），用于未激活模块重定向。
+    auto owningFeature = [](QWidget *widget) {
+        for (QWidget *p = widget; p != nullptr; p = p->parentWidget()) {
+            const QString name = p->objectName();
+            if (name.startsWith(QStringLiteral("featureCard_")))
+                return name.mid(QStringLiteral("featureCard_").size());
+            if (name.startsWith(QStringLiteral("featureSettings_")))
+                return name.mid(QStringLiteral("featureSettings_").size());
+        }
+        return QString();
+    };
+    auto featureText = [](const QString &id) {
+        for (const featureactivation::FeatureSpec &spec : featureactivation::features()) {
+            if (spec.id != id)
+                continue;
+            return QStringList{spec.name, spec.desc,
+                               spec.entryNames.join(QStringLiteral("、")),
+                               spec.searchAliases.join(QStringLiteral(" "))}
+                .join(QLatin1Char(' '));
+        }
+        return QString();
+    };
     for (int page = 0; page < m_pages->count(); ++page) {
         auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(page));
         QWidget *body = scroll != nullptr ? scroll->widget() : m_pages->widget(page);
@@ -3943,6 +3968,7 @@ void SettingsDialog::rebuildSearchIndex() {
         auto *pageTitle = body->findChild<QLabel *>(QStringLiteral("settingsPageTitle"));
         const QString title = pageTitle != nullptr ? pageTitle->text() : QString();
         const QList<QFrame *> cards = body->findChildren<QFrame *>(QStringLiteral("settingsCard"));
+        int autoId = 0;  // 页内唯一：此前每张卡重置导致后几张卡的匿名控件全被键冲突跳过
         for (QFrame *card : cards) {
             QStringList cardText{title};
             if (auto *section = card->findChild<QLabel *>(QStringLiteral("settingsSectionTitle")))
@@ -3958,7 +3984,6 @@ void SettingsDialog::rebuildSearchIndex() {
                 }
                 cardText << hint->text();
             }
-            int autoId = 0;
             for (QWidget *widget : card->findChildren<QWidget *>()) {
                 const QString objName = widget->objectName();
                 if (objName == QLatin1String("settingsPageTitle")
@@ -3975,11 +4000,22 @@ void SettingsDialog::rebuildSearchIndex() {
                 if (m_searchWidgets.contains(key))
                     continue;
                 const QString own = searchableWidgetText(widget);
-                if (own.trimmed().isEmpty())
+                // C14：模块勾选框补入 FeatureSpec.search_aliases / desc / 对应入口，
+                // 搜「OCR」「screenshot」「TTS」等口语词直接命中对应模块卡。
+                QString extra;
+                if (objName.startsWith(QStringLiteral("feature_"))) {
+                    const QString fid = objName.mid(QStringLiteral("feature_").size());
+                    if (m_featureChecks.contains(fid))
+                        extra = QLatin1Char(' ') + featureText(fid);
+                }
+                const QString text = cardText.join(QLatin1Char(' ')) + QLatin1Char(' ') + own + extra;
+                if (text.trimmed().isEmpty())
                     continue;
                 m_searchWidgets.insert(key, widget);
-                m_searchEntries.append({key, cardText.join(QLatin1Char(' ')) + QLatin1Char(' ') + own,
-                                        page});
+                const QString fid = owningFeature(widget);
+                if (!fid.isEmpty())
+                    m_searchFeatureByKey.insert(key, fid);
+                m_searchEntries.append({key, text, page, fid});
             }
         }
     }
@@ -3990,7 +4026,43 @@ void SettingsDialog::onSearchChanged(const QString &query) {
         if (widget)
             widget->setProperty("searchMatch", false);
     }
-    m_searchMatchKeys = settingssearch::findMatches(m_searchEntries, query);
+    // C14：命中未激活模块的设置键 → 重定向到该模块的功能卡（勾选框），
+    // 不把用户丢到已经停用的死设置行上；卡片自身还因前置缺失被禁用时，
+    // 再退到缺失的前置模块卡（用户能真正点开的那一项）。
+    QStringList enabledFeatures;
+    for (auto it = m_featureChecks.constBegin(); it != m_featureChecks.constEnd(); ++it) {
+        if (it.value() != nullptr && it.value()->isChecked())
+            enabledFeatures.append(it.key());
+    }
+    QStringList keys;
+    QSet<QString> seen;
+    for (const QString &rawKey : settingssearch::findMatches(m_searchEntries, query)) {
+        QString target = rawKey;
+        const QString fid = m_searchFeatureByKey.value(rawKey);
+        auto check = m_featureChecks.value(fid, nullptr);
+        if (check != nullptr && !check->isChecked()) {
+            target = QStringLiteral("feature_") + fid;
+            const QPointer<QWidget> targetWidget = m_searchWidgets.value(target);
+            if (targetWidget != nullptr && !targetWidget->isEnabled()) {
+                QStringList probeFeatures = enabledFeatures;
+                if (!probeFeatures.contains(fid))
+                    probeFeatures.append(fid);  // 让 blocked 解算评估这个未激活模块
+                const auto blocked =
+                    featureactivation::resolveDependenciesDetailed(probeFeatures).blocked;
+                const QStringList missing = blocked.value(fid);
+                if (!missing.isEmpty()) {
+                    const QString prereq = QStringLiteral("feature_") + missing.first();
+                    if (m_searchWidgets.contains(prereq))
+                        target = prereq;
+                }
+            }
+        }
+        if (!seen.contains(target) && m_searchWidgets.contains(target)) {
+            seen.insert(target);
+            keys.append(target);
+        }
+    }
+    m_searchMatchKeys = keys;
     m_searchIndex = -1;
     if (query.trimmed().isEmpty()) {
         m_searchStatus->clear();

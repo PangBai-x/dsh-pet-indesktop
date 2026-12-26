@@ -269,6 +269,7 @@ private:
     QList<settingssearch::Entry> m_searchEntries;
     // QPointer：动态页（角色与素材）会重铺卡片并 deleteLater 旧控件，裸指针会在搜索时悬空。
     QHash<QString, QPointer<QWidget>> m_searchWidgets;
+    QHash<QString, QString> m_searchFeatureByKey;  ///< 搜索键 → 所属模块 id（未激活重定向用）
     QStringList m_searchMatchKeys;
     int m_searchIndex = -1;
     QComboBox *m_character = nullptr;

@@ -13,6 +13,7 @@ struct Entry {
     QString key;   ///< 控件 objectName 或自动生成标识
     QString text;  ///< 可搜索文本（控件文案 + 提示 + 卡片/页标题 + key）
     int page = 0;  ///< 所属页索引
+    QString featureId;  ///< 所属功能模块 id（未激活时搜索结果重定向到该模块卡）
 };
 
 /// 口语别名 → 目标 key 表（别名 ⊂ 查询；仅收关键词覆盖不到的说法）。

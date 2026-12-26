@@ -438,6 +438,8 @@ private slots:
     void featureCardsBadgesDepHintsAndPendingMark();
     // M4-T101 设置行标签对齐旧版
     void settingsRowLabelsMatchOldVersion();
+    // M4-T102 设置搜索接 FeatureSpec.search_aliases 与未激活模块重定向
+    void settingsSearchFeatureAliasesAndInactiveRedirect();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2205,7 +2207,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.89"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.90"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9794,6 +9796,40 @@ void TestCore::settingsRowLabelsMatchOldVersion() {
                                  QStringLiteral("最小间隔"), QStringLiteral("最大间隔"),
                                  QStringLiteral("随机间隔")})
         QVERIFY2(!labels.contains(drift), qPrintable(drift));
+}
+
+void TestCore::settingsSearchFeatureAliasesAndInactiveRedirect() {
+    using namespace pet;
+    // 1) vision 激活、proactive 未激活：搜 FeatureSpec.search_aliases（OCR）命中看看屏幕卡；
+    //    搜主动识屏的设置行（频控参数）重定向到未激活模块的功能卡 feature_proactive。
+    Config cfg = Config::defaults();
+    cfg.featureActivation = featureactivation::makeActivationBlock(
+        QStringList{QStringLiteral("vision")});
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          QString(), cfg);
+    auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("settingsSearch"));
+    auto *visionCheck = dialog.findChild<QCheckBox *>(QStringLiteral("feature_vision"));
+    auto *proactiveCheck = dialog.findChild<QCheckBox *>(QStringLiteral("feature_proactive"));
+    QVERIFY(search != nullptr && visionCheck != nullptr && proactiveCheck != nullptr);
+    QVERIFY(visionCheck->isChecked() && !proactiveCheck->isChecked());
+
+    search->setText(QStringLiteral("OCR"));
+    QVERIFY(visionCheck->property("searchMatch").toBool());
+    search->setText(QStringLiteral("频控参数"));
+    QVERIFY2(proactiveCheck->property("searchMatch").toBool(),
+             "未激活模块设置行应重定向到对应功能卡");
+
+    // 2) vision 也未激活：搜主动识屏设置行 → 退到可点的前置模块卡 feature_vision。
+    Config cfg2 = Config::defaults();
+    cfg2.featureActivation = featureactivation::makeActivationBlock({});
+    SettingsDialog dialog2(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                           QString(), cfg2);
+    auto *search2 = dialog2.findChild<QLineEdit *>(QStringLiteral("settingsSearch"));
+    auto *visionCheck2 = dialog2.findChild<QCheckBox *>(QStringLiteral("feature_vision"));
+    QVERIFY(search2 != nullptr && visionCheck2 != nullptr);
+    search2->setText(QStringLiteral("频控参数"));
+    QVERIFY2(visionCheck2->property("searchMatch").toBool(),
+             "前置也停用时重定向到可点开的前置模块卡");
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {
