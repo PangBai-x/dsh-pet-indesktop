@@ -114,6 +114,8 @@
 #include "core/DshProtocol.h"
 #include "core/Feeding.h"
 #include "core/FileInterpret.h"
+#include "core/AlertQueue.h"
+#include "core/ModelAccessTracker.h"
 #include "core/FunEntry.h"
 #include "core/LegacyConfigImport.h"
 #include "core/MemoryTrim.h"
@@ -442,6 +444,8 @@ private slots:
     void settingsSaveRereadsDiskAndKeepsDialogOnFailure();
     void chatUserImageEchoAndViewer();
     void legacyCharacterRootsDiscovery();
+    // M4-T94 气泡副标题 / 静默让位 / 提醒队列让行 / 模型告警摘轮次
+    void bubbleSubtitleQuietHideAndModelAlertDismiss();
 };
 
 void TestCore::initTestCase() {
@@ -2184,7 +2188,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.81"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.82"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -11697,6 +11701,113 @@ void TestCore::legacyCharacterRootsDiscovery() {
     QApplication::sendEvent(&window, &event);
     QVERIFY(sawLegacyAction);
     window.hide();
+}
+
+void TestCore::bubbleSubtitleQuietHideAndModelAlertDismiss() {
+    using namespace pet;
+    // 1) 气泡副标题：占正文下方高度、可单独更新、空副标题不占位；配图气泡不带副标题。
+    SpeechBubble plain;
+    plain.showText(QStringLiteral("要解读刚吃掉的 a.txt 吗？"), QPoint(200, 300), 60000, true);
+    const QSize baseSize = plain.size();
+    QVERIFY(plain.subtitle().isEmpty());
+    SpeechBubble withSub;
+    const QString subtitle =
+        QStringLiteral("内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传");
+    withSub.showText(QStringLiteral("要解读刚吃掉的 a.txt 吗？"), QPoint(200, 300), 60000, true,
+                     subtitle);
+    QCOMPARE(withSub.subtitle(), subtitle);
+    QVERIFY2(withSub.height() > baseSize.height(), "副标题应占正文下方高度");
+    QVERIFY2(withSub.width() >= baseSize.width(), "副标题列宽不小于正文");
+    const int tallH = withSub.height();
+    withSub.setSubtitle(QStringLiteral("短说明"));
+    QVERIFY2(withSub.height() < tallH, "副标题变短后气泡高度应回落");
+    withSub.setSubtitle(QString());
+    QCOMPARE(withSub.height(), baseSize.height());
+    QPixmap pm(20, 20);
+    pm.fill(Qt::red);
+    withSub.showImage(pm, QPoint(200, 300), 5000);
+    QVERIFY(withSub.subtitle().isEmpty());
+
+    // 2) hideQuietly 不发 hidden（设置页抑制 / 关闭桌宠让位不丢提醒队列），dismiss 正常发。
+    SpeechBubble quiet;
+    QSignalSpy hiddenSpy(&quiet, &SpeechBubble::hidden);
+    quiet.showText(QStringLiteral("审批等你决定"), QPoint(200, 300), 60000, true);
+    QVERIFY(quiet.isVisible());
+    quiet.hideQuietly();
+    QVERIFY(!quiet.isVisible());
+    QCOMPARE(hiddenSpy.count(), 0);
+    quiet.showText(QStringLiteral("审批等你决定"), QPoint(200, 300), 60000, true);
+    quiet.dismiss();
+    QCOMPARE(hiddenSpy.count(), 1);
+
+    // 3) 提醒队列：审批(0) 在屏时 file_interpret(1) 排队让行不顶掉；resolve 后轮到它。
+    AlertQueue queue;
+    AlertItem approval;
+    approval.id = QStringLiteral("approval:dsh:sess:req1");
+    approval.text = QStringLiteral("DSH 在请求审批：Bash");
+    approval.priority = 0;
+    approval.sticky = true;
+    approval.alertType = QStringLiteral("approval");
+    QVERIFY(queue.enqueue(approval));
+    QCOMPARE(queue.current()->id, approval.id);
+    AlertItem confirm;
+    confirm.id = QStringLiteral("file_interpret:confirm");
+    confirm.text = QStringLiteral("要解读刚吃掉的 a.txt 吗？");
+    confirm.subtitle = QStringLiteral("内容将发送给当前配置的 AI 模型进行解读");
+    confirm.priority = 1;
+    confirm.sticky = true;
+    confirm.alertType = QStringLiteral("file_interpret");
+    confirm.buttons = {QStringLiteral("解读"), QStringLiteral("不用了")};
+    QVERIFY(queue.enqueue(confirm));
+    QCOMPARE(queue.current()->id, approval.id);  // 审批仍在前
+    QCOMPARE(queue.pendingCount(), 1);
+    const auto removed = queue.resolve(approval.id);
+    QVERIFY(removed.has_value());
+    QVERIFY(queue.current().has_value());
+    QCOMPARE(queue.current()->id, confirm.id);
+    QCOMPARE(queue.current()->subtitle, confirm.subtitle);
+    QCOMPARE(queue.current()->buttons, confirm.buttons);
+    AlertItem refreshed = confirm;
+    refreshed.subtitle = QStringLiteral("新说明");
+    QVERIFY(queue.enqueue(refreshed));
+    QCOMPARE(queue.pendingCount(), 0);
+    QCOMPARE(queue.current()->subtitle, QStringLiteral("新说明"));
+
+    // 4) ModelAccessTracker::dismissAlert：点「知道了」摘掉告警轮次，下次事件重新起一轮
+    //    （连续计数保留，与旧版 _dismiss_model_access_alert 一致）。
+    modelaccess::Tracker tracker;
+    const QJsonObject rec{{QStringLiteral("event"), QStringLiteral("llm/retry")},
+                          {QStringLiteral("sessionId"), QStringLiteral("s1")},
+                          {QStringLiteral("errorCode"), QStringLiteral("429")}};
+    const auto first = tracker.consumeAndAlert(QStringLiteral("dsh"), rec, 1000,
+                                               [](int n) { return QString::number(n); });
+    QVERIFY(first.has_value());
+    QCOMPARE(first->sessionKey, QStringLiteral("dsh") + QChar(0x1F) + QStringLiteral("s1"));
+    QCOMPARE(tracker.activeAlerts(), 1);
+    tracker.dismissAlert(first->sessionKey);
+    QCOMPARE(tracker.activeAlerts(), 0);
+    const auto second = tracker.consumeAndAlert(QStringLiteral("dsh"), rec, 2000,
+                                                [](int n) { return QString::number(n); });
+    QVERIFY(second.has_value());
+    QCOMPARE(second->count, 2);
+
+    // 5) PetWindow：showBubbleNotice 透传副标题；设置页抑制静默让位不发 bubbleHidden。
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    PetWindow window(assets);
+    Config cfg = Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = false;
+    window.applyConfig(cfg);
+    QVERIFY(window.showBubbleNotice(QStringLiteral("审批提醒"), true, 60000, true,
+                                    QStringLiteral("副标题说明")));
+    QCOMPARE(window.bubble()->subtitle(), QStringLiteral("副标题说明"));
+    QSignalSpy bubbleHidden(&window, &PetWindow::bubbleHidden);
+    window.setBubbleSuppressed(true);
+    QVERIFY(!window.bubble()->isVisible());
+    QCOMPARE(bubbleHidden.count(), 0);  // 让位式收起：不触发 bubbleHidden（提醒队列不丢）
+    window.setBubbleSuppressed(false);
+    QVERIFY(window.showBubbleNotice(QStringLiteral("恢复显示"), false, 1000));
+    window.bubble()->dismiss();
 }
 
 QTEST_MAIN(TestCore)

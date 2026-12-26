@@ -108,9 +108,23 @@ void SpeechBubble::layoutForText(bool preservePaging) {
     const int textH = qMax(1, lineCount) * fm.lineSpacing();
     m_textRect = QRect(kPadX, kPadY, textW, textH);
     m_dotsRect = QRect();
+    m_subtitleRect = QRect();
     m_buttonRects.clear();
     int contentW = textW;
     int bottom = m_textRect.bottom() + 1;  // 正文下沿（下一行的 y）
+    // 副标题（M4-T94，旧版 `show_alert(subtitle=...)`）：正文下方小字行，同列宽折行。
+    // 10px 基准与旧版 `BUBBLE_SUBTITLE_FONT_PX = 10` 同比例（C++ 正文基准 16 → 12）。
+    if (!m_subtitle.isEmpty()) {
+        QFont subFont = font();
+        subFont.setPixelSize(qMax(1, qRound(12.0 * m_textScalePercent / 100.0)));
+        const QFontMetrics sfm(subFont);
+        const int subW = qMin(m_column, sfm.horizontalAdvance(m_subtitle) + slack);
+        contentW = qMax(contentW, qMax(minTextWidth, subW));
+        const QRect measured = sfm.boundingRect(QRect(0, 0, contentW, 100000),
+                                                Qt::TextWordWrap, m_subtitle);
+        m_subtitleRect = QRect(kPadX, bottom + 2, contentW, qMax(1, measured.height()));
+        bottom = m_subtitleRect.bottom() + 1;
+    }
     if (!m_buttonLabels.isEmpty()) {
         QFont btnFont = font();
         btnFont.setPixelSize(12);
@@ -155,6 +169,19 @@ void SpeechBubble::setButtons(const QStringList &labels) {
         // 带不带按钮决定单页 / 分页，整份重排（页码回首页）。
         m_pageTimer.stop();
         layoutForText(false);
+        if (isVisible() && !m_anchor.isNull())
+            moveAnchor(m_anchor);
+        update();
+    }
+}
+
+void SpeechBubble::setSubtitle(const QString &subtitle) {
+    const QString trimmed = subtitle.trimmed();
+    if (trimmed == m_subtitle)
+        return;
+    m_subtitle = trimmed;
+    if (!m_rawText.isEmpty()) {
+        layoutForText(true);
         if (isVisible() && !m_anchor.isNull())
             moveAnchor(m_anchor);
         update();
@@ -252,13 +279,14 @@ void SpeechBubble::moveAnchor(const QPoint &anchorBottomCenter) {
 }
 
 void SpeechBubble::showText(const QString &text, const QPoint &anchorBottomCenter,
-                            int durationMs, bool sticky) {
+                            int durationMs, bool sticky, const QString &subtitle) {
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) {
         dismiss();
         return;
     }
     m_rawText = trimmed;
+    m_subtitle = subtitle.trimmed();
     m_image = QPixmap();
     m_stickyRequested = sticky;
     m_pageIndex = 0;
@@ -289,6 +317,8 @@ void SpeechBubble::showImage(const QPixmap &image, const QPoint &anchorBottomCen
     m_pages.clear();
     m_pageDwellMs.clear();
     m_pageDots.clear();
+    m_subtitle.clear();
+    m_subtitleRect = QRect();
     m_image = image;
     m_imageScale = scalePercent;
     m_anchor = anchorBottomCenter;
@@ -331,6 +361,17 @@ void SpeechBubble::dismiss() {
     m_remainingMs = 0;
     if (isVisible())
         hide();
+}
+
+void SpeechBubble::hideQuietly() {
+    m_hideTimer.stop();
+    m_pageTimer.stop();
+    m_held = false;
+    m_remainingMs = 0;
+    if (isVisible()) {
+        m_quietHide = true;
+        hide();
+    }
 }
 
 int SpeechBubble::remainingAutoHideMs() const {
@@ -436,6 +477,16 @@ void SpeechBubble::paintEvent(QPaintEvent * /*event*/) {
         painter.drawText(QPoint(m_textRect.left(), y), line);
         y += fm.lineSpacing();
     }
+    if (m_subtitleRect.isValid() && !m_subtitle.isEmpty()) {
+        QFont subFont = font();
+        subFont.setPixelSize(qMax(1, qRound(12.0 * m_textScalePercent / 100.0)));
+        painter.setFont(subFont);
+        painter.setPen(QColor(m_preset.foreground));
+        painter.drawText(m_subtitleRect, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,
+                         m_subtitle);
+        painter.setFont(font());
+        painter.setPen(QColor(m_preset.foreground));
+    }
     if (m_dotsRect.isValid()) {
         QFont dotsFont = font();
         dotsFont.setPixelSize(qMax(1, qRound(kDotsFontPx * m_textScalePercent / 100.0)));
@@ -487,6 +538,10 @@ void SpeechBubble::hideEvent(QHideEvent *event) {
     m_held = false;
     m_remainingMs = 0;
     QWidget::hideEvent(event);
+    if (m_quietHide) {
+        m_quietHide = false;  // 让位式收起：不发 hidden，上层保留提醒队列当前项
+        return;
+    }
     emit hidden();
 }
 

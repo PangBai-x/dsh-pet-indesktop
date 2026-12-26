@@ -114,8 +114,9 @@ public:
     /// 在头顶气泡显示一条提示（语音输入/热键反馈用）；`hold=true` 暂停自动隐藏
     /// （录音/识别期间常驻，调用 `releaseBubbleHold()` 或新内容替换收尾）。
     /// `sticky=true`（常驻提醒）强制单页；长文默认分页（M4-T80）。
+    /// `subtitle`（M4-T94）：正文下方小字说明行（提醒队列 subtitle 口径）。
     bool showBubbleNotice(const QString &text, bool hold = false, int durationMs = 0,
-                          bool sticky = false);
+                          bool sticky = false, const QString &subtitle = QString());
     /// 设置窗口打开期间暂停普通气泡并立即隐藏当前气泡（旧版
     /// `window_alerts.set_bubble_suppressed`）；点击回应是唯一例外（4.4.73）。
     void setBubbleSuppressed(bool suppressed);

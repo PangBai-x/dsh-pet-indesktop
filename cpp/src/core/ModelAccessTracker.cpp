@@ -188,6 +188,11 @@ void Tracker::clear() {
     m_alerts.clear();
 }
 
+void Tracker::dismissAlert(const QString &alertKey) {
+    if (!alertKey.isEmpty())
+        m_alerts.remove(alertKey);
+}
+
 int Tracker::streakCount(const QString &source, const QString &sessionId) const {
     const auto it = m_streaks.constFind(keyFor(source, sessionId));
     return it == m_streaks.constEnd() ? 0 : it.value().count;

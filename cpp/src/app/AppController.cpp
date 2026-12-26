@@ -96,7 +96,6 @@
 #include "ui/PetWindow.h"
 #include "ui/QuickChatBubble.h"
 #include "ui/ReleaseOnCloseHost.h"
-#include "ui/FileInterpretPrompt.h"
 #include "ui/SpeechBubble.h"
 #include "ui/SettingsDialog.h"
 #include "ui/TodoPanelDialog.h"
@@ -141,6 +140,8 @@ AppController::AppController(LaunchPaths paths, QObject *parent)
                                              : QStringLiteral("恢复"));
                 if (m_window != nullptr)
                     m_window->setSuspended(active);
+                if (!active)
+                    pumpAlerts();  // M4-T94：电源恢复后补投挂起期间到达的提醒
             });
 }
 
@@ -1269,8 +1270,7 @@ bool AppController::start() {
         if (m_edgeTts != nullptr)
             m_edgeTts->cancel();
         m_voiceFallbackDone = nullptr;
-        if (m_filePrompt != nullptr)
-            m_filePrompt->dismiss();
+        m_alertQueue.clearByType(QStringLiteral("file_interpret"));
         if (m_voice != nullptr)
             m_voice->stop();
     });
@@ -1446,7 +1446,9 @@ void AppController::setupTray() {
     menucheck::installRecursive(menu);
     connect(tray, &QSystemTrayIcon::activated, this,
             [this](QSystemTrayIcon::ActivationReason reason) {
-                if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                // M4-T94：旧版只在双击托盘图标时切换显隐；单击（Trigger）不抢显隐
+                // （此前 Trigger||DoubleClick 都切，单击托盘图标桌宠就忽隐忽现）。
+                if (reason == QSystemTrayIcon::DoubleClick)
                     toggleWindow();
             });
     tray->setContextMenu(menu);
@@ -1511,6 +1513,7 @@ void AppController::spawnPet() {
     m_window->show();
     m_window->raise();
     syncPetTrayActions();
+    pumpAlerts();  // M4-T94：隐藏/挂起期间到达的提醒恢复显示后补投（旧版补投口径）
     qInfo().noquote() << "桌宠已生成：" << charalias::displayName(cid, cid, cfg.characterAliases);
 }
 
@@ -1525,7 +1528,7 @@ void AppController::closePet() {
         qWarning().noquote() << "桌宠关闭状态落盘失败：" << m_config.lastError();
     if (m_window != nullptr) {
         if (m_window->bubble() != nullptr)
-            m_window->bubble()->dismiss();
+            m_window->bubble()->hideQuietly();  // 静默收起：提醒队列保留，恢复显示补投
         m_window->setSuspended(true);
         m_window->hide();
     }
@@ -1541,6 +1544,7 @@ void AppController::toggleWindow() {
     } else {
         m_window->show();
         m_window->raise();
+        pumpAlerts();  // M4-T94：隐藏期间到达的提醒在重新显示时补投
         qInfo() << "主窗显示（托盘切换）";
     }
 }
@@ -2175,21 +2179,27 @@ void AppController::onFilesDropped(const QStringList &paths) {
 }
 
 void AppController::offerFileInterpret(const QStringList &paths) {
-    // M4-T43：旧版 FileInterpretController.offer —— 弹常驻气泡询问「要解读刚吃掉的
-    // X 吗？」，用户点「解读」才真正发起；点「不用了」直接回到空闲。
+    // M4-T43 / M4-T94：旧版 FileInterpretController.offer —— 确认气泡走统一提醒队列
+    // （priority=1 sticky，带「解读 / 不用了」按钮与说明副标题）：审批/提问（priority=0）
+    // 在屏时排队让行，绝不顶掉或丢弃在屏提醒（旧版 show_alert 口径）。
     const Config &cfg = m_config.config();
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
         showBubbleFor(dshNotEnabledMessage(), 6000);
         return;
     }
-    if (m_fileInterpretActive || (m_filePrompt != nullptr && m_filePrompt->isPending())) {
+    if (m_fileInterpretActive
+        || !m_alertQueue.idsByPrefix(QStringLiteral("file_interpret:")).isEmpty()) {
         showBubbleFor(QStringLiteral("正在解读上一个文件，先等等它～"), 3200);
         return;
     }
     QStringList eligible;
+    QSet<QString> seen;
     for (const QString &path : paths) {
-        if (fileinterpret::isInterpretableTextFile(path))
-            eligible.append(path);
+        const QString key = QDir::cleanPath(path);
+        if (seen.contains(key) || !fileinterpret::isInterpretableTextFile(path))
+            continue;
+        seen.insert(key);
+        eligible.append(path);
     }
     if (eligible.isEmpty()) {
         showBubbleFor(QStringLiteral("这些文件我读不了：目前只认文本类文件哦"), 3200);
@@ -2197,16 +2207,6 @@ void AppController::offerFileInterpret(const QStringList &paths) {
     }
     if (m_window == nullptr)
         return;
-    if (m_filePrompt == nullptr) {
-        m_filePrompt = new FileInterpretPrompt(m_window);
-        connect(m_filePrompt, &FileInterpretPrompt::confirmed, this, [this]() {
-            startFileInterpret(m_pendingInterpretPaths);
-            m_pendingInterpretPaths.clear();
-        });
-        connect(m_filePrompt, &FileInterpretPrompt::declined, this, [this]() {
-            m_pendingInterpretPaths.clear();
-        });
-    }
     m_pendingInterpretPaths = eligible;
     QString names;
     for (int k = 0; k < qMin(3, eligible.size()); ++k) {
@@ -2216,12 +2216,16 @@ void AppController::offerFileInterpret(const QStringList &paths) {
     }
     if (eligible.size() > 3)
         names.append(QStringLiteral("…"));
-    if (m_window->bubble() != nullptr)
-        m_window->bubble()->dismiss();
-    m_filePrompt->showPrompt(
-        QStringLiteral("要解读刚吃掉的 %1 吗？").arg(names),
-        QStringLiteral("内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传"),
-        m_window->bubbleAnchor());
+    AlertItem item;
+    item.id = QStringLiteral("file_interpret:confirm");
+    item.text = QStringLiteral("要解读刚吃掉的 %1 吗？").arg(names);
+    item.subtitle =
+        QStringLiteral("内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传");
+    item.priority = 1;
+    item.sticky = true;
+    item.alertType = QStringLiteral("file_interpret");
+    item.buttons = {QStringLiteral("解读"), QStringLiteral("不用了")};
+    showAlert(item);
 }
 
 void AppController::onInterpretFiles(const QStringList &paths) {
@@ -3504,6 +3508,11 @@ void AppController::resolveAlert(const QString &id) {
         m_activeAlertId.clear();
         m_alertDismissTimer.stop();
         m_window->setAlertButtons({});
+        if (!m_alertQueue.hasActive() && m_window->bubble() != nullptr) {
+            // M4-T94：队列清空时把仍 hold 在屏上的提醒气泡收掉（旧版 resolve 后
+            // 无后续提醒即隐藏；否则常驻气泡会一直停在屏幕上）。
+            m_window->bubble()->dismiss();
+        }
         pumpAlerts();
     }
 }
@@ -3529,10 +3538,14 @@ void AppController::pumpAlerts() {
     }
     const AlertItem item = *current;
     m_activeAlertId = item.id;
-    const SpeechBubble *bubble = m_window->bubble();
+    SpeechBubble *bubble = m_window->bubble();
     if (!bubble->isVisible() || bubble->text() != item.text
-        || m_window->isBubbleHeld() != item.sticky)
-        m_window->showBubbleNotice(item.text, item.sticky, item.durationMs, item.sticky);
+        || m_window->isBubbleHeld() != item.sticky) {
+        m_window->showBubbleNotice(item.text, item.sticky, item.durationMs, item.sticky,
+                                   item.subtitle);
+    } else if (bubble->subtitle() != item.subtitle) {
+        bubble->setSubtitle(item.subtitle);
+    }
     m_window->setAlertButtons(item.buttons);
     if (!item.sticky && item.durationMs > 0)
         m_alertDismissTimer.start(item.durationMs);
@@ -3546,8 +3559,24 @@ void AppController::onAlertButtonClicked(int index) {
     const auto current = m_alertQueue.current();
     if (!current.has_value() || index < 0 || index >= current->buttons.size())
         return;
-    if (current->buttons.at(index) == QLatin1String("知道了"))
-        resolveAlert(m_activeAlertId);
+    const QString label = current->buttons.at(index);
+    const QString id = m_activeAlertId;
+    if (current->alertType == QLatin1String("file_interpret")) {
+        // 旧版 CONFIRM_ALERT_ID 两按钮：「解读」/「不用了」（M4-T94）。
+        resolveAlert(id);
+        const QStringList pending = m_pendingInterpretPaths;
+        m_pendingInterpretPaths.clear();
+        if (index == 0)
+            startFileInterpret(pending);
+        return;
+    }
+    if (label != QLatin1String("知道了"))
+        return;
+    if (current->alertType == QLatin1String("model_access")) {
+        m_modelAccessTracker.dismissAlert(m_modelAccessKeys.take(id));
+        m_modelAccessFirstMs.remove(id);
+    }
+    resolveAlert(id);
 }
 
 QString AppController::characterDisplayName() const {
@@ -4488,8 +4517,9 @@ void AppController::onAgentRecordObserved(const QString &source, const QJsonObje
         resolveInteractionAlerts(source, sessionId, QStringLiteral("question:"));
         resolveInteractionAlerts(source, sessionId, QStringLiteral("approval:"));
     }
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     std::optional<modelaccess::Alert> alert = m_modelAccessTracker.consumeAndAlert(
-        source, record, QDateTime::currentMSecsSinceEpoch(),
+        source, record, nowMs,
         [this, &cfg, &source](int count) -> QString {
             const QString key = count > 1
                                     ? QStringLiteral("model_access.many")
@@ -4507,16 +4537,30 @@ void AppController::onAgentRecordObserved(const QString &source, const QJsonObje
         item.id = QStringLiteral("model_access:") + source + QLatin1Char(':')
                   + alert->sessionKey;
         item.text = alert->text;
-        item.priority = 2;
+        // M4-T94：旧版 _MODEL_ACCESS_PRIORITY = 1（与 failure 同级；审批/提问 0 可抢占）。
+        item.priority = 1;
         item.sticky = true;
         item.durationMs = 15000;
         item.alertType = QStringLiteral("model_access");
         item.buttons = {QStringLiteral("知道了")};
+        m_modelAccessKeys.insert(item.id, alert->sessionKey);
+        // 旧版 _schedule_model_access_dismiss：基础 15s、同一 session 首次触发起 30s 硬上限；
+        // 按提醒 id 单独定时（不再共用 m_alertDismissTimer——排队中的告警不能关掉在屏的审批）。
+        const qint64 first = m_modelAccessFirstMs.value(item.id, 0) == 0
+                                 ? nowMs
+                                 : m_modelAccessFirstMs.value(item.id);
+        m_modelAccessFirstMs.insert(item.id, first);
+        const qint64 remaining = 30000 - (nowMs - first);
+        const int delay = static_cast<int>(qMax<qint64>(200, qMin<qint64>(15000, remaining)));
         showAlert(item);
-        m_alertDismissTimer.start(15000);
+        const QString alertId = item.id;
+        QTimer::singleShot(delay, this, [this, alertId]() {
+            m_modelAccessFirstMs.remove(alertId);
+            m_modelAccessKeys.remove(alertId);
+            resolveAlert(alertId);
+        });
     }
 
-    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     // 硬失败三分类（旧版 _on_execution_failed）：failure.retry / failure.tool / failure.generic
     // + 条件占位符；同 session 限流告警在屏时跳过，避免与 model_access 双份提醒。
     if (event == QLatin1String("execution/failed")) {
@@ -4592,12 +4636,13 @@ void AppController::onAgentRecordObserved(const QString &source, const QJsonObje
             AlertItem item;
             item.id = QStringLiteral("llm_error:") + source + QLatin1Char(':') + sessionId;
             item.text = text;
-            item.priority = 2;
+            item.priority = 1;  // M4-T94：旧版 _MODEL_ACCESS_PRIORITY = 1
             item.sticky = true;
             item.alertType = QStringLiteral("llm_error");
             item.buttons = {QStringLiteral("知道了")};
             showAlert(item);
-            m_alertDismissTimer.start(15000);
+            const QString alertId = item.id;
+            QTimer::singleShot(15000, this, [this, alertId]() { resolveAlert(alertId); });
         }
     } else if (event == QLatin1String("tool/call") && !tool.isEmpty()) {
         // 过程汇报气泡（旧版 _on_agent_activity）：白名单工具标签 + 三重限流 + 80 字截断。

@@ -45,6 +45,11 @@ public:
     /// 禁用联动 / 全局重置用。
     void clear();
 
+    /// 用户点「知道了」/ 提醒被确认后摘掉该会话的告警轮次（旧版弹 `_model_access_cache`
+    /// 口径）：同一连续失败的下一次事件重新开 15s/30s 轮次，不沿用旧 `firstMs`。
+    /// 连续重试计数（`m_streaks`）保留，与旧版 `_dismiss_model_access_alert` 一致。
+    void dismissAlert(const QString &alertKey);
+
     int streakCount(const QString &source, const QString &sessionId) const;
     int activeAlerts() const { return m_alerts.size(); }
 

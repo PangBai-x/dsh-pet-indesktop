@@ -43,18 +43,26 @@ public:
 
     /// 在 ``anchorBottomCenter``（全局坐标，气泡尾巴尖）上方显示文本并开始
     /// 自动隐藏倒计时；空文本等价于 dismiss。``sticky=true``（常驻提醒）强制单页。
+    /// ``subtitle``（M4-T94，旧版 `show_alert(subtitle=...)`）：正文下方的小字说明行，
+    /// 空串不占位；同一正文可单独经 ``setSubtitle`` 更新。
     void showText(const QString &text, const QPoint &anchorBottomCenter, int durationMs,
-                  bool sticky = false);
+                  bool sticky = false, const QString &subtitle = QString());
     /// 配图气泡（M4-T11R）：按 ``scalePercent``（50-300，100 = 默认基准宽）
     /// 等比缩放 ``image`` 显示；空图等价 dismiss。
     void showImage(const QPixmap &image, const QPoint &anchorBottomCenter, int durationMs,
                    int scalePercent = 100);
+    /// 气泡副标题（正文下方小字行）；空串清除。已显示时立即重排并保持锚点。
+    void setSubtitle(const QString &subtitle);
+    QString subtitle() const { return m_subtitle; }
     /// 气泡按钮（旧版提醒队列 buttons，如「知道了」）；空列表移除按钮。
     /// 带按钮 = 交互气泡，强制单页。
     void setButtons(const QStringList &labels);
     /// 仅移动锚点（桌宠拖动/换位时跟随），不重置已走的倒计时。
     void moveAnchor(const QPoint &anchorBottomCenter);
     void dismiss();
+    /// 静默收起（M4-T94）：不发 ``hidden`` 信号——设置页抑制等「暂时让位」场景用，
+    /// 上层据此保留提醒队列当前项，恢复后再泵回；超时/用户关闭仍走 ``dismiss``。
+    void hideQuietly();
 
     /// 气泡文字缩放（M4-T24，旧版键 bubble_text_scale）：百分比 50–300，100 = 默认。
     /// 字号与换行宽度同一系数等比放大；对正在显示的文字气泡立即重排并保持锚点。
@@ -129,6 +137,8 @@ private:
     QRect m_anchorRect;
     int m_tailX = 0;
     QRect m_textRect;
+    QRect m_subtitleRect;
+    QString m_subtitle;        ///< 副标题（正文下方小字行，空串不占位）
     QRect m_dotsRect;
     QPoint m_anchor;           ///< 最近一次的尾巴尖全局坐标（缩放重排后复位用）
     bool m_captureCompat = false;     ///< 直播捕获兼容：是主窗的子控件而不是独立窗口
@@ -146,6 +156,7 @@ private:
     int m_totalMs = 3200;  ///< 实际倒计时（多页时 = max(入参, 逐页停留之和)）
     int m_remainingMs = 0;
     bool m_held = false;
+    bool m_quietHide = false;  ///< hideQuietly() 期间抑制 hidden 信号
 };
 
 }  // namespace pet

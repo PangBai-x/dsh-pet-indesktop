@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 353 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 354 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -366,6 +366,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T91——设置保存前读盘吸收外部改动 + 保存失败留在窗口（4.4.179） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.179 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T92——对话窗发图回显缩略图 + 点击放大查看（4.4.180） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.180 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T93——旧版数据目录已装角色 / 角色包发现（4.4.181） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.181 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T94——提醒队列 / 气泡副标题 / 托盘交互修复（4.4.182） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.182 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2866,6 +2867,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **接线**：`AppController::start()` 启动时发现一次 `m_legacyCharacterRoots`（有内容打日志），传 `PetWindow` 与 `SettingsDialog`。`legacyRoots` 默认空 = 不扫旧版目录——测试 / 自检 / 老调用方不受本机 `%APPDATA%` 里真实旧版角色影响。
 - **与旧版的差异**：旧版 `external_character_dirs()` 还扫 exe 旁 / cwd 的 `characters/`——旧 Python 的 exe 目录与 C++ 不同（扫 C++ 自己的 exe 旁不恢复旧数据）、cwd 对桌面应用不可靠，C++ 不扫这两处（数据目录三类根全覆盖）；旧版角色包页「已安装」只扫自己变体的用户数据目录，C++ `PacksPanel` 同样只扫 `<dataDir>/characters`（旧版根里的包按 active.json 参与加载与角色列表，不列进「已安装」）；旧版启动时收口旧版根里的未完成安装事务（`character_pack_pending_dirs`），C++ 只在 `<dataDir>/characters` 做 `recoverInstalls`（不写旧版目录）。
 - **验证**：`test_core` 133 passed（新增 `legacyCharacterRootsDiscovery`：三类旧版根排序与存在性；`characterDirNames` 别名；只装在旧版根里的 videos 角色可加载、不传 legacyRoots 找不到；旧版根里的 `shenshen` 优先于内置素材而默认仍是内置；用户目录优先于旧版根；旧版根里活动包指针指向 core 闭环包被采用、坏包回退内置；`discoverCharacterIds` 含旧版角色且 `shenshen` 归一到 `dafeiyu` 不重复；设置页下拉带 `[旧版]` 标记；桌宠右键「切换角色」子菜单出现旧版角色）。自检 +4（124 PASS）。十二套 280 passed / 0 failed / 4 skipped。未打包。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T94——提醒队列 / 气泡副标题 / 托盘交互修复（4.4.182）**。承接第四轮差距审计 A 类（A2/A4/A5/A6）：逐条对齐旧版 `window_alerts.py`、`file_interpret/__init__.py`、`agent_link/__init__.py` 的 `_MODEL_ACCESS_PRIORITY` / `_schedule_model_access_dismiss` 与 `app.py::_build_tray` 双击口径。
+
+- **气泡副标题 + 静默让位**：`SpeechBubble` 增 `showText(..., subtitle)` / `setSubtitle()` / `subtitle()`——正文下方小字行（12px × 气泡文字缩放系数，同列宽 `TextWordWrap`，高度计入气泡尺寸，空串不占位，配图气泡不带）；增 `hideQuietly()`（不发 `hidden` 信号，`hideEvent` 见静默标记直接返回）。`PetWindow::showBubbleNotice` 透传 subtitle；`setBubbleSuppressed(true)` 与 `closePet()` 改用 `hideQuietly()`（设置页抑制 / 关闭桌宠让位不再触发 `bubbleHidden` → 不再把提醒队列当前项 `dismissCurrent` 丢掉）。
+- **文件解读确认走统一提醒队列**：`offerFileInterpret` 不再用独立 `FileInterpretPrompt` 卡片，改 `showAlert(AlertItem)`：`id=file_interpret:confirm`、`priority=1`、`sticky=true`、`alertType=file_interpret`、`subtitle=内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传`、`buttons={解读, 不用了}`（与旧版 `CONFIRM_ALERT_ID` / `show_alert` 同口径）；审批/提问（priority 0）在屏时排队让行，不再调 `bubble()->dismiss()` 把在屏常驻提醒挤出队列；候选路径按 `QDir::cleanPath` 去重（旧版 `collect_interpretable` 去重）；`onAlertButtonClicked` 对 `file_interpret` 按钮 0 确认解读 / 1 放弃并清待解读列表；`AppController` 移除 `m_filePrompt` 成员与 include（`ui/FileInterpretPrompt.*` 类与既有控件单测保留）。
+- **提醒定时器/优先级/「知道了」**：`model_access` / `llm_error` 优先级 2 → 1（旧版 `_MODEL_ACCESS_PRIORITY = 1`）；去掉两处 `m_alertDismissTimer.start(15000)` 手动共用定时器，改按提醒 id `QTimer::singleShot` 精确 `resolveAlert(alertId)`（排队中告警不再关掉在屏审批气泡）；`model_access` 记 `m_modelAccessFirstMs` 按旧版「基础 15s、同一 session 首次触发起 30s 硬上限」算 delay（`max(200ms, min(15s, 剩余))`）；`ModelAccessTracker::dismissAlert(key)` 在点「知道了」时摘掉该会话告警轮次（连续计数保留）；`resolveAlert` 在队列清空时把仍 hold 在屏的提醒气泡 `dismiss()`（此前「知道了」后常驻气泡会停在屏上）。
+- **恢复显示补投 + 托盘点击**：`spawnPet()` / `toggleWindow()` 显示分支 / `suspendChanged(false)` 电源恢复后调用 `pumpAlerts()`（隐藏/挂起期间到达的审批/提问恢复显示时自动补投）；托盘 `activated` 只在 `DoubleClick` 时 `toggleWindow()`（旧版口径，左键单击不再切换显隐）。
+- **验证**：`test_core` 134 passed（新增 `bubbleSubtitleQuietHideAndModelAlertDismiss`：副标题占位/单独更新/清空回落/配图清空；`hideQuietly` 不发 hidden、`dismiss` 发；AlertQueue 审批 0 在前、file_interpret 1 排队、resolve 后轮转、同 id 就地替换保留 subtitle/buttons；`ModelAccessTracker::dismissAlert` 摘轮次且 streak 保留；PetWindow 透传副标题 + 抑制静默不触发 bubbleHidden）。十二套 281 passed / 0 failed / 4 skipped（134/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS（顺带同步 `cpp/build/deploy/assets` 里过期的 `events/` 与 `text_clips.json`/`manifest.json` 副本，此前 deploy 素材副本停在 12-25 21:41 缺 `events/balance`）。未打包。**已知限制**：`FileInterpretPrompt` 类保留未删（既有控件单测仍测它）；托盘单击不切换行为未自动化（托盘 activated 需真机事件）。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

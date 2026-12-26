@@ -47,7 +47,6 @@ class AudioIn;
 class ChatWindow;
 class DshClient;
 class EdgeTts;
-class FileInterpretPrompt;
 class FunImageWindows;
 class LiveRelay;
 class NotificationPopup;
@@ -320,7 +319,9 @@ private:
     QTimer m_dshProbeTimer;                                   ///< DSH 在线端口探测节拍
     AlertQueue m_alertQueue;                                  ///< 优先级常驻提醒队列
     QString m_activeAlertId;                                  ///< 当前展示提醒 id
-    QTimer m_alertDismissTimer;                               ///< 模型告警等自动收起
+    QTimer m_alertDismissTimer;                               ///< 非 sticky 限时提醒的自动收起
+    QHash<QString, qint64> m_modelAccessFirstMs;              ///< model_access 提醒 id → 首次触发 ms（30s 硬上限）
+    QHash<QString, QString> m_modelAccessKeys;                ///< model_access 提醒 id → Tracker 告警键
     agentlink::ActivityThrottle m_activityThrottle;           ///< 过程汇报三重限流
     QHash<QString, qint64> m_llmErrorLastMs;                  ///< llm_error 按 session 冷却
     QHash<QString, qint64> m_unknownBridgeLastMs;             ///< 未知桥事件提醒冷却
@@ -353,8 +354,7 @@ private:
     QString m_pendingHistoryEntry;
     /// M4-T39：进行中的历史拉取会话键（投影行 = sessionId，占位行 = entry）。
     QString m_pendingHistoryKey;
-    /// 文件解读询问气泡 + 心跳进度（M4-T43，旧版 FileInterpretController）。
-    FileInterpretPrompt *m_filePrompt = nullptr;
+    /// 文件解读询问（M4-T43；M4-T94 起走统一提醒队列 `file_interpret:confirm`）与心跳进度。
     QStringList m_pendingInterpretPaths;
     QTimer *m_fileInterpretHeartbeat = nullptr;
     QElapsedTimer m_fileInterpretElapsed;
