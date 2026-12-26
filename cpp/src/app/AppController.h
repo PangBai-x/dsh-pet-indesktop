@@ -69,6 +69,8 @@ class AgentEventMonitor;
 }
 class VoiceChannel;
 class VoicePlayer;
+class WeatherCityDialog;
+class TodoPanelDialog;
 
 struct ReleaseInfo;
 
@@ -386,8 +388,10 @@ private:
     QSet<QString> m_announcedVoiceNotes;  ///< 4.4.194：同一条降级说明每进程只冒一次
     OcrService *m_ocr = nullptr;
     WeatherService *m_weather = nullptr;
-    QString m_pendingCityAdd;  ///< 添加城市：检索中的名字（回调对账用）
+    QPointer<WeatherCityDialog> m_weatherCityDialog;  ///< 添加城市对话框（异步检索结果路由）
+    int m_weatherCitySearchEpoch = 0;                 ///< 当前检索的查询版本（旧版 search_epoch）
     QList<todo::TodoItem> m_todoItems;
+    QPointer<TodoPanelDialog> m_todoPanel;  ///< 待办面板（4.4.197：非模态单例）
     QTimer *m_todoTimer = nullptr;
     bool m_visionBusy = false;
     QString m_visionKind;   ///< "look"（看看屏幕）/ "shot"（截图提问）/ "proactive"（主动识屏）

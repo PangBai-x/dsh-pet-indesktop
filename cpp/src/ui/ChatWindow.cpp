@@ -1,6 +1,7 @@
 #include "ui/ChatWindow.h"
 
 #include <algorithm>
+#include <functional>
 
 #include <QAbstractItemView>
 #include <QBuffer>
@@ -17,13 +18,15 @@
 #include <QHBoxLayout>
 #include <QScreen>
 #include <QImage>
+#include <QImageReader>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
 #include <QMimeDatabase>
+#include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -86,6 +89,183 @@ int sessionEntryRank(const QString &entry) {
         return 3;
     return 4;
 }
+
+}  // namespace
+
+ChatInputEdit::ChatInputEdit(QWidget *parent) : QPlainTextEdit(parent) {
+    setAcceptDrops(true);
+    setFocusPolicy(Qt::StrongFocus);
+}
+
+bool ChatInputEdit::looksLikeRealText(const QString &text) {
+    // 旧版 widgets.py::_looks_like_real_text：多行或 >260 字算真内容；单行短文本
+    // 只有长得像图片文件名/路径（"xxx.png" / "C:\tmp\shot.jpg"）才是占位。
+    if (text.isEmpty())
+        return false;
+    if (text.contains(QLatin1Char('\n')) || text.size() > 260)
+        return true;
+    const QString tail = text.section(QLatin1Char('/'), -1).section(QLatin1Char('\\'), -1);
+    const int dot = tail.lastIndexOf(QLatin1Char('.'));
+    if (dot <= 0 || dot >= tail.size() - 1)
+        return true;
+    static const QStringList imageExts = {
+        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+        QStringLiteral("webp"), QStringLiteral("gif"), QStringLiteral("bmp")};
+    return !imageExts.contains(tail.mid(dot + 1).toLower());
+}
+
+void ChatInputEdit::insertFromMimeData(const QMimeData *source) {
+    if (source == nullptr)
+        return;
+    if (source->hasImage()) {
+        // 有图不一定取图：Office 复制单元格/段落时剪贴板同时带真文本+位图渲染，
+        // 一律取图会把「粘文字」变成「粘截图」；只在文本为空或文件名占位时取图。
+        const QString text = source->hasText() ? source->text().trimmed() : QString();
+        if (!looksLikeRealText(text)) {
+            const QImage image = qvariant_cast<QImage>(source->imageData());
+            if (!image.isNull()) {
+                emit imagePasted(image);
+                return;
+            }
+        }
+    }
+    if (source->hasUrls()) {
+        QStringList paths;
+        for (const QUrl &url : source->urls()) {
+            if (url.isLocalFile())
+                paths.append(url.toLocalFile());
+        }
+        if (!paths.isEmpty()) {
+            emit filesDropped(paths);
+            return;
+        }
+    }
+    QPlainTextEdit::insertFromMimeData(source);
+}
+
+void ChatInputEdit::mousePressEvent(QMouseEvent *event) {
+    // 4.4.69：部分 Windows/输入法组合（无边框半透明窗 + 中文 IME）首击只激活窗口、
+    // 不移动 caret；补一手显式定位（双击选词 / Shift·Ctrl 扩选不抢）。
+    QPlainTextEdit::mousePressEvent(event);
+    if (event->button() == Qt::LeftButton
+        && !event->modifiers().testFlag(Qt::ShiftModifier)
+        && !event->modifiers().testFlag(Qt::ControlModifier)) {
+        setTextCursor(cursorForPosition(event->position().toPoint()));
+    }
+}
+
+void ChatInputEdit::dragEnterEvent(QDragEnterEvent *event) {
+    const QMimeData *mime = event->mimeData();
+    if (mime != nullptr && (mime->hasImage() || mime->hasUrls())) {
+        event->acceptProposedAction();
+        return;
+    }
+    QPlainTextEdit::dragEnterEvent(event);
+}
+
+void ChatInputEdit::dropEvent(QDropEvent *event) {
+    const QMimeData *mime = event->mimeData();
+    if (mime != nullptr) {
+        if (mime->hasUrls()) {
+            QStringList paths;
+            for (const QUrl &url : mime->urls()) {
+                if (url.isLocalFile())
+                    paths.append(url.toLocalFile());
+            }
+            if (!paths.isEmpty()) {
+                emit filesDropped(paths);
+                event->acceptProposedAction();
+                return;
+            }
+        }
+        if (mime->hasImage()) {
+            const QImage image = qvariant_cast<QImage>(mime->imageData());
+            if (!image.isNull()) {
+                emit imagePasted(image);
+                event->acceptProposedAction();
+                return;
+            }
+        }
+    }
+    QPlainTextEdit::dropEvent(event);
+}
+
+void ChatInputEdit::inputMethodEvent(QInputMethodEvent *event) {
+    QPlainTextEdit::inputMethodEvent(event);
+    m_imeComposing = !event->preeditString().isEmpty();
+    if (!event->commitString().isEmpty())
+        m_imeComposing = false;
+}
+
+namespace {
+
+/// 附件 chip（4.4.197，旧版 `pet/chat/widgets.py::AttachmentChip`）：34×34 预览 +
+/// 文件名 + 「后缀 · 大小 B」+ 悬停出现的移除按钮。
+class AttachmentChip : public QFrame {
+public:
+    AttachmentChip(const QString &name, const QString &suffix, qint64 sizeBytes,
+                   const QImage &preview, const std::function<void()> &onRemove,
+                   QWidget *parent)
+        : QFrame(parent) {
+        setObjectName(QStringLiteral("chatAttachmentChip"));
+        setToolTip(name);
+        auto *layout = new QHBoxLayout(this);
+        layout->setContentsMargins(6, 4, 5, 4);
+        layout->setSpacing(6);
+
+        auto *previewLabel = new QLabel(this);
+        previewLabel->setObjectName(QStringLiteral("chatAttachPreview"));
+        previewLabel->setAlignment(Qt::AlignCenter);
+        previewLabel->setFixedSize(34, 34);
+        if (!preview.isNull()) {
+            previewLabel->setPixmap(QPixmap::fromImage(preview).scaled(
+                previewLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        } else {
+            previewLabel->setText(suffix.isEmpty() ? QStringLiteral("文件") : suffix);
+        }
+        layout->addWidget(previewLabel);
+
+        auto *labels = new QVBoxLayout;
+        labels->setContentsMargins(0, 0, 0, 0);
+        labels->setSpacing(0);
+        auto *nameLabel = new QLabel(name, this);
+        nameLabel->setObjectName(QStringLiteral("chatAttachName"));
+        nameLabel->setMaximumWidth(150);
+        labels->addWidget(nameLabel);
+        auto *metaLabel =
+            new QLabel(QStringLiteral("%1 · %2 B").arg(suffix.isEmpty() ? QStringLiteral("文件") : suffix)
+                           .arg(sizeBytes),
+                       this);
+        metaLabel->setObjectName(QStringLiteral("chatAttachMeta"));
+        labels->addWidget(metaLabel);
+        layout->addLayout(labels);
+
+        auto *remove = new QPushButton(QStringLiteral("×"), this);
+        remove->setObjectName(QStringLiteral("chatAttachRemove"));
+        remove->setToolTip(QStringLiteral("移除附件"));
+        remove->setFixedSize(20, 20);
+        remove->setCursor(Qt::PointingHandCursor);
+        remove->hide();
+        QObject::connect(remove, &QPushButton::clicked, this, onRemove);
+        layout->addWidget(remove, 0, Qt::AlignTop);
+        m_remove = remove;
+    }
+
+protected:
+    void enterEvent(QEnterEvent *event) override {
+        if (m_remove != nullptr)
+            m_remove->show();
+        QFrame::enterEvent(event);
+    }
+    void leaveEvent(QEvent *event) override {
+        if (m_remove != nullptr)
+            m_remove->hide();
+        QFrame::leaveEvent(event);
+    }
+
+private:
+    QPushButton *m_remove = nullptr;
+};
 
 }  // namespace
 
@@ -203,16 +383,18 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_sessionStack->setObjectName(QStringLiteral("chatSessionStack"));
     mainLayout->addWidget(m_sessionStack, 1);
 
-    // ---- 附件 chip（有待发送图片才出现）----
+    // ---- 附件 chip 条（4.4.197：逐项 34×34 预览 + 文件名 + 移除按钮，悬停显隐）----
     auto *midArea = new QWidget(mainArea);
     auto *midLayout = new QVBoxLayout(midArea);
     midLayout->setContentsMargins(16, 6, 16, 0);
     midLayout->setSpacing(4);
-    m_attachLabel = new QLabel(midArea);
-    m_attachLabel->setObjectName(QStringLiteral("chatAttachChip"));
-    m_attachLabel->setWordWrap(true);
-    m_attachLabel->setVisible(false);
-    midLayout->addWidget(m_attachLabel);
+    m_attachStrip = new QFrame(midArea);
+    m_attachStrip->setObjectName(QStringLiteral("chatAttachChip"));
+    m_attachLayout = new QHBoxLayout(m_attachStrip);
+    m_attachLayout->setContentsMargins(0, 0, 0, 2);
+    m_attachLayout->setSpacing(5);
+    m_attachStrip->setVisible(false);
+    midLayout->addWidget(m_attachStrip);
     mainLayout->addWidget(midArea);
 
     // ---- composer：圆角输入区 + 主题色发送 / 停止 ----
@@ -225,11 +407,23 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     auto *composerLayout = new QHBoxLayout(composer);
     composerLayout->setContentsMargins(4, 4, 4, 4);
     composerLayout->setSpacing(8);
-    m_input = new QLineEdit(composer);
+    m_input = new ChatInputEdit(composer);
     m_input->setObjectName(QStringLiteral("chatInput"));
     m_input->setPlaceholderText(
-        QStringLiteral("对%1说点什么…（Enter 发送；可拖入图片/文本文件）").arg(m_theme.displayName));
+        QStringLiteral("对%1说点什么…  Enter 发送，Shift+Enter 换行；可拖入图片/文本文件")
+            .arg(m_theme.displayName));
+    m_input->setMinimumHeight(38);
+    m_input->setMaximumHeight(68);
     m_input->installEventFilter(this);
+    connect(m_input, &ChatInputEdit::filesDropped, this, &ChatWindow::handlePaths);
+    connect(m_input, &ChatInputEdit::imagePasted, this, [this](const QImage &image) {
+        QBuffer buffer;
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        QString error;
+        if (!addImageData(QStringLiteral("粘贴图片.png"), buffer.data(), &error))
+            appendNotice(QStringLiteral("⚠ ").append(error));
+    });
     m_send = new QPushButton(QStringLiteral("发送"), composer);
     m_send->setObjectName(QStringLiteral("chatSend"));
     m_send->setDefault(true);
@@ -320,7 +514,6 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_sessionList->setCurrentRow(0);
 
     connect(m_send, &QPushButton::clicked, this, &ChatWindow::submitInput);
-    connect(m_input, &QLineEdit::returnPressed, this, &ChatWindow::submitInput);
     connect(m_stop, &QPushButton::clicked, this, &ChatWindow::stopRequested);
     connect(m_readAloud, &QPushButton::clicked, this, &ChatWindow::readAloudRequested);
     connect(m_stopRead, &QPushButton::clicked, this, &ChatWindow::stopReadRequested);
@@ -838,7 +1031,8 @@ void ChatWindow::applyTheme(const uitheme::Theme &theme) {
         m_titleLabel->setText(m_theme.displayName + QStringLiteral(" · AI 对话"));
     if (m_input != nullptr)
         m_input->setPlaceholderText(
-            QStringLiteral("对%1说点什么…（Enter 发送；可拖入图片/文本文件）").arg(m_theme.displayName));
+            QStringLiteral("对%1说点什么…  Enter 发送，Shift+Enter 换行；可拖入图片/文本文件")
+                .arg(m_theme.displayName));
 }
 
 void ChatWindow::setBackground(const chatbg::Background &background, int cardOpacity) {
@@ -1512,6 +1706,7 @@ bool ChatWindow::addTextFile(const QString &path, QString *error) {
         return false;
     }
     m_pendingTextFiles.append(path);
+    m_pendingTextSizes.append(text.size());
     m_pendingTextChars += text.size();
     updateAttachLabel();
     return true;
@@ -1520,7 +1715,24 @@ bool ChatWindow::addTextFile(const QString &path, QString *error) {
 void ChatWindow::clearPendingAttachments() {
     m_pendingImages.clear();
     m_pendingTextFiles.clear();
+    m_pendingTextSizes.clear();
     m_pendingTextChars = 0;
+    updateAttachLabel();
+}
+
+void ChatWindow::removePendingImage(int index) {
+    if (index < 0 || index >= m_pendingImages.size())
+        return;
+    m_pendingImages.removeAt(index);
+    updateAttachLabel();
+}
+
+void ChatWindow::removePendingTextFile(int index) {
+    if (index < 0 || index >= m_pendingTextFiles.size())
+        return;
+    m_pendingTextFiles.removeAt(index);
+    const int removedChars = index < m_pendingTextSizes.size() ? m_pendingTextSizes.takeAt(index) : 0;
+    m_pendingTextChars = qMax(0, m_pendingTextChars - removedChars);
     updateAttachLabel();
 }
 
@@ -1559,14 +1771,49 @@ QString ChatWindow::pendingAttachmentPrompt() const {
 }
 
 void ChatWindow::updateAttachLabel() {
-    const QString summary = pendingAttachmentSummary();
-    if (summary.isEmpty()) {
-        m_attachLabel->clear();
-        m_attachLabel->setVisible(false);
+    // 4.4.197（旧版 AttachmentChip / _refresh_attachments）：逐项 chip 预览 + 文件名 +
+    // 「后缀 · 大小 B」+ 移除按钮，悬停显隐；空附件整条隐藏。
+    while (m_attachLayout->count() > 0) {
+        QLayoutItem *item = m_attachLayout->takeAt(0);
+        if (item->widget() != nullptr)
+            item->widget()->deleteLater();  // 可能在移除按钮的 clicked 回调里重建，延迟销毁
+        delete item;
+    }
+    auto addChip = [this](const QString &name, const QString &suffix, qint64 sizeBytes,
+                          const QImage &preview, const std::function<void()> &onRemove) {
+        auto *chip = new AttachmentChip(name, suffix, sizeBytes, preview, onRemove,
+                                        m_attachStrip);
+        m_attachLayout->addWidget(chip);
+    };
+    for (int i = 0; i < m_pendingImages.size(); ++i) {
+        const dsh::ImageAttachment &image = m_pendingImages.at(i);
+        const QFileInfo info(image.name);
+        QImage preview;
+        QImageReader reader;
+        reader.setFormat(QByteArrayLiteral("PNG"));
+        QBuffer buffer;
+        buffer.setData(image.data);
+        if (buffer.open(QIODevice::ReadOnly)) {
+            reader.setDevice(&buffer);
+            reader.setAutoTransform(true);
+            reader.setScaledSize(QSize(34, 34));
+            preview = reader.read();
+        }
+        addChip(image.name, info.suffix().toUpper(), image.data.size(), preview,
+                [this, i]() { removePendingImage(i); });
+    }
+    for (int i = 0; i < m_pendingTextFiles.size(); ++i) {
+        const QString path = m_pendingTextFiles.at(i);
+        const QFileInfo info(path);
+        addChip(info.fileName(), info.suffix().toUpper(), info.size(), QImage(),
+                [this, i]() { removePendingTextFile(i); });
+    }
+    if (m_pendingImages.isEmpty() && m_pendingTextFiles.isEmpty()) {
+        m_attachStrip->setVisible(false);
         return;
     }
-    m_attachLabel->setText(QStringLiteral("已附加：%1（发送时随消息发出）").arg(summary));
-    m_attachLabel->setVisible(true);
+    m_attachLayout->addStretch(1);
+    m_attachStrip->setVisible(true);
 }
 
 void ChatWindow::handlePaths(const QStringList &paths) {
@@ -1629,20 +1876,14 @@ void ChatWindow::dropEvent(QDropEvent *event) {
 bool ChatWindow::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_input && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
-        if (keyEvent->key() == Qt::Key_V && keyEvent->modifiers().testFlag(Qt::ControlModifier)) {
-            const QClipboard *clipboard = QGuiApplication::clipboard();
-            if (clipboard != nullptr && clipboard->mimeData() != nullptr &&
-                clipboard->mimeData()->hasImage()) {
-                const QImage image = qvariant_cast<QImage>(clipboard->mimeData()->imageData());
-                if (!image.isNull()) {
-                    QBuffer buffer;
-                    buffer.open(QIODevice::WriteOnly);
-                    image.save(&buffer, "PNG");
-                    QString error;
-                    if (!addImageData(QStringLiteral("粘贴图片.png"), buffer.data(), &error))
-                        appendNotice(QStringLiteral("⚠ ").append(error));
-                    return true;
-                }
+        // 4.4.197（旧版 ChatComposer.eventFilter）：Enter 发送、Shift+Enter 换行；
+        // 输入法组合中回车交给输入法上屏候选，不误发送。
+        if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
+            if (!keyEvent->modifiers().testFlag(Qt::ShiftModifier)) {
+                if (m_input->imeComposing())
+                    return false;
+                submitInput();
+                return true;
             }
         }
     }
@@ -1670,12 +1911,12 @@ void ChatWindow::clearInput() {
 }
 
 void ChatWindow::restoreInput(const QString &text) {
-    m_input->setText(text);
+    m_input->setPlainText(text);
     m_input->setFocus();
 }
 
 QString ChatWindow::inputText() const {
-    return m_input->text();
+    return m_input->toPlainText();
 }
 
 QString ChatWindow::connectionText() const {
@@ -1693,7 +1934,7 @@ bool ChatWindow::sendEnabled() const {
 void ChatWindow::submitInput() {
     if (m_busy)
         return;
-    const QString raw = m_input->text().trimmed();
+    const QString raw = m_input->toPlainText().trimmed();
     if (raw.isEmpty() && m_pendingImages.isEmpty() && m_pendingTextFiles.isEmpty())
         return;
     const QString summary = pendingAttachmentSummary();
@@ -1756,16 +1997,28 @@ void ChatWindow::onSessionContextMenu(const QPoint &pos) {
     const QString sessionId = item->data(Qt::UserRole + 1).toString();
     if (entry.isEmpty())
         return;  // 分组头没有右键菜单
+    // 4.4.197（B12，旧版 widgets.py::SessionRow._show_menu）：重命名 / 置顶 / 删除。
+    // DSH 投影下会话归 DSH 按档管理：改名/删除不能本地生效，但入口保留、点击给出
+    // 可见提示（旧版 _session_action 口径），绝不静默。
     QMenu menu(this);
+    QAction *renameAct = menu.addAction(QStringLiteral("重命名"));
     const bool pinned = m_pinnedSessions.contains(sessionId);
     QAction *pinAct = menu.addAction(pinned ? QStringLiteral("取消置顶")
                                             : QStringLiteral("置顶 / 取消置顶"));
+    QAction *deleteAct = menu.addAction(QStringLiteral("删除"));
     if (sessionId.isEmpty()) {
-        pinAct->setEnabled(false);
-        pinAct->setToolTip(QStringLiteral("DSH 会话加载后才能置顶"));
+        const QString tip = QStringLiteral("DSH 会话加载后才能操作");
+        for (QAction *act : {renameAct, pinAct, deleteAct}) {
+            act->setEnabled(false);
+            act->setToolTip(tip);
+        }
     }
-    if (menu.exec(m_sessionList->viewport()->mapToGlobal(pos)) == pinAct)
+    QAction *chosen = menu.exec(m_sessionList->viewport()->mapToGlobal(pos));
+    if (chosen == pinAct) {
         togglePinForRow(m_sessionList->row(item));
+    } else if (chosen == renameAct || chosen == deleteAct) {
+        showStatus(QStringLiteral("会话由 DSH 按档管理：改名/删除请在 DSH 里做"));
+    }
 }
 
 void ChatWindow::setMultiSelectMode(bool on) {

@@ -38,6 +38,18 @@ bool isInterpretableTextFile(const QString &path);
 bool isSupportedImageFile(const QString &path);
 QString interpretInstruction();
 
+/// 收集触预算却一个候选都没收到时的提示（4.4.197，旧版 `_BUDGET_EXHAUSTED_HINT`）：
+/// 如实说明「没看完」，不许谎称读不了。
+inline const QString kBudgetExhaustedHint =
+    QStringLiteral("拖进来的文件太多，一次看不过来，少拖几个再试～");
+/// 截断副标题后缀（旧版 `（文件太多，只收了前 N 个）`）。
+QString collectTruncatedSuffix(int count);
+
+/// 过滤可解读的本地文件（4.4.197，旧版 `collect_interpretable`）：去重、剔目录与
+/// 不存在的路径，**且在扫描预算内**（复用投喂扫描 ScanBudget：逐项查钟 + 文件数
+/// 上限；后缀不符或重复的候选不记账）；触预算即停并置 `truncated=true`。
+QStringList collectInterpretable(const QStringList &paths, bool *truncated = nullptr);
+
 struct Bundle {
     QString userText;      ///< 可直接发给 pet-files 会话的完整 user 文本（空 = 无可读内容）
     QStringList files;     ///< 拖入的文本文件显示名

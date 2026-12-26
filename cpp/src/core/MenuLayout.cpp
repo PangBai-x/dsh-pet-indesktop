@@ -392,48 +392,70 @@ QJsonObject defaultLayout()
 
 QList<Node> defaultNodes()
 {
-    // 与 M4-T11R2 定稿的右键菜单顺序一致（旧版 modern-default-v1 的 C++ 能力交集）。
+    // 与旧版 pet/menu_templates/modern-default-v1.json 逐项对齐（顺序 / 可见性 /
+    // 分段；4.4.197，B9）：语音报时与节日提醒的四个动作默认隐藏（用户可在菜单
+    // 编排里重新显示），工具区直接跟在「工具与帮助」子菜单后面。
+    auto sectioned = [](Node node, const QString &section) {
+        node.section = section;
+        return node;
+    };
+    auto hiddenAction = [&sectioned](const QString &id, const QString &section) {
+        Node node = makeAction(id);
+        node.visible = false;
+        return sectioned(node, section);
+    };
     QList<Node> nodes;
-    nodes.append(makeAction(QStringLiteral("ojingjing")));
+    nodes.append(sectioned(makeAction(QStringLiteral("ojingjing")), QStringLiteral("profile")));
     nodes.append(makeSeparator(QStringLiteral("default.separator-profile")));
-    nodes.append(makeAction(QStringLiteral("chat")));
-    nodes.append(makeAction(QStringLiteral("look_screen")));
-    nodes.append(makeAction(QStringLiteral("screen_capture")));
+    nodes.append(sectioned(makeAction(QStringLiteral("chat")), QStringLiteral("interaction")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("look_screen")), QStringLiteral("interaction")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("screen_capture")), QStringLiteral("interaction")));
     nodes.append(makeSeparator(QStringLiteral("default.separator-interaction")));
-    nodes.append(makeAction(QStringLiteral("animations_hub")));
-    nodes.append(makeAction(QStringLiteral("character")));
-    nodes.append(makeAction(QStringLiteral("playback_speed")));
-    nodes.append(makeAction(QStringLiteral("size")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("animations_hub")), QStringLiteral("playback")));
+    nodes.append(sectioned(makeAction(QStringLiteral("character")), QStringLiteral("playback")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("playback_speed")), QStringLiteral("playback")));
+    nodes.append(sectioned(makeAction(QStringLiteral("size")), QStringLiteral("playback")));
     nodes.append(makeSeparator(QStringLiteral("default.separator-playback")));
-    nodes.append(makeSubmenu(
-        QStringLiteral("pet_controls"), QStringLiteral("桌宠控制"),
-        {makeAction(QStringLiteral("drag_physics")), makeAction(QStringLiteral("no_move")),
-         makeAction(QStringLiteral("on_top")), makeAction(QStringLiteral("autostart")),
-         makeAction(QStringLiteral("return_corner")), makeAction(QStringLiteral("hide_pet")),
-         makeAction(QStringLiteral("edge_probe"))}));
+    nodes.append(sectioned(
+        makeSubmenu(
+            QStringLiteral("pet_controls"), QStringLiteral("桌宠控制"),
+            {makeAction(QStringLiteral("drag_physics")), makeAction(QStringLiteral("no_move")),
+             makeAction(QStringLiteral("on_top")), makeAction(QStringLiteral("autostart")),
+             makeAction(QStringLiteral("return_corner")), makeAction(QStringLiteral("hide_pet")),
+             makeAction(QStringLiteral("edge_probe"))}),
+        QStringLiteral("pet")));
     nodes.append(makeSeparator(QStringLiteral("default.separator-pet")));
-    nodes.append(makeSubmenu(
-        QStringLiteral("tools_help"), QStringLiteral("工具与帮助"),
-        {makeAction(QStringLiteral("deepseek_web")),
-         makeAction(QStringLiteral("check_update")),
-         makeAction(QStringLiteral("network_info")),
-         makeAction(QStringLiteral("github_project"))}));
+    nodes.append(sectioned(
+        makeSubmenu(
+            QStringLiteral("tools_help"), QStringLiteral("工具与帮助"),
+            {makeAction(QStringLiteral("deepseek_web")),
+             makeAction(QStringLiteral("check_update")),
+             makeAction(QStringLiteral("network_info")),
+             makeAction(QStringLiteral("github_project"))}),
+        QStringLiteral("tools")));
+    nodes.append(sectioned(makeAction(QStringLiteral("agent_link")), QStringLiteral("tools")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("proactive_screen")), QStringLiteral("tools")));
+    nodes.append(sectioned(makeAction(QStringLiteral("todo_panel")), QStringLiteral("tools")));
+    nodes.append(sectioned(makeAction(QStringLiteral("quiet_mode")), QStringLiteral("tools")));
+    nodes.append(sectioned(makeAction(QStringLiteral("memory_trim")), QStringLiteral("tools")));
+    nodes.append(sectioned(makeAction(QStringLiteral("weather")), QStringLiteral("tools")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("weather_cities")), QStringLiteral("tools")));
+    nodes.append(hiddenAction(QStringLiteral("voice_chime_now"), QStringLiteral("tools")));
+    nodes.append(hiddenAction(QStringLiteral("voice_chime_toggle"), QStringLiteral("tools")));
+    nodes.append(hiddenAction(QStringLiteral("festival_now"), QStringLiteral("tools")));
+    nodes.append(hiddenAction(QStringLiteral("festival_toggle"), QStringLiteral("tools")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("divination_draw")), QStringLiteral("tools")));
     nodes.append(makeSeparator(QStringLiteral("default.separator-tools")));
-    nodes.append(makeAction(QStringLiteral("agent_link")));
-    nodes.append(makeAction(QStringLiteral("proactive_screen")));
-    nodes.append(makeAction(QStringLiteral("voice_chime_now")));
-    nodes.append(makeAction(QStringLiteral("voice_chime_toggle")));
-    nodes.append(makeAction(QStringLiteral("festival_now")));
-    nodes.append(makeAction(QStringLiteral("festival_toggle")));
-    nodes.append(makeAction(QStringLiteral("divination_draw")));
-    nodes.append(makeAction(QStringLiteral("weather")));
-    nodes.append(makeAction(QStringLiteral("weather_cities")));
-    nodes.append(makeAction(QStringLiteral("todo_panel")));
-    nodes.append(makeAction(QStringLiteral("quiet_mode")));
-    nodes.append(makeAction(QStringLiteral("memory_trim")));
-    nodes.append(makeSeparator(QStringLiteral("default.separator-system")));
-    nodes.append(makeAction(QStringLiteral("modern_settings")));
-    nodes.append(makeAction(QStringLiteral("quit")));
+    nodes.append(
+        sectioned(makeAction(QStringLiteral("modern_settings")), QStringLiteral("system")));
+    nodes.append(sectioned(makeAction(QStringLiteral("quit")), QStringLiteral("system")));
     return nodes;
 }
 

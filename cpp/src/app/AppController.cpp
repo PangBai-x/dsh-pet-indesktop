@@ -99,6 +99,7 @@
 #include "ui/SpeechBubble.h"
 #include "ui/SettingsDialog.h"
 #include "ui/TodoPanelDialog.h"
+#include "ui/WeatherCityDialog.h"
 
 namespace pet {
 
@@ -409,6 +410,14 @@ bool AppController::start() {
             return;
         if (m_quickChat != nullptr)
             m_quickChat->appendDelta(text);
+    });
+    // 快捷对话的工具活动提示（4.4.197，B10；旧版 quick_chat._activity）：只写气泡
+    // 提示行，不碰主聊天窗；出字后气泡自己忽略。
+    connect(m_dsh, &DshClient::activityReceived, this, [this](const QString &label) {
+        if (m_replyFromVision || m_screenAskReply || !m_replyFromQuickChat)
+            return;
+        if (m_quickChat != nullptr)
+            m_quickChat->showActivity(QStringLiteral("status"), label);
     });
     connect(m_dsh, &DshClient::tokenReceived, this, [this](const QString &text) {
         m_replyText += text;
@@ -2261,27 +2270,19 @@ void AppController::offerFileInterpret(const QStringList &paths) {
     // M4-T43 / M4-T94：旧版 FileInterpretController.offer —— 确认气泡走统一提醒队列
     // （priority=1 sticky，带「解读 / 不用了」按钮与说明副标题）：审批/提问（priority=0）
     // 在屏时排队让行，绝不顶掉或丢弃在屏提醒（旧版 show_alert 口径）。
-    const Config &cfg = m_config.config();
-    if (!cfg.dshEnabled || !cfg.chatEnabled) {
-        showBubbleFor(dshNotEnabledMessage(), 6000);
-        return;
-    }
+    // 4.4.197：DSH 未启用不在 offer 阶段拦（旧版先询问，确认后 _start 再报
+    // DSH_NOT_ENABLED_MESSAGE）；收集走投喂同款扫描预算，触预算如实提示只收了前 N 个。
     if (m_fileInterpretActive
         || !m_alertQueue.idsByPrefix(QStringLiteral("file_interpret:")).isEmpty()) {
         showBubbleFor(QStringLiteral("正在解读上一个文件，先等等它～"), 3200);
         return;
     }
-    QStringList eligible;
-    QSet<QString> seen;
-    for (const QString &path : paths) {
-        const QString key = QDir::cleanPath(path);
-        if (seen.contains(key) || !fileinterpret::isInterpretableTextFile(path))
-            continue;
-        seen.insert(key);
-        eligible.append(path);
-    }
+    bool truncated = false;
+    const QStringList eligible = fileinterpret::collectInterpretable(paths, &truncated);
     if (eligible.isEmpty()) {
-        showBubbleFor(QStringLiteral("这些文件我读不了：目前只认文本类文件哦"), 3200);
+        showBubbleFor(truncated ? fileinterpret::kBudgetExhaustedHint
+                                : QStringLiteral("这些文件我读不了：目前只认文本类文件哦"),
+                      3200);
         return;
     }
     if (m_window == nullptr)
@@ -2300,6 +2301,8 @@ void AppController::offerFileInterpret(const QStringList &paths) {
     item.text = QStringLiteral("要解读刚吃掉的 %1 吗？").arg(names);
     item.subtitle =
         QStringLiteral("内容将发送给当前配置的 AI 模型进行解读；文件本身不会被修改或上传");
+    if (truncated)
+        item.subtitle += fileinterpret::collectTruncatedSuffix(eligible.size());
     item.priority = 1;
     item.sticky = true;
     item.alertType = QStringLiteral("file_interpret");
@@ -2336,6 +2339,7 @@ void AppController::startFileInterpret(const QStringList &paths) {
         return;
     }
     if (!cfg.dshEnabled || !cfg.chatEnabled) {
+        showBubbleFor(dshNotEnabledMessage(), 6000);
         chatError(dshNotEnabledMessage());
         return;
     }
@@ -3024,24 +3028,48 @@ void AppController::onWeatherCityCommand(const QString &command, const QString &
         return;
     }
     if (command == QLatin1String("add")) {
-        bool ok = false;
-        const QString query = QInputDialog::getText(
-            m_window, QStringLiteral("添加天气城市"),
-            QStringLiteral("输入城市名（如：杭州 / 朝阳 · 辽宁）："),
-            QLineEdit::Normal, QString(), &ok);
-        if (!ok)
+        // 4.4.197（旧版 weather/menu.py::WeatherCityDialog）：搜索候选 + 手填兜底；
+        // 同名候选才附地区标签；用户改字后的迟到结果按查询版本丢弃。
+        WeatherCityDialog dialog(m_window);
+        m_weatherCityDialog = &dialog;
+        connect(&dialog, &WeatherCityDialog::searchRequested, this,
+                [this, &dialog](const QString &query) {
+                    if (m_weather == nullptr)
+                        return;
+                    if (m_weather->isBusy()) {
+                        dialog.setSearchResults(
+                            {}, QStringLiteral("上一次城市检索还没结束，稍后再试"),
+                            dialog.searchEpoch());
+                        return;
+                    }
+                    m_weatherCitySearchEpoch = dialog.searchEpoch();
+                    m_weather->searchCity(query);
+                });
+        const int result = dialog.exec();
+        m_weatherCityDialog = nullptr;
+        if (result != QDialog::Accepted)
             return;
-        const QString cleaned = weather::normalizeCityName(query);
-        if (cleaned.isEmpty()) {
-            showBubbleFor(weather::kCityEmptyText, 4000);
+        const weather::CityCandidate entry = dialog.chosenEntry();
+        if (entry.name.isEmpty())
+            return;
+        const QString label = entry.name;
+        auto [newList, err] = weather::addCity(cfg.weatherCityList, label);
+        if (!err.isEmpty()) {
+            showBubbleFor(err, 6000);
             return;
         }
-        if (m_weather->isBusy()) {
-            showBubbleFor(QStringLiteral("上一次城市检索还没结束，稍后再试"), 3200);
-            return;
+        cfg.weatherCityList = newList;
+        if (cfg.weatherCity.isEmpty())
+            cfg.weatherCity = label;
+        if (!entry.code.isEmpty()) {
+            cfg.weatherCityCodes.insert(label, entry.code);
+            cfg.weatherCityCodes.insert(weather::baseCityName(label), entry.code);
         }
-        m_pendingCityAdd = cleaned;
-        m_weather->searchCity(cleaned);
+        m_config.config() = cfg;
+        if (!m_config.save())
+            qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
+        applySettings(cfg);
+        showBubbleFor(QStringLiteral("已添加天气城市「%1」，点「查看天气」试试").arg(label), 5000);
         return;
     }
 }
@@ -3049,58 +3077,15 @@ void AppController::onWeatherCityCommand(const QString &command, const QString &
 void AppController::onWeatherCitySearchReady(bool ok,
                                              const QList<weather::CityCandidate> &candidates,
                                              const QString &error) {
-    const QString query = m_pendingCityAdd;
-    m_pendingCityAdd.clear();
-    if (!ok || !error.isEmpty()) {
-        showBubbleFor(QStringLiteral("城市检索失败：%1")
-                          .arg(error.isEmpty() ? QStringLiteral("网络不可用") : error),
-                      8000);
+    if (m_weatherCityDialog != nullptr) {
+        m_weatherCityDialog->setSearchResults(candidates, ok ? error : (error.isEmpty()
+                                                                            ? QStringLiteral("网络不可用")
+                                                                            : error),
+                                              m_weatherCitySearchEpoch);
         return;
     }
-    if (candidates.isEmpty()) {
-        showBubbleFor(QStringLiteral("没有找到这个城市：%1").arg(query), 8000);
-        return;
-    }
-    // 默认候选已排在首位（searchCities 把 picked 放最前）；多候选时让用户挑。
-    const weather::CityCandidate *picked = &candidates.first();
-    if (candidates.size() > 1) {
-        QStringList labels;
-        QList<weather::CityCandidate> pool;
-        for (const weather::CityCandidate &candidate : candidates) {
-            labels.append(weather::cityLabel(candidate.name, candidate.region,
-                                             candidates.size() > 1));
-            pool.append(candidate);
-        }
-        bool chosen = false;
-        const QString label = QInputDialog::getItem(
-            m_window, QStringLiteral("选择城市"),
-            QStringLiteral("找到 %1 条结果，选一个：").arg(candidates.size()), labels,
-            0, false, &chosen);
-        if (!chosen)
-            return;
-        const int index = labels.indexOf(label);
-        if (index < 0)
-            return;
-        picked = &pool[index];
-    }
-    Config cfg = m_config.config();
-    const QString label = weather::cityLabel(picked->name, picked->region,
-                                             candidates.size() > 1);
-    auto [newList, err] = weather::addCity(cfg.weatherCityList, label);
-    if (!err.isEmpty()) {
-        showBubbleFor(err, 6000);
-        return;
-    }
-    cfg.weatherCityList = newList;
-    if (cfg.weatherCity.isEmpty())
-        cfg.weatherCity = label;
-    cfg.weatherCityCodes.insert(label, picked->code);
-    cfg.weatherCityCodes.insert(weather::baseCityName(label), picked->code);
-    m_config.config() = cfg;
-    if (!m_config.save())
-        qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
-    applySettings(cfg);
-    showBubbleFor(QStringLiteral("已添加天气城市「%1」，点「查看天气」试试").arg(label), 5000);
+    // 对话框已关闭（取消/输入改动后迟到）：丢弃，不静默加城市。
+    qInfo().noquote() << "天气城市检索结果已无对话框接收：" << error;
 }
 
 // ── 待办提醒（M4-T12c）─────────────────────────────────────────────────────
@@ -3171,19 +3156,40 @@ void AppController::onQuietEnd() {
 }
 
 void AppController::openTodoPanel() {
-    TodoPanelDialog dialog(m_todoItems, m_window, m_config.config().todoReminderEnabled);
-    if (dialog.exec() != QDialog::Accepted)
+    // 4.4.197（B12，旧版 todo/panel.py + app.open_todo_panel）：非模态单例，条目
+    // 增删改即时落盘（set_items 口径）；重开时复用并聚焦已开的面板。
+    if (m_todoPanel != nullptr) {
+        m_todoPanel->show();
+        m_todoPanel->raise();
+        m_todoPanel->activateWindow();
         return;
-    // 整体替换 + 立即落盘（旧版 set_items 口径）。
-    const QJsonArray cleaned = todo::itemsToJson(dialog.items());
-    QList<todo::TodoItem> cleanedItems = todo::cleanTodoItems(cleaned);
-    if (todo::TodoStore(todo::todoItemsPath(m_paths.dataDir)).save(cleanedItems)) {
-        m_todoItems = cleanedItems;
-        showBubbleFor(QStringLiteral("待办清单已保存（%1 条）").arg(cleanedItems.size()),
-                      3200);
-    } else {
-        showBubbleFor(QStringLiteral("待办清单落盘失败：检查数据目录权限"), 6000);
     }
+    auto *dialog =
+        new TodoPanelDialog(m_todoItems, m_window, m_config.config().todoReminderEnabled);
+    dialog->setAttribute(Qt::WA_DeleteOnClose, true);
+    const QString storePath = todo::todoItemsPath(m_paths.dataDir);
+    dialog->setSaveHandler([this, storePath](const QList<todo::TodoItem> &items,
+                                             QString *error) -> bool {
+        const QJsonArray cleaned = todo::itemsToJson(items);
+        QList<todo::TodoItem> cleanedItems = todo::cleanTodoItems(cleaned);
+        if (!todo::TodoStore(storePath).save(cleanedItems)) {
+            if (error != nullptr) {
+                *error = QStringLiteral("待办未能写入磁盘，这次改动没有保存。\n\n条目文件：")
+                         + storePath;
+            }
+            return false;
+        }
+        m_todoItems = cleanedItems;
+        return true;
+    });
+    m_todoPanel = dialog;
+    connect(dialog, &QDialog::finished, this, [this, dialog]() {
+        if (m_todoPanel == dialog)
+            m_todoPanel = nullptr;
+    });
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
 }
 
 // ── 全局热键（M3b）───────────────────────────────────────────────────────

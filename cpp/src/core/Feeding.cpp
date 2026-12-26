@@ -22,12 +22,6 @@ namespace {
 
 const QString kStatsFileName = QStringLiteral("file_eaten_stats.json");
 
-struct ScanBudget {
-    int files = 0;        ///< 已统计文件数（目录不计入，墙钟兜底）
-    bool truncated = false;
-    QElapsedTimer clock;
-};
-
 void measurePath(const QString &path, ScanBudget &budget, MeasureResult &out) {
     if (budget.truncated)
         return;
@@ -35,11 +29,8 @@ void measurePath(const QString &path, ScanBudget &budget, MeasureResult &out) {
     if (!info.exists())
         return;
     if (info.isFile()) {
-        if (budget.files >= kScanFileLimit) {
-            budget.truncated = true;
+        if (!budget.account())
             return;
-        }
-        ++budget.files;
         ++out.files;
         out.bytes += info.size();
         return;
@@ -47,15 +38,12 @@ void measurePath(const QString &path, ScanBudget &budget, MeasureResult &out) {
     if (!info.isDir())
         return;
     ++out.folders;
+    if (!budget.accountDir())
+        return;
     QDir dir(path);
     const QFileInfoList entries =
         dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QFileInfo &entry : entries) {
-        // 每进一个新目录（每次逐项处理前）查一次钟：任何形态的树都有墙钟封顶。
-        if (budget.clock.elapsed() >= kScanTimeBudgetMs) {
-            budget.truncated = true;
-            return;
-        }
         measurePath(entry.absoluteFilePath(), budget, out);
         if (budget.truncated)
             return;
@@ -75,10 +63,39 @@ QJsonObject statsToJson(const FeedStats &stats, const QJsonArray &history) {
 
 }  // namespace
 
+ScanBudget::ScanBudget(int limit, qint64 budgetMs)
+    : fileLimit(qMax(0, limit)), timeBudgetMs(qMax<qint64>(0, budgetMs)) {
+    clock.start();
+}
+
+bool ScanBudget::account() {
+    if (truncated)
+        return false;
+    if (files >= fileLimit) {
+        truncated = true;
+        return false;
+    }
+    if (clock.elapsed() >= timeBudgetMs) {
+        truncated = true;
+        return false;
+    }
+    ++files;
+    return true;
+}
+
+bool ScanBudget::accountDir() {
+    if (truncated)
+        return false;
+    if (clock.elapsed() >= timeBudgetMs) {
+        truncated = true;
+        return false;
+    }
+    return true;
+}
+
 MeasureResult measurePaths(const QStringList &paths) {
     MeasureResult out;
     ScanBudget budget;
-    budget.clock.start();
     for (const QString &raw : paths) {
         measurePath(raw, budget, out);
         if (budget.truncated)

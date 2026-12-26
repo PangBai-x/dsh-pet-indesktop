@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QString>
 #include <QStringList>
 
@@ -26,6 +27,23 @@ inline const QString kEatingKeywords[] = {
 inline const QString kPreferredEatAnimations[] = {QStringLiteral("吃Token"),
                                                   QStringLiteral("大口吃零食"),
                                                   QStringLiteral("偷吃零食被抓住")};
+
+/// 一次扫描的预算（4.4.197，旧版 `pet/file_interpret/eater.py::_ScanBudget`）：
+/// 文件数上限 + 墙钟上限；文件/目录各记账，触预算即停并置 truncated。
+/// 文件投喂与文件解读收集共用这一份口径，不各写一份。
+struct ScanBudget {
+    int files = 0;        ///< 已统计文件数（目录不计入，墙钟兜底）
+    bool truncated = false;
+    QElapsedTimer clock;
+    int fileLimit = kScanFileLimit;
+    qint64 timeBudgetMs = kScanTimeBudgetMs;
+
+    explicit ScanBudget(int limit = kScanFileLimit, qint64 budgetMs = kScanTimeBudgetMs);
+    /// 记一个即将统计的文件；返回 false = 预算用尽，调用方必须停扫。
+    bool account();
+    /// 记一个即将进入的目录（只查钟）；返回 false = 预算用尽。
+    bool accountDir();
+};
 
 struct MeasureResult {
     int files = 0;      ///< 文件数

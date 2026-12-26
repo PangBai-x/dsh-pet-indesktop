@@ -10,6 +10,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -26,6 +27,22 @@ namespace {
 /// 独立窗口形态的旗标（直播捕获兼容切回时复位用）。
 constexpr Qt::WindowFlags kTopLevelFlags =
     Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint;
+
+/// 按 Unicode 码点截断（对齐旧版 Python `str(text).strip()[:30]` 的计数口径；
+/// QString::left 按 UTF-16 码元数，emoji 会多算一位）。
+QString leftCodePoints(const QString &text, int maxCodePoints) {
+    int count = 0;
+    int index = 0;
+    while (index < text.size() && count < maxCodePoints) {
+        if (text.at(index).isHighSurrogate() && index + 1 < text.size()
+            && text.at(index + 1).isLowSurrogate())
+            index += 2;
+        else
+            index += 1;
+        ++count;
+    }
+    return text.left(index);
+}
 
 }  // namespace
 
@@ -85,6 +102,9 @@ QuickChatBubble::QuickChatBubble(const uitheme::Theme &theme, QWidget *parent)
     inputRow->setSpacing(8);
     m_input = new QLineEdit(this);
     m_input->setObjectName(QStringLiteral("quickChatInput"));
+    // 4.4.69：快速对话输入框同样补一手显式 caret 定位（与 AI 对话输入框同因：
+    // 某些 Windows/输入法组合首击只激活窗口，不移动光标）。4.4.197 补齐。
+    m_input->installEventFilter(this);
     m_input->setPlaceholderText(QStringLiteral("输入消息，回车发送…"));
     connect(m_input, &QLineEdit::returnPressed, this, &QuickChatBubble::submit);
     inputRow->addWidget(m_input, 1);
@@ -169,6 +189,17 @@ void QuickChatBubble::appendDelta(const QString &delta) {
     if (!m_hint->text().isEmpty())
         m_hint->clear();
     renderReply();
+}
+
+void QuickChatBubble::showActivity(const QString &kind, const QString &text) {
+    // 旧版 quick_chat._activity：只在本回合尚未出字时显示；reasoning → 深度思考中…，
+    // 其它（工具活动 status）→ 原文 trim 后最多 30 字。
+    if (!m_busy || !m_replyFull.isEmpty())
+        return;
+    if (kind == QLatin1String("reasoning"))
+        m_hint->setText(QStringLiteral("深度思考中…"));
+    else
+        m_hint->setText(leftCodePoints(text.trimmed(), 30));
 }
 
 void QuickChatBubble::finishReply(const QString &reason) {
@@ -332,6 +363,20 @@ void QuickChatBubble::keyPressEvent(QKeyEvent *event) {
         return;
     }
     QFrame::keyPressEvent(event);
+}
+
+bool QuickChatBubble::eventFilter(QObject *watched, QEvent *event) {
+    // 4.4.69：显式 caret 定位（与 ChatInputEdit 同口径；双击选词 / Shift·Ctrl 扩选不抢）。
+    if (watched == m_input && event->type() == QEvent::MouseButtonPress) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton
+            && !mouse->modifiers().testFlag(Qt::ShiftModifier)
+            && !mouse->modifiers().testFlag(Qt::ControlModifier)) {
+            m_input->setCursorPosition(
+                m_input->cursorPositionAt(mouse->position().toPoint()));
+        }
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 }  // namespace pet

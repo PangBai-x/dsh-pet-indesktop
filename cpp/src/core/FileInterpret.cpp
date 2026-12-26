@@ -1,9 +1,12 @@
 #include "core/FileInterpret.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
 #include <QStringDecoder>
+
+#include "core/Feeding.h"
 
 namespace pet::fileinterpret {
 
@@ -42,6 +45,31 @@ bool isSupportedImageFile(const QString &path) {
 QString interpretInstruction() {
     return QStringLiteral("请解读以上文件内容：先用两三句话概括它是什么、讲什么，再列出关键信息点；"
                           "如果内容读不懂或像乱码，就直说。");
+}
+
+QString collectTruncatedSuffix(int count) {
+    return QStringLiteral("（文件太多，只收了前 %1 个）").arg(qMax(0, count));
+}
+
+QStringList collectInterpretable(const QStringList &paths, bool *truncated) {
+    feeding::ScanBudget budget;
+    QStringList result;
+    QSet<QString> seen;
+    for (const QString &raw : paths) {
+        const QString path = QDir::cleanPath(raw);
+        if (seen.contains(path))
+            continue;
+        seen.insert(path);
+        if (!isInterpretableTextFile(path))
+            continue;  // 后缀不符不记账（不产生 syscall）
+        if (!budget.account())
+            break;
+        if (QFileInfo(path).isFile())
+            result.append(path);
+    }
+    if (truncated != nullptr)
+        *truncated = budget.truncated;
+    return result;
 }
 
 Bundle buildRequest(const QStringList &paths, int maxChars) {

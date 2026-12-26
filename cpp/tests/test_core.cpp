@@ -18,9 +18,13 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDateEdit>
+#include <QTimeEdit>
 #include <QIcon>
 #include <QImageReader>
+#include <QInputMethodEvent>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QTreeWidget>
@@ -362,6 +366,7 @@ private slots:
     void dshClientImageAttachments();
     void dshClientSessionHealRetry();
     void fileInterpretBuildRequest();
+    void fileInterpretCollectBudgetAndOrder();
     void legacyConfigImportCandidatesAndParse();
     void legacyConfigImportFirstRunEndToEnd();
     // M4-T10（7 项周边功能移植）
@@ -489,6 +494,8 @@ private slots:
     // 4.4.196 第八轮旧版差距收尾：提醒队列溢出裁决 / 免打扰汇总提醒 / 抑制恢复
     void alertQueueOverflowAndQuietSummary();
     void petWindowSelfTalkYieldsToAlert();
+    // 4.4.197 第八轮旧版差距收尾：聊天输入框多行/IME/粘贴启发式 + 附件 chip
+    void chatInputMultiLinePasteAndChips();
 };
 
 void TestCore::initTestCase() {
@@ -2231,7 +2238,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.95"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.97"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -2898,6 +2905,52 @@ void TestCore::fileInterpretBuildRequest() {
         pet::fileinterpret::buildRequest({emptyPath, QDir(tmp.path()).filePath(QStringLiteral("missing.txt"))});
     QVERIFY(!empty.ok());
     QCOMPARE(empty.skipped.size(), 2);
+}
+
+void TestCore::fileInterpretCollectBudgetAndOrder() {
+    // B8（旧版 collect_interpretable + _ScanBudget）：去重、剔目录/不存在、后缀不符
+    // 不记账；扫描预算触顶即停并置 truncated。
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString root = dir.path();
+    QDir(root).mkpath(QStringLiteral("subdir"));
+    const QString a = QDir(root).filePath(QStringLiteral("a.txt"));
+    const QString b = QDir(root).filePath(QStringLiteral("b.md"));
+    const QString bin = QDir(root).filePath(QStringLiteral("c.bin"));
+    const QString subTxt = QDir(root).filePath(QStringLiteral("subdir/d.txt"));
+    for (const QString &p : {a, b, bin, subTxt}) {
+        QFile f(p);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+    bool truncated = true;
+    const QStringList collected = pet::fileinterpret::collectInterpretable(
+        {a, a, bin, QDir(root).filePath(QStringLiteral("subdir")), subTxt, b,
+         QDir(root).filePath(QStringLiteral("missing.txt"))},
+        &truncated);
+    QVERIFY(!truncated);
+    QCOMPARE(collected, (QStringList{a, subTxt, b}));
+
+    // 预算对象：文件数上限 / 墙钟上限都置 truncated；目录记账只查钟。
+    pet::feeding::ScanBudget limitBudget(2, 60000);
+    QVERIFY(limitBudget.account());
+    QVERIFY(limitBudget.account());
+    QVERIFY(!limitBudget.account());
+    QVERIFY(limitBudget.truncated);
+    QCOMPARE(limitBudget.files, 2);
+    pet::feeding::ScanBudget clockBudget(100, 0);
+    QVERIFY(!clockBudget.accountDir());
+    QVERIFY(clockBudget.truncated);
+    pet::feeding::ScanBudget dirBudget(0, 60000);
+    QVERIFY(dirBudget.accountDir());
+    QVERIFY(!dirBudget.account());  // 文件上限 0：目录不占文件额度，文件立即截断
+    QVERIFY(dirBudget.truncated);
+
+    // 触预算文案与截断副标题（旧版口径逐字）。
+    QCOMPARE(pet::fileinterpret::kBudgetExhaustedHint,
+             QStringLiteral("拖进来的文件太多，一次看不过来，少拖几个再试～"));
+    QCOMPARE(pet::fileinterpret::collectTruncatedSuffix(5),
+             QStringLiteral("（文件太多，只收了前 5 个）"));
 }
 
 void TestCore::legacyConfigImportCandidatesAndParse() {
@@ -5287,6 +5340,15 @@ void TestCore::contextMenuIconsAndCheckLayer() {
         cfg.clickSoundEnabled = false;
         cfg.chimeEnabled = true;
         cfg.festivalReminderEnabled = false;
+        // 默认布局里语音报时 / 节日提醒开关默认隐藏（4.4.197，B9）；这里显式打开它们
+        // 以继续验证勾选圈绘制。
+        QList<menulayout::Node> shown = menulayout::defaultNodes();
+        for (menulayout::Node &node : shown) {
+            if (node.id == QLatin1String("voice_chime_toggle")
+                || node.id == QLatin1String("festival_toggle"))
+                node.visible = true;
+        }
+        cfg.menuLayout = menulayout::toOverrideLayout(shown);
         const QString failure = openMenuAndCheck(cfg, [&](QMenu *popup) -> QString {
             const qreal dpr = popup->devicePixelRatioF();
             const auto glyph = [&](const QString &name) {
@@ -5674,8 +5736,42 @@ void TestCore::proactiveAgentMenusAndDisplayTweaks() {
                 idxPro = i;
         }
         QVERIFY(idxTools >= 0);
-        QCOMPARE(idxAgent, idxTools + 2);  // tools_help 后隔一条 default.separator-tools
-        QCOMPARE(idxPro, idxTools + 3);
+        QCOMPARE(idxAgent, idxTools + 1);  // 4.4.197 起工具区紧跟「工具与帮助」子菜单
+        QCOMPARE(idxPro, idxTools + 2);
+        // 默认隐藏语音报时 / 节日提醒四项（旧版 modern-default-v1 模板口径）
+        const QSet<QString> hiddenDefaults{QStringLiteral("voice_chime_now"),
+                                           QStringLiteral("voice_chime_toggle"),
+                                           QStringLiteral("festival_now"),
+                                           QStringLiteral("festival_toggle")};
+        for (const Node &node : defs) {
+            if (hiddenDefaults.contains(node.id))
+                QVERIFY(!node.visible);
+        }
+        const Resolved resolvedDefault = resolve(QJsonObject(), registeredIds());
+        for (const Node &node : resolvedDefault.nodes) {
+            QVERIFY(!hiddenDefaults.contains(node.id));
+        }
+        // 顺序与旧版模板逐项一致（分隔线之后是工具区，分隔线在工具区末尾）
+        const QStringList expectedIds{
+            QStringLiteral("ojingjing"), QStringLiteral("default.separator-profile"),
+            QStringLiteral("chat"), QStringLiteral("look_screen"),
+            QStringLiteral("screen_capture"), QStringLiteral("default.separator-interaction"),
+            QStringLiteral("animations_hub"), QStringLiteral("character"),
+            QStringLiteral("playback_speed"), QStringLiteral("size"),
+            QStringLiteral("default.separator-playback"), QStringLiteral("pet_controls"),
+            QStringLiteral("default.separator-pet"), QStringLiteral("tools_help"),
+            QStringLiteral("agent_link"), QStringLiteral("proactive_screen"),
+            QStringLiteral("todo_panel"), QStringLiteral("quiet_mode"),
+            QStringLiteral("memory_trim"), QStringLiteral("weather"),
+            QStringLiteral("weather_cities"), QStringLiteral("voice_chime_now"),
+            QStringLiteral("voice_chime_toggle"), QStringLiteral("festival_now"),
+            QStringLiteral("festival_toggle"), QStringLiteral("divination_draw"),
+            QStringLiteral("default.separator-tools"), QStringLiteral("modern_settings"),
+            QStringLiteral("quit")};
+        QStringList actualIds;
+        for (const Node &node : defs)
+            actualIds.append(node.id);
+        QCOMPARE(actualIds, expectedIds);
     }
 
     // ── 3) 气泡文字缩放（SpeechBubble）──
@@ -5806,6 +5902,18 @@ void TestCore::quickChatBubbleAndBubbleClick() {
         QVERIFY(qAbs(quick.geometry().center().x() - petRect.center().x()) <= 1);
         QVERIFY(avail.contains(quick.geometry()));
 
+        // 输入框显式 caret 定位（4.4.69 / B10）：点右侧光标到末尾、点左侧到开头
+        quick.input()->setText(QStringLiteral("abcdefghijklmnopqrstuvwxyz"));
+        const QPoint rightPoint(quick.input()->width() - 8, quick.input()->height() / 2);
+        const int rightExpected = quick.input()->cursorPositionAt(rightPoint);
+        QVERIFY(rightExpected >= 20);
+        QTest::mouseClick(quick.input(), Qt::LeftButton, Qt::NoModifier, rightPoint);
+        QCOMPARE(quick.input()->cursorPosition(), rightExpected);
+        const QPoint leftPoint(6, quick.input()->height() / 2);
+        QTest::mouseClick(quick.input(), Qt::LeftButton, Qt::NoModifier, leftPoint);
+        QCOMPARE(quick.input()->cursorPosition(), 0);
+        quick.input()->clear();
+
         // 发送（按钮）：trim 后发信号，气泡自身不清空输入（控制器成功才清）
         QSignalSpy sendSpy(&quick, &pet::QuickChatBubble::sendRequested);
         quick.input()->setText(QStringLiteral("  你好  "));
@@ -5829,11 +5937,23 @@ void TestCore::quickChatBubbleAndBubbleClick() {
         QVERIFY(!quick.input()->isEnabled());
         QVERIFY(quick.input()->text().isEmpty());
         QCOMPARE(quick.hintText(), QStringLiteral("思考中…"));
+        // 工具活动提示（4.4.197，B10）：出字前把 status 文案写进提示行（trim 后 ≤30 字）
+        quick.showActivity(QStringLiteral("status"),
+                           QStringLiteral("  🔧 调用工具 memory（{\"query\":\"鲸鱼娘\"}）  "));
+        QCOMPARE(quick.hintText(),
+                 QStringLiteral("🔧 调用工具 memory（{\"query\":\"鲸鱼娘\"}）"));
+        const QString longActivity = QStringLiteral("很长的工具活动提示") + QString(40, QChar(0x554A));
+        quick.showActivity(QStringLiteral("status"), longActivity);
+        QCOMPARE(quick.hintText().size(), 30);
+        quick.showActivity(QStringLiteral("reasoning"), QStringLiteral("思考内容"));
+        QCOMPARE(quick.hintText(), QStringLiteral("深度思考中…"));
         quick.appendDelta(QStringLiteral("鲸鱼"));
         quick.appendDelta(QStringLiteral("娘你好"));
         QCOMPARE(quick.replyText(), QStringLiteral("鲸鱼娘你好"));
         QCOMPARE(quick.displayText(), QStringLiteral("鲸鱼娘你好"));
         QVERIFY(quick.hintText().isEmpty());  // 出字后清提示
+        quick.showActivity(QStringLiteral("status"), QStringLiteral("迟到的工具活动"));
+        QVERIFY(quick.hintText().isEmpty());  // 出字后活动提示不再覆盖
         QCOMPARE(quick.sendButton()->text(), QStringLiteral("停止"));
         // 生成中再点按钮 = 停止（不发 sendRequested）
         QSignalSpy stopSpy(&quick, &pet::QuickChatBubble::stopRequested);
@@ -11798,6 +11918,53 @@ void TestCore::chatSessionPinsAndBatchMultiSelect() {
     batchPin->click();
     QCOMPARE(spy.size(), 2);
     QVERIFY(!manage->isChecked());
+
+    // 4.4.197（B12）：会话右键菜单 = 重命名 / 置顶 / 删除；DSH 投影下改名/删除给
+    // 可见状态提示（旧版 SessionRow._show_menu + _session_action 口径）。
+    chat.show();
+    QCoreApplication::processEvents();
+    const auto triggerSessionMenu = [&chat, list](int row,
+                                                  const QString &wanted) -> QStringList {
+        QStringList texts;
+        QTimer::singleShot(0, [&texts, wanted]() {
+            QMenu *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (menu == nullptr)
+                return;
+            QAction *target = nullptr;
+            for (QAction *action : menu->actions()) {
+                texts.append(action->text());
+                if (action->text() == wanted)
+                    target = action;
+            }
+            if (target != nullptr) {
+                menu->setActiveAction(target);
+                QTest::keyClick(menu, Qt::Key_Return);
+            } else {
+                menu->close();
+            }
+        });
+        const QPoint pos = list->visualItemRect(list->item(row)).center();
+        QMetaObject::invokeMethod(&chat, "onSessionContextMenu", Qt::DirectConnection,
+                                  Q_ARG(QPoint, pos));
+        return texts;
+    };
+    auto *status = chat.findChild<QLabel *>(QStringLiteral("chatNotice"));
+    QVERIFY(status != nullptr);
+    QStringList menuTexts = triggerSessionMenu(1, QStringLiteral("重命名"));
+    QCOMPARE(menuTexts,
+             (QStringList{QStringLiteral("重命名"), QStringLiteral("取消置顶"),
+                          QStringLiteral("删除")}));
+    QCOMPARE(status->text(), QStringLiteral("会话由 DSH 按档管理：改名/删除请在 DSH 里做"));
+    status->clear();
+    menuTexts = triggerSessionMenu(1, QStringLiteral("删除"));
+    QCOMPARE(menuTexts.size(), 3);
+    QCOMPARE(status->text(), QStringLiteral("会话由 DSH 按档管理：改名/删除请在 DSH 里做"));
+    spy.clear();
+    triggerSessionMenu(1, QStringLiteral("取消置顶"));
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.first().at(1).toString(), QStringLiteral("s3"));
+    QVERIFY(!spy.first().at(2).toBool());
+    chat.close();
 }
 
 void TestCore::posixPlatformMapping() {
@@ -12891,64 +13058,121 @@ void TestCore::legacyStartupHelpersIconLimitsAndEnv() {
 }
 
 void TestCore::todoPanelSavesAndResetsFiredSlots() {
+    const QString today = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"));
     QList<pet::todo::TodoItem> items;
     pet::todo::TodoItem item = pet::todo::newTodoItem(
-        QStringLiteral("提交周报"), QStringLiteral("once"), QStringLiteral("09:30"));
+        QStringLiteral("提交周报"), QStringLiteral("once"), QStringLiteral("09:30"), today);
     item.firedLeadSlot = QStringLiteral("slot-lead");
     item.firedDueSlot = QStringLiteral("slot-due");
     items.append(item);
 
+    const auto flush = []() {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::processEvents();
+    };
+    const auto badgeTextOf = [](pet::TodoPanelDialog &dlg, const QString &id) {
+        for (QLabel *label : dlg.findChildren<QLabel *>(QStringLiteral("todoBadgeLabel"))) {
+            QWidget *row = label->parentWidget();
+            if (row != nullptr
+                && row->findChild<QPushButton *>(QStringLiteral("todoEdit_") + id) != nullptr)
+                return label->text();
+        }
+        return QString();
+    };
+    QList<QList<pet::todo::TodoItem>> saves;
     pet::TodoPanelDialog dialog(items, nullptr, true);
-    auto *box = dialog.findChild<QDialogButtonBox *>();
-    QVERIFY(box != nullptr);
-    QVERIFY(box->button(QDialogButtonBox::Ok) != nullptr);
-    QVERIFY(box->button(QDialogButtonBox::Cancel) != nullptr);
+    dialog.setSaveHandler([&saves](const QList<pet::todo::TodoItem> &next, QString *) {
+        saves.append(next);
+        return true;
+    });
+    QCOMPARE(dialog.objectName(), QStringLiteral("todoPanelDialog"));
+    QVERIFY(!dialog.isModal());
     auto *next = dialog.findChild<QLabel *>(QStringLiteral("todoNextLabel"));
     QVERIFY(next != nullptr);
     QVERIFY(next->text().startsWith(QStringLiteral("下一条：")));
+    auto *empty = dialog.findChild<QLabel *>(QStringLiteral("todoEmptyLabel"));
+    auto *editor = dialog.findChild<QFrame *>(QStringLiteral("todoEditorCard"));
+    QVERIFY(empty != nullptr && editor != nullptr);
+    QVERIFY(empty->isHidden());
+    QVERIFY(editor->isHidden());
+    auto *badge = dialog.findChild<QLabel *>(QStringLiteral("todoBadgeLabel"));
+    QVERIFY(badge != nullptr);
+    QCOMPARE(badge->text(),
+             QStringLiteral("%1月%2日 09:30")
+                 .arg(QDate::currentDate().month())
+                 .arg(QDate::currentDate().day()));
 
-    // 编辑条目：通过模态编辑窗改标题并确定 → 触发戳清空（旧版 save_editor 口径）。
-    auto *list = dialog.findChild<QListWidget *>();
-    QVERIFY(list != nullptr);
-    list->setCurrentRow(0);
-    bool edited = false;
-    QTimer::singleShot(0, [&edited]() {
-        QDialog *target = nullptr;
-        for (QWidget *w : QApplication::topLevelWidgets()) {
-            auto *d = qobject_cast<QDialog *>(w);
-            if (d != nullptr && d->isVisible()
-                && d->windowTitle() == QStringLiteral("编辑待办")) {
-                target = d;
-                break;
-            }
-        }
-        if (target == nullptr)
-            return;
-        if (auto *title = target->findChild<QLineEdit *>())
-            title->setText(QStringLiteral("提交周报（改）"));
-        edited = true;
-        target->accept();
-    });
-    QVERIFY(QMetaObject::invokeMethod(&dialog, "editItem", Qt::DirectConnection));
-    QVERIFY(edited);
+    // 编辑：行内「编辑」→ 内嵌编辑卡 → 保存即时落盘 + 触发戳清空（旧版 save_editor）。
+    auto *editBtn = dialog.findChild<QPushButton *>(QStringLiteral("todoEdit_") + item.id);
+    QVERIFY(editBtn != nullptr);
+    editBtn->click();
+    QVERIFY(!editor->isHidden());
+    auto *titleEdit = dialog.findChild<QLineEdit *>(QStringLiteral("todoTitleEdit"));
+    auto *saveBtn = dialog.findChild<QPushButton *>(QStringLiteral("todoSaveButton"));
+    QVERIFY(titleEdit != nullptr && saveBtn != nullptr);
+    QCOMPARE(titleEdit->text(), QStringLiteral("提交周报"));
+    QVERIFY(saveBtn->isEnabled());
+    titleEdit->setText(QStringLiteral("提交周报（改）"));
+    saveBtn->click();
+    flush();
+    QCOMPARE(saves.size(), 1);
     QCOMPARE(dialog.items().size(), 1);
     QCOMPARE(dialog.items().first().title, QStringLiteral("提交周报（改）"));
     QVERIFY(dialog.items().first().firedLeadSlot.isEmpty());
     QVERIFY(dialog.items().first().firedDueSlot.isEmpty());
+    QVERIFY(editor->isHidden());
 
-    // 确定按钮 → Accepted（此前只有 Close，exec() 永远 Rejected、保存丢失）。
-    box->button(QDialogButtonBox::Ok)->click();
-    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    // 新建：标题为空时保存禁用；每天 → 日期隐藏；保存后新增条目。
+    dialog.findChild<QPushButton *>(QStringLiteral("todoAddButton"))->click();
+    QVERIFY(!editor->isHidden());
+    titleEdit = dialog.findChild<QLineEdit *>(QStringLiteral("todoTitleEdit"));
+    saveBtn = dialog.findChild<QPushButton *>(QStringLiteral("todoSaveButton"));
+    QVERIFY(titleEdit->text().isEmpty());
+    QVERIFY(!saveBtn->isEnabled());
+    titleEdit->setText(QStringLiteral("每天喝水"));
+    QVERIFY(saveBtn->isEnabled());
+    auto *kind = dialog.findChild<QComboBox *>(QStringLiteral("todoKindSelect"));
+    auto *dateEdit = dialog.findChild<QDateEdit *>(QStringLiteral("todoDateEdit"));
+    auto *timeEdit = dialog.findChild<QTimeEdit *>(QStringLiteral("todoTimeEdit"));
+    QVERIFY(kind != nullptr && dateEdit != nullptr && timeEdit != nullptr);
+    kind->setCurrentIndex(1);
+    QVERIFY(dateEdit->isHidden());
+    timeEdit->setTime(QTime(10, 15));
+    saveBtn->click();
+    flush();
+    QCOMPARE(saves.size(), 2);
+    QCOMPARE(dialog.items().size(), 2);
+    const pet::todo::TodoItem added = dialog.items().at(1);
+    QCOMPARE(added.title, QStringLiteral("每天喝水"));
+    QCOMPARE(added.kind, QStringLiteral("daily"));
+    QCOMPARE(added.time, QStringLiteral("10:15"));
+    QVERIFY(added.date.isEmpty());
+    QVERIFY(editor->isHidden());
+    QCOMPARE(badgeTextOf(dialog, added.id), QStringLiteral("每天 10:15"));
 
-    // 取消 → Rejected；提醒关闭时「下一条」文案（旧版 _refresh_next_label）。
+    // 行内启用开关：即时落盘；行内删除：即时落盘并刷新空态。
+    auto *toggle = dialog.findChild<QCheckBox *>(QStringLiteral("todoEnable_") + added.id);
+    QVERIFY(toggle != nullptr && toggle->isChecked());
+    toggle->click();
+    flush();
+    QCOMPARE(saves.size(), 3);
+    QVERIFY(!dialog.items().at(1).enabled);
+    dialog.findChild<QPushButton *>(QStringLiteral("todoDelete_") + added.id)->click();
+    flush();
+    QCOMPARE(saves.size(), 4);
+    QCOMPARE(dialog.items().size(), 1);
+    dialog.findChild<QPushButton *>(QStringLiteral("todoDelete_") + item.id)->click();
+    flush();
+    QCOMPARE(saves.size(), 5);
+    QVERIFY(dialog.items().isEmpty());
+    empty = dialog.findChild<QLabel *>(QStringLiteral("todoEmptyLabel"));
+    QVERIFY(!empty->isHidden());
+
+    // 提醒关闭时「下一条」文案（旧版 _refresh_next_label）；空态提示常显。
     pet::TodoPanelDialog disabled(items, nullptr, false);
     auto *disabledLabel = disabled.findChild<QLabel *>(QStringLiteral("todoNextLabel"));
     QVERIFY(disabledLabel != nullptr);
     QVERIFY(disabledLabel->text().contains(QStringLiteral("提醒已关闭")));
-    auto *disabledBox = disabled.findChild<QDialogButtonBox *>();
-    QVERIFY(disabledBox != nullptr);
-    disabledBox->button(QDialogButtonBox::Cancel)->click();
-    QCOMPARE(disabled.result(), int(QDialog::Rejected));
 }
 
 void TestCore::petWindowSelfTalkBusyAndClickSpeechGate() {
@@ -13164,6 +13388,128 @@ void TestCore::petWindowSelfTalkYieldsToAlert() {
     QVERIFY(QMetaObject::invokeMethod(&window, "onSelfTalkTimeout", Qt::DirectConnection));
     QCOMPARE(selfTalkSpy.count(), 1);
     QCOMPARE(window.bubble()->text(), QStringLiteral("自动一句"));
+    window.close();
+}
+
+void TestCore::chatInputMultiLinePasteAndChips() {
+    using namespace pet;
+    // B5：剪贴板文本启发式（旧版 _looks_like_real_text）
+    QVERIFY(!ChatInputEdit::looksLikeRealText(QString()));
+    QVERIFY(!ChatInputEdit::looksLikeRealText(QStringLiteral("shot.png")));
+    QVERIFY(!ChatInputEdit::looksLikeRealText(QStringLiteral("C:\\tmp\\shot.JPG")));
+    QVERIFY(ChatInputEdit::looksLikeRealText(QStringLiteral("hello")));
+    QVERIFY(ChatInputEdit::looksLikeRealText(QStringLiteral("第一行\n第二行")));
+    QVERIFY(ChatInputEdit::looksLikeRealText(QString(261, QLatin1Char('a'))));
+
+    ChatWindow window(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}));
+    QSignalSpy sendSpy(&window, &ChatWindow::sendRequested);
+    auto *input = window.findChild<ChatInputEdit *>(QStringLiteral("chatInput"));
+    QVERIFY(input != nullptr);
+    QVERIFY(window.isVisibleTo(nullptr) || true);
+    window.show();
+
+    // 多行输入 + Shift+Enter 换行 + Enter 发送
+    window.restoreInput(QStringLiteral("第一行\n第二行"));
+    QCOMPARE(window.inputText(), QStringLiteral("第一行\n第二行"));
+    input->setFocus();
+    QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(sendSpy.count(), 0);
+    QVERIFY(window.inputText().contains(QStringLiteral("\n")));
+    window.restoreInput(QStringLiteral("按回车发送"));
+    QTest::keyClick(input, Qt::Key_Return);
+    QCOMPARE(sendSpy.count(), 1);
+    QCOMPARE(sendSpy.at(0).at(0).toString(), QStringLiteral("按回车发送"));
+
+    // 输入法组合中回车交给输入法上屏，不发送
+    window.restoreInput(QStringLiteral("ni"));
+    QInputMethodEvent preedit(QStringLiteral("ni"), {});
+    QApplication::sendEvent(input, &preedit);
+    QVERIFY(input->imeComposing());
+    QTest::keyClick(input, Qt::Key_Return);
+    QCOMPARE(sendSpy.count(), 1);
+    QInputMethodEvent commit;
+    commit.setCommitString(QStringLiteral("你"));
+    QApplication::sendEvent(input, &commit);
+    QVERIFY(!input->imeComposing());
+    QTest::keyClick(input, Qt::Key_Return);
+    QCOMPARE(sendSpy.count(), 2);
+
+    // 粘贴启发式：Office 复制文字+位图 → 粘文字不粘图
+    window.clearInput();
+    QImage image(4, 4, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    {
+        auto *mime = new QMimeData;
+        mime->setImageData(image);
+        mime->setText(QStringLiteral("真实文字"));
+        QApplication::clipboard()->setMimeData(mime);
+        input->paste();
+        QVERIFY(window.pendingImages().isEmpty());
+        QVERIFY(window.inputText().contains(QStringLiteral("真实文字")));
+    }
+    // 截图工具占位文本 + 位图 → 取图
+    window.clearInput();
+    {
+        auto *mime = new QMimeData;
+        mime->setImageData(image);
+        mime->setText(QStringLiteral("shot.png"));
+        QApplication::clipboard()->setMimeData(mime);
+        input->paste();
+        QCOMPARE(window.pendingImages().size(), 1);
+        QVERIFY(!window.inputText().contains(QStringLiteral("shot.png")));
+    }
+    // 剪贴板本地文件 URL → 走附件，不把路径粘进输入框
+    window.clearInput();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString txt = QDir(dir.path()).filePath(QStringLiteral("clip.txt"));
+    {
+        QFile f(txt);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("clip");
+    }
+    {
+        auto *mime = new QMimeData;
+        mime->setUrls({QUrl::fromLocalFile(txt)});
+        QApplication::clipboard()->setMimeData(mime);
+        input->paste();
+        QCOMPARE(window.pendingTextFiles(), QStringList{txt});
+        QVERIFY(window.inputText().isEmpty());
+    }
+    QApplication::clipboard()->clear();
+
+    // B6：附件逐项 chip（34×34 预览 + 文件名 + 移除按钮），移除只删对应项。
+    window.clearInput();
+    QString error;
+    QVERIFY(window.addTextFile(txt, &error));
+    QVERIFY(window.addImageData(QStringLiteral("a.png"), QByteArray("PNGDATA"), &error));
+    QCOMPARE(window.pendingAttachmentCount(), 2);
+    auto flushDeleted = []() {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::processEvents();
+    };
+    flushDeleted();
+    auto chips = window.findChildren<QFrame *>(QStringLiteral("chatAttachmentChip"));
+    QCOMPARE(chips.size(), 2);
+    QList<QPushButton *> removes;
+    for (QFrame *chip : chips) {
+        auto *remove = chip->findChild<QPushButton *>(QStringLiteral("chatAttachRemove"));
+        QVERIFY(remove != nullptr);
+        removes.append(remove);
+    }
+    // 图片 chip 在前（updateAttachLabel 先图片后文本）：点它移除图片，文本保留。
+    removes.at(0)->click();
+    flushDeleted();
+    QVERIFY(window.pendingImages().isEmpty());
+    QCOMPARE(window.pendingTextFiles(), QStringList{txt});
+    chips = window.findChildren<QFrame *>(QStringLiteral("chatAttachmentChip"));
+    QCOMPARE(chips.size(), 1);
+    auto *lastRemove = chips.first()->findChild<QPushButton *>(QStringLiteral("chatAttachRemove"));
+    QVERIFY(lastRemove != nullptr);
+    lastRemove->click();
+    flushDeleted();
+    QCOMPARE(window.pendingAttachmentCount(), 0);
+    QCOMPARE(window.findChildren<QFrame *>(QStringLiteral("chatAttachmentChip")).size(), 0);
     window.close();
 }
 

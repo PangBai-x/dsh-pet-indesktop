@@ -61,6 +61,9 @@ public:
     void beginReply(const QString &userText);
     /// 流式增量（累计全文；展示层超 150 字截断并附「…（全文见聊天窗）」）。
     void appendDelta(const QString &delta);
+    /// 流中非正文事件（4.4.197，B10；旧版 quick_chat._activity）：本回合还没出字时，
+    /// reasoning → 「深度思考中…」，其它（工具活动 status）→ 原文 trim 后最多 30 字。
+    void showActivity(const QString &kind, const QString &text);
     /// 回合结束：completed 只清提示；其它原因提示「已停止」。恢复输入可用。
     void finishReply(const QString &reason);
     /// 请求失败 / 未启用 / 正忙：输出区显示「请求失败：…」，恢复输入可用。
@@ -90,6 +93,7 @@ protected:
     void hideEvent(QHideEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     bool event(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void submit();

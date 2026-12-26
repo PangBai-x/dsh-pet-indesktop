@@ -2694,12 +2694,20 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             return act;
         }
         if (id == QLatin1String("weather_cities")) {
+            // 4.4.197（B11，旧版 weather/menu.py::add_weather_cities）：空列表给禁用
+            // 空态提示；城市清单后固定一条分割线 +「添加城市…」；有城市时「删除城市」
+            // 收成二级子菜单（不再把每个「删除「城市」」平铺在菜单里）。
             QAction *act = target->addAction(displayText(node, QStringLiteral("天气城市")));
             const QString reason = runtimeDisabledReason(id, m_cfg);
             act->setEnabled(reason.isEmpty());
             if (!reason.isEmpty())
                 act->setToolTip(reason);
             QMenu *sub = new QMenu(target);
+            if (m_cfg.weatherCityList.isEmpty()) {
+                QAction *empty = sub->addAction(
+                    QStringLiteral("（还没有城市，先点下面的「添加城市…」）"));
+                empty->setEnabled(false);
+            }
             for (const QString &city : m_cfg.weatherCityList) {
                 QAction *item = sub->addAction(city);
                 item->setCheckable(true);
@@ -2708,17 +2716,20 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                     emit weatherCityRequested(QStringLiteral("select"), city);
                 });
             }
-            if (!m_cfg.weatherCityList.isEmpty())
-                sub->addSeparator();
+            sub->addSeparator();
             QAction *addAct = sub->addAction(QStringLiteral("添加城市…"));
             connect(addAct, &QAction::triggered, this, [this]() {
                 emit weatherCityRequested(QStringLiteral("add"), QString());
             });
-            for (const QString &city : m_cfg.weatherCityList) {
-                QAction *removeAct = sub->addAction(QStringLiteral("删除「%1」").arg(city));
-                connect(removeAct, &QAction::triggered, this, [this, city]() {
-                    emit weatherCityRequested(QStringLiteral("remove"), city);
-                });
+            if (!m_cfg.weatherCityList.isEmpty()) {
+                QMenu *removeMenu = new QMenu(QStringLiteral("删除城市"), sub);
+                for (const QString &city : m_cfg.weatherCityList) {
+                    QAction *removeAct = removeMenu->addAction(city);
+                    connect(removeAct, &QAction::triggered, this, [this, city]() {
+                        emit weatherCityRequested(QStringLiteral("remove"), city);
+                    });
+                }
+                sub->addMenu(removeMenu);
             }
             attachSubmenu(act, sub);
             return act;

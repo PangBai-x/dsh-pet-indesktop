@@ -1,17 +1,27 @@
 #include <QtTest>
+#include <QAction>
 #include <QCheckBox>
+#include <QContextMenuEvent>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTimer>
+
+#include <functional>
 
 #include "core/Config.h"
 #include "core/Weather.h"
 #include "core/WeatherService.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDialog.h"
+#include "ui/WeatherCityDialog.h"
 
 namespace weather = pet::weather;
 using namespace pet::weather;
@@ -84,6 +94,10 @@ private slots:
     // ---- M4-T66：菜单运行时置灰与设置页天气三行 ----
     void menuRuntimeDisabledReason();
     void settingsDialogWeatherRows();
+    // 4.4.197：添加城市对话框手填兜底 + 同名候选地区标签 + 查询版本丢弃迟到结果
+    void weatherCityDialogManualFallbackAndAmbiguousLabels();
+    // 4.4.197（B11）：天气城市子菜单空态提示 +「删除城市」二级子菜单
+    void weatherCitiesSubmenuEmptyAndRemoveSubmenu();
 };
 
 void TestWeather::normalizeAndSuffixVariants() {
@@ -414,6 +428,192 @@ void TestWeather::settingsDialogWeatherRows() {
     QCOMPARE(captured.weatherCity, QStringLiteral("上海"));
     QCOMPARE(captured.weatherCityList.size(), 2);
     QVERIFY(captured.weatherCityList.contains(QStringLiteral("北京")));
+}
+
+void TestWeather::weatherCityDialogManualFallbackAndAmbiguousLabels() {
+    pet::WeatherCityDialog dialog;
+    auto *nameEdit = dialog.findChild<QLineEdit *>(QStringLiteral("weatherCityName"));
+    auto *searchButton = dialog.findChild<QPushButton *>(QStringLiteral("weatherCitySearch"));
+    auto *results = dialog.findChild<QListWidget *>(QStringLiteral("weatherCityResults"));
+    auto *status = dialog.findChild<QLabel *>(QStringLiteral("weatherCityStatus"));
+    auto *addButton = dialog.findChild<QPushButton *>(QStringLiteral("weatherCityAdd"));
+    QVERIFY(nameEdit != nullptr);
+    QVERIFY(searchButton != nullptr);
+    QVERIFY(results != nullptr);
+    QVERIFY(status != nullptr);
+    QVERIFY(addButton != nullptr);
+    QVERIFY(!addButton->isEnabled());  // 空输入不可添加
+
+    auto typeText = [&](const QString &text) {
+        nameEdit->setText(text);
+        QMetaObject::invokeMethod(nameEdit, "textEdited", Qt::DirectConnection,
+                                  Q_ARG(QString, text));
+    };
+
+    // 手填名直接可添加（搜索没结果/失败时仍能加，如「鹿城区」）。
+    typeText(QStringLiteral("鹿城区"));
+    QVERIFY(addButton->isEnabled());
+    QCOMPARE(dialog.chosenName(), QStringLiteral("鹿城区"));
+    QSignalSpy searchSpy(&dialog, &pet::WeatherCityDialog::searchRequested);
+    const int epochBefore = dialog.searchEpoch();
+    searchButton->click();
+    QCOMPARE(searchSpy.count(), 1);
+    QCOMPARE(searchSpy.at(0).at(0).toString(), QStringLiteral("鹿城区"));
+    QVERIFY(!searchButton->isEnabled());  // 搜索中按钮禁用
+    QVERIFY(dialog.searchEpoch() > epochBefore);
+    const int searchEpoch = dialog.searchEpoch();
+
+    // 搜索失败 → 状态明说「可以直接添加你输入的城市名」，手填仍可加。
+    dialog.setSearchResults({}, QStringLiteral("网络不可用"), searchEpoch);
+    QVERIFY(status->text().contains(QStringLiteral("搜索失败")));
+    QVERIFY(status->text().contains(QStringLiteral("可以直接添加")));
+    QVERIFY(searchButton->isEnabled());
+    QVERIFY(addButton->isEnabled());
+    QCOMPARE(dialog.chosenName(), QStringLiteral("鹿城区"));
+
+    // 同名候选才附地区（朝阳 × 2 带地区，杭州不附）；非重名不啰嗦。
+    const QList<weather::CityCandidate> candidates = {
+        {QStringLiteral("101010100"), QStringLiteral("朝阳"), QStringLiteral("北京")},
+        {QStringLiteral("101070100"), QStringLiteral("朝阳"), QStringLiteral("辽宁")},
+        {QStringLiteral("101210101"), QStringLiteral("杭州"), QStringLiteral("浙江")},
+    };
+    dialog.setSearchResults(candidates, QString(), searchEpoch);
+    QCOMPARE(results->count(), 3);
+    QCOMPARE(results->item(0)->text(), QStringLiteral("朝阳 · 北京"));
+    QCOMPARE(results->item(1)->text(), QStringLiteral("朝阳 · 辽宁"));
+    QCOMPARE(results->item(2)->text(), QStringLiteral("杭州"));
+    QCOMPARE(dialog.chosenEntry().name, QStringLiteral("朝阳 · 北京"));
+    QCOMPARE(dialog.chosenEntry().code, QStringLiteral("101010100"));
+    results->setCurrentRow(2);
+    QCOMPARE(dialog.chosenEntry().name, QStringLiteral("杭州"));
+    QCOMPARE(dialog.chosenEntry().code, QStringLiteral("101210101"));
+
+    // 用户改字 → 旧候选作废、版本推进；迟到结果（旧版本）原地丢弃。
+    const int epochBeforeEdit = dialog.searchEpoch();
+    typeText(QStringLiteral("鹿城区x"));
+    QCOMPARE(results->count(), 0);
+    QVERIFY(dialog.searchEpoch() > epochBeforeEdit);
+    QVERIFY(status->text().contains(QStringLiteral("输入城市名后点")));
+    dialog.setSearchResults(candidates, QString(), epochBeforeEdit);
+    QCOMPARE(results->count(), 0);  // 迟到结果被丢弃
+    dialog.setSearchResults({}, QStringLiteral("旧错误"), epochBeforeEdit);
+    QVERIFY(!status->text().contains(QStringLiteral("旧错误")));
+
+    // 手填名直接点添加 → Accepted，条目为手填名。
+    typeText(QStringLiteral("鹿城区"));
+    addButton->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.chosenEntry().name, QStringLiteral("鹿城区"));
+    QVERIFY(dialog.chosenEntry().code.isEmpty());
+}
+
+void TestWeather::weatherCitiesSubmenuEmptyAndRemoveSubmenu() {
+    const auto runMenuAndCheck =
+        [](const pet::Config &cfg,
+           const std::function<QString(QMenu *, pet::PetWindow *)> &check) -> QString {
+        pet::PetWindow window{QString()};
+        window.applyConfig(cfg);
+        QString failure = QStringLiteral("菜单没有弹出");
+        QTimer::singleShot(0, [&]() {
+            QMenu *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (popup == nullptr)
+                return;
+            QAction *weatherAction = nullptr;
+            for (QAction *action : popup->actions()) {
+                if (action->text() == QStringLiteral("天气城市")) {
+                    weatherAction = action;
+                    break;
+                }
+            }
+            if (weatherAction == nullptr || weatherAction->menu() == nullptr)
+                failure = QStringLiteral("菜单里找不到天气城市子菜单");
+            else
+                failure = check(weatherAction->menu(), &window);
+            popup->close();
+        });
+        QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), QPoint(10, 10));
+        QApplication::sendEvent(&window, &event);
+        return failure;
+    };
+
+    // 1) 空城市列表：禁用空态提示 + 分割线 + 添加城市…，没有「删除城市」子菜单
+    {
+        pet::Config cfg = pet::Config::defaults();
+        cfg.weatherCityList.clear();
+        cfg.weatherCity.clear();
+        const QString failure = runMenuAndCheck(
+            cfg, [](QMenu *sub, pet::PetWindow *) -> QString {
+                if (sub->actions().size() != 3)
+                    return QStringLiteral("空态子菜单应有 3 项（空态提示/分割线/添加城市…）");
+                QAction *empty = sub->actions().at(0);
+                if (empty->text()
+                    != QStringLiteral("（还没有城市，先点下面的「添加城市…」）"))
+                    return QStringLiteral("缺少空态提示文案");
+                if (empty->isEnabled())
+                    return QStringLiteral("空态提示应为禁用状态");
+                if (!sub->actions().at(1)->isSeparator())
+                    return QStringLiteral("空态提示后应有分割线");
+                if (sub->actions().at(2)->text() != QStringLiteral("添加城市…"))
+                    return QStringLiteral("缺少「添加城市…」");
+                for (QAction *action : sub->actions()) {
+                    if (action->menu() != nullptr
+                        && action->text() == QStringLiteral("删除城市"))
+                        return QStringLiteral("空列表不应出现「删除城市」子菜单");
+                }
+                return QString();
+            });
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
+    // 2) 有城市：城市勾选 + 分割线 + 添加城市… +「删除城市」二级子菜单（城市逐项）
+    {
+        pet::Config cfg = pet::Config::defaults();
+        cfg.weatherCity = QStringLiteral("杭州");
+        cfg.weatherCityList = {QStringLiteral("杭州"), QStringLiteral("北京")};
+        QStringList events;
+        const QString failure = runMenuAndCheck(
+            cfg, [&events](QMenu *sub, pet::PetWindow *window) -> QString {
+                QObject::connect(
+                    window, &pet::PetWindow::weatherCityRequested, window,
+                    [&events](const QString &command, const QString &name) {
+                        events.append(command + QLatin1Char('|') + name);
+                    });
+                if (sub->actions().size() != 5)
+                    return QStringLiteral("有城市子菜单应有 5 项（2 城市/分割线/添加/删除城市）");
+                QAction *hangzhou = sub->actions().at(0);
+                QAction *beijing = sub->actions().at(1);
+                if (hangzhou->text() != QStringLiteral("杭州")
+                    || beijing->text() != QStringLiteral("北京"))
+                    return QStringLiteral("城市清单顺序不对");
+                if (!hangzhou->isCheckable() || !hangzhou->isChecked()
+                    || !beijing->isCheckable() || beijing->isChecked())
+                    return QStringLiteral("当前城市勾选状态不对");
+                if (!sub->actions().at(2)->isSeparator())
+                    return QStringLiteral("城市清单后应有分割线");
+                QAction *addAct = sub->actions().at(3);
+                if (addAct->text() != QStringLiteral("添加城市…"))
+                    return QStringLiteral("缺少「添加城市…」");
+                QAction *removeAct = sub->actions().at(4);
+                if (removeAct->text() != QStringLiteral("删除城市")
+                    || removeAct->menu() == nullptr)
+                    return QStringLiteral("缺少「删除城市」二级子菜单");
+                QMenu *removeMenu = removeAct->menu();
+                if (removeMenu->actions().size() != 2
+                    || removeMenu->actions().at(0)->text() != QStringLiteral("杭州")
+                    || removeMenu->actions().at(1)->text() != QStringLiteral("北京"))
+                    return QStringLiteral("删除城市子菜单项不对");
+                // 动作仍发原信号：选择 / 添加 / 删除各自的 command + 城市名
+                hangzhou->trigger();
+                addAct->trigger();
+                removeMenu->actions().at(1)->trigger();
+                if (events
+                    != QStringList{QStringLiteral("select|杭州"), QStringLiteral("add|"),
+                                   QStringLiteral("remove|北京")})
+                    return QStringLiteral("子菜单动作信号不对：%1").arg(events.join(","));
+                return QString();
+            });
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
 }
 
 QTEST_MAIN(TestWeather)

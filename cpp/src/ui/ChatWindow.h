@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QList>
 #include <QMap>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
@@ -14,16 +15,51 @@
 #include "ui/UiTheme.h"
 
 class QComboBox;
+class QDragEnterEvent;
+class QDropEvent;
 class QFrame;
+class QHBoxLayout;
+class QInputMethodEvent;
 class QLabel;
-class QLineEdit;
 class QListWidget;
+class QMimeData;
+class QMouseEvent;
 class QPushButton;
 class QScrollArea;
 class QStackedWidget;
 class QVBoxLayout;
 
 namespace pet {
+
+/// 聊天输入框（4.4.197，旧版 `pet/chat/widgets.py::AttachmentTextEdit`）：
+/// - 多行编辑：Enter 发送、Shift+Enter 换行（发送判定在 ChatWindow::eventFilter）；
+/// - 输入法组合中（preedit 非空）回车交给输入法上屏候选，不误发送；
+/// - 鼠标左键点击显式定位 caret（4.4.69：无边框半透明窗 + 中文 IME 首击不定位）；
+/// - 粘贴：剪贴板有图且文本为空/文件名占位才取图（Office 复制文字+位图时粘文字），
+///   剪贴板本地文件 URL 走附件，不把路径粘进输入框；拖入内存图同路。
+class ChatInputEdit : public QPlainTextEdit {
+    Q_OBJECT
+
+public:
+    explicit ChatInputEdit(QWidget *parent = nullptr);
+    /// 旧版 `_looks_like_real_text`：剪贴板文本是真内容还是截图工具附带的文件名占位。
+    static bool looksLikeRealText(const QString &text);
+    bool imeComposing() const { return m_imeComposing; }
+
+signals:
+    void filesDropped(const QStringList &paths);
+    void imagePasted(const QImage &image);
+
+protected:
+    void insertFromMimeData(const QMimeData *source) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void inputMethodEvent(QInputMethodEvent *event) override;
+
+private:
+    bool m_imeComposing = false;
+};
 
 /// 侧栏投影行（M4-T39 / D103：DSH 会话总览按 (入口, 档) 一条真会话投影）。
 struct ProjectedSession {
@@ -145,6 +181,10 @@ public:
     bool addTextFile(const QString &path, QString *error = nullptr);
     void clearPendingAttachments();
     void clearPendingImages() { clearPendingAttachments(); }
+    /// 逐项移除附件（4.4.197，旧版 AttachmentChip 移除按钮）：只动自己加的待发送项。
+    void removePendingImage(int index);
+    void removePendingTextFile(int index);
+    int pendingAttachmentCount() const { return m_pendingImages.size() + m_pendingTextFiles.size(); }
     QList<dsh::ImageAttachment> pendingImages() const { return m_pendingImages; }
     QStringList pendingTextFiles() const { return m_pendingTextFiles; }
     QString pendingAttachmentPrompt() const;
@@ -280,8 +320,9 @@ private:
     QLabel *m_streamingMeta = nullptr;
     QLabel *m_streamingBubble = nullptr;
     QString m_streamingText;
-    QLabel *m_attachLabel = nullptr;
-    QLineEdit *m_input = nullptr;
+    QFrame *m_attachStrip = nullptr;
+    QHBoxLayout *m_attachLayout = nullptr;
+    ChatInputEdit *m_input = nullptr;
     QPushButton *m_send = nullptr;
     QPushButton *m_stop = nullptr;
     QPushButton *m_pickImage = nullptr;
@@ -300,6 +341,7 @@ private:
 
     QList<dsh::ImageAttachment> m_pendingImages;
     QStringList m_pendingTextFiles;
+    QList<int> m_pendingTextSizes;
     int m_pendingTextChars = 0;
     QString m_lastAssistantText;
     uitheme::Theme m_theme;

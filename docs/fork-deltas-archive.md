@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 369 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 370 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -382,6 +382,7 @@
 | R38 / 12-26 · C++（Qt 6.12）重构 M4-T107——第六轮旧版差距 4 项代码收尾（4.4.194） | 2026-12-26 | R38 第六轮旧版差距 4 项代码收尾（4.4.194） | v4.4.194 |
 | R39 / 12-27 · C++（Qt 6.12）重构 M4-T108——第七轮旧版差距 7 项代码收尾（4.4.195） | 2026-12-27 | R39 第七轮旧版差距 7 项收尾（4.4.195） | v4.4.195 |
 | R40 / 12-27 · C++（Qt 6.12）重构 M4-T109——第八轮旧版差距 A1–A4：提醒队列溢出裁决 / 免打扰汇总走队列 / 自言自语避让提醒 / 抑制解除恢复（4.4.196） | 2026-12-27 | R40 第八轮旧版差距 12 项收尾 | v4.4.196 |
+| R40 / 12-27 · C++（Qt 6.12）重构 M4-T110——第八轮旧版差距 B5–B12（4.4.197） | 2026-12-27 | R40 第八轮旧版差距 12 项收尾 | v4.4.197 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -3007,7 +3008,18 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **A1 免打扰汇总走提醒队列（旧版 `report_quiet_summary` → `show_alert(alert_type="lifecycle", priority=3)`）**：新增 `quietSummaryAlertItem(text)`（lifecycle 穿透类、priority 3、非 sticky、`kQuietSummaryMs`）；`QuietService` 交付器改调 `showAlert(quietSummaryAlertItem(text))` 并返回真实入队结果——不再绕过提醒队列直发气泡（设置窗打开/桌宠挂起时被静默丢弃却误报交付成功），也不再盖掉正在展示的粘滞审批/提问气泡；`showAlert` 改返回 bool（入队成功 true；免打扰暂存/队列满拒收 false）。
 - **A2 自动自言自语避让提醒（旧版 `show_random_self_talk` 的 `_sticky_bubble_active` / `_alert_current` 检查）**：`PetWindow` 增 `setAlertActive(bool)` / `alertActive()`，`onSelfTalkTimeout` 的阻挡列表纳入 `m_alertActive`（提醒在屏时自言自语跳过并重新排程，不覆盖审批/提问气泡）；`AppController::pumpAlerts` 与 DSH 离线清队列处同步维护。
 - **A3 设置页抑制解除恢复（旧版 `window_alerts.restore_after_suppression`）**：`AlertQueue` 增 `dropCurrentUnless(keep)`；`AppController::restoreAfterSuppression()` 替换原「解除抑制 + 无条件 pump」：抑制解除但桌宠挂起时不推进（恢复显示再补投），当前提醒为非穿透普通限时项时结束它并推进下一条（不再重显/重置整段时长），穿透/粘滞类保留 current 由 `pumpAlerts` 重挂。
-- **验证**：`test_core` 新增 `alertQueueOverflowAndQuietSummary`（64 上限、拒收低优先级、同优先级保新弃旧、overflowCount、汇总 lifecycle 排在审批后、`dropCurrentUnless` 普通结束/存活保留）与 `petWindowSelfTalkYieldsToAlert`（提醒在屏自言自语让路、解除后恢复）；定向四用例 6 passed / 0 failed；见 README M4-T109。**剩余**：第八轮 B5–B12（后续追加）。
+- **验证**：`test_core` 新增 `alertQueueOverflowAndQuietSummary`（64 上限、拒收低优先级、同优先级保新弃旧、overflowCount、汇总 lifecycle 排在审批后、`dropCurrentUnless` 普通结束/存活保留）与 `petWindowSelfTalkYieldsToAlert`（提醒在屏自言自语让路、解除后恢复）；定向四用例 6 passed / 0 failed；见 README M4-T109。**B5–B12 见下条追加**。
+
+**R40 / 2026-12-27 追加：C++（Qt 6.12）重构 M4-T110——第八轮旧版差距 B5–B12（4.4.197）**。
+
+- **B5/B6 聊天输入框与附件 chip（旧版 `pet/chat/widgets.py`）**：`ChatInputEdit`（QPlainTextEdit）替换单行输入——Enter 发送 / Shift+Enter 换行、IME preedit 期间 Enter 不发送、`insertFromMimeData` 粘贴启发式（剪贴板同时有图片和像样的文字时优先文本；纯图片/占位文本走图片附件）、剪贴板文件 URL 走附件路径、鼠标按下显式 caret 定位；附件条改逐项 chip（34×34 缩略图/后缀+大小 + 悬停移除按钮，图片与文本各自索引移除），附件预算与旧版一致（≤10 项、图片单张 10MB/总 20MB、文本 20 万字符）。
+- **B7 天气添加城市（旧版 `pet/weather/menu.py::WeatherCityDialog`）**：新增 `ui/WeatherCityDialog`——输入框 + 搜索按钮 + 候选列表 + 状态行 + 添加/取消；搜索失败/无结果明说「可以直接添加你输入的城市名」；手填名可直接添加；同名候选才附地区标签（`朝阳 · 北京` / `朝阳 · 辽宁`）；查询版本号 `searchEpoch` 丢弃用户改字后的迟到结果；`AppController::onWeatherCityCommand("add")` 走模态对话框与 `onWeatherCitySearchReady` 路由。
+- **B8 文件解读扫描预算与顺序（旧版 `pet/file_interpret/__init__.py` / `eater.py`）**：`feeding::ScanBudget` 公开复用（20000 文件 / 2s 逐项查钟），新增 `fileinterpret::collectInterpretable`（去重、剔目录/不存在项、后缀不符不记账、触预算即停置 `truncated`）、`collectTruncatedSuffix` 与 `kBudgetExhaustedHint`；`offerFileInterpret` 用预算收集并在截断时附副标题，预算耗尽如实提示而非谎称读不了；`startFileInterpret` 的 DSH 未启用分支先冒泡再报错（顺序对齐旧版）。
+- **B9 默认右键菜单对齐旧版模板（`pet/menu_templates/modern-default-v1.json`）**：`MenuLayout::defaultNodes()` 顺序/可见性/分段逐项对齐——工具区紧跟「工具与帮助」（agent_link → proactive_screen → todo_panel → quiet_mode → memory_trim → weather → weather_cities → 立即报时/语音报时/今日节日/节日提醒（四项 `visible=false`）→ divination_draw），再 `default.separator-tools` → modern_settings/quit；测试断言默认解析不含四项隐藏动作并核对完整 id 顺序。
+- **B10 快捷聊天活动提示与 caret（旧版 `pet/quick_chat.py`）**：`QuickChatBubble::showActivity(kind, text)`：出字前 `reasoning` →「深度思考中…」，其它 status → trim 后按 Unicode 码点最多 30 字（对齐 Python `[:30]`，emoji 不按 UTF-16 多算）；`AppController` 把 `DshClient::activityReceived` 接到气泡（与主聊天窗隔离）；输入框装 `eventFilter` 显式 caret 定位（双击/Shift/Ctrl 不抢）。
+- **B11 天气城市子菜单（旧版 `weather/menu.py::add_weather_cities`）**：空列表给禁用空态提示「（还没有城市，先点下面的「添加城市…」）」；城市清单后固定分割线 +「添加城市…」；有城市时把删除收进二级子菜单「删除城市」（逐城市项），取代扁平「删除「城市」」。
+- **B12 会话右键菜单与待办面板（旧版 `widgets.py::SessionRow._show_menu` / `pet/todo/panel.py`）**：会话右键菜单补齐「重命名 / 置顶·取消置顶 / 删除」；DSH 投影下改名/删除保留入口并显示「会话由 DSH 按档管理：改名/删除请在 DSH 里做」，占位行（未加载会话）三项禁用带 tooltip。`TodoPanelDialog` 重写为旧版交互：非模态单例（`m_todoPanel`，关闭即销毁）、内嵌编辑卡（内容/单次·每天/时间/日期 + 取消/保存，空标题禁用保存）、每条待办一行（启用开关 + 标题 + 徽标「每天 HH:mm」/「已过期」/「M月D日 HH:mm」 + 编辑/删除）、空态提示与底部提示、增删改即时经 `SaveHandler` 落盘（失败弹「保存失败」带条目文件路径、不关编辑器）。
+- **验证**：`test_core` 新增/强化 `chatInputMultiLinePasteAndChips`、`fileInterpretCollectBudgetAndOrder`、`todoPanelSavesAndResetsFiredSlots`、`chatSessionPinsAndBatchMultiSelect`（右键菜单）、`quickChatBubbleAndBubbleClick`（activity/caret）、`contextMenuIconsAndCheckLayer`、`proactiveAgentMenusAndDisplayTweaks`；`test_weather` 新增 `weatherCityDialogManualFallbackAndAmbiguousLabels`、`weatherCitiesSubmenuEmptyAndRemoveSubmenu`；全量构造通过，十二套 QtTest **304 passed / 0 failed**（4 skipped），`whale-pet-cpp --self-test` **124 PASS / 0 FAIL**（0.15.97 断言）；见 README M4-T110。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

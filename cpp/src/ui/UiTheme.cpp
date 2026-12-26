@@ -293,13 +293,13 @@ QString chatStyleSheet(const Theme &theme) {
                "QLabel#chatEmpty { color: #969da8; font-size: 14px;"
                "    background: transparent; }"
                // 附件 chip 与 composer
-               "QLabel#chatAttachChip { background: #f5f7fb; border: 1px solid #dfe3e9;"
+               "QFrame#chatAttachChip { background: #f5f7fb; border: 1px solid #dfe3e9;"
                "    border-radius: 10px; padding: 5px 10px; color: #343b45;"
                "    font-size: 11px; }"
                "QFrame#chatComposer { background: #ffffff; border: 1px solid #dfe3e9;"
                "    border-radius: 16px; }"
                "QFrame#chatComposer:focus-within { border: 1px solid %1; }"
-               "QLineEdit#chatInput { background: transparent; border: none;"
+               "QPlainTextEdit#chatInput { background: transparent; border: none;"
                "    padding: 8px 6px 8px 14px; color: #2c313a; font-size: 13px;"
                "    selection-background-color: %3; }"
                // 圆形主题色发送按钮 + 工具小按钮
@@ -352,14 +352,14 @@ QString chatBackgroundOverlayStyleSheet(const Theme &theme, bool dark, int cardO
                    "    border: 1px solid rgba(90, 110, 160, 90); }"
                    "QFrame#chatComposer { background: rgba(16, 21, 38, 205);"
                    "    border: 1px solid rgba(90, 110, 160, 110); }"
-                   "QLineEdit#chatInput { color: #e8ecf8; selection-background-color: %2; }"
+                   "QPlainTextEdit#chatInput { color: #e8ecf8; selection-background-color: %2; }"
                    "QPushButton#chatToolButton, QPushButton#chatMicButton, QPushButton#chatRetryButton,"
                    "QPushButton#chatPinButton, QPushButton#chatFollowButton { color: #9aa5c4; }"
                    "QPushButton#chatToolButton:hover, QPushButton#chatMicButton:hover,"
                    "QPushButton#chatRetryButton:hover, QPushButton#chatPinButton:hover,"
                    "QPushButton#chatFollowButton:hover { background: rgba(255, 255, 255, 30);"
                    "    color: #ffffff; }"
-                   "QLabel#chatAttachChip { background: rgba(22, 27, 46, 220);"
+                   "QFrame#chatAttachChip { background: rgba(22, 27, 46, 220);"
                    "    border: 1px solid rgba(90, 110, 160, 110); color: #e8ecf8; }"
                    "QLabel#chatError { background: rgba(90, 28, 28, 220);"
                    "    border: 1px solid rgba(225, 97, 86, 185); color: #ffd9d4; }")
@@ -381,8 +381,8 @@ QString chatBackgroundOverlayStyleSheet(const Theme &theme, bool dark, int cardO
                "    border: 1px solid rgba(255, 255, 255, 150); }"
                "QFrame#chatComposer { background: rgba(255, 255, 255, 232);"
                "    border: 1px solid rgba(255, 255, 255, 150); }"
-               "QLineEdit#chatInput { background: transparent; }"
-               "QLabel#chatAttachChip { background: rgba(255, 255, 255, 220);"
+               "QPlainTextEdit#chatInput { background: transparent; }"
+               "QFrame#chatAttachChip { background: rgba(255, 255, 255, 220);"
                "    border: 1px solid rgba(255, 255, 255, 150); }")
         .arg(theme.accent)
         .arg(cardAlpha);
