@@ -9,7 +9,7 @@
 
 namespace pet {
 
-constexpr int kAlertQueueLimit = 16;
+constexpr int kAlertQueueLimit = 64;  // 旧版 ALERT_QUEUE_LIMIT（4.4.196 对齐）
 
 /// 统一提醒项（旧版 `pet/window_alerts.py::show_alert` 的队列条目）。
 struct AlertItem {
@@ -36,6 +36,11 @@ public:
     std::optional<AlertItem> resolve(const QString &id);
     /// 当前展示项因超时/手动关闭消失，泵出下一条。
     std::optional<AlertItem> dismissCurrent();
+    /// 当前展示项不满足 ``keep`` 时结束它并泵出下一条（满足则原样保留，返回空）。
+    /// 4.4.196 设置页抑制解除恢复（旧版 restore_after_suppression）：不存活的普通
+    /// 限时提醒结束推进，存活类保留重挂。
+    std::optional<AlertItem> dropCurrentUnless(
+        const std::function<bool(const AlertItem &)> &keep);
     /// 按类型清空全部（DSH 离线/重启时作废交互提醒，返回关闭条数）。
     int clearByType(const QString &alertType);
     void clear();
@@ -47,15 +52,24 @@ public:
 
     bool hasActive() const { return m_current.has_value(); }
     int pendingCount() const { return m_queue.size(); }
+    /// 队列满处置次数（旧版 `_alert_overflow_count`，诊断用）。
+    int overflowCount() const { return m_overflowCount; }
     /// 返回当前展示与队列中所有 id 以 prefix 开头的提醒 id（定向撤销用）。
     QStringList idsByPrefix(const QString &prefix) const;
 
 private:
     void pump();
     void enforceBound();
+    /// 满队列入队裁决（旧版 `_admit_to_queue`）：新条比队内最低优先级还低 →
+    /// 拒收；否则淘汰最低优先级里最旧的一条腾位（同优先级保新弃旧）。
+    bool admitToQueue(const AlertItem &item);
+    int worstPriority() const;
+    void noteOverflow(const QString &action, const AlertItem &item, int size,
+                      const AlertItem *dropped = nullptr);
 
     std::optional<AlertItem> m_current;
     QList<AlertItem> m_queue;
+    int m_overflowCount = 0;
 };
 
 }  // namespace pet

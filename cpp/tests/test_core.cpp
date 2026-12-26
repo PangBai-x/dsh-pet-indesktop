@@ -486,6 +486,9 @@ private slots:
     void todoPanelSavesAndResetsFiredSlots();
     void petWindowSelfTalkBusyAndClickSpeechGate();
     void alertQueueQuietDeferKeepsSurviving();
+    // 4.4.196 第八轮旧版差距收尾：提醒队列溢出裁决 / 免打扰汇总提醒 / 抑制恢复
+    void alertQueueOverflowAndQuietSummary();
+    void petWindowSelfTalkYieldsToAlert();
 };
 
 void TestCore::initTestCase() {
@@ -13038,6 +13041,130 @@ void TestCore::alertQueueQuietDeferKeepsSurviving() {
     QCOMPARE(deferred, QStringList({QStringLiteral("普通提醒一"), QStringLiteral("普通提醒二")}));
     QVERIFY(!queue.hasActive());
     QCOMPARE(queue.pendingCount(), 0);
+}
+
+void TestCore::alertQueueOverflowAndQuietSummary() {
+    using namespace pet;
+    // A4：队列上限 64（旧版 ALERT_QUEUE_LIMIT）；满时新条比最低优先级还低 → 拒收，
+    // 否则淘汰最低优先级里最旧的一条（同优先级保新弃旧），并记 overflow 计数。
+    QCOMPARE(kAlertQueueLimit, 64);
+    AlertQueue queue;
+    AlertItem cur;
+    cur.id = QStringLiteral("cur");
+    cur.text = QStringLiteral("当前");
+    cur.priority = 3;
+    QVERIFY(queue.enqueue(cur));
+    for (int i = 0; i < kAlertQueueLimit; ++i) {
+        AlertItem q;
+        q.id = QStringLiteral("q%1").arg(i);
+        q.text = QStringLiteral("排队%1").arg(i);
+        q.priority = 3;
+        QVERIFY(queue.enqueue(q));
+    }
+    QCOMPARE(queue.pendingCount(), kAlertQueueLimit);
+    QCOMPARE(queue.overflowCount(), 0);
+    AlertItem low;
+    low.id = QStringLiteral("low");
+    low.text = QStringLiteral("低优先级");
+    low.priority = 4;
+    QVERIFY(!queue.enqueue(low));  // 拒收新条
+    QCOMPARE(queue.pendingCount(), kAlertQueueLimit);
+    QCOMPARE(queue.overflowCount(), 1);
+    AlertItem fresh;
+    fresh.id = QStringLiteral("fresh");
+    fresh.text = QStringLiteral("新普通");
+    fresh.priority = 3;
+    QVERIFY(queue.enqueue(fresh));  // 同优先级保新弃旧：淘汰最旧的 q0
+    QCOMPARE(queue.pendingCount(), kAlertQueueLimit);
+    QCOMPARE(queue.overflowCount(), 2);
+    QVERIFY(!queue.resolve(QStringLiteral("q0")).has_value());
+    QVERIFY(queue.resolve(QStringLiteral("fresh")).has_value());
+    QCOMPARE(queue.pendingCount(), kAlertQueueLimit - 1);
+
+    // A1：免打扰汇总 = lifecycle 穿透提醒（priority 3、非 sticky、kQuietSummaryMs），
+    // 走提醒队列排在审批之后，不盖掉正在展示的审批/提问气泡。
+    AlertQueue quietQueue;
+    AlertItem approval;
+    approval.id = QStringLiteral("approval:1");
+    approval.text = QStringLiteral("审批中");
+    approval.priority = 0;
+    approval.sticky = true;
+    approval.alertType = QStringLiteral("approval");
+    QVERIFY(quietQueue.enqueue(approval));
+    const AlertItem summary =
+        quietSummaryAlertItem(QStringLiteral("免打扰期间有 1 条提醒：x"));
+    QCOMPARE(summary.alertType, QStringLiteral("lifecycle"));
+    QCOMPARE(summary.priority, 3);
+    QVERIFY(!summary.sticky);
+    QCOMPARE(summary.durationMs, kQuietSummaryMs);
+    QVERIFY(alertSurvivesSuppression(summary.alertType, summary.sticky, false,
+                                     summary.priority));
+    QVERIFY(quietQueue.enqueue(summary));
+    QCOMPARE(quietQueue.current()->id, approval.id);  // 不盖审批
+    QCOMPARE(quietQueue.pendingCount(), 1);
+    QVERIFY(quietQueue.resolve(approval.id).has_value());
+    QCOMPARE(quietQueue.current()->text, summary.text);
+
+    // A3：抑制解除恢复——不存活的普通限时 current 结束并推进下一条；存活类保留。
+    const auto survives = [](const AlertItem &item) {
+        return alertSurvivesSuppression(item.alertType, item.sticky, !item.buttons.isEmpty(),
+                                        item.priority);
+    };
+    AlertQueue restore;
+    AlertItem normal;
+    normal.id = QStringLiteral("normal");
+    normal.text = QStringLiteral("普通限时");
+    normal.priority = 3;
+    normal.durationMs = 5000;
+    normal.alertType = QStringLiteral("watchdog");
+    QVERIFY(restore.enqueue(normal));
+    AlertItem next;
+    next.id = QStringLiteral("next");
+    next.text = QStringLiteral("下一条");
+    next.priority = 3;
+    next.alertType = QStringLiteral("watchdog");
+    QVERIFY(restore.enqueue(next));
+    QVERIFY(restore.dropCurrentUnless(survives).has_value());
+    QCOMPARE(restore.current()->id, next.id);
+
+    AlertQueue keep;
+    QVERIFY(keep.enqueue(quietSummaryAlertItem(QStringLiteral("汇总"))));
+    QVERIFY(!keep.dropCurrentUnless(survives).has_value());
+    QVERIFY(keep.current().has_value());
+    QVERIFY(keep.enqueue(approval));
+    QVERIFY(!keep.dropCurrentUnless(survives).has_value());
+    QCOMPARE(keep.current()->id, approval.id);
+}
+
+void TestCore::petWindowSelfTalkYieldsToAlert() {
+    // A2：提醒在屏（审批/提问等，旧版 _sticky_bubble_active/_alert_current）时
+    // 自动自言自语必须让路，不能覆盖提醒气泡；提醒结束后恢复。
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = true;
+    cfg.selfTalkTexts = {QStringLiteral("自动一句")};
+    cfg.selfTalkImageChance = 0;
+    cfg.selfTalkMinInterval = 5.0;
+    cfg.selfTalkMaxInterval = 5.0;
+    cfg.selfTalkDurationSeconds = 30.0;
+    window.applyConfig(cfg);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.animationReady(), 5000);
+
+    QSignalSpy selfTalkSpy(&window, &pet::PetWindow::selfTalkShown);
+    window.setAlertActive(true);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSelfTalkTimeout", Qt::DirectConnection));
+    QCOMPARE(selfTalkSpy.count(), 0);
+    QVERIFY(!window.bubble()->isVisible());
+    QVERIFY(window.selfTalkScheduled());
+    window.setAlertActive(false);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSelfTalkTimeout", Qt::DirectConnection));
+    QCOMPARE(selfTalkSpy.count(), 1);
+    QCOMPARE(window.bubble()->text(), QStringLiteral("自动一句"));
+    window.close();
 }
 
 QTEST_MAIN(TestCore)

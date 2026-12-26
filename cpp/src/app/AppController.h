@@ -263,9 +263,13 @@ private:
     void onDshOnlineChanged(bool online);
     void probeDshOnline();
     /// 统一提醒队列（M4-T75，旧版 window_alerts.show_alert / resolve_alert）。
-    void showAlert(const AlertItem &item);
+    /// 返回是否确实入队（4.4.196：免打扰暂存/队列满拒收返回 false，交付确认制据此重试）。
+    bool showAlert(const AlertItem &item);
     void resolveAlert(const QString &id);
     void pumpAlerts();
+    /// 设置页抑制解除后的恢复（4.4.196，旧版 window_alerts.restore_after_suppression）：
+    /// 穿透类重挂、被隐藏的普通限时提醒结束并推进下一条、无 current 则推进队列。
+    void restoreAfterSuppression();
     void onAlertButtonClicked(int index);
     void resolveInteractionAlerts(const QString &source, const QString &sessionId,
                                   const QString &kindPrefix);

@@ -1634,6 +1634,10 @@ void PetWindow::setAlertButtons(const QStringList &labels) {
     ensureBubble()->setButtons(labels);
 }
 
+void PetWindow::setAlertActive(bool active) {
+    m_alertActive = active;
+}
+
 bool PetWindow::isBubbleHeld() const {
     return m_bubble != nullptr && m_bubble->isHoldingAutoHide();
 }
@@ -1747,7 +1751,8 @@ void PetWindow::onSelfTalkTimeout() {
     const bool blocked = m_dragging || m_mode == Mode::Click || m_mode == Mode::Drag ||
                          m_mode == Mode::Thrown || m_clickReactionActive ||
                          m_clickSpeechPending || m_bubbleSuppressed ||
-                         clickInteractionLocked() || nowSeconds() < m_bubbleBusyUntil;
+                         clickInteractionLocked() || nowSeconds() < m_bubbleBusyUntil ||
+                         m_alertActive;  // 审批/提问等提醒挂着时自言自语不覆盖（旧版 _sticky_bubble_active/_alert_current）
     if (m_cfg.selfTalkEnabled && isVisible() && !blocked) {
         const int durationMs = qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
         // 掷骰配图（二选一）：出图就不出文本（旧 pick_self_talk_choice 口径）。

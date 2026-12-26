@@ -856,10 +856,10 @@ bool AppController::start() {
     m_quiet = new QuietService([this]() { return m_config.config().autoHideFullscreen; },
                                {}, this);
     m_quiet->setDeliverer([this](const QString &text) {
-        if (m_window == nullptr)
-            return false;
-        m_window->showBubbleNotice(text, false, kQuietSummaryMs);
-        return true;
+        // 4.4.196（旧版 report_quiet_summary）：汇报走提醒队列的 lifecycle 提醒
+        // （穿透类、priority=3），不绕过队列直发气泡——否则设置页开着/挂起时会被
+        // 静默丢弃且误报交付成功，还会盖掉正在展示的粘滞审批/提问气泡。
+        return showAlert(quietSummaryAlertItem(text));
     });
     if (m_window != nullptr)
         m_window->setQuietService(m_quiet);
@@ -1762,9 +1762,7 @@ void AppController::openSettings() {
     syncUpdatePageFromPendingRelease();
     connect(m_settings, &QObject::destroyed, this, [this]() {
         m_settings = nullptr;
-        if (m_window != nullptr)
-            m_window->setBubbleSuppressed(false);
-        pumpAlerts();  // 抑制解除后恢复粘滞/排队提醒（旧版 restore_after_suppression）
+        restoreAfterSuppression();  // 抑制解除后恢复粘滞/排队提醒（旧版 restore_after_suppression）
     });
     m_settings->show();
     m_settings->raise();
@@ -2595,8 +2593,10 @@ void AppController::onDshOnlineChanged(bool online) {
         m_alertQueue.clearByType(QStringLiteral("approval"));
         m_alertQueue.clearByType(QStringLiteral("question"));
         m_activeAlertId.clear();
-        if (m_window != nullptr)
+        if (m_window != nullptr) {
             m_window->setAlertButtons({});
+            m_window->setAlertActive(m_alertQueue.hasActive());
+        }
     }
 }
 
@@ -3577,9 +3577,9 @@ bool AppController::showBubbleOrNotify(const QString &text, int durationMs,
     return false;
 }
 
-void AppController::showAlert(const AlertItem &item) {
+bool AppController::showAlert(const AlertItem &item) {
     if (m_window == nullptr)
-        return;
+        return false;
     // 免打扰门（4.4.195，旧版 window_alerts.show_alert）：普通提醒在免打扰期间
     // 不冒泡、转存暂存队列，结束（到期/提前/退出全屏）后统一汇报；审批/提问等
     // 状态类（alertSurvivesSuppression）照常穿透。
@@ -3587,11 +3587,12 @@ void AppController::showAlert(const AlertItem &item) {
         && !alertSurvivesSuppression(item.alertType, item.sticky, !item.buttons.isEmpty(),
                                      item.priority)) {
         m_quiet->remember(item.text);
-        return;
+        return false;
     }
     if (!m_alertQueue.enqueue(item))
-        return;
+        return false;
     pumpAlerts();
+    return true;
 }
 
 void AppController::resolveAlert(const QString &id) {
@@ -3640,10 +3641,12 @@ void AppController::pumpAlerts() {
         m_activeAlertId.clear();
         m_alertDismissTimer.stop();
         m_window->setAlertButtons({});
+        m_window->setAlertActive(false);
         return;
     }
     const AlertItem item = *current;
     m_activeAlertId = item.id;
+    m_window->setAlertActive(true);
     SpeechBubble *bubble = m_window->bubble();
     if (!bubble->isVisible() || bubble->text() != item.text
         || m_window->isBubbleHeld() != item.sticky) {
@@ -3657,6 +3660,32 @@ void AppController::pumpAlerts() {
         m_alertDismissTimer.start(item.durationMs);
     else
         m_alertDismissTimer.stop();
+}
+
+void AppController::restoreAfterSuppression() {
+    if (m_window == nullptr)
+        return;
+    m_window->setBubbleSuppressed(false);
+    // 抑制解除但桌宠仍挂起/关闭：不推进队列，等恢复显示时 pumpAlerts 补投。
+    if (m_window->isSuspended()) {
+        m_window->setAlertActive(m_alertQueue.hasActive());
+        return;
+    }
+    // 抑制期间被隐藏的普通限时提醒（非 sticky 且不存活）：结束它并推进队列，
+    // 否则后续提醒会被永久吞掉（旧版 restore_after_suppression）。存活类
+    // （粘滞审批/提问或 lifecycle 等）保留 current，由 pumpAlerts 重挂。
+    if (m_alertQueue
+            .dropCurrentUnless([](const AlertItem &current) {
+                return alertSurvivesSuppression(current.alertType, current.sticky,
+                                                !current.buttons.isEmpty(),
+                                                current.priority);
+            })
+            .has_value()) {
+        m_activeAlertId.clear();
+        m_alertDismissTimer.stop();
+        m_window->setAlertButtons({});
+    }
+    pumpAlerts();
 }
 
 void AppController::onAlertButtonClicked(int index) {

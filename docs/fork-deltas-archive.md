@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 368 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 369 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -381,6 +381,7 @@
 | R37 / 12-26 · C++（Qt 6.12）重构 M4-T106——第五轮旧版差距审计余下 4 项代码差异逐项落地（4.4.193） | 2026-12-26 | R37 第五轮旧版差距 4 项代码收尾（4.4.193） | v4.4.193 |
 | R38 / 12-26 · C++（Qt 6.12）重构 M4-T107——第六轮旧版差距 4 项代码收尾（4.4.194） | 2026-12-26 | R38 第六轮旧版差距 4 项代码收尾（4.4.194） | v4.4.194 |
 | R39 / 12-27 · C++（Qt 6.12）重构 M4-T108——第七轮旧版差距 7 项代码收尾（4.4.195） | 2026-12-27 | R39 第七轮旧版差距 7 项收尾（4.4.195） | v4.4.195 |
+| R40 / 12-27 · C++（Qt 6.12）重构 M4-T109——第八轮旧版差距 A1–A4：提醒队列溢出裁决 / 免打扰汇总走队列 / 自言自语避让提醒 / 抑制解除恢复（4.4.196） | 2026-12-27 | R40 第八轮旧版差距 12 项收尾 | v4.4.196 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2995,6 +2996,18 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **G8 提醒队列免打扰门（旧版 `window_alerts.py` `show_alert` / `pump_alerts`）**：`AlertQueue` 增 `deferNonSurviving(survives, defer)`；`AppController::showAlert` 免打扰期间普通提醒转存暂存不冒泡，`pumpAlerts` 在无屏上提醒时把已入队的普通提醒依次转存，审批/提问/失败等 `alertSurvivesSuppression` 穿透类照常推进。
 - **G9 macOS 桌面通知常显（旧版 `pet/desktop_notify.py`）**：`NotificationPopup` 增 `WA_MacAlwaysShowToolWindow`。
 - **验证**：`test_core` 149 passed / 0 failed / 1 skipped（新增 `legacyStartupHelpersIconLimitsAndEnv`、`todoPanelSavesAndResetsFiredSlots`、`petWindowSelfTalkBusyAndClickSpeechGate`、`alertQueueQuietDeferKeepsSurviving`），`test_m3c1` 扩 `schedulerDivinationRespectsQuietDefer`（14 passed），`test_voice` 扩 `replySpeechReaderDripsSentences` 覆盖 `speakNow` 返回值；十二套 QtTest **298 passed / 0 failed / 4 skipped**（149/9/12/12/14/11/18/12/15/27/9/10）；部署自检 124 PASS / 0 FAIL，带伪造 `QT_PLUGIN_PATH` / `QT_QPA_PLATFORM_PLUGIN_PATH` 运行自检仍 124 PASS 并记录已清除变量名。**剩余仅** R36 C17 真机/目标机验收项。
+
+### ▌R40 · 第八轮旧版差距 12 项收尾
+
+---
+
+**R40 / 2026-12-27 追加：C++（Qt 6.12）重构 M4-T109——第八轮旧版差距 A1–A4：提醒队列溢出裁决 / 免打扰汇总走队列 / 自言自语避让提醒 / 抑制解除恢复（4.4.196）**。用户口径「逐个做吧」（承接第八轮只读差集排查 A1–A4、B5–B12）：
+
+- **A4 提醒队列溢出裁决（旧版 `pet/window_alerts.py` `_admit_to_queue` / `_evict_worst_oldest` / `_note_overflow` / `ALERT_QUEUE_LIMIT=64`）**：`kAlertQueueLimit` 16 → 64；满队列时新条优先级低于队内最低 → 拒收（返回 false），否则淘汰最低优先级里最旧的一条（同优先级保新弃旧）；抢占把旧 current 塞回队首后同样按最旧最低优先级压回上限；新增 `overflowCount()` 并输出与旧版同字段 warning（limit/action/priority/alertType/alertId/droppedId/overflowCount）；抢占后新条被拒且 current 为空时立即 `pump()` 推进队首，屏幕不空着。
+- **A1 免打扰汇总走提醒队列（旧版 `report_quiet_summary` → `show_alert(alert_type="lifecycle", priority=3)`）**：新增 `quietSummaryAlertItem(text)`（lifecycle 穿透类、priority 3、非 sticky、`kQuietSummaryMs`）；`QuietService` 交付器改调 `showAlert(quietSummaryAlertItem(text))` 并返回真实入队结果——不再绕过提醒队列直发气泡（设置窗打开/桌宠挂起时被静默丢弃却误报交付成功），也不再盖掉正在展示的粘滞审批/提问气泡；`showAlert` 改返回 bool（入队成功 true；免打扰暂存/队列满拒收 false）。
+- **A2 自动自言自语避让提醒（旧版 `show_random_self_talk` 的 `_sticky_bubble_active` / `_alert_current` 检查）**：`PetWindow` 增 `setAlertActive(bool)` / `alertActive()`，`onSelfTalkTimeout` 的阻挡列表纳入 `m_alertActive`（提醒在屏时自言自语跳过并重新排程，不覆盖审批/提问气泡）；`AppController::pumpAlerts` 与 DSH 离线清队列处同步维护。
+- **A3 设置页抑制解除恢复（旧版 `window_alerts.restore_after_suppression`）**：`AlertQueue` 增 `dropCurrentUnless(keep)`；`AppController::restoreAfterSuppression()` 替换原「解除抑制 + 无条件 pump」：抑制解除但桌宠挂起时不推进（恢复显示再补投），当前提醒为非穿透普通限时项时结束它并推进下一条（不再重显/重置整段时长），穿透/粘滞类保留 current 由 `pumpAlerts` 重挂。
+- **验证**：`test_core` 新增 `alertQueueOverflowAndQuietSummary`（64 上限、拒收低优先级、同优先级保新弃旧、overflowCount、汇总 lifecycle 排在审批后、`dropCurrentUnless` 普通结束/存活保留）与 `petWindowSelfTalkYieldsToAlert`（提醒在屏自言自语让路、解除后恢复）；定向四用例 6 passed / 0 failed；见 README M4-T109。**剩余**：第八轮 B5–B12（后续追加）。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

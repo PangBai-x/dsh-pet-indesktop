@@ -9,6 +9,8 @@
 #include <optional>
 #include <vector>
 
+#include "core/AlertQueue.h"
+
 namespace pet {
 
 /// 手动免打扰（M4-T18，移植旧版 `pet/quiet_mode.py` + `window_alerts.py` 的免打扰门禁）：
@@ -43,6 +45,9 @@ QString formatRemaining(double seconds);
 QString quietDurationLabel(int minutes);
 /// 汇报气泡文案（旧版 `report_quiet_summary` 文本部分）：1 条 / N 条 + 最近一条。
 QString quietSummaryText(const QStringList &items);
+/// 免打扰汇总提醒项（4.4.196，旧版 report_quiet_summary → show_alert）：lifecycle
+/// 穿透类、priority=3、非 sticky、时长 kQuietSummaryMs——走提醒队列不绕过、不盖审批。
+AlertItem quietSummaryAlertItem(const QString &text);
 /// 状态类告警穿透判定（旧版 `alert_survives_suppression` 原样口径）。
 bool alertSurvivesSuppression(const QString &alertType, bool sticky, bool hasButtons,
                               int priority);

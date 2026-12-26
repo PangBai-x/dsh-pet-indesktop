@@ -89,6 +89,10 @@ public:
     void playLinkFailAnim();
     /// 提醒气泡按钮（M4-T75，旧版 window_alerts.buttons）。
     void setAlertButtons(const QStringList &labels);
+    /// 当前是否有提醒在展示（4.4.196，旧版 `_alert_current is not None` /
+    /// `_sticky_bubble_active`）：自动自言自语必须让路，不能覆盖审批/提问气泡。
+    void setAlertActive(bool active);
+    bool alertActive() const { return m_alertActive; }
     bool isBubbleHeld() const;
     bool isSuspended() const { return m_suspended; }
     /// 点击互动锁（M4-T81，旧版 begin_click_interaction(speech_pending=True)）：语音绑定
@@ -416,6 +420,7 @@ private:
     bool m_clickSpeechPending = false;  ///< 点击台词语音在生成/朗读中（4.4.195）
     QString m_clickSpeechText;          ///< 点击台词语音绑定的气泡文本
     double m_bubbleBusyUntil = 0.0;     ///< 重要气泡占用到此刻（单调秒，自言自语让路，4.4.195）
+    bool m_alertActive = false;         ///< 有提醒在展示（4.4.196，自言自语让路）
     int m_lastClickIndex = -1;
     bool m_fsPassthrough = false;   ///< 全屏穿透态（M4-T27）
     bool m_userMouseThrough = false;  ///< 用户手动鼠标穿透（M4-T42，旧版 mouse_through）

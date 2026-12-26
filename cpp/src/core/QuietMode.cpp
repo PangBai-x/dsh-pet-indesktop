@@ -71,6 +71,16 @@ QString quietSummaryText(const QStringList &items) {
         .arg(latest);
 }
 
+AlertItem quietSummaryAlertItem(const QString &text) {
+    AlertItem item;
+    item.text = text;
+    item.priority = 3;
+    item.sticky = false;
+    item.durationMs = kQuietSummaryMs;
+    item.alertType = QStringLiteral("lifecycle");
+    return item;
+}
+
 bool alertSurvivesSuppression(const QString &alertType, bool sticky, bool hasButtons,
                               int priority) {
     const QString kind = alertType.trimmed().toLower();
