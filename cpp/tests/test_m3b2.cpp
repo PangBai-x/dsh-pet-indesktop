@@ -22,6 +22,7 @@
 #include "core/Config.h"
 #include "core/DshTts.h"
 #include "core/EdgeTts.h"
+#include "core/TtsDiagnostics.h"
 #include "core/VoiceChannel.h"
 #include "core/VoicePlayer.h"
 #include "core/VoiceInput.h"
@@ -363,6 +364,7 @@ private slots:
     void edgeTtsFakeServerSynthesizesAndCaches();
     void edgeTtsRetriesAndFallsBackToDefaultVoice();
     void edgeTtsFailsExplicitly();
+    void ttsDiagnosticsClassification();
     void edgeTtsChunksLongText();
     void voiceChannelUsesEdgeFallbackWhenDshDisabled();
     void voiceChannelDoesNotFallbackOnRefusedOrSkipped();
@@ -708,6 +710,7 @@ void TestM3b2::edgeTtsFailsExplicitly() {
         QCOMPARE(result.kind, pet::EdgeTtsResult::Kind::Failed);
         QCOMPARE(result.category, QStringLiteral("没返回音频"));
         QVERIFY(result.message.contains(QStringLiteral("不是可播放音频")));
+        QVERIFY(result.message.contains(QStringLiteral("在线语音未返回音频")));
         const QString expectedPath =
             QDir(cacheDir.path())
                 .filePath(QStringLiteral("edge-%1.mp3")
@@ -730,6 +733,38 @@ void TestM3b2::edgeTtsFailsExplicitly() {
         QTest::qWait(80);
         QCOMPARE(spy.count(), 0);
     }
+}
+
+void TestM3b2::ttsDiagnosticsClassification() {
+    using namespace pet::ttsdiagnostics;
+    const QString ver = QStringLiteral("4.4.191");
+    {
+        const auto d = describeFailure(QStringLiteral("HTTP403Error"), 403, false, ver);
+        QCOMPARE(d.message, QStringLiteral("在线语音握手被拒绝（HTTP 403）"));
+        QCOMPARE(d.diagnostic,
+                 QStringLiteral("在线语音握手被拒绝（HTTP 403）; type=HTTP403Error version=4.4.191"
+                                " http=403 route=direct"));
+    }
+    {
+        const auto d = describeFailure(QStringLiteral("TimeoutError"), 0, true, ver);
+        QCOMPARE(d.message, QStringLiteral("在线语音连接超时"));
+        QVERIFY(d.diagnostic.contains(QStringLiteral("http=None route=system_proxy")));
+    }
+    {
+        const auto d = describeFailure(QStringLiteral("ProxyError"), 0, std::nullopt, ver);
+        QCOMPARE(d.message, QStringLiteral("在线语音代理连接失败"));
+        QVERIFY(d.diagnostic.contains(QStringLiteral("route=unknown")));
+    }
+    QCOMPARE(describeFailure(QStringLiteral("NoAudioReceived"), 0, false, ver).message,
+             QStringLiteral("在线语音未返回音频"));
+    QCOMPARE(describeFailure(QStringLiteral("HTTPError"), 502, false, ver).message,
+             QStringLiteral("在线语音连接失败（HTTP 502）"));
+    QCOMPARE(describeFailure(QStringLiteral("WebSocketError"), 0, false, ver).message,
+             QStringLiteral("在线语音处理失败（WebSocketError）"));
+    QCOMPARE(httpStatusFromError(QStringLiteral("WebSocket handshake failed: HTTP 403 Forbidden")),
+             403);
+    QCOMPARE(httpStatusFromError(QStringLiteral("server status=502 bad gateway")), 502);
+    QCOMPARE(httpStatusFromError(QStringLiteral("Connection refused")), 0);
 }
 
 void TestM3b2::edgeTtsChunksLongText() {

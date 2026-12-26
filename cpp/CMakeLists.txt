@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.91
+    VERSION 0.15.92
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -292,6 +292,8 @@ add_library(pet_cpp_core STATIC
     src/core/PackInstall.h
     src/core/PackLock.cpp
     src/core/PackLock.h
+    src/core/TtsDiagnostics.cpp
+    src/core/TtsDiagnostics.h
     src/platform/SoundPlayer.h
     src/platform/DockIcon.h
     src/platform/AudioOut.h

@@ -128,6 +128,10 @@ private:
     void startAttempt();
     void finishChunk();
     void attemptFailed(const QString &message, const QString &category, bool retryable = true);
+    /// 按旧版 tts_diagnostics::describe_failure 分类人话并记诊断状态（C16）。
+    void attemptFailedClassified(const QString &errorType, int httpStatus,
+                                 const QString &detail, const QString &category,
+                                 bool retryable = true);
     void failFinal(const QString &message, const QString &category);
     void deliverLater(const EdgeTtsResult &result);
     void closeSocket();
@@ -156,6 +160,9 @@ private:
     int m_retryDelayMs = 1500;
     QString m_lastError;
     QString m_lastCategory;
+    QString m_lastErrorType = QStringLiteral("WebSocketError");
+    int m_lastHttpStatus = 0;
+    bool m_proxyUsed = false;
     QStringList m_onlineVoices;
     qint64 m_onlineVoicesFetchedAt = 0;
     QNetworkAccessManager *m_voiceListNam = nullptr;

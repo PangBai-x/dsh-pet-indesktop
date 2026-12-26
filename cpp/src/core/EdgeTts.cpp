@@ -25,6 +25,8 @@
 #include <utility>
 
 #include "core/DshTts.h"
+#include "core/TtsDiagnostics.h"
+#include "core/ClientVersion.h"
 
 namespace pet {
 
@@ -575,6 +577,8 @@ bool EdgeTts::synthesize(const QString &text, const QString &cacheDir) {
     m_chunkAudio = false;
     m_totalAttempts = 0;
     m_attempt = 1;
+    m_lastErrorType = QStringLiteral("WebSocketError");
+    m_lastHttpStatus = 0;
     m_candidateIndex = 0;
     m_lastError.clear();
     m_lastCategory.clear();
@@ -625,6 +629,7 @@ void EdgeTts::startAttempt() {
     m_socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     // 直连：绕开系统代理（旧 Python 版被本机系统代理拦了 32 次）。
     m_socket->setProxy(QNetworkProxy::NoProxy);
+    m_proxyUsed = false;  // 直连口径：diagnostic 里 route=direct
     connect(m_socket, &QWebSocket::connected, this, &EdgeTts::onConnected);
     connect(m_socket, &QWebSocket::disconnected, this, &EdgeTts::onDisconnected);
     connect(m_socket, &QWebSocket::textMessageReceived, this, &EdgeTts::onTextMessage);
@@ -743,23 +748,35 @@ void EdgeTts::onSocketError() {
         return;
     const QString err = m_socket != nullptr ? m_socket->errorString() : QString();
     const QString low = err.toLower();
+    const int status = ttsdiagnostics::httpStatusFromError(err);
+    QString errorType = QStringLiteral("WebSocketError");
     QString category = QStringLiteral("连不上 edge 语音服务");
-    if (low.contains(QStringLiteral("403")) || low.contains(QStringLiteral("forbidden")))
-        category = QStringLiteral("被服务拒绝（403）");
-    else if (low.contains(QStringLiteral("timed out")) || low.contains(QStringLiteral("timeout")) ||
-             low.contains(QStringLiteral("超时")))
+    if (low.contains(QStringLiteral("proxy")) || low.contains(QStringLiteral("代理"))) {
+        errorType = QStringLiteral("ProxyError");
+        category = QStringLiteral("代理连接失败");
+    } else if (low.contains(QStringLiteral("timed out")) || low.contains(QStringLiteral("timeout"))
+               || low.contains(QStringLiteral("超时"))) {
+        errorType = QStringLiteral("TimeoutError");
         category = QStringLiteral("请求超时");
-    else if (low.contains(QStringLiteral("ssl")) || low.contains(QStringLiteral("tls")))
+    } else if (status == 403) {
+        errorType = QStringLiteral("HTTP403Error");
+        category = QStringLiteral("被服务拒绝（403）");
+    } else if (status > 0) {
+        errorType = QStringLiteral("HTTPError");
+        category = QStringLiteral("连接失败（HTTP %1）").arg(status);
+    } else if (low.contains(QStringLiteral("ssl")) || low.contains(QStringLiteral("tls"))) {
+        errorType = QStringLiteral("SslHandshakeError");
         category = QStringLiteral("TLS 握手失败");
-    attemptFailed(QStringLiteral("连接 edge 语音服务失败：%1")
-                      .arg(err.isEmpty() ? QStringLiteral("未知错误") : err),
-                  category);
+    }
+    attemptFailedClassified(errorType, status,
+                            err.isEmpty() ? QStringLiteral("未知错误") : err, category);
 }
 
 void EdgeTts::onAttemptTimeout() {
     if (m_phase != Phase::Connecting && m_phase != Phase::Streaming)
         return;
-    attemptFailed(QStringLiteral("连接或接收超时"), QStringLiteral("请求超时"));
+    attemptFailedClassified(QStringLiteral("TimeoutError"), 0,
+                            QStringLiteral("连接或接收超时"), QStringLiteral("请求超时"));
 }
 
 void EdgeTts::onRetryTimer() {
@@ -772,7 +789,8 @@ void EdgeTts::finishChunk() {
     closeSocket();
     m_attemptTimer->stop();
     if (!m_chunkAudio) {
-        attemptFailed(QStringLiteral("服务端没返回音频"), QStringLiteral("没返回音频"));
+        attemptFailedClassified(QStringLiteral("NoAudioReceived"), 0,
+                                QStringLiteral("服务端没返回音频"), QStringLiteral("没返回音频"));
         return;
     }
     ++m_chunkIndex;
@@ -781,11 +799,14 @@ void EdgeTts::finishChunk() {
         return;
     }
     if (!DshTts::looksPlayableAudio(m_audio)) {
-        attemptFailed(QStringLiteral("服务端返回的不是可播放音频（%1 字节）").arg(m_audio.size()),
-                      QStringLiteral("没返回音频"));
+        attemptFailedClassified(
+            QStringLiteral("NoAudioReceived"), 0,
+            QStringLiteral("服务端返回的不是可播放音频（%1 字节）").arg(m_audio.size()),
+            QStringLiteral("没返回音频"));
         return;
     }
     if (!QDir().mkpath(m_cacheDir)) {
+        m_lastErrorType = QStringLiteral("WriteError");
         failFinal(QStringLiteral("无法创建语音缓存目录：%1").arg(m_cacheDir),
                   QStringLiteral("写入失败"));
         return;
@@ -795,6 +816,7 @@ void EdgeTts::finishChunk() {
     QSaveFile file(target);
     if (!file.open(QIODevice::WriteOnly) || file.write(m_audio) != m_audio.size() ||
         !file.commit()) {
+        m_lastErrorType = QStringLiteral("WriteError");
         failFinal(QStringLiteral("语音缓存写入失败：%1").arg(target), QStringLiteral("写入失败"));
         return;
     }
@@ -845,14 +867,31 @@ void EdgeTts::attemptFailed(const QString &message, const QString &category, boo
     failFinal(message, category);
 }
 
+void EdgeTts::attemptFailedClassified(const QString &errorType, int httpStatus,
+                                      const QString &detail, const QString &category,
+                                      bool retryable) {
+    m_lastErrorType = errorType;
+    m_lastHttpStatus = httpStatus;
+    const auto desc = ttsdiagnostics::describeFailure(
+        errorType, httpStatus, m_proxyUsed, QStringLiteral(PET_CPP_VERSION));
+    const QString message = detail.trimmed().isEmpty()
+                                ? desc.message
+                                : QStringLiteral("%1：%2").arg(desc.message, detail);
+    attemptFailed(message, category, retryable);
+}
+
 void EdgeTts::failFinal(const QString &message, const QString &category) {
+    const auto desc = ttsdiagnostics::describeFailure(
+        m_lastErrorType, m_lastHttpStatus, m_proxyUsed, QStringLiteral(PET_CPP_VERSION));
     EdgeTtsResult result;
     result.kind = EdgeTtsResult::Kind::Failed;
-    result.message = QStringLiteral("本地 edge 语音合成失败：%1").arg(message);
+    result.message = QStringLiteral("本地 edge 语音合成失败：%1")
+                         .arg(message.isEmpty() ? desc.message : message);
     result.category = category;
     result.voice = currentVoice();
     result.attempts = m_totalAttempts;
     qWarning().noquote() << result.message;
+    qInfo().noquote() << QStringLiteral("本地 edge 诊断：%1").arg(desc.diagnostic);
     deliverLater(result);
 }
 

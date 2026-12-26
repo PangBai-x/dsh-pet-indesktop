@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.191` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.192` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T103) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T104) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.192: C++ M4-T104 - EdgeTts failure classification and diagnostic line (user: 请继续执行任务; fourth-round gap audit C16): new core/TtsDiagnostics::describeFailure / httpStatusFromError aligned with old tts_diagnostics.py (HTTP 403 / TimeoutError / ProxyError / NoAudioReceived / HTTP N / RuntimeError + diagnostic route/version); EdgeTts attemptFailedClassified + failFinal uses human phrase as result.message prefix and logs diagnostic line (PET_CPP_VERSION, route=direct); existing category values kept; m3b2 12 passed (new ttsDiagnosticsClassification), twelve suites 143/9/12/12/13/18/12/15/27/9/11/10 = 291 passed, self-test 124 PASS, 0.15.92 assert; see ledger R36 T104;
   (a000000000) 4.4.191: C++ M4-T103 - menu layout editor move-to and status column parity (user: 请继续执行任务; fourth-round gap audit C15): MenuLayoutEditor adds non-drag 移动到 button/menu (root + top-level submenus) and moveSelectedTo(targetId) with empty-submenu cleanup and index fix; tree gains 位置 column and 5-state 状态 column (布局/此平台不可用/已停用/已隐藏/已启用) via setStatusProvider wired in SettingsDialog (non-Windows memory_trim/proactive_screen, inactive vision/proactive/agent_link); test_core 143 passed (new menuEditorMoveToAndStatusColumn), twelve suites 143/9/12/11/13/18/12/15/27/9/11/10 = 290 passed, self-test 124 PASS, 0.15.91 assert; see ledger R36 T103;
   (a000000000) 4.4.190: C++ M4-T102 - settings search feature aliases and inactive-module redirect (user: 继续; fourth-round gap audit C14): settingssearch::Entry gains featureId; SettingsDialog rebuildSearchIndex appends FeatureSpec searchAliases/desc/entryNames to feature_<id> entries, tags ancestor featureCard_/featureSettings_ hosts, and fixes auto_<page>_<id> per-card reset collision (now per-page); onSearchChanged redirects inactive-module setting hits to feature_<id> (or actionable prerequisite card when disabled); test_core 142 passed (new settingsSearchFeatureAliasesAndInactiveRedirect), twelve suites 142/9/12/11/13/18/12/15/27/9/11/10 = 289 passed, self-test 124 PASS, 0.15.90 assert; see ledger R36 T102;
   (a000000000) 4.4.189: C++ M4-T101 - settings row label parity (user: 请继续执行任务; fourth-round gap audit C13): SettingsDialog restores 动作等待间隔 (animation_gap), 两次搭话至少间隔 (proactive_cooldown), 最短间隔/最长间隔 (self_talk_min/max, drop 随机间隔 row title), 候选内容 (self_talk_texts) + tooltips/placeholder parity; test_core 141 passed (new settingsRowLabelsMatchOldVersion), twelve suites 141/9/12/11/13/18/12/15/27/9/11/10 = 288 passed, self-test 124 PASS, 0.15.89 assert; see ledger R36 T101;
