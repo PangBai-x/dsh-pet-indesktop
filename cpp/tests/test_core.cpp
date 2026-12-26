@@ -2223,7 +2223,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     QCOMPARE(failed.count(), 0);
     QCOMPARE(tokens.count(), 2);
     QCOMPARE(tokens.at(0).at(0).toString(), QStringLiteral("你好"));
-    QCOMPARE(tokens.at(1).at(0).toString(), QStringLiteral("！"));
+    QCOMPARE(tokens.at(1).at(0).toString(), QStringLiteral("\n！"));
     QCOMPARE(activity.count(), 1);
     QVERIFY(activity.at(0).at(0).toString().contains(QStringLiteral("调用工具 memory")));
     QCOMPARE(finished.at(0).at(0).toString(), QStringLiteral("completed"));
@@ -2238,7 +2238,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.97"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.98"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -3008,6 +3008,50 @@ void TestCore::legacyConfigImportCandidatesAndParse() {
     QCOMPARE(cfg.festivalReminderCount, 6);  // 脏值 9 夹到上限 6
     QCOMPARE(cfg.divinationState.value(QStringLiteral("hint_date")).toString(),
              QStringLiteral("2026-12-22"));
+
+    // 旧版嵌套 dict 展平 / 0-1 音量换算 / config-slot-0.json 每宠档案覆盖
+    {
+        const QJsonObject raw = QJsonDocument::fromJson(QStringLiteral(R"({
+            "version": 3,
+            "click_sound_volume": 0.35,
+            "menu_easter_egg": {"enabled": false, "title": "彩蛋", "image_dir": "assets/egg"},
+            "proactive_screen": {"enabled": true, "dwell_seconds": 12, "pre_cue": true}
+        })").toUtf8()).object();
+        const QJsonObject prepared = pet::legacy::prepareImportRoot(raw);
+        QCOMPARE(prepared.value(QStringLiteral("click_sound_volume")).toInt(), 35);
+        QVERIFY(!prepared.contains(QStringLiteral("menu_easter_egg")));
+        QVERIFY(!prepared.contains(QStringLiteral("proactive_screen")));
+        QCOMPARE(prepared.value(QStringLiteral("menu_easter_egg_enabled")).toBool(true), false);
+        QCOMPARE(prepared.value(QStringLiteral("menu_easter_egg_title")).toString(),
+                 QStringLiteral("彩蛋"));
+        QVERIFY(prepared.value(QStringLiteral("proactive_screen_enabled")).toBool());
+        QCOMPARE(prepared.value(QStringLiteral("proactive_screen_dwell_seconds")).toInt(), 12);
+
+        const QJsonObject slot0 = QJsonDocument::fromJson(QStringLiteral(R"({
+            "version": 3,
+            "character": "shenshen",
+            "scale": 0.85,
+            "facing": "left",
+            "self_talk_bubble_style": "glass_right",
+            "click_sound_volume": 0.5,
+            "rx": 0.25,
+            "ry": 0.75,
+            "screen_name": "DISPLAY2"
+        })").toUtf8()).object();
+        int slotImported = 0;
+        int slotIgnored = 0;
+        const pet::Config merged =
+            pet::legacy::importConfig(raw, slot0, &slotImported, &slotIgnored);
+        QCOMPARE(merged.character, QStringLiteral("shenshen"));
+        QCOMPARE(merged.scale, 0.85);
+        QCOMPARE(merged.facing, QStringLiteral("left"));
+        QCOMPARE(merged.selfTalkBubbleStyle, QStringLiteral("glass_right"));
+        QCOMPARE(merged.clickSoundVolume, 50);
+        QCOMPARE(merged.rx, 0.25);
+        QCOMPARE(merged.ry, 0.75);
+        QCOMPARE(merged.screenName, QStringLiteral("DISPLAY2"));
+        QVERIFY(slotImported >= 8);
+    }
 
     // ConfigStore.importLegacyFrom：第一个可解析候选胜出（whale-b 内容 {} 合法）。
     QTemporaryDir dataDir;
@@ -7989,6 +8033,10 @@ void TestCore::settingsSearchAndImportExport() {
              (QStringList{QStringLiteral("autostart")}));
     QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("壁纸")),
              (QStringList{QStringLiteral("chatBgSelect")}));
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("开机启动")),
+             (QStringList{QStringLiteral("autostart")}));
+    QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("文案与台词")),
+             (QStringList{QStringLiteral("dialogueModeSelect")}));
     QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("agent 联动")),
              (QStringList{QStringLiteral("agentDshCheck"), QStringLiteral("dialogueModeSelect")}));
     QCOMPARE(settingssearch::findMatches(entries, QStringLiteral("自启动 壁纸 开机")),
@@ -8042,7 +8090,19 @@ void TestCore::settingsSearchAndImportExport() {
     QCOMPARE(settingsio::readImportFile(QDir(dir.path()).filePath(QStringLiteral("missing.json"))).status,
              settingsio::ReadStatus::FileError);
 
-    // 重置写盘 = 出厂默认。
+    // 重置写盘 = 出厂默认，但保留活跃状态 / 角色档案 / 别名。
+    Config identity = Config::defaults();
+    identity.petOpacity = 33;
+    identity.petActive = true;
+    identity.characterProfiles = QJsonObject{{QStringLiteral("dafeiyu"), QJsonObject{{QStringLiteral("name"), QStringLiteral("深深")}}}};
+    identity.characterAliases = QHash<QString, QString>{{QStringLiteral("alias1"), QStringLiteral("shenshen")}};
+    QVERIFY(settingsio::writeDefaults(cfgPath, identity));
+    const Config reset = settingsio::applyImported(identity, settingsio::readImportFile(cfgPath).known);
+    QCOMPARE(reset.petOpacity, Config().petOpacity);
+    QVERIFY(reset.petActive);
+    QVERIFY(reset.characterProfiles.contains(QStringLiteral("dafeiyu")));
+    QCOMPARE(reset.characterAliases.value(QStringLiteral("alias1")),
+             QStringLiteral("shenshen"));
     QVERIFY(settingsio::writeDefaults(cfgPath));
     QCOMPARE(settingsio::applyImported(cfg, settingsio::readImportFile(cfgPath).known).petOpacity,
              Config().petOpacity);
@@ -10858,6 +10918,25 @@ void TestCore::chatWindowPinFollowMicAndRetry() {
     chat.setRecording(false);
     QCOMPARE(mic->text(), QStringLiteral("麦克风"));
 
+    auto *cancel = chat.findChild<QPushButton *>(QStringLiteral("chatVoiceCancelButton"));
+    QVERIFY(cancel != nullptr);
+    QVERIFY(cancel->isHidden());
+    chat.setRecording(true);
+    QVERIFY(!cancel->isHidden());
+    int cancelCount = 0;
+    QObject::connect(&chat, &ChatWindow::recordingCancelRequested, [&]() { ++cancelCount; });
+    cancel->click();
+    QCOMPARE(cancelCount, 1);
+    chat.setRecording(false);
+    auto *sidebarToggle = chat.findChild<QPushButton *>(QStringLiteral("chatSidebarToggle"));
+    auto *sidebar = chat.findChild<QFrame *>(QStringLiteral("chatSidebar"));
+    QVERIFY(sidebarToggle != nullptr && sidebar != nullptr);
+    QVERIFY(sidebar->isVisibleTo(&chat));
+    sidebarToggle->click();
+    QVERIFY(!sidebar->isVisibleTo(&chat));
+    sidebarToggle->click();
+    QVERIFY(sidebar->isVisibleTo(&chat));
+
     chat.showError(QStringLiteral("DSH 还没连上"));
     QVERIFY(!retry->isHidden());
     retry->click();
@@ -11497,6 +11576,23 @@ void TestCore::personaTemplateAndScopedPhrases() {
     QVERIFY(doc.value(QStringLiteral("agents")).toObject().contains(QStringLiteral("dsh")));
     QVERIFY(doc.value(QStringLiteral("agents")).toObject().contains(QStringLiteral("claude")));
     QVERIFY(doc.value(QStringLiteral("entries")).toArray().size() > 20);
+    QVERIFY(doc.contains(QStringLiteral("_说明")));
+    QVERIFY(doc.value(QStringLiteral("variables")).toObject().contains(QStringLiteral("name")));
+    const QJsonObject upstream = doc.value(QStringLiteral("upstream")).toObject();
+    QVERIFY(upstream.contains(QStringLiteral("fields")));
+    QVERIFY(upstream.contains(QStringLiteral("privacy")));
+    bool foundEntryMeta = false;
+    for (const QJsonValue &item : doc.value(QStringLiteral("entries")).toArray()) {
+        const QJsonObject entry = item.toObject();
+        if (entry.value(QStringLiteral("key")).toString() == QLatin1String("activity.search")) {
+            QVERIFY(!entry.value(QStringLiteral("description")).toString().isEmpty());
+            QVERIFY(!entry.value(QStringLiteral("sources")).toArray().isEmpty());
+            QVERIFY(!entry.value(QStringLiteral("parameters")).toArray().isEmpty());
+            QVERIFY(!entry.value(QStringLiteral("displayHint")).toString().isEmpty());
+            foundEntryMeta = true;
+        }
+    }
+    QVERIFY(foundEntryMeta);
 
     const QString exported =
         QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Indented));

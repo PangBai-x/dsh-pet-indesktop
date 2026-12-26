@@ -115,6 +115,8 @@ private:
     void emitFestivalAnimation(const QDate &day, const FestivalConfig &cfg);
     void speak(const QString &text, const QString &logTag, int volume = -1);
     void flushPendingSpeech();
+    void maybePrecacheChime(const QDateTime &when);
+    void maybePrecacheDivination();
     void scheduleClaim(int delayMs);
     void startRevealWait();
     void pollRevealChannel();
@@ -150,6 +152,8 @@ private:
     };
     PendingSpeech m_pending;
     int m_lastSpeechVolume = -1;
+    QString m_precacheChimeSlot;
+    QString m_precacheDivDay;
 
     bool m_claimDshEnabled = false;
     bool m_claimPluginEnabled = false;

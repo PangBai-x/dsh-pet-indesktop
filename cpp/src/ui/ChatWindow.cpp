@@ -37,6 +37,7 @@
 #include <QShowEvent>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QTextCursor>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -347,6 +348,16 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     headerLayout->setSpacing(2);
     auto *headerRow = new QHBoxLayout;
     headerRow->setSpacing(8);
+    m_sidebarToggle = new QPushButton(QStringLiteral("☰"), header);
+    m_sidebarToggle->setObjectName(QStringLiteral("chatSidebarToggle"));
+    m_sidebarToggle->setToolTip(QStringLiteral("显示或隐藏会话侧栏"));
+    m_sidebarToggle->setCheckable(true);
+    m_sidebarToggle->setChecked(true);
+    m_sidebarToggle->setFixedWidth(30);
+    connect(m_sidebarToggle, &QPushButton::toggled, this, [this](bool on) {
+        if (m_uiStyle != QLatin1String("classic") && m_sidebar != nullptr)
+            m_sidebar->setVisible(on);
+    });
     m_statusDot = new QLabel(QStringLiteral("●"), header);
     m_statusDot->setObjectName(QStringLiteral("chatStatusDot"));
     m_statusDot->setProperty("state", QStringLiteral("off"));
@@ -354,6 +365,7 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_titleLabel->setObjectName(QStringLiteral("chatTitle"));
     m_connLabel = new QLabel(header);
     m_connLabel->setObjectName(QStringLiteral("chatSubtitle"));
+    headerRow->addWidget(m_sidebarToggle);
     headerRow->addWidget(m_statusDot);
     headerRow->addWidget(m_titleLabel);
     headerRow->addStretch(1);
@@ -436,7 +448,13 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     m_micButton->setObjectName(QStringLiteral("chatMicButton"));
     m_micButton->setCursor(Qt::PointingHandCursor);
     m_micButton->setToolTip(QStringLiteral("录音 → 语音转写进输入框（不会自动发送）"));
+    m_voiceCancelButton = new QPushButton(QStringLiteral("✕"), composer);
+    m_voiceCancelButton->setObjectName(QStringLiteral("chatVoiceCancelButton"));
+    m_voiceCancelButton->setToolTip(QStringLiteral("停止并丢弃这段录音"));
+    m_voiceCancelButton->setCursor(Qt::PointingHandCursor);
+    m_voiceCancelButton->hide();
     composerLayout->addWidget(m_input, 1);
+    composerLayout->addWidget(m_voiceCancelButton);
     composerLayout->addWidget(m_micButton);
     composerLayout->addWidget(m_send);
     composerLayout->addWidget(m_stop);
@@ -518,6 +536,8 @@ ChatWindow::ChatWindow(const uitheme::Theme &theme, QWidget *parent)
     connect(m_readAloud, &QPushButton::clicked, this, &ChatWindow::readAloudRequested);
     connect(m_stopRead, &QPushButton::clicked, this, &ChatWindow::stopReadRequested);
     connect(m_micButton, &QPushButton::clicked, this, &ChatWindow::micToggleRequested);
+    connect(m_voiceCancelButton, &QPushButton::clicked, this,
+            &ChatWindow::recordingCancelRequested);
     connect(m_retryButton, &QPushButton::clicked, this, [this]() {
         m_retryButton->hide();
         emit retryRequested();
@@ -676,6 +696,23 @@ bool ChatWindow::selectProjectedSession(const QString &entry, const QString &ses
         }
     }
     return false;
+}
+
+bool ChatWindow::forceSelectSession(const QString &entry, const QString &sessionId) {
+    if (entry.isEmpty() || sessionId.isEmpty())
+        return false;
+    if (selectProjectedSession(entry, sessionId))
+        return true;
+    auto *item = new QListWidgetItem(sessionDisplayName(entry), m_sessionList);
+    item->setData(Qt::UserRole, entry);
+    item->setData(Qt::UserRole + 1, sessionId);
+    item->setData(Qt::UserRole + 2, sessionId);
+    item->setToolTip(sessionId);
+    m_sessionList->setVisible(true);
+    m_sessionEmpty->setVisible(false);
+    activateRow(m_sessionList->count() - 1, false);
+    QTimer::singleShot(0, this, [this]() { scrollToBottom(true); });
+    return true;
 }
 
 void ChatWindow::setSessionEntries(const QStringList &entries, const QString &emptyHint) {
@@ -981,6 +1018,19 @@ void ChatWindow::openImageViewer(const QImage &image) {
     viewer->show();
 }
 
+void ChatWindow::done(int r) {
+    emit windowClosed();
+    QDialog::done(r);
+}
+
+void ChatWindow::changeEvent(QEvent *event) {
+    QDialog::changeEvent(event);
+    if (event != nullptr && event->type() == QEvent::ActivationChange &&
+        isActiveWindow() && isVisible()) {
+        emit chatActivated();
+    }
+}
+
 void ChatWindow::showEvent(QShowEvent *event) {
     QDialog::showEvent(event);
     m_input->setFocus();
@@ -1078,8 +1128,11 @@ void ChatWindow::setUiStyle(const QString &style) {
     m_uiStyle = normalized;
     setProperty("uiStyle", m_uiStyle);
     const bool classic = (m_uiStyle == QLatin1String("classic"));
+    if (m_sidebarToggle != nullptr)
+        m_sidebarToggle->setVisible(!classic);
     if (m_sidebar != nullptr)
-        m_sidebar->setVisible(!classic);
+        m_sidebar->setVisible(!classic
+                              && (m_sidebarToggle == nullptr || m_sidebarToggle->isChecked()));
     if (m_classicSessionRow != nullptr)
         m_classicSessionRow->setVisible(classic);
     if (classic) {
@@ -1371,6 +1424,7 @@ void ChatWindow::beginAssistantReply() {
     auto *rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
     rowLayout->addWidget(column);
+    m_streamingRow = row;
     addRow(view, row);
 }
 
@@ -1480,6 +1534,7 @@ void ChatWindow::finishAssistantReply(const QString &reason) {
     }
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
+    m_streamingRow = nullptr;
     m_streamingText.clear();
     if (reason == QLatin1String("duplicate"))
         appendNotice(QStringLiteral("（这条消息之前已发送过，DSH 未重复处理）"));
@@ -1491,18 +1546,40 @@ void ChatWindow::finishAssistantReply(const QString &reason) {
 }
 
 void ChatWindow::showError(const QString &message) {
+    // 旧版 _error：当前流式气泡原地转为失败态（「请求失败：…」），不再留一条空的
+    // 「正在输入」气泡。没有流式气泡（发送前被拒等）才另起错误提示行。
+    if (m_streamingBubble != nullptr) {
+        if (m_streamingMeta != nullptr)
+            m_streamingMeta->setText(m_theme.displayName);
+        m_streamingBubble->setText(QStringLiteral("请求失败：") + message.toHtmlEscaped());
+        m_streamingBubble->setProperty("transcriptRow",
+                                       QStringLiteral("鲸鱼娘：请求失败：") + message);
+        if (m_streamingActions != nullptr) {
+            m_streamingActions->deleteLater();
+            m_streamingActions = nullptr;
+        }
+        m_lastErrorRow = m_streamingRow;
+    } else {
+        appendNoticeWithColor(QStringLiteral("⚠ ").append(message), QStringLiteral("#cf222e"));
+    }
     m_streamingMeta = nullptr;
     m_streamingBubble = nullptr;
-    m_streamingActions = nullptr;
+    m_streamingRow = nullptr;
     m_streamingActivityToggle = nullptr;
     m_streamingActivityPanel = nullptr;
     m_streamingActivityLayout = nullptr;
     m_streamingText.clear();
     setSpeakingBubbleText(QString());
-    appendNoticeWithColor(QStringLiteral("⚠ ").append(message), QStringLiteral("#cf222e"));
     m_status->setText(QStringLiteral("出错"));
     if (m_retryButton != nullptr)
         m_retryButton->setVisible(true);
+}
+
+void ChatWindow::clearLastError() {
+    if (m_lastErrorRow != nullptr) {
+        m_lastErrorRow->deleteLater();
+        m_lastErrorRow.clear();
+    }
 }
 
 void ChatWindow::setWindowPinned(bool on) {
@@ -1565,7 +1642,11 @@ void ChatWindow::setRecording(bool recording, bool transcribing) {
                                    : (transcribing ? QStringLiteral("识别中…")
                                                    : QStringLiteral("麦克风")));
     m_micButton->setProperty("recording", recording);
-    m_micButton->setEnabled(!transcribing);
+    m_micButton->setEnabled(!transcribing && (recording || !m_busy));
+    if (m_voiceCancelButton != nullptr) {
+        m_voiceCancelButton->setVisible(recording);
+        m_voiceCancelButton->setEnabled(recording);
+    }
 }
 
 void ChatWindow::showStatus(const QString &message) {
@@ -1911,7 +1992,28 @@ void ChatWindow::clearInput() {
 }
 
 void ChatWindow::restoreInput(const QString &text) {
-    m_input->setPlainText(text);
+    const QString clean = text.trimmed();
+    if (clean.isEmpty()) {
+        m_input->setFocus();
+        return;
+    }
+    m_input->setPlainText(clean);
+    m_input->setFocus();
+}
+
+void ChatWindow::insertTranscript(const QString &text) {
+    const QString body = text.trimmed();
+    if (body.isEmpty())
+        return;
+    QTextCursor cursor(m_input->document());
+    cursor.movePosition(QTextCursor::End);
+    const QString current = m_input->toPlainText();
+    const QString sep =
+        (!current.isEmpty() && !current.endsWith(QLatin1Char(' '))
+         && !current.endsWith(QLatin1Char('\n')) && !current.endsWith(QLatin1Char('\t')))
+            ? QStringLiteral(" ")
+            : QString();
+    cursor.insertText(sep + body);
     m_input->setFocus();
 }
 

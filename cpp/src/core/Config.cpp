@@ -897,7 +897,19 @@ bool ConfigStore::importLegacyFrom(const QStringList &candidatePaths, QString *s
                 QStringLiteral("%1（%2）").arg(path, parseError.errorString()));
             continue;
         }
-        m_config = legacy::importConfig(doc.object(), importedKeys, ignoredKeys);
+        QJsonObject slotProfile;
+        const QString slotPath = legacy::slotProfilePathForConfig(path);
+        if (!slotPath.isEmpty()) {
+            QFile slotFile(slotPath);
+            if (slotFile.open(QIODevice::ReadOnly)) {
+                QJsonParseError slotError{};
+                const QJsonDocument slotDoc =
+                    QJsonDocument::fromJson(slotFile.readAll(), &slotError);
+                if (slotError.error == QJsonParseError::NoError && slotDoc.isObject())
+                    slotProfile = slotDoc.object();
+            }
+        }
+        m_config = legacy::importConfig(doc.object(), slotProfile, importedKeys, ignoredKeys);
         if (sourcePath != nullptr)
             *sourcePath = path;
         return true;

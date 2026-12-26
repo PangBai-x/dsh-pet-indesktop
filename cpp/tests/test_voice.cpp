@@ -531,6 +531,20 @@ void TestVoice::replySpeechReaderDripsSentences() {
     QCOMPARE(spoken.last(), QStringLiteral("手动一句。||"));
     QVERIFY(!reader.speakNow(QStringLiteral("（只有动作）")));
     QCOMPARE(spoken.size(), 4);
+
+    // 来源替换 + 优先级排序：同来源只留最新一条；高优先（数值小）先念。
+    idle = false;
+    reader.feed(QStringLiteral("低优先。"), QStringLiteral("sA"), QStringLiteral("pet-ai"),
+                QStringLiteral("normal"), 2);
+    reader.feed(QStringLiteral("高优先旧。"), QStringLiteral("sB"), QStringLiteral("pet-ai"),
+                QStringLiteral("proactive:pet-ai"), 0);
+    reader.feed(QStringLiteral("高优先新。"), QStringLiteral("sC"), QStringLiteral("pet-ai"),
+                QStringLiteral("proactive:pet-ai"), 0);
+    QCOMPARE(reader.pending(), 2);
+    idle = true;
+    QTRY_COMPARE_WITH_TIMEOUT(spoken.size(), 6, 2000);
+    QCOMPARE(spoken.at(4), QStringLiteral("高优先新。|sC|pet-ai"));
+    QCOMPARE(spoken.at(5), QStringLiteral("低优先。|sA|pet-ai"));
 }
 
 void TestVoice::dshTtsRealServerProbe() {

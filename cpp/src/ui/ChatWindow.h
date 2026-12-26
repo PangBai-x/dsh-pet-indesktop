@@ -113,6 +113,8 @@ public:
     /// 静默选中投影里的 (entry, sessionId) 行（会话解析完成后对齐当前绑定档）；
     /// 返回是否找到并选中。
     bool selectProjectedSession(const QString &entry, const QString &sessionId);
+    /// 换档探测到新会话 id（可能还没进侧栏投影）：找不到行就补一行并静默切过去。
+    bool forceSelectSession(const QString &entry, const QString &sessionId);
     /// 当前会话键（投影行 = sessionId，占位行 = entry）。
     QString activeSession() const { return m_activeKey; }
     QString activeEntry() const { return m_activeEntry; }
@@ -160,6 +162,8 @@ public:
     void finishAssistantReply(const QString &reason);
     void appendNotice(const QString &text);
     void showError(const QString &message);
+    /// 重试前移除上一次失败气泡（旧版 retry_last 的 _remove_bubble 口径）。
+    void clearLastError();
 
     /// 状态栏提示（「正在回复…」/「空闲」/自定义）。
     void showStatus(const QString &message);
@@ -195,6 +199,8 @@ public:
 
     void clearInput();
     void restoreInput(const QString &text);
+    /// 旧版 insert_transcript：转写结果追加到草稿末尾（加分隔空格），不覆盖草稿。
+    void insertTranscript(const QString &text);
     QString inputText() const;
     QString transcriptPlainText() const;
     QString connectionText() const;
@@ -234,7 +240,12 @@ signals:
     void pinToggled(bool on);
     void followToggled(bool on);
     void micToggleRequested();
+    void recordingCancelRequested();
     void retryRequested();
+    /// 窗口激活变化（旧版 changeEvent ActivationChange → _check_slot_change）。
+    void chatActivated();
+    /// 窗口关闭/收起收口（旧版 done()：停录音、丢弃 wav、停朗读、取消生成）。
+    void windowClosed();
     /// 4.4.95：侧栏选中变化（控制器据此钉会话并拉 DSH 历史；sessionId 空 = 占位行）。
     void sessionSelected(const QString &entry, const QString &sessionId);
     /// M4-T16 翻页：点击「加载更早的消息」（参数为会话键，控制器据此带 before 拉上一页）。
@@ -244,6 +255,8 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void done(int r) override;
+    void changeEvent(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -293,6 +306,8 @@ private:
     QString m_speakingBubbleText;
     QList<QPointer<QPushButton>> m_bubbleSpeakButtons;
     QWidget *m_streamingActions = nullptr;
+    QPointer<QWidget> m_streamingRow;
+    QPointer<QWidget> m_lastErrorRow;
     QPushButton *m_streamingActivityToggle = nullptr;  ///< 工具过程折叠开关（D97）
     QWidget *m_streamingActivityPanel = nullptr;
     QVBoxLayout *m_streamingActivityLayout = nullptr;
@@ -300,6 +315,7 @@ private:
     bool m_followOutput = true;  ///< 用户上翻后暂停贴底跟随（旧版 _stream_follow_output）
 
     QLabel *m_connLabel = nullptr;
+    QPushButton *m_sidebarToggle = nullptr;
     QLabel *m_statusDot = nullptr;
     QLabel *m_titleLabel = nullptr;
     QLabel *m_sessionLabel = nullptr;
@@ -330,6 +346,7 @@ private:
     QPushButton *m_stopRead = nullptr;
     QLabel *m_status = nullptr;
     QPushButton *m_micButton = nullptr;
+    QPushButton *m_voiceCancelButton = nullptr;
     QPushButton *m_retryButton = nullptr;
     QPushButton *m_pinButton = nullptr;
     QPushButton *m_followButton = nullptr;

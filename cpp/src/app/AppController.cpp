@@ -5,6 +5,7 @@
 #include <QBuffer>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
@@ -302,7 +303,7 @@ bool AppController::start() {
             m_quickChat->setCaptureCompat(on, m_window);
     });
     connect(m_window, &PetWindow::facingChanged, this, &AppController::saveFacing);
-    connect(m_window, &PetWindow::hideRequested, m_window, &QWidget::hide);
+    connect(m_window, &PetWindow::hideRequested, this, &AppController::toggleWindow);
     connect(m_window, &PetWindow::quitRequested, qApp, &QCoreApplication::quit);
     connect(m_window, &PetWindow::settingsRequested, this, &AppController::openSettings);
     connect(m_window, &PetWindow::networkInfoRequested, this, [this]() {
@@ -567,9 +568,8 @@ bool AppController::start() {
         if (reason == QLatin1String("completed") && m_replyReader != nullptr && !reply.isEmpty()) {
             const QString sessionId =
                 m_dsh != nullptr ? m_dsh->cachedSession(m_replyEntry) : QString();
-            if (m_replyFromVoice)
-                m_replyReader->speakNow(reply, sessionId, m_replyEntry);
-            else if (m_config.config().chatReplyVoiceEnabled)
+            // 旧版 _voice_reply_speaker 也先检查「助手回复朗读」开关；语音输入不绕过。
+            if (m_config.config().chatReplyVoiceEnabled)
                 m_replyReader->feed(reply, sessionId, m_replyEntry);
         }
         // 文件解读收尾（M4-T43，旧版 _on_finished / _on_error / _on_stopped）：
@@ -708,6 +708,112 @@ bool AppController::start() {
                 }
                 else if (operation != QLatin1String("resolve"))
                     qWarning().noquote() << "DSH 操作失败：" << operation << message;
+            });
+    // 换档探测结果（旧版 _check_slot_change）：新档会话 id 变化时切到新会话并提示；
+    // 发送前探测排队中的那条消息待确认后自动续发到新档（旧版 _slot_check_send_pending）。
+    connect(m_dsh, &DshClient::sessionResolved, this,
+            [this](const QString &entry, const QString &sessionId,
+                   const QString &, const QString &, const QString &) {
+                if (sessionId.isEmpty())
+                    return;
+                if (m_chatSlotCheckPending && entry == m_pendingChatEntry) {
+                    const QString text = m_pendingChatText;
+                    const QList<dsh::ImageAttachment> images = m_pendingChatImages;
+                    const QString requestText = m_pendingChatRequestText;
+                    const bool fromRetry = m_pendingChatFromRetry;
+                    m_pendingChatText.clear();
+                    m_pendingChatRequestText.clear();
+                    m_pendingChatEntry.clear();
+                    m_pendingChatImages.clear();
+                    m_pendingChatFromRetry = false;
+                    m_chatSlotCheckPending = false;
+                    if (m_chat == nullptr) {
+                        if (m_replyFromQuickChat)
+                            m_replyFromQuickChat = false;
+                        return;
+                    }
+                    const QString oldSession = m_chat->activeSessionId();
+                    if (oldSession != sessionId)
+                        m_chat->forceSelectSession(entry, sessionId);
+                    if (!oldSession.isEmpty() && oldSession != sessionId)
+                        m_chat->showStatus(QStringLiteral("档已切换，这条消息进新档的对话"));
+                    sendChatMessageNow(text, images, false, requestText, fromRetry);
+                    return;
+                }
+                if (m_chat == nullptr || m_chat->activeEntry() != entry)
+                    return;
+                const QString oldSession = m_chat->activeSessionId();
+                if (oldSession == sessionId) {
+                    if (m_resyncChatAfterResolve && entry == m_resyncChatEntry) {
+                        m_resyncChatAfterResolve = false;
+                        m_resyncChatEntry.clear();
+                        if (m_dsh != nullptr && !m_dsh->isBusy()) {
+                            m_pendingHistoryEntry = entry;
+                            m_pendingHistoryKey = sessionId;
+                            m_dsh->fetchHistory(entry);
+                            m_dsh->fetchPetOverview();
+                        }
+                    }
+                    return;
+                }
+                if (!m_chat->selectProjectedSession(entry, sessionId))
+                    m_chat->forceSelectSession(entry, sessionId);
+                if (!oldSession.isEmpty()) {
+                    m_chat->showStatus(QStringLiteral("档已切换，这条消息进新档的对话"));
+                    m_pendingHistoryEntry = entry;
+                    m_pendingHistoryKey = sessionId;
+                }
+                const bool resync = m_resyncChatAfterResolve && entry == m_resyncChatEntry;
+                if (resync) {
+                    m_resyncChatAfterResolve = false;
+                    m_resyncChatEntry.clear();
+                }
+                if (!oldSession.isEmpty() || resync) {
+                    m_pendingHistoryEntry = entry;
+                    m_pendingHistoryKey = sessionId;
+                    QTimer::singleShot(0, this, [this, entry, sessionId]() {
+                        if (m_chat == nullptr || m_dsh == nullptr || m_dsh->isBusy() ||
+                            m_chat->activeEntry() != entry ||
+                            m_chat->activeSessionId() != sessionId)
+                            return;
+                        const Config &c = m_config.config();
+                        if (!c.dshEnabled || !c.chatEnabled)
+                            return;
+                        m_dsh->fetchHistory(entry);
+                        m_dsh->fetchPetOverview();
+                    });
+                }
+            });
+    connect(m_dsh, &DshClient::sessionRefreshFailed, this,
+            [this](const QString &entry, const QString &message) {
+                if (!m_chatSlotCheckPending || entry != m_pendingChatEntry) {
+                    qWarning().noquote() << "换档探测失败：" << message;
+                    if (m_resyncChatAfterResolve && entry == m_resyncChatEntry) {
+                        m_resyncChatAfterResolve = false;
+                        m_resyncChatEntry.clear();
+                        if (m_chat != nullptr && m_dsh != nullptr && !m_dsh->isBusy()) {
+                            m_pendingHistoryEntry = entry;
+                            m_pendingHistoryKey = m_chat->activeSession();
+                            m_dsh->fetchHistory(entry);
+                            m_dsh->fetchPetOverview();
+                        }
+                    }
+                    return;
+                }
+                qWarning().noquote() << "换档探测失败，按当前会话发送：" << message;
+                const QString text = m_pendingChatText;
+                const QList<dsh::ImageAttachment> images = m_pendingChatImages;
+                const QString requestText = m_pendingChatRequestText;
+                const bool fromRetry = m_pendingChatFromRetry;
+                m_pendingChatText.clear();
+                m_pendingChatRequestText.clear();
+                m_pendingChatEntry.clear();
+                m_pendingChatImages.clear();
+                m_pendingChatFromRetry = false;
+                m_chatSlotCheckPending = false;
+                if (m_chat == nullptr)
+                    return;
+                sendChatMessageNow(text, images, false, requestText, fromRetry);
             });
 
     // 语音通道 + 回复朗读（M3a）：DSH 语音合成为主链；播放用独立 waveOut 设备。
@@ -956,7 +1062,8 @@ bool AppController::start() {
             m_window->showBubbleNotice(event.text, false, 8000, false, event.sourceLabel,
                                        event.accent);
         if (event.speak && m_replyReader != nullptr)
-            m_replyReader->feed(event.text, event.sessionId, event.entry);
+            m_replyReader->feed(event.text, event.sessionId, event.entry, event.entry,
+                                event.priority);
         qInfo().noquote() << QStringLiteral("live 回复（%1）：%2")
                                  .arg(event.sourceLabel, event.text.left(60));
     };
@@ -1632,6 +1739,13 @@ void AppController::toggleWindow() {
         return;
     if (m_window->isVisible()) {
         m_window->hide();
+        if (m_tray != nullptr) {
+            m_tray->showMessage(
+                QStringLiteral("桌宠已隐藏"),
+                QStringLiteral("点击托盘图标或 Dock 图标即可恢复。"),
+                QSystemTrayIcon::Information, 4000);
+        }
+        qInfo() << "主窗隐藏（托盘/右键）";
     } else {
         m_window->show();
         m_window->raise();
@@ -1697,6 +1811,8 @@ void AppController::openSettings() {
     connect(m_settings, &SettingsDialog::dshBridgeToggleRequested, this,
             &AppController::onDshBridgeToggle);
     // 重置/导入已由设置窗直接写盘（M4-T36）：重新加载并全链应用，避免控件旧值回写。
+    connect(m_settings, &SettingsDialog::externalConfigReset, this,
+            [this]() { m_resetPlacementPending = true; });
     connect(m_settings, &SettingsDialog::externalConfigWritten, this, [this]() {
         if (!m_config.load())
             qWarning().noquote() << "重置/导入后重新加载配置失败：" << m_config.lastError();
@@ -1807,10 +1923,47 @@ void AppController::syncUpdatePageFromPendingRelease() {
 }
 
 void AppController::refreshChatConnection() {
+    const Config &cfg = m_config.config();
+    const bool enabled = cfg.dshEnabled && cfg.chatEnabled;
+    const QString tokenHash = QCryptographicHash::hash(cfg.dshToken.toUtf8(),
+                                                       QCryptographicHash::Sha1)
+                                  .toHex()
+                                  .left(16);
+    const QString key = QStringLiteral("%1|%2|%3|%4")
+                            .arg(enabled ? 1 : 0)
+                            .arg(cfg.dshBaseUrl, cfg.dshEntry, tokenHash);
+    const QString previousKey = m_chatConnectionKey;
+    m_chatConnectionKey = key;
     if (m_chat == nullptr)
         return;
-    const Config &cfg = m_config.config();
-    m_chat->setConnectionState(cfg.dshEnabled && cfg.chatEnabled, cfg.dshBaseUrl, cfg.dshEntry);
+    m_chat->setConnectionState(enabled, cfg.dshBaseUrl, cfg.dshEntry);
+    if (previousKey.isEmpty() || previousKey == key)
+        return;
+    // 旧版 refresh_settings：连接/入口变更时作废旧会话视图并重新对齐（不能继续显示旧地址的对话）。
+    if (m_dsh != nullptr && m_dsh->isStreaming() && !m_replyFromQuickChat &&
+        !m_replyFromVision && !m_screenAskReply) {
+        m_dsh->cancelStream();
+    }
+    if (!enabled) {
+        m_chat->clearSessionContext();
+        m_chat->clearTranscript();
+        m_chat->setProjectedSessions({}, QStringLiteral("DSH 未启用或 AI 对话已关闭"));
+        return;
+    }
+    if (m_dsh == nullptr || m_dsh->isBusy())
+        return;
+    m_dsh->setConnection(dshConnection());
+    m_chat->switchSession(cfg.dshEntry);
+    m_pendingHistoryEntry = cfg.dshEntry;
+    m_pendingHistoryKey =
+        (m_chat->activeEntry() == cfg.dshEntry) ? m_chat->activeSession() : QString();
+    m_resyncChatEntry = cfg.dshEntry;
+    m_resyncChatAfterResolve = true;
+    if (!m_dsh->refreshSession(cfg.dshEntry) && m_resyncChatAfterResolve) {
+        m_resyncChatAfterResolve = false;
+        m_dsh->fetchHistory(cfg.dshEntry);
+        m_dsh->fetchPetOverview();
+    }
 }
 
 // ── 对话窗的生老病死（M4-T89：旧版 pet/chat/lifecycle 关闭即销毁 + app.open_chat 按需重建）──
@@ -1898,9 +2051,42 @@ void AppController::wireChatWindow(ChatWindow *window) {
             window->setPetGlobalPos(m_window->contentRect().topLeft());
     });
     connect(window, &ChatWindow::micToggleRequested, this, &AppController::onChatMicToggle);
-    connect(window, &ChatWindow::retryRequested, this, [this]() {
-        if (!m_lastChatText.isEmpty() || !m_lastChatImages.isEmpty())
-            onChatSend(m_lastChatText, m_lastChatImages, false, m_lastChatRequestText);
+    connect(window, &ChatWindow::recordingCancelRequested, this, &AppController::cancelRecording);
+    connect(window, &ChatWindow::chatActivated, this, [this, window]() {
+        if (m_chat != window || m_chatSlotCheckPending || m_dsh == nullptr)
+            return;
+        const Config &cfg = m_config.config();
+        if (!cfg.dshEnabled || !cfg.chatEnabled || m_dsh->isBusy() || window->isBusy())
+            return;
+        const QString entry =
+            window->activeEntry().isEmpty() ? cfg.dshEntry : window->activeEntry();
+        m_dsh->setConnection(dshConnection());
+        m_dsh->refreshSession(entry);
+    });
+    connect(window, &ChatWindow::windowClosed, this, [this, window]() {
+        if (m_chat != window)
+            return;
+        if (m_recording)
+            cancelRecording();
+        if (m_chatSlotCheckPending) {
+            m_chatSlotCheckPending = false;
+            m_pendingChatText.clear();
+            m_pendingChatRequestText.clear();
+            m_pendingChatEntry.clear();
+            m_pendingChatImages.clear();
+            m_pendingChatFromRetry = false;
+        }
+        stopBubbleSpeak();
+        if (window->isBusy() && m_dsh != nullptr && !m_replyFromQuickChat &&
+            !m_replyFromVision && !m_screenAskReply) {
+            m_dsh->cancelStream();
+        }
+    });
+    connect(window, &ChatWindow::retryRequested, this, [this, window]() {
+        if (!m_lastChatText.isEmpty() || !m_lastChatImages.isEmpty()) {
+            window->clearLastError();
+            onChatSend(m_lastChatText, m_lastChatImages, false, m_lastChatRequestText, true);
+        }
     });
     connect(window, &ChatWindow::sendRequested, this,
             [this](const QString &text, const QList<dsh::ImageAttachment> &images,
@@ -1993,7 +2179,8 @@ void AppController::wireChatWindow(ChatWindow *window) {
                 // M4-T39：解析结果对齐侧栏投影行（同入口多档时选中当前绑定档那条）；
                 // 占位行（尚未进投影）保持 entry 键，历史归属按入口比对。
                 if (window->activeEntry() == entry && !sessionId.isEmpty()) {
-                    window->selectProjectedSession(entry, sessionId);
+                    if (!window->selectProjectedSession(entry, sessionId))
+                        window->forceSelectSession(entry, sessionId);
                     if (m_pendingHistoryEntry == entry)
                         m_pendingHistoryKey = window->activeSession();
                 }
@@ -2046,6 +2233,12 @@ void AppController::openQuickChat() {
         m_quickChat->setCaptureCompat(m_window->streamCaptureMode(), m_window);
     } else {
         m_quickChat->applyTheme(currentTheme());
+        // 旧版 reopen 时 quick_chat.refresh_session()：重新对齐当前绑定档会话。
+        const Config &cfg = m_config.config();
+        if (m_dsh != nullptr && cfg.dshEnabled && cfg.chatEnabled && !m_dsh->isBusy()) {
+            m_dsh->setConnection(dshConnection());
+            m_dsh->refreshSession(cfg.dshEntry);
+        }
     }
     applyChatAppearance();
     // 快捷气泡占据桌宠头顶上方位置：点掉原气泡（旧版点气泡后不再压着输入框）。
@@ -2163,7 +2356,7 @@ void AppController::setupChatPetLink() {
         // 判据问在用的朗读器，不只看配置键：朗读器不在 / 拆不出句子的回复，
         // 不去等一个不会来的「念完了」。
         return m_replyReader != nullptr && m_voice != nullptr
-               && (m_replyFromVoice || m_replyReader->enabled())
+               && m_replyReader->enabled()
                && !speech::splitSentences(reply).isEmpty();
     });
     m_chatLink.setSpeechPendingHandler([this]() {
@@ -2173,18 +2366,16 @@ void AppController::setupChatPetLink() {
 }
 
 void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
-                               bool fromQuickChat, const QString &requestText) {
+                               bool fromQuickChat, const QString &requestText, bool fromRetry) {
     if (m_dsh == nullptr)
         return;
-    // 主聊天窗的回合要有窗（信号只来自窗，这里实际只是兜底）；快捷对话那条不碰窗，
-    // 主窗没建 / 已关掉销毁照发不误（M4-T77 彻底隔离）。
     if (!fromQuickChat && ensureChatWindow() == nullptr)
         return;
     const QString content = text.trimmed();
     const QString wireText = requestText.trimmed().isEmpty() ? content : requestText.trimmed();
     if (content.isEmpty() && images.isEmpty())
         return;
-    if (!fromQuickChat) {
+    if (!fromQuickChat && !fromRetry) {
         m_lastChatText = content;
         m_lastChatImages = images;
         m_lastChatRequestText = wireText;
@@ -2206,23 +2397,72 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
         }
         return;
     }
+    if (fromQuickChat) {
+        sendChatMessageNow(text, images, true, requestText, false);
+        return;
+    }
+    if (m_chatSlotCheckPending) {
+        if (m_chat != nullptr)
+            m_chat->showStatus(QStringLiteral("正在确认当前会话…"));
+        return;
+    }
+    // 发送前强制对一次当前绑定档（旧版 _check_slot_change）：确认后消息进新档的会话。
+    const QString entry =
+        m_chat->activeEntry().isEmpty() ? cfg.dshEntry : m_chat->activeEntry();
+    m_chatSlotCheckPending = true;
+    m_pendingChatText = text;
+    m_pendingChatImages = images;
+    m_pendingChatRequestText = requestText;
+    m_pendingChatEntry = entry;
+    m_pendingChatFromRetry = fromRetry;
+    m_dsh->setConnection(dshConnection());
+    if (!m_dsh->refreshSession(entry) && m_chatSlotCheckPending) {
+        m_chatSlotCheckPending = false;
+        m_pendingChatText.clear();
+        m_pendingChatImages.clear();
+        m_pendingChatRequestText.clear();
+        m_pendingChatEntry.clear();
+        m_pendingChatFromRetry = false;
+        sendChatMessageNow(text, images, false, requestText, fromRetry);
+        return;
+    }
+    if (m_chat != nullptr)
+        m_chat->showStatus(QStringLiteral("正在确认当前会话…"));
+}
+
+void AppController::sendChatMessageNow(const QString &text,
+                                       const QList<dsh::ImageAttachment> &images,
+                                       bool fromQuickChat, const QString &requestText,
+                                       bool fromRetry) {
+    if (m_dsh == nullptr)
+        return;
+    const QString content = text.trimmed();
+    const QString wireText = requestText.trimmed().isEmpty() ? content : requestText.trimmed();
+    if (content.isEmpty() && images.isEmpty())
+        return;
     m_replyFromQuickChat = fromQuickChat;
-    // M4-T77：快捷对话与主聊天窗彻底隔离——不碰 m_chat 视图/输入锁/会话选中态，
-    // 也不钉侧栏会话（由 DshClient 按配置入口自行解析当前绑定档，对齐旧版独立 ChatService）。
+    const Config &cfg = m_config.config();
     QString entry = cfg.dshEntry;
     QString sessionId;
     if (fromQuickChat) {
         m_quickChat->beginReply(content.isEmpty() ? QStringLiteral("请看看这张图片。") : content);
     } else {
-        m_chat->clearInput();
+        if (m_chat == nullptr) {
+            m_replyFromQuickChat = false;
+            return;
+        }
+        if (fromRetry)
+            m_chat->clearLastError();
+        else
+            m_chat->clearInput();
         m_chat->setBusy(true);
         // M4-T39（旧版 D103 修正）：在哪条会话里打字，消息就进哪条（不再强制回 dshEntry）。
         entry = m_chat->activeEntry().isEmpty() ? cfg.dshEntry : m_chat->activeEntry();
         sessionId = m_chat->activeSessionId();
         if (!sessionId.isEmpty())
             m_dsh->pinSession(entry, sessionId);  // 已由 sessionSelected 钉过；兜底
-        // display 已由 ChatWindow 拼好「附件：…」（图片+文本名）；wireText 带文本代码块。
-        m_chat->appendUserMessage(content, imagesFromAttachments(images));
+        if (!fromRetry)  // 旧版 retry_last 不重复追加用户气泡
+            m_chat->appendUserMessage(content, imagesFromAttachments(images));
         m_chat->beginAssistantReply();
         m_chatLink.replyStarted();  // 头顶「正在想怎么回答…」（M4-T81）
     }
@@ -2235,7 +2475,7 @@ void AppController::onChatSend(const QString &text, const QList<dsh::ImageAttach
         if (fromQuickChat) {
             m_replyFromQuickChat = false;
             m_quickChat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
-        } else {
+        } else if (m_chat != nullptr) {
             m_chat->showError(QStringLiteral("发送失败：DSH 客户端正忙"));
             setChatBusy(false);
             m_chatLink.replyFailed(QStringLiteral("发送失败：DSH 客户端正忙"),
@@ -2711,7 +2951,9 @@ bool AppController::applySettingsFromDialog(const Config &cfg) {
 
 bool AppController::applySettingsInternal(const Config &cfg, bool fromDialog) {
     Config next = cfg;
-    if (m_window != nullptr) {
+    const bool resetPlacement = m_resetPlacementPending;
+    m_resetPlacementPending = false;
+    if (m_window != nullptr && !resetPlacement) {
         // 位置与朝向由主窗实时持有，不让设置页打开期间的旧快照覆盖。
         next.windowPos = m_window->framePos();
         if (m_awaitingScreenName.isEmpty()) {
@@ -2772,6 +3014,8 @@ bool AppController::applySettingsInternal(const Config &cfg, bool fromDialog) {
     startSelfTalkPrecache(QStringLiteral("设置保存后"));
     if (m_window != nullptr)
         m_window->applyConfig(m_config.config());
+    if (m_window != nullptr && resetPlacement)
+        m_window->resetToDefaultCorner();
     if (m_window != nullptr)
         m_window->setMouseThrough(next.mouseThrough);
     if (m_fileInterpretHeartbeat != nullptr && m_fileInterpretActive)
@@ -2832,7 +3076,8 @@ void AppController::onProactiveItems(const QList<ProactiveItem> &items) {
         if (m_window != nullptr)
             m_window->showBubbleNotice(item.text, false, 8000);
         if (m_replyReader != nullptr)
-            m_replyReader->feed(item.text, QString(), item.entry);
+            m_replyReader->feed(item.text, QString(), item.entry,
+                                QStringLiteral("proactive:") + item.entry);
         qInfo().noquote() << QStringLiteral("主动唤醒消息（入口 %1）：%2").arg(item.entry, item.text);
     }
 }
@@ -2871,8 +3116,10 @@ void AppController::applyChatAppearance() {
         m_chat->setUiStyle(cfg.chatUiStyle);
         m_chat->setBackground(background, cfg.chatCardOpacity);
     }
-    if (m_quickChat != nullptr)
+    if (m_quickChat != nullptr) {
+        m_quickChat->setBubbleStyle(cfg.selfTalkBubbleStyle);
         m_quickChat->setBackground(background, cfg.chatCardOpacity);
+    }
 }
 
 void AppController::applyFullscreenConfig() {
@@ -3015,6 +3262,7 @@ void AppController::onWeatherCityCommand(const QString &command, const QString &
         }
         cfg.weatherCityList = remaining;
         cfg.weatherCity = newCurrent;
+        cfg.weatherCityCodes = weather::retainCodesForCities(cfg.weatherCityCodes, remaining);
         m_config.config() = cfg;
         if (!m_config.save())
             qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
@@ -3059,8 +3307,7 @@ void AppController::onWeatherCityCommand(const QString &command, const QString &
             return;
         }
         cfg.weatherCityList = newList;
-        if (cfg.weatherCity.isEmpty())
-            cfg.weatherCity = label;
+        cfg.weatherCity = label;  // 旧版 apply_added_city：新增城市总是设为当前
         if (!entry.code.isEmpty()) {
             cfg.weatherCityCodes.insert(label, entry.code);
             cfg.weatherCityCodes.insert(weather::baseCityName(label), entry.code);
@@ -3069,7 +3316,7 @@ void AppController::onWeatherCityCommand(const QString &command, const QString &
         if (!m_config.save())
             qWarning().noquote() << "配置落盘失败：" << m_config.lastError();
         applySettings(cfg);
-        showBubbleFor(QStringLiteral("已添加天气城市「%1」，点「查看天气」试试").arg(label), 5000);
+        showWeatherNow();  // 旧版 add_city_flow：添加后立即展示天气
         return;
     }
 }
@@ -3286,12 +3533,13 @@ void AppController::startRecording() {
     m_pendingVoiceWav.clear();
     m_pendingCapture = false;
     m_voiceState.reset(QStringLiteral("recording"));
-    // 录音期间暂停朗读，避免扬声器漏音进麦克风。
+    m_pendingVoiceDictation = false;
+    // 录音期间暂停朗读并全局压制新播报，避免扬声器漏音进麦克风（旧版 pause_for_recording）。
     m_chatLink.speechStopped();
     if (m_replyReader != nullptr)
         m_replyReader->stop();
     if (m_voice != nullptr)
-        m_voice->stop();
+        m_voice->setSuppressed(true);
     if (m_chat != nullptr)
         m_chat->setReadingState(false);
     showBubble(m_chatMicDictation
@@ -3309,6 +3557,9 @@ void AppController::cancelRecording() {
         m_audioIn->cancel();
     m_recording = false;
     m_chatMicDictation = false;
+    m_pendingVoiceDictation = false;
+    if (m_voice != nullptr)
+        m_voice->setSuppressed(false);
     if (m_chat != nullptr)
         m_chat->setRecording(false);
     m_voiceState.reset(QStringLiteral("idle"));
@@ -3323,6 +3574,9 @@ void AppController::onRecordLimit() {
     m_audioIn->cancel();
     m_recording = false;
     m_chatMicDictation = false;
+    m_pendingVoiceDictation = false;
+    if (m_voice != nullptr)
+        m_voice->setSuppressed(false);
     if (m_chat != nullptr)
         m_chat->setRecording(false);
     m_voiceState.reset(QStringLiteral("idle"));
@@ -3336,20 +3590,29 @@ void AppController::onVoiceSend(bool capture) {
     if (m_recording) {
         if (m_recordTimer != nullptr)
             m_recordTimer->stop();
+        const bool dictation = m_chatMicDictation;
         QString error;
         const QByteArray wav = m_audioIn != nullptr ? m_audioIn->stop(&error) : QByteArray();
         m_recording = false;
         m_chatMicDictation = false;
+        if (m_voice != nullptr)
+            m_voice->setSuppressed(false);
         if (m_chat != nullptr)
             m_chat->setRecording(false, true);
         releaseBubbleHold();
         if (!error.isEmpty() || wav.isEmpty()) {
+            m_pendingVoiceDictation = false;
+            if (m_chat != nullptr)
+                m_chat->setRecording(false);
             m_voiceState.reset(QStringLiteral("idle"));
             showBubble(QStringLiteral("录音失败：%1")
                            .arg(error.isEmpty() ? QStringLiteral("没有录到内容") : error));
             return;
         }
         if (!voiceinput::wavHasSpeech(wav)) {
+            m_pendingVoiceDictation = false;
+            if (m_chat != nullptr)
+                m_chat->setRecording(false);
             m_voiceState.reset(QStringLiteral("idle"));
             if (capture)
                 dispatchScreenshotOnly();
@@ -3359,6 +3622,7 @@ void AppController::onVoiceSend(bool capture) {
         }
         m_pendingVoiceWav = wav;
         m_pendingCapture = capture;
+        m_pendingVoiceDictation = dictation;
         m_voiceState.forceSending();
         startVoiceTranscribe();
         return;
@@ -3382,18 +3646,26 @@ void AppController::onVoiceSend(bool capture) {
 
 void AppController::startVoiceTranscribe() {
     const Config &cfg = m_config.config();
+    const auto resetChatRecording = [this]() {
+        m_pendingVoiceDictation = false;
+        if (m_chat != nullptr)
+            m_chat->setRecording(false);
+    };
     if (m_dsh == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
+        resetChatRecording();
         m_voiceState.failSend();
         showBubble(dshNotEnabledMessage());
         return;
     }
     if (m_dsh->isBusy() || m_pendingVoiceWav.isEmpty()) {
+        resetChatRecording();
         m_voiceState.failSend();
         showBubble(QStringLiteral("DSH 正忙，语音未发送（已保留录音，可再按发送键重试）"));
         return;
     }
     m_dsh->setConnection(dshConnection());
     if (!m_dsh->transcribe(m_pendingVoiceWav, cfg.dshEntry)) {
+        resetChatRecording();
         m_voiceState.failSend();
         showBubble(QStringLiteral("语音识别请求未发出（DSH 正忙或未连接）"));
         return;
@@ -3404,16 +3676,20 @@ void AppController::startVoiceTranscribe() {
 
 void AppController::onTranscribed(const QString &text) {
     releaseBubbleHold();
-    if (m_chatMicDictation) {
-        m_chatMicDictation = false;
+    const bool dictation = m_pendingVoiceDictation || m_chatMicDictation;
+    m_pendingVoiceDictation = false;
+    m_chatMicDictation = false;
+    if (dictation) {
         m_voiceState.reset(QStringLiteral("idle"));
         if (m_chat != nullptr) {
             m_chat->setRecording(false);
-            m_chat->restoreInput(text.trimmed());
+            m_chat->insertTranscript(text);
         }
         qInfo() << "对话窗语音转写：已填入输入框（不自动发送）";
         return;
     }
+    if (m_chat != nullptr)
+        m_chat->setRecording(false);
     QList<dsh::ImageAttachment> images;
     if (m_pendingCapture) {
         QString error;
@@ -3434,6 +3710,7 @@ void AppController::onTranscribed(const QString &text) {
 void AppController::onTranscriptionFailed(const QString &message) {
     releaseBubbleHold();
     m_chatMicDictation = false;
+    m_pendingVoiceDictation = false;
     if (m_chat != nullptr)
         m_chat->setRecording(false);
     m_voiceState.failSend();
@@ -3854,6 +4131,12 @@ void AppController::startScreenshotSelection() {
     // 不进账本，否则还原时会冒出一条早已过期的旧气泡。
     if (m_window != nullptr && m_window->bubble() != nullptr)
         m_window->bubble()->dismiss();
+    // 旧版 _WatcherGate：截图会话期间暂停主动识屏观察器，收口后按原状态恢复。
+    if (m_screenWatcher != nullptr && m_screenWatcher->isRunning() &&
+        !m_screenWatcherPausedForCapture) {
+        m_screenWatcherPausedForCapture = true;
+        m_screenWatcher->pause();
+    }
     m_captureHider = std::make_unique<WindowHider>(visibleTopLevelWindows());
     m_captureHider->hideAll();
     // 给合成器一帧时间收走刚藏掉的窗口再抓屏（旧版 settle_before_grab：等不到也不算失败，照常抓）。
@@ -3902,6 +4185,14 @@ void AppController::restoreCaptureWindows() {
         return;
     m_captureHider->restoreAll();
     m_captureHider.reset();
+    if (m_screenWatcherPausedForCapture) {
+        m_screenWatcherPausedForCapture = false;
+        if (m_screenWatcher != nullptr &&
+            featureactivation::isActive(QStringLiteral("proactive"))) {
+            m_screenWatcher->resume(
+                proactive::effectiveProactiveConfig(m_config.config().proactiveScreenRaw()));
+        }
+    }
 }
 
 void AppController::onSelectionAction(SelectionOverlay::Action action,

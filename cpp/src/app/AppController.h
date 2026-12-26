@@ -130,7 +130,11 @@ private:
     /// 对话窗 ↔ 桌宠联动（M4-T81）：把气泡 / 点击锁 / 桌面通知 / 朗读器接到 `m_chatLink`。
     void setupChatPetLink();
     void onChatSend(const QString &text, const QList<dsh::ImageAttachment> &images,
-                    bool fromQuickChat = false, const QString &requestText = QString());
+                    bool fromQuickChat = false, const QString &requestText = QString(),
+                    bool fromRetry = false);
+    /// 换档确认完成 / 无需确认后真正写入对话窗并发给 DSH（fromRetry 不重复追加用户气泡）。
+    void sendChatMessageNow(const QString &text, const QList<dsh::ImageAttachment> &images,
+                            bool fromQuickChat, const QString &requestText, bool fromRetry);
     /// D97：停止气泡级朗读并复位按钮高亮。
     void stopBubbleSpeak();
     void onChatReadAloud();
@@ -309,12 +313,23 @@ private:
     QAction *m_deepseekWebAct = nullptr;  ///< 托盘「打开网页版 DeepSeek」（no-chat 兜底）
     bool m_petSpawned = true;           ///< 单宠活跃态（M4-T72）
     SettingsDialog *m_settings = nullptr;
+    bool m_resetPlacementPending = false;  ///< 重置设置后本次应用不要回写当前窗口位置/朝向
     QPointer<NetworkInfoDialog> m_networkInfoDialog;  ///< 网络信息弹窗（M4-T37，非模态单例）
     QPointer<ScreenAskDialog> m_screenAsk;  ///< 截图问答浮窗（M4-T54，复用窗）
     QString m_lastChatText;  ///< 对话窗最近一次发送（「重试」按钮用）
     QList<dsh::ImageAttachment> m_lastChatImages;
     QString m_lastChatRequestText;  ///< 最近一次发送的 DSH 请求正文（含文本附件代码块）
     bool m_chatMicDictation = false;  ///< 当前录音来自对话窗麦克风（转写只填输入框）
+    bool m_pendingVoiceDictation = false;  ///< 异步转写期间保持「来自对话窗麦克风」归属
+    bool m_chatSlotCheckPending = false;   ///< 发送前换档探测中（旧版 _slot_check_send_pending）
+    QString m_pendingChatText;
+    QString m_pendingChatRequestText;
+    QString m_pendingChatEntry;
+    QList<dsh::ImageAttachment> m_pendingChatImages;
+    bool m_pendingChatFromRetry = false;
+    QString m_chatConnectionKey;  ///< 上次对话窗看到的 DSH 连接签名（变更时重新同步视图）
+    QString m_resyncChatEntry;
+    bool m_resyncChatAfterResolve = false;
     bool m_screenAskReply = false;  ///< 当前 DSH 流属于截图问答窗
     int m_screenAskGeneration = 0;  ///< 问答窗会话代号（换图/旧回复丢弃）
     DshClient *m_dsh = nullptr;
@@ -401,6 +416,7 @@ private:
     QString m_visionProcess;        ///< 主动识屏：前台进程名（成功后写陪伴记忆）
     QString m_visionActivity;       ///< 主动识屏：活动分类（成功后写陪伴记忆）
     ProactiveWatcher *m_screenWatcher = nullptr;
+    bool m_screenWatcherPausedForCapture = false;  ///< 截图框选期间暂停过主动识屏
     qint64 m_lastLookAtMs = 0;
     // 趣图彩蛋（M4-T10-3）：趣图窗管理器（由本对象持有、deleteLater 生命周期）。
     FunImageWindows *m_funWindows = nullptr;

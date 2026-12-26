@@ -78,6 +78,9 @@ QMap<QString, QString> normalizeCityCodes(const QMap<QString, QString> &raw);
 QString cityCodeFor(const QMap<QString, QString> &codes, const QString &city);
 /// 两个写法是否指同一座城（后缀变体算进来：「鹿城」≡「鹿城区」）。
 bool sameCity(const QString &left, const QString &right);
+/// 地区码表随城市列表收敛：不在列表里的城市（含基础名变体）一并清掉。
+QMap<QString, QString> retainCodesForCities(const QMap<QString, QString> &codes,
+                                            const QStringList &cities);
 /// 城市列表清洗：归一化、去空、去重（sameCity）、上限 12；保留原名不剥后缀。
 QStringList normalizeCityList(const QVariant &raw);
 /// 往列表加城市，返回 `(新列表, 错误文案)`；错误时列表原样返回。

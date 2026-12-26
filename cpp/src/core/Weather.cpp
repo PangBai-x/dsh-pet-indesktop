@@ -159,6 +159,22 @@ bool sameCity(const QString &left, const QString &right) {
     return false;
 }
 
+QMap<QString, QString> retainCodesForCities(const QMap<QString, QString> &codes,
+                                            const QStringList &cities) {
+    const QMap<QString, QString> normalized = normalizeCityCodes(codes);
+    const QStringList listed = normalizeCityList(cities);
+    QMap<QString, QString> kept;
+    for (auto it = normalized.constBegin(); it != normalized.constEnd(); ++it) {
+        for (const QString &city : listed) {
+            if (sameCity(it.key(), city)) {
+                kept.insert(it.key(), it.value());
+                break;
+            }
+        }
+    }
+    return kept;
+}
+
 QStringList normalizeCityList(const QVariant &raw) {
     QStringList cities;
     const QStringList items = raw.toStringList();

@@ -74,6 +74,10 @@ public:
 
     /// 已解析的入口会话 id；未解析为空串（只读缓存，不联网）。
     QString cachedSession(const QString &entry = QString()) const;
+    /// 强制重新解析入口当前绑定档的会话 id（旧版 `_check_slot_change` 口径：
+    /// 窗口重新激活 / 发送前对一次当前档）。空入口 = 配置入口；未启用 / 正忙返回 false。
+    /// 成功 → sessionResolved（id 可能已变，调用方据此切会话）；失败 → sessionRefreshFailed。
+    bool refreshSession(const QString &entry = QString());
     /// 把入口钉到指定会话（M4-T39 / D103：侧栏点开哪条会话，历史与发送就进哪条；
     /// 空 sessionId 忽略；不联网、不发信号；清掉该入口旧会话的角色卡缓存）。
     void pinSession(const QString &entry, const QString &sessionId,
@@ -124,6 +128,8 @@ signals:
     void healthChecked(bool ok, const QString &detail);
     void sessionResolved(const QString &entry, const QString &sessionId, const QString &title,
                          const QString &slotName, const QString &cardName);
+    /// refreshSession() 的强制解析失败（调用方按旧版口径可回退缓存会话继续发送）。
+    void sessionRefreshFailed(const QString &entry, const QString &message);
     void streamStarted(const QString &entry, const QString &sessionId);
     void tokenReceived(const QString &text);
     void activityReceived(const QString &label);
@@ -241,6 +247,8 @@ private:
     bool m_cancelRequested = false;
     bool m_doneSeen = false;
     bool m_streamJson = false;
+    bool m_pendingBlockBreak = false;  ///< 工具活动打断正文后，下段正文前补换行（旧版 service.py）
+    bool m_streamHasText = false;
     QByteArray m_streamRaw;
 
     QPointer<QNetworkReply> m_historyReply;

@@ -24,6 +24,8 @@ VoiceChannel::VoiceChannel(const QString &cacheDir, VoicePlayer *player, QObject
     connect(m_tts, &DshTts::finished, this, &VoiceChannel::onTtsFinished);
     if (m_player != nullptr)
         connect(m_player, &VoicePlayer::finished, this, &VoiceChannel::onPlayerFinished);
+    m_precacheTts = new DshTts(this);
+    connect(m_precacheTts, &DshTts::finished, this, &VoiceChannel::onPrecacheFinished);
 }
 
 VoiceChannel::~VoiceChannel() {
@@ -34,7 +36,68 @@ VoiceChannel::~VoiceChannel() {
 void VoiceChannel::setConnection(const DshConnection &conn) {
     if (m_state == State::Synthesizing)
         stop();
+    const DshConnection old = m_tts->connection();
+    if (old.baseUrl != conn.baseUrl || old.token != conn.token ||
+        old.enabled != conn.enabled) {
+        m_precacheTts->cancel();
+        m_precacheQueue.clear();
+        m_precacheRunning = false;
+    }
     m_tts->setConnection(conn);
+    m_precacheTts->setConnection(conn);
+}
+
+void VoiceChannel::setSuppressed(bool suppressed) {
+    if (m_suppressed == suppressed)
+        return;
+    m_suppressed = suppressed;
+    if (suppressed) {
+        stop();
+        m_precacheTts->cancel();
+        m_precacheQueue.clear();
+        m_precacheRunning = false;
+    }
+}
+
+bool VoiceChannel::precache(const QString &text, const QString &sessionId,
+                            const QString &entry) {
+    if (m_suppressed || !m_precacheTts->enabled())
+        return false;
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+    const QString normalizedEntry = dsh::normalizeEntry(
+        entry.trimmed().isEmpty() ? m_tts->connection().entry : entry);
+    m_precacheQueue.append(PrecacheItem{trimmed, TtsScope{sessionId.trimmed(), normalizedEntry}});
+    if (m_precacheRunning)
+        return true;
+    const PrecacheItem item = m_precacheQueue.takeFirst();
+    m_precacheText = item.text;
+    if (!m_precacheTts->synthesize(item.text, item.scope, m_cacheDir)) {
+        emit precacheFinished(false, item.text);
+        return false;
+    }
+    m_precacheRunning = true;
+    return true;
+}
+
+void VoiceChannel::onPrecacheFinished(const TtsOutcome &outcome) {
+    m_precacheRunning = false;
+    const QString text = m_precacheText;
+    m_precacheText.clear();
+    const bool ok = outcome.kind == TtsOutcome::Kind::Audio;
+    if (ok)
+        qInfo().noquote() << QStringLiteral("语音预合成完成：%1").arg(text.left(40));
+    emit precacheFinished(ok, text);
+    if (!m_suppressed && !m_precacheQueue.isEmpty()) {
+        const PrecacheItem item = m_precacheQueue.takeFirst();
+        m_precacheText = item.text;
+        if (m_precacheTts->synthesize(item.text, item.scope, m_cacheDir)) {
+            m_precacheRunning = true;
+        } else {
+            emit precacheFinished(false, item.text);
+        }
+    }
 }
 
 void VoiceChannel::setFallbackSynth(FallbackFn fn) {
@@ -52,6 +115,8 @@ bool VoiceChannel::speak(const QString &text, const QString &sessionId, const QS
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty())
         return false;
+    if (m_suppressed)
+        return true;  // 录音压制：接单但不合成/不播放（旧版 pause_for_recording 静默）
 
     m_onceVolume = (volumePercent >= 0 && volumePercent <= 100) ? volumePercent : -1;
     m_text = trimmed;

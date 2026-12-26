@@ -224,22 +224,11 @@ QStringList knownKeys() {
     };
 }
 
-Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignoredKeys) {
-    const QStringList keys = knownKeys();
-    int imported = 0;
-    for (const QString &key : keys) {
-        if (legacyRoot.contains(key))
-            ++imported;
-    }
-    if (ignoredKeys != nullptr)
-        *ignoredKeys = legacyRoot.size() - imported;
-    if (importedKeys != nullptr)
-        *importedKeys = imported;
+QJsonObject prepareImportRoot(const QJsonObject &raw) {
+    QJsonObject root = raw;
     // 旧版 menu_easter_egg 是嵌套 dict（enabled/title/hint/avatar/image_dir）：
     // 展平成 C++ 平铺键（缺省不覆盖显式值）。
-    QJsonObject root = legacyRoot;
-    const QJsonObject egg =
-        legacyRoot.value(QStringLiteral("menu_easter_egg")).toObject();
+    const QJsonObject egg = raw.value(QStringLiteral("menu_easter_egg")).toObject();
     if (!egg.isEmpty()) {
         if (!root.contains(QStringLiteral("menu_easter_egg_enabled")))
             root.insert(QStringLiteral("menu_easter_egg_enabled"),
@@ -249,7 +238,6 @@ Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignor
         if (!imageDir.isEmpty() &&
             !root.contains(QStringLiteral("menu_easter_egg_image_dir")))
             root.insert(QStringLiteral("menu_easter_egg_image_dir"), imageDir);
-        // 4.4.124（M4-T29）：彩蛋入口标题 / 提示 / 头像同样从旧嵌套 dict 展平。
         const QString title = egg.value(QStringLiteral("title")).toString().trimmed();
         if (!title.isEmpty() && !root.contains(QStringLiteral("menu_easter_egg_title")))
             root.insert(QStringLiteral("menu_easter_egg_title"), title);
@@ -259,13 +247,13 @@ Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignor
         const QString avatar = egg.value(QStringLiteral("avatar")).toString().trimmed();
         if (!avatar.isEmpty() && !root.contains(QStringLiteral("menu_easter_egg_avatar")))
             root.insert(QStringLiteral("menu_easter_egg_avatar"), avatar);
+        root.remove(QStringLiteral("menu_easter_egg"));
     }
     // 旧版 proactive_screen 是嵌套 dict（DEFAULT_PROACTIVE_CONFIG 键集）：逐键
     // 展平成 C++ 平铺前缀键（缺省不覆盖显式值；与平铺键同名的旧键优先）。
     const QJsonObject proactive =
-        legacyRoot.value(QStringLiteral("proactive_screen")).toObject();
+        raw.value(QStringLiteral("proactive_screen")).toObject();
     if (!proactive.isEmpty()) {
-        // dict 键名 → 平铺后缀（同名映射，无改名）
         static const QStringList flatSuffixes = {
             QStringLiteral("enabled"),          QStringLiteral("dry_run"),
             QStringLiteral("preset"),           QStringLiteral("allow_when_mouse_through"),
@@ -275,13 +263,96 @@ Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignor
             QStringLiteral("min_request_interval_seconds"),
             QStringLiteral("change_threshold"), QStringLiteral("pre_cue")};
         for (const QString &suffix : flatSuffixes) {
-            const QString flat =
-                QStringLiteral("proactive_screen_") + suffix;
+            const QString flat = QStringLiteral("proactive_screen_") + suffix;
             if (!proactive.contains(suffix) || root.contains(flat))
                 continue;
             root.insert(flat, proactive.value(suffix));
         }
+        root.remove(QStringLiteral("proactive_screen"));
     }
+    // 旧版 click_sound_volume 是 0.0–1.0（默认 0.70），C++ 是 0–100。旧文件带
+    // version 键；C++ 导出没有 version，因此 0/1 不会在 C++ 导出导入时被误放大。
+    if (raw.contains(QStringLiteral("version"))) {
+        const QJsonValue volume = raw.value(QStringLiteral("click_sound_volume"));
+        if (volume.isDouble()) {
+            const double v = volume.toDouble();
+            if (v >= 0.0 && v <= 1.0) {
+                root.insert(QStringLiteral("click_sound_volume"),
+                            static_cast<int>(qRound(v * 100.0)));
+            }
+        }
+    }
+    return root;
+}
+
+QString slotProfilePathForConfig(const QString &configPath) {
+    if (configPath.trimmed().isEmpty())
+        return QString();
+    const QFileInfo info(configPath);
+    const QString slotPath =
+        QDir(info.absolutePath()).filePath(QStringLiteral("config-slot-0.json"));
+    return QFileInfo::exists(slotPath) ? slotPath : QString();
+}
+
+Config importConfig(const QJsonObject &legacyRoot, int *importedKeys, int *ignoredKeys) {
+    return importConfig(legacyRoot, QJsonObject(), importedKeys, ignoredKeys);
+}
+
+Config importConfig(const QJsonObject &legacyRoot, const QJsonObject &legacySlot0,
+                    int *importedKeys, int *ignoredKeys) {
+    const QStringList keys = knownKeys();
+    int imported = 0;
+    for (const QString &key : keys) {
+        if (legacyRoot.contains(key))
+            ++imported;
+    }
+    if (ignoredKeys != nullptr)
+        *ignoredKeys = legacyRoot.size() - imported;
+    // 旧版每宠档案（config-slot-0.json）只覆盖每宠键；旧版迁移后这些键不再留在
+    // 全局 config.json，因此没有 slot0 时仍按原逻辑保留 config.json 里的值。
+    QJsonObject root = prepareImportRoot(legacyRoot);
+    if (!legacySlot0.isEmpty()) {
+        const QJsonObject slot = prepareImportRoot(legacySlot0);
+        static const QStringList perPetKeys = {
+            QStringLiteral("character"),
+            QStringLiteral("scale"),
+            QStringLiteral("playback_speed"),
+            QStringLiteral("drag_physics"),
+            QStringLiteral("drop_gravity"),
+            QStringLiteral("throw_strength"),
+            QStringLiteral("ffmpeg_recycle_minutes"),
+            QStringLiteral("click_sound_enabled"),
+            QStringLiteral("click_sound_volume"),
+            QStringLiteral("click_sound_pack"),
+            QStringLiteral("collision_enabled"),
+            QStringLiteral("collision_sound_enabled"),
+            QStringLiteral("collision_sound_volume"),
+            QStringLiteral("self_talk_enabled"),
+            QStringLiteral("self_talk_texts"),
+            QStringLiteral("self_talk_duration_seconds"),
+            QStringLiteral("self_talk_image_dir"),
+            QStringLiteral("self_talk_image_scale"),
+            QStringLiteral("self_talk_image_chance"),
+            QStringLiteral("self_talk_min_interval"),
+            QStringLiteral("self_talk_max_interval"),
+            QStringLiteral("self_talk_speak_enabled"),
+            QStringLiteral("self_talk_bubble_style"),
+            QStringLiteral("bubble_text_scale"),
+            QStringLiteral("click_show_self_talk"),
+            QStringLiteral("facing"),
+            QStringLiteral("rx"),
+            QStringLiteral("ry"),
+            QStringLiteral("screen_name")};
+        for (const QString &key : perPetKeys) {
+            if (slot.contains(key)) {
+                root.insert(key, slot.value(key));
+                if (importedKeys != nullptr && !legacyRoot.contains(key))
+                    ++imported;
+            }
+        }
+    }
+    if (importedKeys != nullptr)
+        *importedKeys = imported;
     // 同一套容错解析：键名同形（M0 起约定），缺键保默认、脏值夹取、未知键忽略。
     Config out = Config::fromJson(root);
     // M4-T77：旧 Python 已把口令迁进钥匙串 dsh/token（JSON 里不再有 token 字段），

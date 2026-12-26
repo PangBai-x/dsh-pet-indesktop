@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -455,6 +456,12 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_showDockIcon->setChecked(current.showDockIcon);
         windowForm->addRow(m_showDockIcon);
 #endif
+        m_onTop = new QCheckBox(
+            QStringLiteral("窗口置顶（始终将桌宠保持在其他窗口上方）"), windowHost);
+        m_onTop->setObjectName(QStringLiteral("onTopCheck"));
+        m_onTop->setChecked(current.onTop);
+        windowForm->addRow(m_onTop);
+
         m_allowCrossScreen = new QCheckBox(
             QStringLiteral("允许桌宠跨屏（开启后可拖到其他显示器，关闭时留在当前屏）"),
             windowHost);
@@ -2628,6 +2635,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_searchEdit->setFocus();
         m_searchEdit->selectAll();
     });
+    m_searchEdit->installEventFilter(this);
     connect(m_searchEdit, &QLineEdit::returnPressed, this, [this]() { jumpToSearchMatch(1); });
 
     // 重置设置 / 配置导出 / 配置导入（M4-T36，对齐旧版 settings_reset_defaults.py）。
@@ -3089,14 +3097,8 @@ void SettingsDialog::onDialogueScopeChanged() {
 }
 
 void SettingsDialog::onExportPersonaTemplate() {
-    QString error;
-    const QJsonObject merged = mergedDialoguePhrases(&error);
-    if (!error.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("导出失败"), error);
-        return;
-    }
     const QJsonObject doc = personatemplate::buildTemplate(
-        merged, m_dialogueMode->currentData().toString(), m_dialogueAgentKeys);
+        QJsonObject(), m_dialogueMode->currentData().toString(), m_dialogueAgentKeys);
     QApplication::clipboard()->setText(
         QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Indented))
         + QStringLiteral("\n"));
@@ -3117,17 +3119,28 @@ void SettingsDialog::onImportPersonaTemplate() {
         return;
     }
     const QJsonObject merged = parsed.phrases;
+    const QJsonObject globalLayer =
+        merged.contains(QStringLiteral("global"))
+            ? merged.value(QStringLiteral("global")).toObject()
+            : merged;
     m_dialogueLayers.insert(
         QStringLiteral("global"),
-        QString::fromUtf8(QJsonDocument(merged).toJson(QJsonDocument::Indented)));
+        QString::fromUtf8(QJsonDocument(globalLayer).toJson(QJsonDocument::Indented)));
     const QJsonObject agents = merged.value(QStringLiteral("agents")).toObject();
     for (auto it = agents.constBegin(); it != agents.constEnd(); ++it) {
         m_dialogueLayers.insert(
             it.key(),
             QString::fromUtf8(QJsonDocument(it.value().toObject()).toJson(QJsonDocument::Indented)));
     }
+    if (m_dialogueMode != nullptr) {
+        const int modeIndex = m_dialogueMode->findData(QStringLiteral("custom"));
+        if (modeIndex >= 0)
+            m_dialogueMode->setCurrentIndex(modeIndex);
+    }
     if (m_dialoguePhrasesEdit != nullptr)
         m_dialoguePhrasesEdit->setPlainText(m_dialogueLayers.value(m_currentDialogueScope));
+    if (m_templateImportEdit != nullptr)
+        m_templateImportEdit->clear();
     QMessageBox::information(this, QStringLiteral("导入成功"),
                              QStringLiteral("已导入弹窗文案模板，保存设置后生效。"));
 }
@@ -3302,6 +3315,7 @@ void SettingsDialog::accept() {
     out.hideFromCapture = m_hideFromCapture->isChecked();
     out.streamCaptureMode = m_streamCaptureMode->isChecked();
 #endif
+    out.onTop = m_onTop != nullptr ? m_onTop->isChecked() : true;
     out.allowCrossScreen = m_allowCrossScreen->isChecked();
     out.systemNotificationsEnabled = m_systemNotifications->isChecked();
     out.networkInfoMenuEnabled = m_networkInfoMenu->isChecked();
@@ -3439,6 +3453,21 @@ void SettingsDialog::accept() {
             weatherCities.append(city);
     }
     out.weatherCityList = weather::normalizeCityList(weatherCities);
+    // 旧版 save_weather_settings：当前城市必须落在列表里（列表未满时补入）；
+    // 地区码表随列表收敛，删掉再重加同名城市不会带着旧码。
+    if (!out.weatherCity.isEmpty() && out.weatherCityList.size() < weather::kMaxCities) {
+        bool listed = false;
+        for (const QString &city : out.weatherCityList) {
+            if (weather::sameCity(city, out.weatherCity)) {
+                listed = true;
+                break;
+            }
+        }
+        if (!listed)
+            out.weatherCityList.append(out.weatherCity);
+    }
+    out.weatherCityCodes = weather::retainCodesForCities(out.weatherCityCodes,
+                                                          out.weatherCityList);
     // 主动识屏（M4-T12d）：白名单逐行 trim 去重；频控参数仅自定义预设时取编辑值，
     // 预设档交给 effectiveProactiveConfig 覆盖。
     out.proactiveScreenEnabled = m_proScreenEnabled->isChecked();
@@ -3725,6 +3754,7 @@ void SettingsDialog::installDefaultMarks()
     add(m_hideFromCapture, d.hideFromCapture);
     add(m_streamCaptureMode, d.streamCaptureMode);
     add(m_showDockIcon, d.showDockIcon);
+    add(m_onTop, d.onTop);
     add(m_allowCrossScreen, d.allowCrossScreen);
     add(m_systemNotifications, d.systemNotificationsEnabled);
     add(m_networkInfoMenu, d.networkInfoMenuEnabled);
@@ -4042,6 +4072,24 @@ void SettingsDialog::rebuildSearchIndex() {
     }
 }
 
+bool SettingsDialog::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_searchEdit && event->type() == QEvent::KeyPress) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->modifiers() == Qt::NoModifier || key->modifiers() == Qt::KeypadModifier) {
+            if (key->key() == Qt::Key_Down || key->key() == Qt::Key_Return
+                || key->key() == Qt::Key_Enter) {
+                jumpToSearchMatch(1);
+                return true;
+            }
+            if (key->key() == Qt::Key_Up) {
+                jumpToSearchMatch(-1);
+                return true;
+            }
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
 void SettingsDialog::onSearchChanged(const QString &query) {
     for (QPointer<QWidget> widget : m_searchWidgets.values()) {
         if (widget)
@@ -4095,7 +4143,7 @@ void SettingsDialog::onSearchChanged(const QString &query) {
         m_searchStatus->show();
         return;
     }
-    m_searchStatus->setText(QStringLiteral("找到 %1 项匹配设置（Enter 下一项）")
+    m_searchStatus->setText(QStringLiteral("找到 %1 项匹配设置（Enter / ↓ 下一项，↑ 上一项）")
                                 .arg(m_searchMatchKeys.size()));
     m_searchStatus->show();
     jumpToSearchMatch(1);
@@ -4129,7 +4177,7 @@ void SettingsDialog::jumpToSearchMatch(int delta) {
     if (auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(entry.page)))
         scroll->ensureWidgetVisible(widget);
     widget->setFocus(Qt::ShortcutFocusReason);
-    m_searchStatus->setText(QStringLiteral("找到 %1 项 · 第 %2/%3 项（Enter 下一项）")
+    m_searchStatus->setText(QStringLiteral("找到 %1 项 · 第 %2/%3 项（Enter / ↓ 下一项，↑ 上一项）")
                                 .arg(count).arg(m_searchIndex + 1).arg(count));
 }
 
@@ -4153,13 +4201,14 @@ void SettingsDialog::onResetDefaults() {
     box.exec();
     if (box.clickedButton() != confirm)
         return;
-    if (!settingsio::writeDefaults(m_configFilePath)) {
+    if (!settingsio::writeDefaults(m_configFilePath, m_base)) {
         QMessageBox::warning(this, QStringLiteral("重置设置失败"),
                              QStringLiteral("配置未能写入磁盘，设置未重置。\n\n") + m_configFilePath);
         return;
     }
     if (AutoStart::isEnabled())
         AutoStart::disable();
+    emit externalConfigReset();
     closeAfterExternalWrite();
 }
 
@@ -4231,6 +4280,15 @@ void SettingsDialog::onImportConfig() {
         QMessageBox::warning(this, QStringLiteral("导入配置失败"),
                              QStringLiteral("配置未能写入磁盘，导入未生效。\n\n") + m_configFilePath);
         return;
+    }
+    // 旧版导入后同步系统登录项（与重置同一口径：系统自启是 OS 侧状态）。
+    if (imported.autostartWanted != AutoStart::isEnabled()) {
+        const bool ok = imported.autostartWanted ? AutoStart::enable() : AutoStart::disable();
+        if (!ok) {
+            QMessageBox::warning(this, QStringLiteral("开机自启设置失败"),
+                                 QStringLiteral("配置已导入，但写入系统开机自启失败。\n"
+                                                "可在设置页「开机自动启动鲸鱼娘」重试。"));
+        }
     }
     closeAfterExternalWrite();
 }

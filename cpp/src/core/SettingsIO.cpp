@@ -1,5 +1,7 @@
 #include "core/SettingsIO.h"
 
+#include "core/LegacyConfigImport.h"
+
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -68,7 +70,9 @@ ReadResult readImportFile(const QString &path)
         result.status = ReadStatus::NotObject;
         return result;
     }
-    result.known = filterKnown(doc.object(), &result.ignoredKeys);
+    // 旧版嵌套 dict / 0–1 音量先按旧版口径归一（与首次启动导入共用同一实现）。
+    const QJsonObject normalized = pet::legacy::prepareImportRoot(doc.object());
+    result.known = filterKnown(normalized, &result.ignoredKeys);
     if (result.known.isEmpty()) {
         result.status = ReadStatus::NoKnownKeys;
         return result;
@@ -89,6 +93,20 @@ Config applyImported(const Config &current, const QJsonObject &known)
 bool writeDefaults(const QString &path)
 {
     return exportConfig(Config(), path);
+}
+
+Config resetDefaultsPreservingIdentity(const Config &current)
+{
+    Config defaults = Config::defaults();
+    defaults.petActive = current.petActive;
+    defaults.characterProfiles = current.characterProfiles;
+    defaults.characterAliases = current.characterAliases;
+    return defaults;
+}
+
+bool writeDefaults(const QString &path, const Config &current)
+{
+    return exportConfig(resetDefaultsPreservingIdentity(current), path);
 }
 
 }  // namespace pet::settingsio

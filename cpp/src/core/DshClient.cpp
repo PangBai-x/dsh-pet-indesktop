@@ -104,6 +104,19 @@ QString DshClient::cachedSession(const QString &entry) const {
     return m_sessions.value(dsh::normalizeEntry(entry.isEmpty() ? m_conn.entry : entry));
 }
 
+bool DshClient::refreshSession(const QString &entryRaw) {
+    const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
+    if (!m_conn.enabled) {
+        emit sessionRefreshFailed(entry, dshNotEnabledMessage());
+        return false;
+    }
+    if (isBusy())
+        return false;
+    m_resolveEntry = entry;
+    startResolve(entry, ResolvePurpose::ResolveOnly);
+    return true;
+}
+
 void DshClient::pinSession(const QString &entryRaw, const QString &sessionId,
                            const QString &title, const QString &slotName) {
     const QString entry = dsh::normalizeEntry(entryRaw.isEmpty() ? m_conn.entry : entryRaw);
@@ -230,6 +243,10 @@ void DshClient::onResolveFinished() {
             ? dsh::errorMessageFromHttp(status, QStringLiteral("/pet/v1/sessions"),
                                         QString::fromUtf8(raw), errorString)
             : networkErrorText(QStringLiteral("/pet/v1/sessions"), 0, errorString);
+        if (purpose == ResolvePurpose::ResolveOnly) {
+            emit sessionRefreshFailed(entry, message);
+            return;
+        }
         emit operationFailed(QStringLiteral("resolve"), message);
         if (purpose == ResolvePurpose::Send)
             emit streamFailed(message);
@@ -239,6 +256,10 @@ void DshClient::onResolveFinished() {
     const QString sessionId = obj.value(QStringLiteral("sessionId")).toString().trimmed();
     if (sessionId.isEmpty()) {
         const QString message = QStringLiteral("DSH 会话解析失败：响应缺少 sessionId");
+        if (purpose == ResolvePurpose::ResolveOnly) {
+            emit sessionRefreshFailed(entry, message);
+            return;
+        }
         emit operationFailed(QStringLiteral("resolve"), message);
         if (purpose == ResolvePurpose::Send)
             emit streamFailed(message);
@@ -474,6 +495,8 @@ void DshClient::startStream(const QString &entry, const QString &sessionId, cons
     m_cancelRequested = false;
     m_doneSeen = false;
     m_streamJson = false;
+    m_pendingBlockBreak = false;
+    m_streamHasText = false;
     m_streamRaw.clear();
     m_streamPath = path;
     m_streamEntry = entry;
@@ -667,11 +690,23 @@ void DshClient::processSseChunk(const QByteArray &bytes) {
         const QJsonValue data = doc.isObject() ? QJsonValue(doc.object()) : QJsonValue::Null;
         const dsh::MappedEvent mapped = dsh::mapSseEvent(frame.event, data);
         switch (mapped.kind) {
-        case dsh::MappedEvent::Kind::Text:
-            emit tokenReceived(mapped.value);
+        case dsh::MappedEvent::Kind::Text: {
+            QString text = mapped.value;
+            if (m_pendingBlockBreak && m_streamHasText) {
+                m_pendingBlockBreak = false;
+                text.prepend(QLatin1Char('\n'));
+            }
+            if (!text.isEmpty())
+                m_streamHasText = true;
+            emit tokenReceived(text);
             break;
+        }
         case dsh::MappedEvent::Kind::Activity:
-            emit activityReceived(mapped.value);
+            if (!mapped.value.isEmpty()) {
+                emit activityReceived(mapped.value);
+                if (m_streamHasText)
+                    m_pendingBlockBreak = true;
+            }
             break;
         case dsh::MappedEvent::Kind::End:
             m_doneSeen = true;

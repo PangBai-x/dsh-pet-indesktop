@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -61,6 +62,17 @@ public:
                const QString &entry = QString(), const QString &logTag = QString(),
                int volumePercent = -1);
 
+    /// 录音期间全局压制播报（旧版 pause_for_recording）：停当前播放、丢弃待播预合成，
+    /// 期间 speak() 接单但不发任何声音；解除后恢复。避免扬声器漏进麦克风。
+    void setSuppressed(bool suppressed);
+    bool suppressed() const { return m_suppressed; }
+
+    /// 预合成（旧版 chime/divination precache）：只把音频落进本地缓存，不播放；
+    /// 两条会排队顺序合成。DSH 语音不可用 / 录音压制中返回 false。
+    bool precache(const QString &text, const QString &sessionId = QString(),
+                  const QString &entry = QString());
+    bool precacheBusy() const { return m_precacheRunning || !m_precacheQueue.isEmpty(); }
+
     /// 停止当前朗读（取消合成、停播放），不发 finished。
     void stop();
 
@@ -74,11 +86,14 @@ signals:
     /// DSH 链尝试过但没成功、本地兜底最终出声（4.4.69 / 红线 7）：
     /// `category` 是给用户看的一句人话原因；未连接 DSH 的纯本地模式不发。
     void speechFallbackNotice(const QString &category);
+    /// 单条预合成结束（ok=拿到可播放音频并已写缓存）。
+    void precacheFinished(bool ok, const QString &text);
 
 private slots:
     void onTtsFinished(const pet::TtsOutcome &outcome);
     void onPlayerFinished();
     void onWatchdog();
+    void onPrecacheFinished(const pet::TtsOutcome &outcome);
 
 private:
     enum class State { Idle, Synthesizing, Playing };
@@ -100,6 +115,15 @@ private:
     QString m_sessionId;
     QString m_entry;
     QString m_logTag;
+    struct PrecacheItem {
+        QString text;
+        TtsScope scope;
+    };
+    DshTts *m_precacheTts = nullptr;
+    QList<PrecacheItem> m_precacheQueue;
+    bool m_precacheRunning = false;
+    QString m_precacheText;
+    bool m_suppressed = false;
     bool m_fallbackTried = false;
     bool m_triedDsh = false;
     QString m_fallbackCategory;

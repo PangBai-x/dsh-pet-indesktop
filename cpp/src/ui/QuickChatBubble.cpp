@@ -120,7 +120,32 @@ QuickChatBubble::QuickChatBubble(const uitheme::Theme &theme, QWidget *parent)
 
 void QuickChatBubble::applyTheme(const uitheme::Theme &theme) {
     m_theme = theme;
-    setStyleSheet(uitheme::quickChatStyleSheet(theme));
+    const bubblestyle::Preset preset = bubblestyle::preset(m_bubbleStyle);
+    setStyleSheet(QStringLiteral(
+        "QFrame#quickChat { background: transparent; border: none; }"
+        "QLabel#quickChatTitle, QLabel#quickChatHint, QLabel#quickChatOutput,"
+        " QLabel#quickChatPage { color: %3; background: transparent; }"
+        "QLabel#quickChatTitle { font-size: 13px; font-weight: 700; }"
+        "QLabel#quickChatHint { font-size: 11px; }"
+        "QLabel#quickChatOutput { font-size: 13px; }"
+        "QPushButton#quickChatClose, QPushButton#quickChatOpen, QPushButton#quickChatSend {"
+        " background: %2; color: %3; border: none; border-radius: 8px; padding: 4px 10px;"
+        " font-size: 12px; }"
+        "QPushButton#quickChatClose:hover, QPushButton#quickChatOpen:hover,"
+        " QPushButton#quickChatSend:hover { background: %3; color: %1; }"
+        "QPushButton#quickChatSend:disabled { background: %2; color: %3; }"
+        "QLineEdit#quickChatInput { background: %1; color: %3; border: 1px solid %2;"
+        " border-radius: 8px; padding: 5px 8px; font-size: 13px; }")
+        .arg(preset.background, preset.border, preset.foreground));
+}
+
+void QuickChatBubble::setBubbleStyle(const QString &styleId) {
+    const QString cleaned = bubblestyle::cleanStyle(styleId);
+    if (cleaned == m_bubbleStyle)
+        return;
+    m_bubbleStyle = cleaned;
+    applyTheme(m_theme);
+    update();
 }
 
 void QuickChatBubble::setBackground(const chatbg::Background &background, int cardOpacity) {
@@ -316,22 +341,24 @@ void QuickChatBubble::paintEvent(QPaintEvent *event) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRectF card = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const bubblestyle::Preset preset = bubblestyle::preset(m_bubbleStyle);
+    const qreal radius = preset.breath ? 22.0 : qMax<qreal>(0.0, preset.radius);
     if (!m_bgSource.isNull()) {
         QPainterPath clip;
-        clip.addRoundedRect(card, 14.0, 14.0);
+        clip.addRoundedRect(card, radius, radius);
         painter.save();
         painter.setClipPath(clip);
-        chatbg::paintBackground(painter, card, m_bgSource, m_background, m_bgCache, 14.0);
+        chatbg::paintBackground(painter, card, m_bgSource, m_background, m_bgCache, radius);
         const int veil = qBound(120, 60 + m_cardOpacity, 220);
         painter.fillPath(clip, QColor(255, 255, 255, veil));
         painter.restore();
         painter.setPen(QPen(QColor(255, 255, 255, 170), 1.0));
         painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(card, 14.0, 14.0);
+        painter.drawRoundedRect(card, radius, radius);
     } else {
-        painter.setPen(QPen(QColor(223, 228, 238), 1.0));
-        painter.setBrush(QColor(255, 255, 255, 250));
-        painter.drawRoundedRect(card, 14.0, 14.0);
+        painter.setPen(QPen(QColor(preset.border), 1.0));
+        painter.setBrush(QColor(preset.background));
+        painter.drawRoundedRect(card, radius, radius);
     }
     QFrame::paintEvent(event);
 }

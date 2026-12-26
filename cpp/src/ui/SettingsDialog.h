@@ -97,12 +97,18 @@ signals:
     void divinationPreviewRequested(const Config &cfg);
     /// 重置/导入已直接写盘（M4-T36）：控制器应重新加载配置并应用，且不要再回写控件值。
     void externalConfigWritten();
+    /// 重置设置已写盘（D-pet 第九轮）：控制器应用时不要用当前窗口位置/朝向覆盖默认值，
+    /// 并把桌宠恢复到默认右下角落位。
+    void externalConfigReset();
     /// 更新页操作（M4-T41）：检查更新 / 下载并安装 / 打开下载页（控制器转给 Updater）。
     void updateCheckRequested();
     void updateInstallRequested();
     void updateOpenDownloadPageRequested();
     /// 在线角色包安装或激活成功（M4-T46）：控制器可提示重启生效。
     void packsChanged();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 public slots:
     void accept() override;
@@ -249,6 +255,7 @@ private:
     QCheckBox *m_fullscreenPassthrough = nullptr;
     QCheckBox *m_hideFromCapture = nullptr;
     QCheckBox *m_streamCaptureMode = nullptr;
+    QCheckBox *m_onTop = nullptr;
     QCheckBox *m_allowCrossScreen = nullptr;
     QCheckBox *m_systemNotifications = nullptr;
     QCheckBox *m_networkInfoMenu = nullptr;

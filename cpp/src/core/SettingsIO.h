@@ -40,4 +40,11 @@ Config applyImported(const Config &current, const QJsonObject &known);
 /// 重置为出厂默认并写盘。
 bool writeDefaults(const QString &path);
 
+/// 重置设置时保留的身份/档案面：活跃状态、每个桌宠的台词档案与显示名别名
+/// （对齐确认文案「保留：……每个桌宠的档案、活跃状态；位置回默认落位」）。
+Config resetDefaultsPreservingIdentity(const Config &current);
+
+/// 重置为出厂默认（保留 active/profiles/aliases）并写盘。
+bool writeDefaults(const QString &path, const Config &current);
+
 }  // namespace pet::settingsio

@@ -65,6 +65,7 @@ void ProactiveScheduler::start() {
         return;
     m_running = true;
     catchUpFestival();
+    maybePrecacheDivination();
     m_tickTimer.start(m_tickMs);
     if (m_claimDshEnabled)
         scheduleClaim(0);
@@ -111,6 +112,7 @@ void ProactiveScheduler::onTick() {
     const QDateTime when = now();
     tickChime(when);
     tickFestival(when);
+    maybePrecacheDivination();
     flushPendingSpeech();
 }
 
@@ -118,8 +120,10 @@ void ProactiveScheduler::tickChime(const QDateTime &when) {
     if (!m_chimeCfg.enabled)
         return;
     const QString slot = chimeSlot(when, m_chimeCfg);
-    if (slot.isEmpty() || slot == m_chimeFiredSlot)
+    if (slot.isEmpty() || slot == m_chimeFiredSlot) {
+        maybePrecacheChime(when);
         return;
+    }
     // 同一分钟节日要语音播报时，报时让位（与旧 Python should_speak_at 同口径）。
     if (m_festivalCfg.enabled && m_festivalCfg.speak) {
         const QDateTime chimeTime =
@@ -128,6 +132,8 @@ void ProactiveScheduler::tickChime(const QDateTime &when) {
             return;
     }
     m_chimeFiredSlot = slot;
+    if (m_precacheChimeSlot == slot)
+        m_precacheChimeSlot.clear();
     ++m_chimeFires;
     const QString sentence = buildChimeSentence(when, m_chimeCfg);
     const QString bubbleText = buildChimeBubbleSentence(when, m_chimeCfg);
@@ -310,6 +316,51 @@ void ProactiveScheduler::flushPendingSpeech() {
         return;
     }
     emit speechQueued(next.text, next.logTag);
+}
+
+void ProactiveScheduler::maybePrecacheChime(const QDateTime &when) {
+    if (m_voice == nullptr || !m_chimeCfg.enabled)
+        return;
+    const int nextSecs = nextChimeInSeconds(when, m_chimeCfg);
+    if (nextSecs <= 0 || nextSecs > 60)
+        return;
+    const QDateTime nextAt = when.addSecs(nextSecs);
+    const QString nextSlot = chimeSlot(nextAt, m_chimeCfg);
+    if (nextSlot.isEmpty() || nextSlot == m_chimeFiredSlot ||
+        nextSlot == m_precacheChimeSlot || m_voice->precacheBusy())
+        return;
+    const QString sentence = buildChimeSentence(nextAt, m_chimeCfg);
+    if (m_voice->precache(sentence, QString(), QString())) {
+        m_precacheChimeSlot = nextSlot;
+        qInfo().noquote() << QStringLiteral("报时：预合成下一报时（%1 秒后）").arg(nextSecs);
+    }
+}
+
+void ProactiveScheduler::maybePrecacheDivination() {
+    if (m_voice == nullptr || !m_divinationCfg.enabled || !m_divinationCfg.speak)
+        return;
+    const QDate today = now().date();
+    const QString iso = today.toString(Qt::ISODate);
+    if (m_precacheDivDay == iso || m_voice->precacheBusy())
+        return;
+    const DivinationState state = loadDivinationState();
+    const DivinationQuote *quote = nullptr;
+    if (state.date == iso) {
+        if (const DivinationQuote *kept = divinationQuoteById(state.quoteId))
+            quote = kept;
+    }
+    if (quote == nullptr) {
+        QSet<int> drawn;
+        for (int id : state.drawn)
+            drawn.insert(id);
+        quote = &drawDivinationForDay(today, drawn);
+    }
+    // 两段都排进预合成队列（「抽签中...」+ 今日签文）；队列顺序合成并落本地缓存。
+    if (m_voice->precache(divinationWaitingText(), QString(), QString()) &&
+        m_voice->precache(divinationSpeechText(*quote), QString(), QString())) {
+        m_precacheDivDay = iso;
+        qInfo().noquote() << QStringLiteral("[抽签] 语音已预热（起手 + 今天的签文）");
+    }
 }
 
 // ── 每日一签 ──────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@
 
 #include <functional>
 
+#include "core/BubbleStyle.h"
 #include "core/ChatBackground.h"
 #include "ui/UiTheme.h"
 
@@ -36,6 +37,8 @@ public:
 
     /// 角色主题换肤（切换角色 / 保存设置后刷新 QSS）。
     void applyTheme(const uitheme::Theme &theme);
+    /// 与桌宠气泡共用 self_talk_bubble_style 预设（旧版 quick_chat._preset 口径）。
+    void setBubbleStyle(const QString &styleId);
 
     void setBackground(const chatbg::Background &background, int cardOpacity = 84);
 
@@ -114,6 +117,7 @@ private:
     QString m_replyFull;
     QString m_shownText;  ///< 展示区原文（M4-T31：展示区走 Markdown，displayText 仍返原文）
     bool m_busy = false;
+    QString m_bubbleStyle = QStringLiteral("classic_top");
     bool m_captureCompat = false;     ///< 直播捕获兼容：是主窗的子控件而不是独立窗口
     QPointer<QWidget> m_captureHost;  ///< 子控件形态下的宿主（主窗；销毁后自动置空）
     HeadroomRequest m_headroom;       ///< 头顶余量申请出口（宿主注入）

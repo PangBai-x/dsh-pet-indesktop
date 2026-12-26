@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 370 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 371 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -383,6 +383,7 @@
 | R39 / 12-27 · C++（Qt 6.12）重构 M4-T108——第七轮旧版差距 7 项代码收尾（4.4.195） | 2026-12-27 | R39 第七轮旧版差距 7 项收尾（4.4.195） | v4.4.195 |
 | R40 / 12-27 · C++（Qt 6.12）重构 M4-T109——第八轮旧版差距 A1–A4：提醒队列溢出裁决 / 免打扰汇总走队列 / 自言自语避让提醒 / 抑制解除恢复（4.4.196） | 2026-12-27 | R40 第八轮旧版差距 12 项收尾 | v4.4.196 |
 | R40 / 12-27 · C++（Qt 6.12）重构 M4-T110——第八轮旧版差距 B5–B12（4.4.197） | 2026-12-27 | R40 第八轮旧版差距 12 项收尾 | v4.4.197 |
+| R41 / 12-27 · C++（Qt 6.12）重构 M4-T111——第九轮旧版差距 P0–P3 全量收尾（4.4.198） | 2026-12-27 | R41 第九轮旧版差距全量收尾（4.4.198） | v4.4.198 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -3020,6 +3021,15 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **B11 天气城市子菜单（旧版 `weather/menu.py::add_weather_cities`）**：空列表给禁用空态提示「（还没有城市，先点下面的「添加城市…」）」；城市清单后固定分割线 +「添加城市…」；有城市时把删除收进二级子菜单「删除城市」（逐城市项），取代扁平「删除「城市」」。
 - **B12 会话右键菜单与待办面板（旧版 `widgets.py::SessionRow._show_menu` / `pet/todo/panel.py`）**：会话右键菜单补齐「重命名 / 置顶·取消置顶 / 删除」；DSH 投影下改名/删除保留入口并显示「会话由 DSH 按档管理：改名/删除请在 DSH 里做」，占位行（未加载会话）三项禁用带 tooltip。`TodoPanelDialog` 重写为旧版交互：非模态单例（`m_todoPanel`，关闭即销毁）、内嵌编辑卡（内容/单次·每天/时间/日期 + 取消/保存，空标题禁用保存）、每条待办一行（启用开关 + 标题 + 徽标「每天 HH:mm」/「已过期」/「M月D日 HH:mm」 + 编辑/删除）、空态提示与底部提示、增删改即时经 `SaveHandler` 落盘（失败弹「保存失败」带条目文件路径、不关编辑器）。
 - **验证**：`test_core` 新增/强化 `chatInputMultiLinePasteAndChips`、`fileInterpretCollectBudgetAndOrder`、`todoPanelSavesAndResetsFiredSlots`、`chatSessionPinsAndBatchMultiSelect`（右键菜单）、`quickChatBubbleAndBubbleClick`（activity/caret）、`contextMenuIconsAndCheckLayer`、`proactiveAgentMenusAndDisplayTweaks`；`test_weather` 新增 `weatherCityDialogManualFallbackAndAmbiguousLabels`、`weatherCitiesSubmenuEmptyAndRemoveSubmenu`；全量构造通过，十二套 QtTest **304 passed / 0 failed**（4 skipped），`whale-pet-cpp --self-test` **124 PASS / 0 FAIL**（0.15.97 断言）；见 README M4-T110。
+
+### ▌R41 · 第九轮旧版差距全量收尾（4.4.198）
+
+**R41 / 2026-12-27 追加：C++（Qt 6.12）重构 M4-T111——第九轮旧版差距 P0–P3 全量收尾（4.4.198）**。用户口径「全部开做」（承接第九轮只读差集排查，排除已删功能与 Python 架构专属项）：
+
+- **配置迁移与重置**：`LegacyConfigImport` 新增 `prepareImportRoot`（展平旧版嵌套 `menu_easter_egg` / `proactive_screen`，仅旧版 `version` 存在时把 0–1 的 `click_sound_volume` 换算成 0–100）、`slotProfilePathForConfig` 与带 `config-slot-0.json` 覆盖的 `importConfig`（每宠键 character/scale/facing/rscreen_name/点击音量/自言自语等）；`ConfigStore::importLegacyFrom` 读取同目录 slot0；`SettingsIO::resetDefaultsPreservingIdentity` / `writeDefaults(path, current)` 保留 `petActive` / `characterProfiles` / `characterAliases`；设置页重置同步关闭自启并通知控制器跳过从实时窗口回写位置、调用 `resetToDefaultCorner()` 复位位置与朝向；导入配置同步系统自启并失败提示；`PetWindow::applyConfig` 始终采用配置里的 facing。
+- **聊天/录音/语音**：新增听写待定状态 `m_pendingVoiceDictation` 跨异步转写保持；转写结果改走 `ChatWindow::insertTranscript` 追加草稿，`restoreInput` 保持覆盖语义；取消录音按钮、录音中显示/转写中禁用、失败恢复输入界面；录音期间 `VoiceChannel::setSuppressed(true)` 全局抑制所有朗读（含报时/节日/抽签/待办/自言自语），取消/结束/失败解除；录音/朗读/生成在关窗时收口；发送前向 DSH 强制 `ResolveOnly` 解析当前槽位，槽位切换后重置会话与投影并重发，激活聊天窗与连接变更重解析；错误气泡重试复用上一条消息且原地转失败气泡；工具活动打断正文块时补换行对齐 Web 朗读文本；`ReplySpeechReader::feed` 按来源替换排队句子并按优先级稳定排序；`VoiceChannel::precache` 独立 `DshTts` 预合成队列，报时/每日一签提前合成；识屏选图期间暂停屏幕监视器并在恢复时重启。
+- **功能与 UI**：天气添加城市总是切到新城市并显示，删除城市/设置保存按城市清单清理 `weatherCityCodes`（`Weather::retainCodesForCities`）；`PersonaTemplate` 集成旧版全部元数据（`_说明` / variables / upstream / entries 的 description、sources、parameters、displayHint），设置页导出空白脚手架（不携带当前配置）、导入后切到自定义模式并清空导入框；设置搜索补齐旧版口语别名并支持 Enter/↓ 下一项、↑ 上一项；自拍图目录按旧版语义：空/失效绝对目录走纯文本，相对路径按 assets 解析；主动隐藏桌宠后托盘提示恢复方法（右键隐藏同径）；设置页补 `on_top` 窗口置顶行；聊天窗头部补侧栏开关；快捷聊天气泡使用 `self_talk_bubble_style` 预设配色/圆角。
+- **测试与验证**：`test_core` 补 slot0/嵌套/音量导入、重置保留身份、搜索别名、台词模板元数据、录音取消按钮与侧栏开关断言；`test_voice` 补来源替换与优先级排队；`test_weather` 补城市编码清理；全量构建通过；十二套 QtTest **304 passed / 0 failed / 4 skipped**；`whale-pet-cpp --self-test` **124 PASS / 0 FAIL**。全量 pytest 在本机受缺少角色视频素材影响出现既有 `test_animation_prewarm_phase2` 失败，且长跑进程在约 60% 触发既有原生崩溃（见 scripts/run_full_suite.py 注释），未归因于本轮改动。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

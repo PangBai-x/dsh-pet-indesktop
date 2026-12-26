@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.197` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.198` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T110; fourth-round gap audit C17 real-hardware acceptance pending) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T111; fourth-round gap audit C17 real-hardware acceptance pending) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.198: C++ M4-T111 - ninth-round legacy gap audit fully closed (user: 全部开做): legacy config-slot-0.json per-pet import + nested menu_easter_egg/proactive_screen flattening + 0-1 click volume conversion + settings import autostart sync; reset preserves active/profiles/aliases and resets corner/facing; chat recording dictation state/UI recovery/cancel button/close stop/suppress TTS during recording; pre-send DSH forced slot resolve + activation/connection refresh; tool-block newline; reply speech source/priority queue; chime/divination TTS pre-cache; screenshot watcher pause; weather city-code pruning; full persona template metadata/blank export/custom import; settings search aliases + Up/Down navigation; self-talk image dir legacy fallback; tray hide recovery hint; on_top settings row; chat sidebar toggle; quick-chat bubble style preset; test_core/test_voice/test_weather updated; see ledger R41 T111;
   (a000000000) 4.4.197: C++ M4-T110 - eighth-round gap audit B5-B12 closed: chat multi-line/IME-guarded input + paste heuristic + file URLs + per-item attachment chips with hover remove, weather add-city dialog manual fallback + ambiguous region labels + query epoch, file-interpret shared scan budget + budget-exhausted hint + DSH bubble order, default context menu aligned with legacy template (4 default-hidden chime/festival items + tools order), quick-chat tool activity hint + explicit caret click fix, weather cities submenu empty hint + remove-city submenu, session context menu rename/pin/delete (visible DSH-projection notice) + non-modal immediate-save todo panel with inline editor/badges/empty state; test_core/test_weather updated; see ledger R40 T110;
   (a000000000) 4.4.196: C++ M4-T109 - eighth-round gap audit A1-A4 closed (user: 逐个做吧): AlertQueue limit 64 + overflow admission (reject lower priority, evict oldest worst, same priority keeps new, overflowCount + warning), quiet summary delivered via alert queue lifecycle item (no bypass/clobber, real delivery result), PetWindow self-talk yields while alert active, restoreAfterSuppression (drop non-surviving current, keep surviving, defer while suspended); test_core +2 tests; see ledger R40 T109;
   (a000000000) 4.4.195: C++ M4-T108 - seventh-round gap audit seven residual code items closed (user: 做吧): app icon (core/AppIcon + QApplication/SettingsDialog/PetWindow setWindowIcon), QImageReader allocation limit 1024 MB raise-only (core/ImageLimits), Qt plugin path env sanitize before QApplication (core/QtEnvSanitizer), divination quiet defer (hint/waiting/reveal bubble to quiet queue, speech muted, state/reveal unchanged), TodoPanelDialog Ok/Cancel + next-item summary + reset fired slots on edit (fixes save always discarded), PetWindow bubble busy-until self-talk yield, click self-talk speech gate (clickSelfTalkShown + hold auto-hide + 80ms AppController poll + 600s cap), AlertQueue quiet defer gate in AppController (normal alerts remembered, surviving types pass), NotificationPopup WA_MacAlwaysShowToolWindow; test_core 149 passed; see ledger R39 T108;

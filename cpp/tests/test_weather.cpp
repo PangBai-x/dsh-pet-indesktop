@@ -154,6 +154,15 @@ void TestWeather::cityCodesLookup() {
     QCOMPARE(cityCodeFor(codes, QStringLiteral("朝阳 · 辽宁")), QStringLiteral("101070601"));
     QCOMPARE(cityCodeFor(codes, QStringLiteral("杭州")), QStringLiteral("101210101"));
     QVERIFY(cityCodeFor(codes, QStringLiteral("上海")).isEmpty());
+    const QMap<QString, QString> codesForRetain{{QStringLiteral("北京市"), QStringLiteral("101010100")},
+                                       {QStringLiteral("杭州市"), QStringLiteral("101210101")},
+                                       {QStringLiteral("上海市"), QStringLiteral("101020100")}};
+    const QMap<QString, QString> kept =
+        pet::weather::retainCodesForCities(codesForRetain, {QStringLiteral("杭州"), QStringLiteral("上海")});
+    QCOMPARE(kept.size(), 2);
+    QVERIFY(kept.contains(QStringLiteral("杭州市")));
+    QVERIFY(!kept.contains(QStringLiteral("北京市")));
+    QVERIFY(pet::weather::retainCodesForCities(codesForRetain, {}).isEmpty());
 }
 
 void TestWeather::textTables() {

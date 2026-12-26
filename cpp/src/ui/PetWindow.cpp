@@ -750,9 +750,8 @@ void PetWindow::applyConfig(const Config &cfg) {
     m_allowCrossScreen = cfg.allowCrossScreen;
     setStreamCaptureMode(cfg.streamCaptureMode);
     applyCaptureExclusion();
-    if (!m_started)
-        m_facing = cfg.facing == QLatin1String("right") ? QStringLiteral("right")
-                                                        : QStringLiteral("left");
+    m_facing = cfg.facing == QLatin1String("right") ? QStringLiteral("right")
+                                                    : QStringLiteral("left");
     // 换角色时重扫素材。
     if (CharacterLibrary::canonicalId(cfg.character) != m_library.characterId()) {
         QString error;
@@ -1703,15 +1702,25 @@ void PetWindow::scheduleSelfTalk(bool afterDisplay) {
 
 void PetWindow::refreshSelfTalkImages() {
     QString dir = m_cfg.selfTalkImageDir.trimmed();
-    if (dir.isEmpty() || !QFileInfo::exists(dir)) {
-        // 空/失效路径回落内置彩蛋池：优先按目录基名在 assets 下找（兼容旧
-        // 配置里的 "assets/big_blue_fat_fish" 相对写法），否则 assets/big_blue_fat_fish。
-        const QString builtin = QDir(m_assetsDir).filePath(QStringLiteral("big_blue_fat_fish"));
-        if (!dir.isEmpty()) {
-            const QString byBase = QDir(m_assetsDir).filePath(QFileInfo(dir).fileName());
-            dir = QFileInfo::exists(byBase) ? byBase : builtin;
+    if (dir.isEmpty()) {
+        // 旧版 _resolve_self_talk_image_dir：空配置 = 纯文本，不回落内置图库。
+        dir.clear();
+    } else {
+        const QFileInfo rawInfo(dir);
+        if (rawInfo.isAbsolute()) {
+            // 用户显式外部目录被删除 → 纯文本（意图就是不要再看图）。
+            if (!rawInfo.isDir())
+                dir.clear();
         } else {
-            dir = builtin;
+            // 相对路径（内置 assets）兼容便携包迁移，按 assets 根解析。
+            const QString resolved = QDir(m_assetsDir).filePath(dir);
+            if (QFileInfo(resolved).isDir()) {
+                dir = resolved;
+            } else {
+                const QString byBase =
+                    QDir(m_assetsDir).filePath(QFileInfo(dir).fileName());
+                dir = QFileInfo(byBase).isDir() ? byBase : QString();
+            }
         }
     }
     if (dir == m_selfTalkImageDirCache)
