@@ -65,6 +65,15 @@ public:
                                             const QString &userDataDir,
                                             const QStringList &legacyRoots = QStringList());
 
+    /// 角色显示名（旧版 `catalog.character_display_name`：manifest.json 的 `name` 字段，
+    /// 找不到返回空串，调用方再退回角色 id）。搜索顺序同 `load`：用户目录 → 旧版根 → 内置；
+    /// 活动包指向的版本目录 `manifest.json` 优先于传统 `videos/manifest.json`（B10：
+    /// `xiaoke` 的发行包清单写着「小克」，切换角色菜单不该显示 `xiaoke`）。
+    /// 菜单/托盘展示应再过 `charalias::displayName`（用户别名优先）。
+    static QString manifestDisplayName(const QString &assetsDir, const QString &userDataDir,
+                                       const QString &characterId,
+                                       const QStringList &legacyRoots = QStringList());
+
     bool isValid() const { return !m_videosDir.isEmpty(); }
     QString videosDir() const { return m_videosDir; }
     QString characterId() const { return m_characterId; }

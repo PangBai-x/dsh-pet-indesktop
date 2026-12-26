@@ -512,4 +512,61 @@ QVector<double> CharacterLibrary::moveCurve(const QString &clipName) const {
     return QVector<double>();
 }
 
+QString CharacterLibrary::manifestDisplayName(const QString &assetsDir,
+                                               const QString &userDataDir,
+                                               const QString &characterId,
+                                               const QStringList &legacyRoots) {
+    const QString cid = canonicalId(characterId);
+    if (cid.isEmpty())
+        return QString();
+    auto readName = [](const QString &path) -> QString {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return QString();
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        if (!doc.isObject())
+            return QString();
+        return doc.object().value(QStringLiteral("name")).toString().trimmed();
+    };
+    // 名称展示只看 active.json 指向的文件夹，不要求索引/帧完全可播（避免坏包连名字都丢）。
+    auto activeFolder = [](const QString &base) -> QString {
+        QFile pointer(QDir(base).filePath(charpack::kActiveName));
+        if (!pointer.open(QIODevice::ReadOnly))
+            return QString();
+        const QJsonDocument doc = QJsonDocument::fromJson(pointer.readAll());
+        if (!doc.isObject())
+            return QString();
+        const QString use = doc.object().value(QStringLiteral("use")).toString().trimmed();
+        if (use.isEmpty() || use == QLatin1String(".") || use == QLatin1String("..")
+            || use.contains(QLatin1Char('/')) || use.contains(QLatin1Char('\\')))
+            return QString();
+        return QDir(base).filePath(use);
+    };
+    QStringList roots;
+    if (!userDataDir.isEmpty())
+        roots.append(QDir(userDataDir).filePath(QStringLiteral("characters")));
+    roots.append(legacyRoots);
+    if (!assetsDir.isEmpty())
+        roots.append(QDir(assetsDir).filePath(QStringLiteral("characters")));
+    for (const QString &root : roots) {
+        for (const QString &dirName : charroots::characterDirNames(cid)) {
+            const QDir base(QDir(root).filePath(dirName));
+            const QString packDir = activeFolder(base.absolutePath());
+            if (!packDir.isEmpty()) {
+                const QString name = readName(QDir(packDir).filePath(QStringLiteral("manifest.json")));
+                if (!name.isEmpty())
+                    return name;
+            }
+            const QString videosName = readName(
+                QDir(base.filePath(QStringLiteral("videos"))).filePath(QStringLiteral("manifest.json")));
+            if (!videosName.isEmpty())
+                return videosName;
+            const QString rootName = readName(base.filePath(QStringLiteral("manifest.json")));
+            if (!rootName.isEmpty())
+                return rootName;
+        }
+    }
+    return QString();
+}
+
 }  // namespace pet

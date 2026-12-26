@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 357 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 358 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -370,6 +370,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T95——功能模块激活依赖语义对齐（4.4.183） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.183 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T96——角色与素材页整包改造（4.4.184） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.184 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T97——识屏纯视觉 / 多屏虚拟画布 / 768 JPEG（4.4.185） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.185 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T98——角色显示名读 manifest 与菜单别名刷新（4.4.186） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.186 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2895,6 +2896,12 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **768 JPEG 纯视觉**：`AppController` 增 `captureAllScreens` / `captureScreenshotJpeg`（`screenask::encodeJpeg`，`kMaxEdge=768`、`kJpegQuality=70`、内存不落盘），语音「截图并发送」（含只截图不录音与带录音两条路径）改发 `screenshot.jpg`；`startVisionAsk("look")` 改抓全显示器；`startVisionPipeline` 去掉 `m_ocr` 依赖与`m_visionWaitingOcr` / `m_visionPng` 状态，编码 JPEG 后直接 `sendVisionRequest()`（原 onOcrRecognized 的DSH 守卫 / 主动识屏额度 / 出网与收口语义原样保留）；框选「提取文字 / 翻译」仍走本地 OCR（m3c2 11 项全绿）。
 - **提示词**：`ocr::buildLookUserText(appInfo, petName, memoryContext)` 去掉 `ocrText` 参数与「本地 OCR 识别出的文字」段，与旧版 `vision.build_look_user_text` 对齐（元数据 + 纯视觉话术 + 陪伴记忆 + 身份提示）；自检与 `test_m3c2` 断言同步改纯视觉口径；`dshVisionRequestUsesEntryAndAttachment` 改测 `screenshot.jpg`。
 - **验证**：`test_core` 137 passed（新增 `multiScreenVirtualCanvasAndVisionJpeg`：双屏物理几何拼接 / 屏间与上方留黑 / 空屏与越界显式报错 / JPEG SOI 与 768px 解码 / 提示词无 OCR）；十二套 284 passed / 0 failed / 4 skipped（137/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：多屏虚拟画布在真机混合 DPI / HDR 下的观感未验收；主动识屏的图像仍由 `ProactiveWatcher` 按窗口矩形抓取（旧版 proactive 口径），编码与提示词已统一到 768 JPEG 纯视觉。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T98——角色显示名读 manifest 与菜单别名刷新（4.4.186）**。承接第四轮差距审计 B10：C++ 托盘与右键「切换角色」子菜单此前一律用 `charalias::displayName(cid, cid, aliases)`，没配别名就裸显角色 id（`xiaoke` 包实际显示名「小克」被显示成 `xiaoke`）；托盘 `aboutToShow` 也不刷新行文字（踩回 4.4.73 改名后托盘不刷新的老 bug）。旧版 `config.character_display_name` = 用户别名 > `catalog.character_display_name`（manifest.json 的 `name` > cid）。
+- **显示名解析**：`CharacterLibrary::manifestDisplayName(assetsDir, userDataDir, characterId, legacyRoots)`（用户目录 → 旧版根 → 内置；活动包 `active.json` 指向的版本目录 `manifest.json` 优先，其次 `videos/manifest.json` 与角色根 `manifest.json`；名称展示只读 active.json 指向，不要求索引/帧完全可播；找不到返回空串，调用方回退 cid）。
+- **菜单接线**：`AppController` 托盘「切换角色」构建与 `aboutToShow` 共用 `displayFor(cid)`（别名 > manifest name > cid，弹出前逐项 `setText` 刷新别名与勾选态），`characterDisplayName()` / 生成桌宠日志同源；`PetWindow` 右键角色菜单与`SettingsDialog::collectCharacters` 角色下拉统一走同一口径（别名 > manifest name > cid）。
+- **验证**：`test_core` 138 passed（新增 `characterDisplayNameFromManifestAndAlias`：videos/manifest.json 与活动包 sidecar manifest.json、别名优先、右键菜单显示「小克」并在改名后重铺为「小克酱」、设置页下拉同口径；更新 `legacyCharacterRootsDiscovery` 对旧版根角色显示「旧版角色」manifest name 的断言）；十二套 285 passed / 0 failed / 4 skipped（138/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：托盘 `aboutToShow` 的文字刷新未做真机QSystemTrayIcon 自动化验证（右键菜单 aboutToShow 重铺已自动化覆盖）。
+
 
 
 

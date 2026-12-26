@@ -2423,7 +2423,12 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                 empty->setEnabled(false);
             }
             for (const QString &cid : characterIds) {
-                const QString label = charalias::displayName(cid, cid, m_cfg.characterAliases);
+                // B10：与旧版 config.character_display_name 同口径——用户别名 > manifest name > cid
+                //（xiaoke 的发行包清单写着「小克」，右键菜单不该显示 xiaoke）。
+                const QString fallback = CharacterLibrary::manifestDisplayName(
+                    m_assetsDir, m_userDataDir, cid, m_legacyRoots);
+                const QString label = charalias::displayName(
+                    cid, fallback.isEmpty() ? cid : fallback, m_cfg.characterAliases);
                 QAction *item = sub->addAction(label);
                 item->setCheckable(true);
                 item->setChecked(cid == currentId);

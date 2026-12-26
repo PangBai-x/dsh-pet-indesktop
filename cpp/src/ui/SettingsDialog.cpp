@@ -57,6 +57,7 @@
 #include "core/PersonaTemplate.h"
 #include "core/AgentLinkMonitors.h"
 #include "core/CharacterLibrary.h"
+#include "core/CharacterAlias.h"
 #include "core/CharacterRoots.h"
 #include "core/ClickSound.h"
 #include "core/DshProtocol.h"
@@ -2816,17 +2817,11 @@ void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &
             if (!charroots::isUsableCharacterDir(dirInfo.absoluteFilePath()))
                 continue;
             seen.insert(id);
-            QString display = id;
-            QFile manifest(
-                QDir(dirInfo.absoluteFilePath()).filePath(QStringLiteral("videos/manifest.json")));
-            if (manifest.open(QIODevice::ReadOnly)) {
-                const QJsonDocument doc = QJsonDocument::fromJson(manifest.readAll());
-                if (doc.isObject()) {
-                    const QString name = doc.object().value(QStringLiteral("name")).toString().trimmed();
-                    if (!name.isEmpty())
-                        display = name;
-                }
-            }
+            // B10：与托盘/右键同一口径——用户别名 > manifest name > 角色 id
+            const QString fallback = CharacterLibrary::manifestDisplayName(
+                m_assetsDir, m_userDataDir, id, m_legacyRoots);
+            const QString display = charalias::displayName(
+                id, fallback.isEmpty() ? id : fallback, m_base.characterAliases);
             m_character->addItem(QStringLiteral("%1（%2）%3").arg(display, id, root.tag), id);
         }
     }

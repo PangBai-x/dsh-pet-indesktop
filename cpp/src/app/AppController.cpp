@@ -1323,13 +1323,20 @@ void AppController::setupTray() {
     // M4-T93：内置 / 用户目录 / 旧版数据目录下的全部可用角色（统一发现口径）。
     const QStringList characterIds = CharacterLibrary::discoverCharacterIds(
         m_paths.assetsDir, m_paths.dataDir, m_legacyCharacterRoots);
+    // B10：与旧版 config.character_display_name 同口径——用户别名 > manifest name > cid；
+    // aboutToShow 时按最新别名/清单重刷文字（4.4.73 老 bug：改名后托盘不刷新）。
+    auto displayFor = [this](const QString &cid) {
+        const QString fallback = CharacterLibrary::manifestDisplayName(
+            m_paths.assetsDir, m_paths.dataDir, cid, m_legacyCharacterRoots);
+        return charalias::displayName(cid, fallback.isEmpty() ? cid : fallback,
+                                      m_config.config().characterAliases);
+    };
     if (characterIds.isEmpty()) {
         QAction *empty = charMenu->addAction(QStringLiteral("（没有可用角色）"));
         empty->setEnabled(false);
     }
     for (const QString &cid : characterIds) {
-        QAction *item = charMenu->addAction(
-            charalias::displayName(cid, cid, m_config.config().characterAliases));
+        QAction *item = charMenu->addAction(displayFor(cid));
         item->setCheckable(true);
         item->setChecked(cid == CharacterLibrary::canonicalId(m_config.config().character));
         charActions.append({cid, item});
@@ -1427,7 +1434,7 @@ void AppController::setupTray() {
     // 弹出前同步勾选态（鼠标穿透/全屏隐藏/开机自启/当前角色），并收起头顶气泡；
     // 勾选态接线走 triggered，程序化 setChecked 不会触发副作用（旧版同口径）。
     connect(menu, &QMenu::aboutToShow, this,
-            [this, mouseThroughAct, autoHideAct, autostartAct, charActions]() {
+            [this, mouseThroughAct, autoHideAct, autostartAct, charActions, displayFor]() {
                 syncPetTrayActions();
                 if (m_window != nullptr && m_window->bubble() != nullptr)
                     m_window->bubble()->dismiss();
@@ -1437,8 +1444,10 @@ void AppController::setupTray() {
                 autostartAct->setChecked(AutoStart::isEnabled());
                 const QString current =
                     CharacterLibrary::canonicalId(m_config.config().character);
-                for (const auto &entry : charActions)
+                for (const auto &entry : charActions) {
+                    entry.second->setText(displayFor(entry.first));
                     entry.second->setChecked(entry.first == current);
+                }
             });
     // 勾选状态画在每行右侧（菜单 QSS 把原生勾选框压成了 1px；M4-T86）。
     menucheck::installRecursive(menu);
@@ -1512,7 +1521,7 @@ void AppController::spawnPet() {
     m_window->raise();
     syncPetTrayActions();
     pumpAlerts();  // M4-T94：隐藏/挂起期间到达的提醒恢复显示后补投（旧版补投口径）
-    qInfo().noquote() << "桌宠已生成：" << charalias::displayName(cid, cid, cfg.characterAliases);
+    qInfo().noquote() << "桌宠已生成：" << characterDisplayName();
 }
 
 void AppController::closePet() {
@@ -3583,10 +3592,14 @@ void AppController::onAlertButtonClicked(int index) {
 
 QString AppController::characterDisplayName() const {
     const QString cid = CharacterLibrary::canonicalId(m_config.config().character);
-    const QString fallback = m_window != nullptr ? m_window->library().displayName().trimmed()
-                                                 : QString();
+    const Config &cfg = m_config.config();
+    QString fallback = m_window != nullptr ? m_window->library().displayName().trimmed()
+                                           : QString();
+    if (fallback.isEmpty())
+        fallback = CharacterLibrary::manifestDisplayName(
+            m_paths.assetsDir, m_paths.dataDir, cid, m_legacyCharacterRoots);
     return charalias::displayName(cid, fallback.isEmpty() ? cid : fallback,
-                                  m_config.config().characterAliases);
+                                  cfg.characterAliases);
 }
 
 void AppController::renameCurrentCharacter() {

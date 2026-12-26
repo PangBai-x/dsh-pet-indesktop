@@ -429,6 +429,8 @@ private slots:
     void packsPanelWholePackAndLocalInstall();
     // M4-T97 识屏多屏虚拟画布 + 768 JPEG 纯视觉
     void multiScreenVirtualCanvasAndVisionJpeg();
+    // M4-T98 角色显示名（manifest name / 用户别名 / 托盘与右键刷新）
+    void characterDisplayNameFromManifestAndAlias();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2196,7 +2198,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.85"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.86"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9607,6 +9609,95 @@ void TestCore::multiScreenVirtualCanvasAndVisionJpeg() {
     QVERIFY(!prompt.contains(QStringLiteral("本地 OCR")));
 }
 
+void TestCore::characterDisplayNameFromManifestAndAlias() {
+    using namespace pet;
+    QTemporaryDir assets, userData;
+    QVERIFY(assets.isValid());
+    QVERIFY(userData.isValid());
+    auto writeJson = [](const QString &path, const QJsonObject &obj) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(QJsonDocument(obj).toJson());
+        f.close();
+        return true;
+    };
+    // 内置 xiaoke：传统 videos 树 + manifest.json name=小克（旧版 catalog 口径）。
+    const QString xiaokeVideos = QDir(assets.path()).filePath(QStringLiteral("characters/xiaoke/videos"));
+    QVERIFY(QDir().mkpath(xiaokeVideos));
+    QVERIFY(writeJson(QDir(xiaokeVideos).filePath(QStringLiteral("manifest.json")),
+                      QJsonObject{{QStringLiteral("name"), QStringLiteral("小克")}}));
+    {
+        QFile dummy(QDir(xiaokeVideos).filePath(QStringLiteral("待机.webm")));
+        QVERIFY(dummy.open(QIODevice::WriteOnly));
+        dummy.write("dummy");
+        dummy.close();
+    }
+    // 用户目录 dafeiyu：活动包版本目录的 manifest.json name=海沫（发行包 sidecar 口径）。
+    const QString dafeiyuRoot = QDir(userData.path()).filePath(QStringLiteral("characters/dafeiyu"));
+    const QString verDir = QDir(dafeiyuRoot).filePath(QStringLiteral("2.0.0-base-64x36"));
+    QVERIFY(QDir().mkpath(verDir));
+    QVERIFY(writeJson(QDir(verDir).filePath(QStringLiteral("manifest.json")),
+                      QJsonObject{{QStringLiteral("name"), QStringLiteral("海沫")}}));
+    QVERIFY(writeJson(QDir(dafeiyuRoot).filePath(QStringLiteral("active.json")),
+                      QJsonObject{{QStringLiteral("use"), QStringLiteral("2.0.0-base-64x36")}}));
+
+    QCOMPARE(CharacterLibrary::manifestDisplayName(assets.path(), userData.path(),
+                                                   QStringLiteral("xiaoke")),
+             QStringLiteral("小克"));
+    QCOMPARE(CharacterLibrary::manifestDisplayName(assets.path(), userData.path(),
+                                                   QStringLiteral("dafeiyu")),
+             QStringLiteral("海沫"));
+    QVERIFY(CharacterLibrary::manifestDisplayName(assets.path(), userData.path(),
+                                                  QStringLiteral("nobody")).isEmpty());
+    // 别名优先于 manifest name。
+    QHash<QString, QString> aliases{{QStringLiteral("xiaoke"), QStringLiteral("小克酱")}};
+    QCOMPARE(charalias::displayName(QStringLiteral("xiaoke"), QStringLiteral("小克"), aliases),
+             QStringLiteral("小克酱"));
+    QCOMPARE(charalias::displayName(QStringLiteral("dafeiyu"), QStringLiteral("海沫"), aliases),
+             QStringLiteral("海沫"));
+
+    // 右键「切换角色」子菜单：读 manifest name（小克），别名改动后 aboutToShow 重铺也刷新。
+    Config cfg = Config::defaults();
+    cfg.character = QStringLiteral("xiaoke");
+    PetWindow window(assets.path(), nullptr, userData.path(), {});
+    window.applyConfig(cfg);
+    window.show();
+    auto popupLabels = [&]() {
+        QStringList labels;
+        QTimer::singleShot(0, [&]() {
+            QMenu *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (popup != nullptr) {
+                for (QMenu *m : popup->findChildren<QMenu *>())
+                    for (QAction *a : m->actions())
+                        labels.append(a->text());
+                popup->close();
+            }
+        });
+        QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), QPoint(10, 10));
+        QApplication::sendEvent(&window, &event);
+        return labels;
+    };
+    const QStringList first = popupLabels();
+    QVERIFY2(first.contains(QStringLiteral("小克")), "右键切换角色应显示 manifest name「小克」");
+    QVERIFY(!first.contains(QStringLiteral("xiaoke")));
+    cfg.characterAliases = aliases;
+    window.applyConfig(cfg);
+    const QStringList second = popupLabels();
+    QVERIFY2(second.contains(QStringLiteral("小克酱")), "重命名后右键菜单应刷新别名");
+    window.hide();
+
+    // 设置页角色下拉与托盘/右键同一口径（别名优先）。
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("xiaoke"), {}, {}),
+                          assets.path(), cfg, userData.path());
+    auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("characterCombo"));
+    QVERIFY(combo != nullptr);
+    const int idx = combo->findData(QStringLiteral("xiaoke"));
+    QVERIFY(idx >= 0);
+    QVERIFY2(combo->itemText(idx).contains(QStringLiteral("小克酱")),
+             qPrintable(combo->itemText(idx)));
+}
+
 void TestCore::voiceChimeSettingsRowsAndPreview() {
     const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
     pet::Config base = pet::Config::defaults();
@@ -12161,7 +12252,7 @@ void TestCore::legacyCharacterRootsDiscovery() {
     QVERIFY(legacyIndex >= 0);
     QVERIFY(combo->itemText(legacyIndex).contains(QStringLiteral("[旧版]")));
 
-    // 9) 右键「切换角色」子菜单：旧版根里的角色也出现。
+    // 9) 右键「切换角色」子菜单：旧版根里的角色也出现，且显示 manifest name（B10）。
     PetWindow window(assets, nullptr, QString(), QStringList{legacyRoot});
     window.applyConfig(dialogCfg);
     window.show();
@@ -12171,7 +12262,7 @@ void TestCore::legacyCharacterRootsDiscovery() {
         QVERIFY(popup != nullptr);
         for (QMenu *m : popup->findChildren<QMenu *>()) {
             for (QAction *a : m->actions()) {
-                if (a->text() == QStringLiteral("legacyonly"))
+                if (a->text() == QStringLiteral("旧版角色"))
                     sawLegacyAction = true;
             }
         }
