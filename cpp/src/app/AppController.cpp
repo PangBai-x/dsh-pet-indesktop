@@ -1581,7 +1581,9 @@ void AppController::openSettings() {
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
     if (m_window != nullptr)
         m_window->setBubbleSuppressed(true);  // 设置窗开着时暂停普通气泡（M4-T77）
-    connect(m_settings, &SettingsDialog::settingsApplied, this, &AppController::applySettings);
+    // M4-T91：保存走回调（落盘成功才关窗；失败留在窗口里给「继续编辑 / 放弃并关闭」）。
+    m_settings->setSaveHandler(
+        [this](const Config &cfg) { return applySettingsFromDialog(cfg); });
     connect(m_settings, &SettingsDialog::dshBridgeToggleRequested, this,
             &AppController::onDshBridgeToggle);
     // 重置/导入已由设置窗直接写盘（M4-T36）：重新加载并全链应用，避免控件旧值回写。
@@ -2595,6 +2597,14 @@ void AppController::onCharacterSwitch(const QString &characterId) {
 }
 
 void AppController::applySettings(const Config &cfg) {
+    applySettingsInternal(cfg, false);
+}
+
+bool AppController::applySettingsFromDialog(const Config &cfg) {
+    return applySettingsInternal(cfg, true);
+}
+
+bool AppController::applySettingsInternal(const Config &cfg, bool fromDialog) {
     Config next = cfg;
     if (m_window != nullptr) {
         // 位置与朝向由主窗实时持有，不让设置页打开期间的旧快照覆盖。
@@ -2615,11 +2625,17 @@ void AppController::applySettings(const Config &cfg) {
     // 抽签状态由调度器实时持有，不让设置页打开期间的旧快照覆盖。
     next.divinationState = m_config.config().divinationState;
     const bool wasDshEnabled = m_config.config().dshEnabled && m_config.config().chatEnabled;
+    const Config previous = m_config.config();
     m_config.config() = next;
     // macOS Dock 图标（M4-T53）：设置保存即时切换 NSApplication 激活策略。
     DockIcon::setVisible(next.showDockIcon);
     if (!m_config.save()) {
         qWarning().noquote() << "保存设置失败：" << m_config.lastError();
+        if (fromDialog) {
+            // M4-T91：设置窗保存失败——运行期保持旧配置（不半应用），由设置窗让用户决定。
+            m_config.config() = previous;
+            return false;
+        }
         QMessageBox::warning(nullptr, QStringLiteral("鲸鱼娘 · 保存失败"),
                              QStringLiteral("设置保存失败：\n%1").arg(m_config.lastError()));
     } else {
@@ -2703,6 +2719,7 @@ void AppController::applySettings(const Config &cfg) {
     }
     applyHotkeys();
     refreshChatConnection();
+    return true;
 }
 
 void AppController::onProactiveItems(const QList<ProactiveItem> &items) {

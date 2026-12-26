@@ -138,6 +138,12 @@ private:
     void stopFileInterpretHeartbeat();
     void refreshChatConnection();
     void applySettings(const Config &cfg);
+    /// M4-T91：设置窗的保存回调（旧版 `_write_config` + `settings_close_flow` 口径）。
+    /// 落盘成功才应用；失败时运行期配置保持旧值并返回 false，由设置窗弹
+    /// 「继续编辑 / 放弃未保存的改动并关闭」。
+    bool applySettingsFromDialog(const Config &cfg);
+    /// `fromDialog` = true 时落盘失败不弹框、回滚内存配置并返回 false（见上）。
+    bool applySettingsInternal(const Config &cfg, bool fromDialog);
     /// 右键/托盘开关写回配置并全链回放（落盘 + applySettings）。
     void applySettingsFromToggle(const Config &next);
     DshConnection dshConnection() const;

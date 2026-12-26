@@ -3096,7 +3096,19 @@ void SettingsDialog::accept() {
         return;
     }
 
+    // 旧版 `_write_config` 口径（D90）：保存前从磁盘重读，吸收设置窗打开期间主进程写下的、
+    // 对话框未暴露的字段改动（托盘 / 右键开关、窗口位置等）；已暴露字段仍以对话框为准
+    // （last-writer-wins）。读不到 / 坏 JSON 时退回打开时的快照。
     Config out = m_base;
+    if (!m_configFilePath.trimmed().isEmpty()) {
+        QFile file(m_configFilePath);
+        if (file.open(QIODevice::ReadOnly)) {
+            QJsonParseError parseError{};
+            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+            if (parseError.error == QJsonParseError::NoError && doc.isObject())
+                out = Config::fromJson(doc.object());
+        }
+    }
     out.autoUpdateEnabled = m_autoUpdate->isChecked();
 #ifdef Q_OS_WIN
     out.runElevated = m_runElevated->isChecked();
@@ -3428,6 +3440,27 @@ void SettingsDialog::accept() {
         }
     }
 
+    // M4-T91：保存回调（旧版 settings_close_flow 口径）。落盘失败不关窗——默认留在窗口里
+    // 继续编辑，另一条出口是明确放弃并关闭（不重试、不自动回滚，由用户决定）。
+    if (m_saveHandler && !m_saveHandler(out)) {
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle(QStringLiteral("保存失败"));
+        box.setText(QStringLiteral("配置未能写入磁盘，改动可能在重启后丢失。"));
+        box.setInformativeText(QStringLiteral(
+            "选择「继续编辑」则窗口保留原样，本次改动一个字节都不会丢；"
+            "选择「放弃未保存的改动并关闭」只关窗口、不再写盘：本次改动一项都没写入。"));
+        auto *keep = box.addButton(QStringLiteral("继续编辑"), QMessageBox::AcceptRole);
+        auto *discard = box.addButton(QStringLiteral("放弃未保存的改动并关闭"),
+                                      QMessageBox::DestructiveRole);
+        box.setDefaultButton(keep);
+        box.setEscapeButton(keep);
+        box.exec();
+        if (box.clickedButton() != discard)
+            return;
+        QDialog::reject();
+        return;
+    }
     emit settingsApplied(out);
     QDialog::accept();
 }

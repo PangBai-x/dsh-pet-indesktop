@@ -4,6 +4,8 @@
 #include <QHash>
 #include <QTimer>
 
+#include <functional>
+
 #include "core/Config.h"
 #include "core/SettingsSearch.h"
 #include "core/FeatureActivation.h"
@@ -47,6 +49,11 @@ public:
                    QWidget *parent = nullptr);
     /// 设置文件路径（M4-T36 重置/导入导出直接写盘；空则禁用这些命令）。
     void setConfigFilePath(const QString &path) { m_configFilePath = path; }
+    /// 保存回调（M4-T91，旧版 settings_close_flow 口径）：由控制器注入，返回是否落盘成功。
+    /// 注入后 accept() 先走它；失败时弹「继续编辑 / 放弃未保存的改动并关闭」，不再关窗。
+    void setSaveHandler(std::function<bool(const Config &)> handler) {
+        m_saveHandler = std::move(handler);
+    }
     /// 异步安装/卸载结果回来后同步勾选态（不触发信号）。
     void syncDshBridgeCheck(bool on);
     /// 在线角色包页刷新（M4-T46）：打开/切换角色后同步「已安装」列表与指针徽标。
@@ -254,6 +261,7 @@ private:
     QPushButton *m_exportConfigBtn = nullptr;
     QPushButton *m_importConfigBtn = nullptr;
     QString m_configFilePath;
+    std::function<bool(const Config &)> m_saveHandler;  ///< M4-T91：落盘回调（空=直接发信号）
     QList<settingssearch::Entry> m_searchEntries;
     QHash<QString, QWidget *> m_searchWidgets;
     QStringList m_searchMatchKeys;

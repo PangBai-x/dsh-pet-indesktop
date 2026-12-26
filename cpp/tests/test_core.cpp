@@ -30,6 +30,8 @@
 #include <QMenu>
 #include <QListWidget>
 #include <QMap>
+#include <QMessageBox>
+#include <QAbstractButton>
 #include <QProgressBar>
 #include <QTextDocument>
 #include <QPushButton>
@@ -436,6 +438,7 @@ private slots:
     void edgeVoiceListDeprecation();
     void chatHistoryCacheRoundTrip();
     void chatStreamFollowAndActivityPanel();
+    void settingsSaveRereadsDiskAndKeepsDialogOnFailure();
 };
 
 void TestCore::initTestCase() {
@@ -2178,7 +2181,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.78"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.79"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -11366,6 +11369,85 @@ void TestCore::chatStreamFollowAndActivityPanel() {
     chat.appendAssistantDelta(QStringLiteral("正文"));
     chat.finishAssistantReply(QStringLiteral("completed"));
     QVERIFY(toggle->isVisibleTo(&chat));
+}
+
+void TestCore::settingsSaveRereadsDiskAndKeepsDialogOnFailure() {
+    using namespace pet;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString cfgPath = dir.filePath(QStringLiteral("cpp-config.json"));
+    Config base = Config::defaults();
+    base.mouseThrough = false;
+    base.menuEasterEggTitle = QStringLiteral("原标题");
+    Config disk = base;
+    disk.mouseThrough = true;  // 设置窗开着时托盘写下的改动（对话框未暴露的字段）
+    {
+        QFile file(cfgPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(disk.toJson()).toJson());
+    }
+    const auto theme = uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {});
+
+    // 1) 保存前读盘：未暴露字段取磁盘新值，暴露字段以对话框为准
+    {
+        SettingsDialog dialog(theme, QString(), base);
+        dialog.setConfigFilePath(cfgPath);
+        QList<Config> emitted;
+        QObject::connect(&dialog, &SettingsDialog::settingsApplied,
+                         [&emitted](const Config &cfg) { emitted.append(cfg); });
+        auto *title = dialog.findChild<QLineEdit *>(QStringLiteral("eggTitleEdit"));
+        QVERIFY(title != nullptr);
+        title->setText(QStringLiteral("新标题"));
+        dialog.accept();
+        QCOMPARE(emitted.size(), 1);
+        QVERIFY(emitted.first().mouseThrough);
+        QCOMPARE(emitted.first().menuEasterEggTitle, QStringLiteral("新标题"));
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    }
+
+    // 2) 保存回调失败：默认「继续编辑」留在窗口（不关、不发 settingsApplied）
+    {
+        SettingsDialog dialog(theme, QString(), base);
+        QSignalSpy applied(&dialog, &SettingsDialog::settingsApplied);
+        int calls = 0;
+        dialog.setSaveHandler([&calls](const Config &) { ++calls; return false; });
+        QTimer::singleShot(0, []() {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (box == nullptr)
+                return;
+            for (QAbstractButton *b : box->buttons()) {
+                if (b->text() == QStringLiteral("继续编辑")) {
+                    b->click();
+                    return;
+                }
+            }
+        });
+        dialog.accept();
+        QCOMPARE(calls, 1);
+        QCOMPARE(applied.size(), 0);
+        QVERIFY(dialog.result() != int(QDialog::Accepted));
+    }
+
+    // 3) 另一条出口：明确「放弃未保存的改动并关闭」→ 关窗、不写、不发 settingsApplied
+    {
+        SettingsDialog dialog(theme, QString(), base);
+        QSignalSpy applied(&dialog, &SettingsDialog::settingsApplied);
+        dialog.setSaveHandler([](const Config &) { return false; });
+        QTimer::singleShot(0, []() {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (box == nullptr)
+                return;
+            for (QAbstractButton *b : box->buttons()) {
+                if (b->text() == QStringLiteral("放弃未保存的改动并关闭")) {
+                    b->click();
+                    return;
+                }
+            }
+        });
+        dialog.accept();
+        QCOMPARE(applied.size(), 0);
+        QCOMPARE(dialog.result(), int(QDialog::Rejected));
+    }
 }
 
 QTEST_MAIN(TestCore)

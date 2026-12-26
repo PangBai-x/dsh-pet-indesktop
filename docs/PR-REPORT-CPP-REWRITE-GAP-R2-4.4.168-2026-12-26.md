@@ -1446,3 +1446,100 @@ PASS / 0 FAIL，新增「桥接坏依赖路径：体检提示 + 备份后修正�
 只报不修；备份时间戳秒级，同一秒内两次修正共用一份备份。
 
 **未打包、未发 Release**。
+---
+## 十六、第三轮追加 · M4-T91（4.4.179）· 设置保存前读盘 + 保存失败留在窗口
+
+> **基线**：`ecce2c8e`（M4-T90，4.4.178）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：第三轮差距审计（用户口径「排查现在还差哪些旧版（不包含被删过的）的功能」）确认缺口 1/3
+> **关联**：旧版 `pet/settings_close_flow.py`、`pet/modern_settings_dialog.py`（D90 保存语义）
+
+### 16.1 核心特性
+
+**解决什么**：设置窗打开期间，托盘 / 右键开关会直接写盘（鼠标穿透、全屏自动隐藏、切换角色…）。
+C++ 设置窗点「保存」时拿打开时的旧快照整份覆盖，把这些外部改动回滚掉；保存失败时只弹一句
+警告、窗口照关，改动直接丢。旧版 `_write_config` 保存前先从磁盘重读（未暴露字段取磁盘新值、
+暴露字段以对话框为准），保存失败走 `settings_close_flow`：「继续编辑」（默认）或「放弃未保存的
+改动并关闭」。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 保存前读盘 | 以磁盘配置为底再写入对话框暴露字段；读不到 / 坏 JSON 退回打开时快照 |
+| 2 | 保存失败留在窗口 | 落盘失败回滚内存配置，弹「继续编辑 / 放弃未保存的改动并关闭」 |
+| 3 | 明确放弃出口 | 放弃只关窗、不写盘、不应用、不发 `settingsApplied` |
+
+**红线 / 不变量**：`settingsApplied` 仍在保存成功后发出（独立构造的设置窗测试照旧）；
+口令框的值照旧由控件写回（`dshToken` 不进 JSON）。
+
+### 16.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/ui/SettingsDialog.h` | +8 / −0 | `setSaveHandler`、`m_saveHandler`、`<functional>` |
+| `cpp/src/ui/SettingsDialog.cpp` | +33 / −1 | accept() 保存前读盘 + 保存失败框（继续编辑 / 放弃并关闭） |
+| `cpp/src/app/AppController.h` | +7 / −0 | `applySettingsFromDialog` / `applySettingsInternal` |
+| `cpp/src/app/AppController.cpp` | +21 / −4 | 落盘失败分支（fromDialog：回滚 + 返回 false）；openSettings 注入保存回调 |
+| `cpp/src/main.cpp` | +29 / −0 | 自检 +1（保存前读盘） |
+| `cpp/tests/test_core.cpp` | +81 / −1 | 新增 `settingsSaveRereadsDiskAndKeepsDialogOnFailure`；版本断言 0.15.79 |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +1 / −1、+1 / −1 | 0.15.78 → 0.15.79、4.4.178 → 4.4.179 |
+| `AGENTS.md` | +2 / −2 | 版本快照 v4.4.179、M4-T91 |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T91 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异
+
+- 旧版保存失败框按类别给不同文案（写盘失败 / 布局无效 / 自启失败 / 档案过期）；C++ 这条出口只
+  覆盖「写盘失败」——C++ 的布局校验与自启失败各有自己的提示，不走这条。
+- 旧版保存前 `reload()` 后合并；C++ 直接以磁盘配置为底（`Config::fromJson`），效果同口径。
+
+### 16.3 实现要点
+
+- **为什么以磁盘配置为底而不是字段合并**：`Config` 有一百多个字段，手写「哪些字段是对话框
+  暴露的」清单会漂移；以磁盘为底、再把 accept() 里已有的逐项赋值跑一遍，暴露字段自然覆盖、
+  未暴露字段自然保留——语义与旧版 `_write_config` 相同，且不需要维护第二份字段表。
+- **保存失败为什么回滚内存**：`applySettings` 先 `m_config.config() = next` 再 `save()`；
+  对话框路径落盘失败若留着新配置，运行期与磁盘就分叉了。回滚到 `previous` 并返回 false，
+  由设置窗让用户选继续编辑还是放弃。
+- **失败框不阻塞测试**：用 `QTimer::singleShot(0)` 在模态框事件循环里点按钮（`activeModalWidget`）。
+
+### 16.4 性能分析
+
+| 指标 | 估算 | 归属 |
+|---|---|---|
+| 一次保存 | 多读一次 ≤ 数十 KB 的配置文件 + 一次 JSON 解析 | 只在点「保存」时 |
+| 稳态开销 | 零 | — |
+
+- **稳态开销**：零（无计时器 / 线程）。
+- **新增路径成本与触发频率**：只在点「保存」时多一次本地文件读 + 解析。
+- **内存**：可忽略。
+
+### 16.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 131 passed, 0 failed, 1 skipped, 0 blacklisted, 27949ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1822ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 909ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4932ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 1982ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 6551ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 137ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 7ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 104ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 119ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 68ms
+```
+
+十二套合计 278 passed / 0 failed / 4 skipped（4 条跳过都是需要真实服务的探针），进程退出码全部为 0。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：119 条 PASS /
+0 FAIL，新增「设置保存前读盘：未暴露字段取磁盘新值、暴露字段以对话框为准」。版本 `whale-pet-cpp 0.15.79`。
+
+**未能自动验证的**：真实保存失败现场（磁盘写不进去）下弹框与「继续编辑 / 放弃并关闭」的桌面点击
+链路——用例用替身保存回调（返回 false）覆盖了弹框分支；真机保存失败未构造。
+
+**未打包、未发 Release**。

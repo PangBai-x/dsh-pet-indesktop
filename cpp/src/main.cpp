@@ -13,7 +13,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QLockFile>
 #include <QPoint>
 #include <QPointer>
@@ -65,6 +67,7 @@
 #include "ui/UiTheme.h"
 #include "ui/PetWindow.h"
 #include "ui/SettingsDefaultMarks.h"
+#include "ui/SettingsDialog.h"
 #include "ui/SettingsSectionGuide.h"
 #include "ui/ReleaseOnCloseHost.h"
 #include "ui/SpeechBubble.h"
@@ -436,6 +439,37 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                    && QDir(profile).entryList({QStringLiteral("package.json.bak-*")}, QDir::Files).size() == 1
                    && pet::dshbridge::repairMissingDependencySpecs(profile, repaired).isEmpty();
         check(bridgeOk, QStringLiteral("桥接坏依赖路径：体检提示 + 备份后修正"));
+    }
+
+    // ---- M4-T91：设置保存前从磁盘重读（吸收设置窗打开期间外部写下的未暴露字段）----
+    {
+        QTemporaryDir dir;
+        bool saveOk = dir.isValid();
+        const QString cfgPath = dir.filePath(QStringLiteral("cpp-config.json"));
+        pet::Config base = pet::Config::defaults();
+        base.mouseThrough = false;
+        base.petOpacity = 80;
+        pet::Config disk = base;
+        disk.mouseThrough = true;  // 设置窗开着时，托盘「鼠标穿透」写下的改动
+        {
+            QFile file(cfgPath);
+            saveOk = saveOk && file.open(QIODevice::WriteOnly)
+                     && file.write(QJsonDocument(disk.toJson()).toJson()) > 0;
+        }
+        pet::SettingsDialog dialog(
+            pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}), QString(), base);
+        dialog.setConfigFilePath(cfgPath);
+        pet::Config emitted;
+        QObject::connect(&dialog, &pet::SettingsDialog::settingsApplied,
+                         [&emitted](const pet::Config &cfg) { emitted = cfg; });
+        auto *title = dialog.findChild<QLineEdit *>(QStringLiteral("eggTitleEdit"));
+        saveOk = saveOk && title != nullptr;
+        if (title != nullptr)
+            title->setText(QStringLiteral("改过的标题"));  // 对话框暴露的字段：以对话框为准
+        dialog.accept();
+        saveOk = saveOk && emitted.mouseThrough
+                 && emitted.menuEasterEggTitle == QStringLiteral("改过的标题");
+        check(saveOk, QStringLiteral("设置保存前读盘：未暴露字段取磁盘新值、暴露字段以对话框为准"));
     }
 
     // ---- M2a：物理 / 移动纯函数 ----
