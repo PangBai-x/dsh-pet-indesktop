@@ -25,6 +25,7 @@
 #include <QVBoxLayout>
 
 #include <functional>
+#include <utility>
 
 #include "core/MenuIcons.h"
 
@@ -165,6 +166,8 @@ MenuLayoutEditor::MenuLayoutEditor(QWidget *parent) : QWidget(parent)
     };
     m_up = makeButton(QStringLiteral("上移"), QStringLiteral("把选中的菜单项往上挪一位"));
     m_down = makeButton(QStringLiteral("下移"), QStringLiteral("把选中的菜单项往下挪一位"));
+    m_move = makeButton(QStringLiteral("移动到"),
+                        QStringLiteral("不靠拖拽，把选中菜单项移到根菜单或某个一级子菜单"));
     m_toggle = makeButton(QStringLiteral("显示/隐藏"),
                           QStringLiteral("切换选中项是否出现在右键菜单里"));
     m_rename = makeButton(QStringLiteral("改名…"),
@@ -216,9 +219,18 @@ MenuLayoutEditor::MenuLayoutEditor(QWidget *parent) : QWidget(parent)
         m_iconMenu->popup(m_icon->mapToGlobal(QPoint(0, m_icon->height())));
     });
 
-    m_hint = new QLabel(QStringLiteral("拖拽菜单项调整顺序；把菜单项拖到子菜单上即可移入。"
-                                       "「隐藏」的项不会出现在右键菜单里，随时可以再显示。"
-                                       "选中一项后点「图标…」可以换内置图标或本地图片。"),
+    // 「移动到」弹出菜单（旧版非拖拽跨子菜单移动，aboutToShow 时按当前子菜单重建）
+    m_moveMenu = new QMenu(this);
+    m_moveMenu->setObjectName(QStringLiteral("menuLayoutMoveMenu"));
+    connect(m_moveMenu, &QMenu::aboutToShow, this, &MenuLayoutEditor::rebuildMoveMenu);
+    connect(m_move, &QPushButton::clicked, this, [this]() {
+        rebuildMoveMenu();
+        m_moveMenu->popup(m_move->mapToGlobal(QPoint(0, m_move->height())));
+    });
+
+    m_hint = new QLabel(QStringLiteral("拖拽或点「移动到」调整顺序与归属；把菜单项移入子菜单即可收纳。"
+                                       "状态列区分「布局」「此平台不可用」「已停用」「已隐藏」「已启用」，"
+                                       "「隐藏」的项不会出现在右键菜单里，随时可以再显示。"),
                         this);
     m_hint->setObjectName(QStringLiteral("settingHint"));
     m_hint->setWordWrap(true);
@@ -229,9 +241,11 @@ MenuLayoutEditor::MenuLayoutEditor(QWidget *parent) : QWidget(parent)
     split->setObjectName(QStringLiteral("menuEditorSplit"));
     m_tree = new QTreeWidget(split);
     m_tree->setObjectName(QStringLiteral("menuLayoutTree"));
-    m_tree->setHeaderLabels({QStringLiteral("菜单项"), QStringLiteral("状态")});
+    m_tree->setHeaderLabels({QStringLiteral("菜单项"), QStringLiteral("状态"),
+                             QStringLiteral("位置")});
     m_tree->setColumnWidth(0, 230);
-    m_tree->setColumnWidth(1, 56);
+    m_tree->setColumnWidth(1, 96);
+    m_tree->setColumnWidth(2, 96);
     m_tree->setUniformRowHeights(true);
     m_tree->setIndentation(16);
     m_tree->setDragDropMode(QAbstractItemView::InternalMove);
@@ -283,6 +297,7 @@ MenuLayoutEditor::MenuLayoutEditor(QWidget *parent) : QWidget(parent)
     });
 
     setLayoutOverride(QJsonObject());
+    m_selectionPath = currentIndexPath();  // Qt 建树时可能自动选中首项，但不会发 currentItemChanged
 }
 
 void MenuLayoutEditor::setLayoutOverride(const QJsonObject &overrideLayout)
@@ -311,15 +326,26 @@ void MenuLayoutEditor::resetToDefault()
     emit layoutChanged();
 }
 
-QTreeWidgetItem *MenuLayoutEditor::addItem(QTreeWidgetItem *parent, const menulayout::Node &node)
+QTreeWidgetItem *MenuLayoutEditor::addItem(QTreeWidgetItem *parent, const menulayout::Node &node,
+                                           const QString &parentName)
 {
     auto *item = new QTreeWidgetItem();
     item->setText(0, displayNameOf(node));
     item->setData(0, Qt::UserRole, dataOf(node));
     if (node.type != QLatin1String(menulayout::kTypeSeparator))
         item->setIcon(0, itemIcon(node));
-    item->setText(1, node.visible ? QStringLiteral("显示") : QStringLiteral("隐藏"));
-    if (!node.visible)
+    // 状态列细分（旧版 _on_changed）：布局 / 此平台不可用 / 已隐藏 / 已停用 / 已启用
+    QString status;
+    if (node.type == QLatin1String(menulayout::kTypeSeparator))
+        status = QStringLiteral("布局");
+    else if (node.type == QLatin1String(menulayout::kTypeAction) && m_statusProvider)
+        status = m_statusProvider(node.id).trimmed();
+    if (status.isEmpty())
+        status = node.visible ? QStringLiteral("已启用") : QStringLiteral("已隐藏");
+    item->setText(1, status);
+    item->setText(2, parentName);
+    if (!node.visible || status == QLatin1String("已停用")
+        || status == QLatin1String("此平台不可用"))
         item->setForeground(0, QBrush(QColor(150, 156, 168)));
     const bool isSubmenu = node.type == QLatin1String(menulayout::kTypeSubmenu);
     item->setFlags(isSubmenu ? (Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled
@@ -330,7 +356,7 @@ QTreeWidgetItem *MenuLayoutEditor::addItem(QTreeWidgetItem *parent, const menula
     else
         m_tree->addTopLevelItem(item);
     for (const menulayout::Node &child : node.children)
-        addItem(item, child);
+        addItem(item, child, displayNameOf(node));
     if (isSubmenu)
         item->setExpanded(true);
     return item;
@@ -428,6 +454,7 @@ void MenuLayoutEditor::updateButtons()
     const bool isSeparator = type == QLatin1String(menulayout::kTypeSeparator);
     m_up->setEnabled(has);
     m_down->setEnabled(has);
+    m_move->setEnabled(has);
     m_toggle->setEnabled(has);
     m_rename->setEnabled(isAction || isSubmenu);
     m_delete->setEnabled(isSubmenu || isSeparator);
@@ -648,6 +675,80 @@ void MenuLayoutEditor::moveSelected(int step)
         return;
     list->swapItemsAt(index, target);
     m_selectionPath.last() = target;
+    afterChange();
+}
+
+void MenuLayoutEditor::setStatusProvider(std::function<QString(const QString &)> provider)
+{
+    m_statusProvider = std::move(provider);
+    rebuildTree();  // 只刷新状态列，不改布局
+}
+
+void MenuLayoutEditor::rebuildMoveMenu()
+{
+    m_moveMenu->clear();
+    QAction *root = m_moveMenu->addAction(QStringLiteral("根菜单"));
+    root->setObjectName(QStringLiteral("menuMoveRoot"));
+    connect(root, &QAction::triggered, this,
+            [this]() { moveSelectedTo(QStringLiteral("__root__")); });
+    for (const menulayout::Node &node : m_nodes) {
+        if (node.type != QLatin1String(menulayout::kTypeSubmenu))
+            continue;
+        QAction *act = m_moveMenu->addAction(displayNameOf(node));
+        connect(act, &QAction::triggered, this,
+                [this, id = node.id]() { moveSelectedTo(id); });
+    }
+}
+
+void MenuLayoutEditor::moveSelectedTo(const QString &targetId)
+{
+    const bool toRoot = targetId == QLatin1String("__root__");
+    int targetIdx = -1;
+    if (!toRoot) {
+        for (int i = 0; i < m_nodes.size(); ++i) {
+            if (m_nodes.at(i).type == QLatin1String(menulayout::kTypeSubmenu)
+                && m_nodes.at(i).id == targetId) {
+                targetIdx = i;
+                break;
+            }
+        }
+        if (targetIdx < 0)
+            return;
+    }
+    QList<menulayout::Node> *list = nullptr;
+    int index = -1;
+    if (m_tree->currentItem() != nullptr)
+        m_selectionPath = currentIndexPath();
+    if (!locate(m_selectionPath, &list, &index))
+        return;
+    if (toRoot && m_selectionPath.size() == 1)
+        return;  // 已经在根菜单
+    const menulayout::Node node = list->at(index);
+    if (!toRoot && node.type == QLatin1String(menulayout::kTypeSubmenu))
+        return;  // 子菜单不能再移进子菜单（旧版同口径）
+    const QList<int> oldPath = m_selectionPath;
+    list->removeAt(index);
+    if (oldPath.size() == 1 && index < targetIdx)
+        --targetIdx;  // 从根列表移除后，后面的顶层子菜单下标左移一位
+    if (toRoot) {
+        m_nodes.append(node);
+        m_selectionPath = {static_cast<int>(m_nodes.size()) - 1};
+    } else {
+        m_nodes[targetIdx].children.append(node);
+        m_selectionPath = {targetIdx,
+                           static_cast<int>(m_nodes.at(targetIdx).children.size()) - 1};
+    }
+    // 旧父级子菜单被搬空 → 移除（旧版 _remove_empty_submenu）
+    if (oldPath.size() == 2) {
+        const int parentIdx = oldPath.first();
+        if (parentIdx >= 0 && parentIdx < m_nodes.size()
+            && m_nodes.at(parentIdx).type == QLatin1String(menulayout::kTypeSubmenu)
+            && m_nodes.at(parentIdx).children.isEmpty()) {
+            m_nodes.removeAt(parentIdx);
+            if (parentIdx < m_selectionPath.first())
+                m_selectionPath.first() -= 1;
+        }
+    }
     afterChange();
 }
 

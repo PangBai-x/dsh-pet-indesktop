@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 362 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 363 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -375,6 +375,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T100——功能页模块卡信息对齐与勾选禁用联动（4.4.188） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.188 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T101——设置行标签对齐旧版（4.4.189） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.189 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T102——设置搜索接模块别名与未激活重定向（4.4.190） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.190 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T103——菜单布局编辑器「移动到」与状态列细分（4.4.191） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.191 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2922,6 +2923,12 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **索引接线**：`settingssearch::Entry` 增 `featureId`；`SettingsDialog::rebuildSearchIndex` 给`feature_<id>` 勾选框的可搜文本补入 `spec.searchAliases` / `desc` / `entryNames`（搜「OCR」「screenshot」「TTS」等直接命中模块卡），并沿祖先链识别 `featureCard_<id>` / `featureSettings_<id>` 记下每个搜索键所属模块（文件识别与主动识屏宿主打标）；顺带修掉既有索引 bug：`auto_<page>_<id>` 的匿名键此前每张卡重置 `autoId`，导致同页后几张卡的匿名控件全被键冲突跳过，现改为页内递增。
 - **未激活重定向**：`onSearchChanged` 对命中未激活模块的键改投 `feature_<id>`（功能卡勾选框），去重保序；若该模块卡因硬依赖缺失被禁用，则按 `resolveDependenciesDetailed(enabled ∪ {fid}).blocked` 退到可点开的前置模块卡，让用户从能操作的那一项开始，而不是停在死设置行。
 - **验证**：`test_core` 142 passed（新增 `settingsSearchFeatureAliasesAndInactiveRedirect`：OCR 别名命中看看屏幕卡、主动识屏未激活时「频控参数」重定向到 `feature_proactive`、前置也停用后退到 `feature_vision`；现有搜索用例全绿）；十二套 289 passed / 0 failed / 4 skipped（142/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T103——菜单布局编辑器「移动到」与状态列细分（4.4.191）**。承接第四轮差距审计 C15：C++ 菜单布局编辑器此前只有拖拽与同级上移/下移，状态列只有「显示/隐藏」；旧版 `settings_menu_layout_editor.py` 有非拖拽「移动到」菜单（根菜单 + 顶层子菜单）与五态状态列。
+- **非拖拽移动到**：`MenuLayoutEditor` 增「移动到」按钮 + `menuLayoutMoveMenu`（aboutToShow 按当前顶层子菜单重建，含「根菜单」项）与 `moveSelectedTo(targetId)`：`__root__` 把子项提升到根菜单末尾、子菜单不能移进子菜单、搬空旧父级子菜单自动移除；从根列表移除后同步修正目标下标。构造器末尾同步 Qt 自动首选项的 selectionPath（避免不发 currentItemChanged 时操作落空）。
+- **状态列细分 + 位置列**：表头改「菜单项 / 状态 / 位置」三列；状态按旧版 `_on_changed` 口径细分「布局」（分割线）/「此平台不可用」/「已停用」/「已隐藏」/「已启用」，并给不可用/停用/隐藏行置灰；`setStatusProvider` 可注入状态来源，`SettingsDialog` 接线：非 Windows 的 `memory_trim` / `proactive_screen` 报「此平台不可用」，功能激活快照里未激活的 vision / proactive / agent_link 对应动作报「已停用」。位置列显示「根菜单」或父子菜单名。
+- **验证**：`test_core` 143 passed（新增 `menuEditorMoveToAndStatusColumn`：跨子菜单移动、移动到弹出菜单、回根菜单、五态状态列；现有 `menuLayoutEditorOperations` / `menuLayoutEditorIcons` 全绿）；十二套 290 passed / 0 failed / 4 skipped（143/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。
+
 
 
 

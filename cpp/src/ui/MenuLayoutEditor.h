@@ -4,6 +4,8 @@
 #include <QList>
 #include <QWidget>
 
+#include <functional>
+
 #include "core/MenuLayout.h"
 
 class QAction;
@@ -39,9 +41,14 @@ public:
     QTreeWidget *treeWidget() const { return m_tree; }
     QTreeWidget *previewWidget() const { return m_preview; }
     QMenu *iconMenu() const { return m_iconMenu; }
+    QMenu *moveMenu() const { return m_moveMenu; }
 
     // ---- 操作（也可供测试直接调用）----
     void moveSelected(int step);
+    /// 非拖拽「移动到」：`targetId = "__root__"` 移到根菜单末尾，否则移到对应一级子菜单末尾。
+    void moveSelectedTo(const QString &targetId);
+    /// 状态列细分来源（返回非空则优先于「显示/隐藏」）：如「此平台不可用」「已停用」。
+    void setStatusProvider(std::function<QString(const QString &actionId)> provider);
     void toggleSelectedVisible();
     void renameSelected();
     void insertSeparator();
@@ -73,7 +80,8 @@ private:
     void rebuildPreview();
     void updateButtons();
     void afterChange();
-    QTreeWidgetItem *addItem(QTreeWidgetItem *parent, const menulayout::Node &node);
+    QTreeWidgetItem *addItem(QTreeWidgetItem *parent, const menulayout::Node &node,
+                             const QString &parentName = QStringLiteral("根菜单"));
     QList<int> currentIndexPath() const;
     void restoreIndexPath();
     bool locate(const QList<int> &path, QList<menulayout::Node> **listOut, int *indexOut);
@@ -82,6 +90,7 @@ private:
     bool selectedNode(menulayout::Node **nodeOut);
     QIcon itemIcon(const menulayout::Node &node) const;
     void updateIconMenu();
+    void rebuildMoveMenu();
     void chooseBuiltinIcon();
     void chooseFileIcon();
 
@@ -92,6 +101,8 @@ private:
     QLabel *m_hint = nullptr;
     QPushButton *m_up = nullptr;
     QPushButton *m_down = nullptr;
+    QPushButton *m_move = nullptr;
+    QMenu *m_moveMenu = nullptr;
     QPushButton *m_toggle = nullptr;
     QPushButton *m_rename = nullptr;
     QPushButton *m_icon = nullptr;
@@ -106,6 +117,7 @@ private:
     QAction *m_containAction = nullptr;
     QAction *m_coverAction = nullptr;
     QAction *m_restoreAction = nullptr;
+    std::function<QString(const QString &)> m_statusProvider;
     bool m_rebuilding = false;
 };
 

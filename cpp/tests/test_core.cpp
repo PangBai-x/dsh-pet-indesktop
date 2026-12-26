@@ -440,6 +440,8 @@ private slots:
     void settingsRowLabelsMatchOldVersion();
     // M4-T102 设置搜索接 FeatureSpec.search_aliases 与未激活模块重定向
     void settingsSearchFeatureAliasesAndInactiveRedirect();
+    // M4-T103 菜单布局编辑器「移动到…」与状态列细分
+    void menuEditorMoveToAndStatusColumn();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2207,7 +2209,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.90"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.91"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9830,6 +9832,85 @@ void TestCore::settingsSearchFeatureAliasesAndInactiveRedirect() {
     search2->setText(QStringLiteral("频控参数"));
     QVERIFY2(visionCheck2->property("searchMatch").toBool(),
              "前置也停用时重定向到可点开的前置模块卡");
+}
+
+void TestCore::menuEditorMoveToAndStatusColumn() {
+    using namespace pet;
+    MenuLayoutEditor editor;
+    QTreeWidget *tree = editor.treeWidget();
+    int actionIdx = -1;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        const QJsonObject data = tree->topLevelItem(i)->data(0, Qt::UserRole).toJsonObject();
+        if (data.value(QStringLiteral("type")).toString() == QLatin1String(menulayout::kTypeAction)) {
+            actionIdx = i;
+            break;
+        }
+    }
+    QVERIFY(actionIdx >= 0);
+    const QString actionId = tree->topLevelItem(actionIdx)->data(0, Qt::UserRole)
+                                 .toJsonObject().value(QStringLiteral("id")).toString();
+    const QString actionLabel = tree->topLevelItem(actionIdx)->text(0);
+    tree->setCurrentItem(tree->topLevelItem(actionIdx));
+    editor.moveSelectedTo(QStringLiteral("pet_controls"));
+
+    int subIdx = -1;
+    for (int i = 0; i < editor.nodes().size(); ++i) {
+        if (editor.nodes().at(i).id == QLatin1String("pet_controls")) {
+            subIdx = i;
+            break;
+        }
+    }
+    QVERIFY(subIdx >= 0);
+    QCOMPARE(editor.nodes().at(subIdx).children.last().id, actionId);
+    QCOMPARE(tree->currentItem()->text(2), QStringLiteral("桌宠控制"));
+
+    // 「移动到」弹出菜单含「根菜单」与顶层子菜单（aboutToShow 时重建）。
+    QPushButton *moveBtn = nullptr;
+    for (QPushButton *btn : editor.findChildren<QPushButton *>()) {
+        if (btn->text() == QStringLiteral("移动到"))
+            moveBtn = btn;
+    }
+    QVERIFY(moveBtn != nullptr);
+    moveBtn->click();
+    QStringList targets;
+    for (QAction *act : editor.moveMenu()->actions())
+        targets.append(act->text());
+    QVERIFY(targets.contains(QStringLiteral("根菜单")));
+    QVERIFY(targets.contains(QStringLiteral("桌宠控制")));
+    editor.moveSelectedTo(QStringLiteral("__root__"));
+    QCOMPARE(editor.nodes().last().id, actionId);
+    editor.moveMenu()->close();
+
+    // 状态列细分：布局 / 此平台不可用 / 已停用 / 已启用 / 已隐藏。
+    editor.setStatusProvider([](const QString &id) {
+        if (id == QLatin1String("memory_trim"))
+            return QStringLiteral("此平台不可用");
+        if (id == QLatin1String("look_screen"))
+            return QStringLiteral("已停用");
+        return QString();
+    });
+    QHash<QString, QString> statusById;
+    std::function<void(QTreeWidgetItem *)> collect = [&](QTreeWidgetItem *parent) {
+        const int count = parent == nullptr ? tree->topLevelItemCount() : parent->childCount();
+        for (int i = 0; i < count; ++i) {
+            QTreeWidgetItem *item =
+                parent == nullptr ? tree->topLevelItem(i) : parent->child(i);
+            const QString id = item->data(0, Qt::UserRole).toJsonObject()
+                                   .value(QStringLiteral("id")).toString();
+            statusById.insert(id, item->text(1));
+            collect(item);
+        }
+    };
+    collect(nullptr);
+    QCOMPARE(statusById.value(QStringLiteral("memory_trim")), QStringLiteral("此平台不可用"));
+    QCOMPARE(statusById.value(QStringLiteral("look_screen")), QStringLiteral("已停用"));
+    QVERIFY(statusById.value(QStringLiteral("ojingjing")) == QStringLiteral("已启用")
+            || statusById.value(QStringLiteral("ojingjing")) == QStringLiteral("已隐藏"));
+    bool sawLayout = false;
+    for (const QString &v : statusById.values())
+        sawLayout = sawLayout || v == QStringLiteral("布局");
+    QVERIFY(sawLayout);
+    QVERIFY(!actionLabel.isEmpty());
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {

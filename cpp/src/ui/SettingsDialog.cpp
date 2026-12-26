@@ -1270,6 +1270,24 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_menuEditor = new MenuLayoutEditor(editorHost);
         m_menuEditor->setObjectName(QStringLiteral("menuLayoutEditor"));
         m_menuEditor->setLayoutOverride(current.menuLayout);
+        // C15：状态列区分「此平台不可用 / 已停用 / 已隐藏 / 已启用 / 布局」（旧版 _on_changed）。
+        m_menuEditor->setStatusProvider([](const QString &id) -> QString {
+#ifndef Q_OS_WIN
+            if (id == QLatin1String("memory_trim")
+                || id == QLatin1String("proactive_screen"))
+                return QStringLiteral("此平台不可用");
+#endif
+            if (id == QLatin1String("look_screen") || id == QLatin1String("screen_capture"))
+                return featureactivation::isActive(QStringLiteral("vision"))
+                           ? QString() : QStringLiteral("已停用");
+            if (id == QLatin1String("proactive_screen"))
+                return featureactivation::isActive(QStringLiteral("proactive"))
+                           ? QString() : QStringLiteral("已停用");
+            if (id == QLatin1String("agent_link"))
+                return featureactivation::isActive(QStringLiteral("agent_link"))
+                           ? QString() : QStringLiteral("已停用");
+            return QString();
+        });
         editorLayout->addWidget(m_menuEditor);
 
         m_pages->addWidget(makePage(
