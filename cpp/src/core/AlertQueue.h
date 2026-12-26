@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <optional>
 
 namespace pet {
@@ -38,6 +39,11 @@ public:
     /// 按类型清空全部（DSH 离线/重启时作废交互提醒，返回关闭条数）。
     int clearByType(const QString &alertType);
     void clear();
+    /// 免打扰门（4.4.195，旧版 window_alerts.pump_alerts 口径）：把当前展示/队首
+    /// 不穿透免打扰的普通提醒依次取出，交给 ``defer`` 转存暂存队列（文本）；遇到
+    /// 穿透类（``survives`` 返回 true）或队列空即停。返回转存条数。
+    int deferNonSurviving(const std::function<bool(const AlertItem &)> &survives,
+                          const std::function<void(const QString &)> &defer);
 
     bool hasActive() const { return m_current.has_value(); }
     int pendingCount() const { return m_queue.size(); }

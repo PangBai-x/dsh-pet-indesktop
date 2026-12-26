@@ -28,6 +28,8 @@ NotificationPopup::NotificationPopup(const QString &title, const QString &messag
                    Qt::WindowDoesNotAcceptFocus);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setAttribute(Qt::WA_ShowWithoutActivating, true);
+    // 4.4.195（旧版 desktop_notify.py）：macOS 上工具窗切到别的应用也要留在屏幕上。
+    setAttribute(Qt::WA_MacAlwaysShowToolWindow, true);
 
     m_closeTimer = new QTimer(this);
     m_closeTimer->setSingleShot(true);

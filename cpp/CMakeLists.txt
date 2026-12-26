@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(whale_pet_cpp
-    VERSION 0.15.94
+    VERSION 0.15.95
     DESCRIPTION "鲸鱼娘桌宠 C++ (Qt 6) 重构版"
     LANGUAGES CXX)
 
@@ -112,6 +112,12 @@ endif()
 add_library(pet_cpp_core STATIC
     src/core/Paths.cpp
     src/core/Paths.h
+    src/core/AppIcon.cpp
+    src/core/AppIcon.h
+    src/core/ImageLimits.cpp
+    src/core/ImageLimits.h
+    src/core/QtEnvSanitizer.cpp
+    src/core/QtEnvSanitizer.h
     src/core/Config.cpp
     src/core/Config.h
     src/core/FullscreenPolicy.cpp

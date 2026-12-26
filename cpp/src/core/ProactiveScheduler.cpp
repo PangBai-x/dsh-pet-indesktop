@@ -333,6 +333,13 @@ bool ProactiveScheduler::hintOnInteraction() {
     if (state.hintDate == today)
         return false;
     const QString text = divinationHintText();
+    // 免打扰（4.4.195，旧版 divination/service.py::_bubble → defer_quiet）：提示文案
+    // 进暂存队列、不冒泡；hint_date 照旧落状态（一天仍只提示一次）。
+    if (m_quietDefer && m_quietDefer(text)) {
+        state.hintDate = today;
+        saveDivinationState(state);
+        return true;
+    }
     if (m_bubble)
         m_bubble(text, bubbleMsForText(text), QStringLiteral("每日一签"));
     state.hintDate = today;
@@ -377,10 +384,15 @@ void ProactiveScheduler::drawDivinationNow() {
     m_divPolls = 0;
     m_divDeadline = when.addMSecs(m_divMaxWaitMs);
     const QString waiting = divinationWaitingText();
-    if (m_bubble)
-        m_bubble(waiting, bubbleMsForText(waiting), QStringLiteral("每日一签"));
-    if (m_divinationCfg.speak)
-        speak(waiting, QStringLiteral("抽签"));
+    // 免打扰（4.4.195，旧版 _bubble / _speak respect_quiet）：气泡文案进暂存队列，
+    // 语音一并静音（不额外暂存语音文案）；抽签状态照常推进、到点仍揭签。
+    const bool quiet = m_quietDefer && m_quietDefer(waiting);
+    if (!quiet) {
+        if (m_bubble)
+            m_bubble(waiting, bubbleMsForText(waiting), QStringLiteral("每日一签"));
+        if (m_divinationCfg.speak)
+            speak(waiting, QStringLiteral("抽签"));
+    }
     qInfo().noquote() << QStringLiteral("[抽签] 签号 %1（%2）· %3").arg(m_divQuote.id).arg(
         newly ? QStringLiteral("新抽") : QStringLiteral("当天重现"), m_divQuote.title);
     startRevealWait();
@@ -420,10 +432,14 @@ void ProactiveScheduler::revealDivination() {
     m_divRevealing = false;
     const DivinationQuote quote = m_divQuote;
     const QString detail = divinationCardLines(quote).join(QStringLiteral("\n"));
-    if (m_bubble)
-        m_bubble(detail, bubbleMsForText(detail), QStringLiteral("每日一签"));
-    if (m_divinationCfg.speak)
-        speak(divinationSpeechText(quote), QStringLiteral("抽签"));
+    // 免打扰（4.4.195）：签文气泡进暂存队列、语音静音；divinationDrawn 照常发出。
+    const bool quiet = m_quietDefer && m_quietDefer(detail);
+    if (!quiet) {
+        if (m_bubble)
+            m_bubble(detail, bubbleMsForText(detail), QStringLiteral("每日一签"));
+        if (m_divinationCfg.speak)
+            speak(divinationSpeechText(quote), QStringLiteral("抽签"));
+    }
     emit divinationDrawn(quote.id);
 }
 

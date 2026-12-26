@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 367 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 368 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -380,6 +380,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T105——第四轮差距收尾 / 工程验收清单（C17，4.4.192，不 bump 版本） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.192 |
 | R37 / 12-26 · C++（Qt 6.12）重构 M4-T106——第五轮旧版差距审计余下 4 项代码差异逐项落地（4.4.193） | 2026-12-26 | R37 第五轮旧版差距 4 项代码收尾（4.4.193） | v4.4.193 |
 | R38 / 12-26 · C++（Qt 6.12）重构 M4-T107——第六轮旧版差距 4 项代码收尾（4.4.194） | 2026-12-26 | R38 第六轮旧版差距 4 项代码收尾（4.4.194） | v4.4.194 |
+| R39 / 12-27 · C++（Qt 6.12）重构 M4-T108——第七轮旧版差距 7 项代码收尾（4.4.195） | 2026-12-27 | R39 第七轮旧版差距 7 项收尾（4.4.195） | v4.4.195 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2977,6 +2978,23 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **语音彻底失败头顶气泡（红线 7）**：`AppController` 的 `speechFailed` 除写日志与聊天窗状态行外，头顶冒泡「语音合成失败（前 40 字…）」；`tts-disabled` 拒绝仍只记日志不冒泡（用户设置，非故障）。
 - **live 来源徽标与分源配色（D67 / D69）**：`SpeechBubble` 新增 `#RRGGBB` 校验与 `setAccent` / `showText(..., accent)`，强调色染徽标与气泡边框、正文仍用预设前景色；`PetWindow::showBubbleNotice` 透传 `subtitle` / `accent`；`AppController::onReply` 用 `subtitle=event.sourceLabel` + `event.accent` 替掉正文「【来源】」前缀，合并窗与 `accents` 解析此前已就绪。
 - **验证**：`test_core` 145 passed / 0 failed / 1 skipped（扩 `chatWindowStreamsAndDisplays` 覆盖文本附件混排/代码块上下文/空输入/10 个上限/附件按钮，扩 `bubbleSubtitleQuietHideAndModelAlertDismiss` 覆盖 accent 校验与透传），`test_m3b2` 扩 `voiceChannelUsesEdgeFallbackWhenDshDisabled` / `voiceChannelDoesNotFallbackOnRefusedOrSkipped` 覆盖降级说明与双链失败，`test_voice` 同步 502 人话分类断言；十二套 QtTest **293 passed / 0 failed / 4 skipped**（145/9/12/12/13/18/12/15/27/9/11/10），全量构建、部署自检与 WIN 安装包 0.15.94 构建通过。**剩余仅** R36 C17 真机/目标机验收项。
+
+### ▌R39 · 第七轮旧版差距 7 项收尾（4.4.195）
+
+---
+
+**R39 / 2026-12-27 追加：C++（Qt 6.12）重构 M4-T108——第七轮旧版差距 7 项代码收尾（4.4.195）**。用户口径「排查现在和旧版(不包含被删过的)的功能有哪些差异和不对照」→「做吧」。本轮关闭第七轮只读差集里余下的可落地代码项（G1–G9；G8 当前现网提醒类型均穿透、无可观察影响，接线一并补齐）：
+
+- **G1 应用图标（旧版 `pet/application_icon.py` + `modern_settings_dialog.py:298`）**：新增 `core/AppIcon.{h,cpp}`（`loadApplicationIcon`：无 `QGuiApplication` 返回空图标；候选 `assetsDir/icon.ico` → 自动解析素材目录/icon.ico → 可执行文件旁 `assets/icon.ico`，读不到返回空图标不报错）；`main.cpp` 解析目录后 `QApplication::setWindowIcon`，`SettingsDialog` 构造 `setWindowIcon(loadApplicationIcon(m_assetsDir))`，`PetWindow` 构造同步设标题栏图标（直播捕获模式露出标题栏）。
+- **G2 图片解码内存上限（旧版 `pet/qt_image_limits.py`）**：新增 `core/ImageLimits.{h,cpp}`（`kDefaultAllocationLimitMb = 1024`、`applyImageAllocationLimit` 只升不降、返回旧值，`<=0` 或已达标不动）；`main.cpp` 构造 `QApplication` 后调用。
+- **G3 Qt 插件路径消毒（旧版 `pet/qt_plugin_sanitizer.py`，issue #323）**：新增 `core/QtEnvSanitizer.{h,cpp}`（`qtPluginPathVars` / `sanitizeQtPluginEnv`：清 `QT_PLUGIN_PATH` / `QT_QPA_PLATFORM_PLUGIN_PATH`，只返回变量名）；`main.cpp` 在构造 `QApplication` **之前**调用，日志装好后记一行已清除变量名。
+- **G4 每日一签免打扰（旧版 `pet/divination/service.py` `_bubble` → `defer_quiet`、`_speak` respect_quiet）**：`ProactiveScheduler::hintOnInteraction` / `drawDivinationNow` / `revealDivination` 接 `m_quietDefer`——免打扰期间提示/抽签中/揭签气泡进暂存队列、语音静音（不额外暂存语音文案），`hint_date` / 抽签状态 / `divinationDrawn` 照常推进。
+- **G5 待办面板（旧版 `pet/todo/panel.py` `save_editor` / `_refresh_next_label`）**：`TodoPanelDialog` 按钮从仅 `Close` 改为 `Ok | Cancel`（修复 `exec()` 永远 `Rejected` 导致整表保存被丢弃）、新增「下一条：…」摘要行（`summarizeNext`，提醒关闭时显示「提醒已关闭：可在 桌宠设置 → 功能 → 待办提醒 中开启」，`AppController::openTodoPanel` 传 `todoReminderEnabled`）、编辑条目时清空 `firedLeadSlot` / `firedDueSlot`。
+- **G6 重要气泡占用期自言自语让路（旧版 `pet/window.py::hold_bubble` / `on_self_talk_timeout`）**：`PetWindow` 增 `m_bubbleBusyUntil`（单调秒）；`showBubbleNotice` 非 sticky 上屏后记为 `now + duration/1000 + 2`；`onSelfTalkTimeout` 在占用期内跳过并重新排程。
+- **G7 点击台词语音门禁（旧版 `window_alerts.py` `begin_click_interaction(speech_pending=True)` / `_schedule_click_poll`）**：`PetWindow` 新增点击专用信号 `clickSelfTalkShown`（自动自言自语仍走 `selfTalkShown`）与 `beginClickSelfTalkSpeech` / `endClickSelfTalkSpeech`（暂停气泡自动隐藏、`m_clickSpeechPending` 纳入 `clickGateActive` 与 `triggerClickReaction` / 自言自语让路、600s 兜底定时器）；`ReplySpeechReader::speakNow` 改返回是否排入句子；`AppController` 收到点击台词后起 `m_clickSpeechWatch` 80ms 轮询，语音真正排上队才开锁、`pending()==0 && !voice->isBusy()` 即收尾放行（念完/失败/拒绝/跳过/停止都走同一出口）。
+- **G8 提醒队列免打扰门（旧版 `window_alerts.py` `show_alert` / `pump_alerts`）**：`AlertQueue` 增 `deferNonSurviving(survives, defer)`；`AppController::showAlert` 免打扰期间普通提醒转存暂存不冒泡，`pumpAlerts` 在无屏上提醒时把已入队的普通提醒依次转存，审批/提问/失败等 `alertSurvivesSuppression` 穿透类照常推进。
+- **G9 macOS 桌面通知常显（旧版 `pet/desktop_notify.py`）**：`NotificationPopup` 增 `WA_MacAlwaysShowToolWindow`。
+- **验证**：`test_core` 149 passed / 0 failed / 1 skipped（新增 `legacyStartupHelpersIconLimitsAndEnv`、`todoPanelSavesAndResetsFiredSlots`、`petWindowSelfTalkBusyAndClickSpeechGate`、`alertQueueQuietDeferKeepsSurviving`），`test_m3c1` 扩 `schedulerDivinationRespectsQuietDefer`（14 passed），`test_voice` 扩 `replySpeechReaderDripsSentences` 覆盖 `speakNow` 返回值；十二套 QtTest **298 passed / 0 failed / 4 skipped**（149/9/12/12/14/11/18/12/15/27/9/10）；部署自检 124 PASS / 0 FAIL，带伪造 `QT_PLUGIN_PATH` / `QT_QPA_PLATFORM_PLUGIN_PATH` 运行自检仍 124 PASS 并记录已清除变量名。**剩余仅** R36 C17 真机/目标机验收项。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

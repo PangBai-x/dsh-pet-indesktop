@@ -524,6 +524,13 @@ void TestVoice::replySpeechReaderDripsSentences() {
     idle = true;
     QTest::qWait(320);
     QCOMPARE(spoken.size(), 3);
+
+    // speakNow 返回值（4.4.195 点击语音门禁用）：排入句子 true、拆不出句子 false。
+    QVERIFY(reader.speakNow(QStringLiteral("手动一句。")));
+    QCOMPARE(spoken.size(), 4);
+    QCOMPARE(spoken.last(), QStringLiteral("手动一句。||"));
+    QVERIFY(!reader.speakNow(QStringLiteral("（只有动作）")));
+    QCOMPARE(spoken.size(), 4);
 }
 
 void TestVoice::dshTtsRealServerProbe() {

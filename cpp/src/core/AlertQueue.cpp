@@ -100,6 +100,23 @@ void AlertQueue::clear()
     m_queue.clear();
 }
 
+int AlertQueue::deferNonSurviving(const std::function<bool(const AlertItem &)> &survives,
+                                  const std::function<void(const QString &)> &defer)
+{
+    int deferred = 0;
+    while (m_current.has_value()) {
+        if (!survives || survives(*m_current))
+            break;
+        const QString text = m_current->text;
+        m_current.reset();
+        pump();
+        if (defer)
+            defer(text);
+        ++deferred;
+    }
+    return deferred;
+}
+
 void AlertQueue::enforceBound()
 {
     while (m_queue.size() > kAlertQueueLimit)

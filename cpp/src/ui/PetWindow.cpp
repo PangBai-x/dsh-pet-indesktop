@@ -38,6 +38,7 @@
 #include <functional>
 
 #include "core/AgentLink.h"
+#include "core/AppIcon.h"
 #include "core/AnimationMenu.h"
 #include "core/AnimationThumbnail.h"
 #include "core/ClipPlayer.h"
@@ -470,6 +471,7 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
       m_lowFpsTimer(new QTimer(this)),
       m_mediaPrewarmTimer(new QTimer(this)),
       m_selfTalkTimer(new QTimer(this)),
+      m_clickSpeechTimer(new QTimer(this)),
       m_physicsTimer(new QTimer(this)),
       m_probeTimer(new QTimer(this)) {
     // 无边框 + 置顶 + 工具窗（Windows 上是 WS_EX_TOOLWINDOW，不进任务栏/Alt-Tab）
@@ -483,6 +485,8 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     setAutoFillBackground(false);
     setFixedSize(displayWidth(), displayHeight());
     setWindowTitle(QStringLiteral("鲸鱼娘 · C++"));
+    // 标题栏图标（4.4.195，旧版 pet/application_icon.py）：直播捕获模式会露出标题栏。
+    setWindowIcon(loadApplicationIcon(m_assetsDir));
 
     m_clock.start();
     m_lastInteractionSec = nowSeconds();
@@ -493,6 +497,10 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     connect(m_mediaPrewarmTimer, &QTimer::timeout, this, &PetWindow::onMediaPrewarmTimeout);
     connect(m_lowFpsTimer, &QTimer::timeout, this, &PetWindow::onLowFpsTick);
     m_selfTalkTimer->setSingleShot(true);
+    m_clickSpeechTimer->setSingleShot(true);
+    m_clickSpeechTimer->setInterval(600000);  // 旧版 _CLICK_GATE_MAX_SECONDS = 600s
+    connect(m_clickSpeechTimer, &QTimer::timeout, this,
+            [this]() { endClickSelfTalkSpeech(m_clickSpeechText); });
     m_physicsTimer->setTimerType(Qt::PreciseTimer);
     connect(m_idleTimer, &QTimer::timeout, this, &PetWindow::onIdleRollTimeout);
     connect(m_selfTalkTimer, &QTimer::timeout, this, &PetWindow::onSelfTalkTimeout);
@@ -527,6 +535,8 @@ void PetWindow::shutdown() {
     m_mediaPrewarmTimer->stop();
     m_lowFpsTimer->stop();
     m_selfTalkTimer->stop();
+    if (m_clickSpeechTimer != nullptr)
+        m_clickSpeechTimer->stop();
     m_physicsTimer->stop();
     if (m_probeTimer != nullptr)
         m_probeTimer->stop();
@@ -1582,6 +1592,10 @@ bool PetWindow::showBubbleNotice(const QString &text, bool hold, int durationMs,
     speech->showText(trimmed, bubbleAnchorGlobal(), ms, sticky, subtitle, accent);
     if (hold)
         speech->holdAutoHide();
+    // 重要气泡占用时长（4.4.195，旧版 show_bubble → hold_bubble(duration_ms/1000+2)）：
+    // 非 sticky 普通气泡显示后，自言自语在占用期内让路，避免刚冒出的提醒被顶掉。
+    if (!sticky)
+        m_bubbleBusyUntil = qMax(m_bubbleBusyUntil, nowSeconds() + ms / 1000.0 + 2.0);
     return true;
 }
 
@@ -1628,6 +1642,36 @@ bool PetWindow::clickInteractionLocked() const {
     // 锁跟着气泡内容走：气泡还在、还是这条文本、仍处于暂停态才算数。
     return !m_clickLockText.isEmpty() && m_bubble != nullptr && m_bubble->isVisible()
            && m_bubble->isHoldingAutoHide() && m_bubble->text() == m_clickLockText;
+}
+
+void PetWindow::beginClickSelfTalkSpeech(const QString &text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return;
+    m_clickSpeechPending = true;
+    m_clickSpeechText = trimmed;
+    // 语音还在生成/朗读期间暂停气泡自动隐藏：固定兜底时长可能先到期
+    // （旧版 begin_click_interaction(speech_pending=True) → _hold_bubble_auto_hide）。
+    if (m_bubble != nullptr && m_bubble->isVisible() && m_bubble->text() == trimmed)
+        m_bubble->holdAutoHide();
+    if (m_clickSpeechTimer != nullptr)
+        m_clickSpeechTimer->start();
+}
+
+void PetWindow::endClickSelfTalkSpeech(const QString &text) {
+    if (!m_clickSpeechPending)
+        return;
+    if (!text.isEmpty() && m_clickSpeechText != text.trimmed())
+        return;
+    const QString held = m_clickSpeechText;
+    m_clickSpeechPending = false;
+    m_clickSpeechText.clear();
+    if (m_clickSpeechTimer != nullptr)
+        m_clickSpeechTimer->stop();
+    // 只恢复自己为这条点击台词暂停的气泡（被新内容顶掉时别动别人的暂停态）。
+    if (m_bubble != nullptr && m_bubble->isVisible() && m_bubble->text() == held
+        && m_bubble->isHoldingAutoHide())
+        m_bubble->releaseAutoHide();
 }
 
 void PetWindow::onBubbleHidden() {
@@ -1699,9 +1743,11 @@ bool PetWindow::maybeShowSelfTalkImage(int durationMs) {
 
 void PetWindow::onSelfTalkTimeout() {
     bool displayed = false;
+    // 重要气泡占用期内（4.4.195，旧版 _bubble_busy_until）自言自语跳过、重新排队。
     const bool blocked = m_dragging || m_mode == Mode::Click || m_mode == Mode::Drag ||
                          m_mode == Mode::Thrown || m_clickReactionActive ||
-                         m_bubbleSuppressed || clickInteractionLocked();
+                         m_clickSpeechPending || m_bubbleSuppressed ||
+                         clickInteractionLocked() || nowSeconds() < m_bubbleBusyUntil;
     if (m_cfg.selfTalkEnabled && isVisible() && !blocked) {
         const int durationMs = qRound(m_cfg.selfTalkDurationSeconds * 1000.0);
         // 掷骰配图（二选一）：出图就不出文本（旧 pick_self_talk_choice 口径）。
@@ -1721,7 +1767,7 @@ void PetWindow::onSelfTalkTimeout() {
 }
 
 bool PetWindow::triggerClickReaction() {
-    if (m_clickReactionActive || m_mode == Mode::Thrown)
+    if (m_clickReactionActive || m_clickSpeechPending || m_mode == Mode::Thrown)
         return false;
     if (clickInteractionLocked())
         return false;  // 语音绑定气泡期间不产生新互动（旧版 begin_click_interaction）
@@ -1771,7 +1817,9 @@ bool PetWindow::triggerClickReaction() {
                 m_clickBubbleActive = true;
                 speech->showText(text, bubbleAnchorGlobal(), durationMs);
                 bubbleShown = true;
-                emit selfTalkShown(text);  // 点击台词朗读（M4-T11R3：与自动链路同信号）
+                // 点击台词朗读（M4-T11R3 → 4.4.195）：点击专用信号，控制器据此朗读并
+                // 开启点击语音门禁（自动自言自语仍走 selfTalkShown）。
+                emit clickSelfTalkShown(text);
             }
         }
     }

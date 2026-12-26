@@ -775,6 +775,21 @@ bool AppController::start() {
             m_bubbleSpeakIdleTicks = 0;
         }
     });
+    // 点击台词语音门禁轮询（4.4.195，旧版 _schedule_click_poll 80ms）：点击台词开始
+    // 朗读后由 PetWindow 暂停气泡倒计时并挡住新点击；语音念完/失败/被停即收尾放行。
+    m_clickSpeechWatch.setInterval(80);
+    connect(&m_clickSpeechWatch, &QTimer::timeout, this, [this]() {
+        if (m_window == nullptr || !m_window->clickSpeechPending()) {
+            m_clickSpeechWatch.stop();
+            return;
+        }
+        const bool busy = (m_replyReader != nullptr && m_replyReader->pending() > 0)
+                          || (m_voice != nullptr && m_voice->isBusy());
+        if (!busy) {
+            m_window->endClickSelfTalkSpeech();
+            m_clickSpeechWatch.stop();
+        }
+    });
     connect(m_voice, &VoiceChannel::speakingChanged, m_window, &PetWindow::setAudioDuck);
     connect(m_voice, &VoiceChannel::speakingChanged, this, [this](bool speaking) {
         if (speaking || !m_edgePreviewTemporary)
@@ -1146,6 +1161,23 @@ bool AppController::start() {
             return;
         m_replyReader->speakNow(text, QString(), QStringLiteral("pet-ai"));
     });
+    // 点击台词朗读（4.4.195，旧版 show_click_self_talk → speak_click_self_talk →
+    // begin_click_interaction(speech_pending=True)）：语音真正排上队才暂停气泡倒计时
+    // 并锁点击互动；念完/失败/被停后由 m_clickSpeechWatch 放行。不朗读时仍由点击
+    // 回应门禁守到气泡消失（旧版 speech_pending=False 口径）。
+    connect(m_window, &PetWindow::clickSelfTalkShown, this, [this](const QString &text) {
+        if (!m_config.config().selfTalkSpeakEnabled || m_replyReader == nullptr ||
+            m_window == nullptr || text.trimmed().isEmpty())
+            return;
+        if (!m_replyReader->speakNow(text, QString(), QStringLiteral("pet-ai")))
+            return;
+        const bool speechPending = m_replyReader->pending() > 0
+                                   || (m_voice != nullptr && m_voice->isBusy());
+        if (!speechPending)
+            return;
+        m_window->beginClickSelfTalkSpeech(text);
+        m_clickSpeechWatch.start();
+    });
     connect(m_window, &PetWindow::configToggled, this, &AppController::onConfigToggled);
     connect(m_window, &PetWindow::characterSwitchRequested, this,
             &AppController::onCharacterSwitch);
@@ -1281,6 +1313,7 @@ bool AppController::start() {
         }
         if (m_replyReader != nullptr)
             m_replyReader->stop();
+        m_clickSpeechWatch.stop();
         if (m_edgeTts != nullptr)
             m_edgeTts->cancel();
         m_voiceFallbackDone = nullptr;
@@ -3138,7 +3171,7 @@ void AppController::onQuietEnd() {
 }
 
 void AppController::openTodoPanel() {
-    TodoPanelDialog dialog(m_todoItems, m_window);
+    TodoPanelDialog dialog(m_todoItems, m_window, m_config.config().todoReminderEnabled);
     if (dialog.exec() != QDialog::Accepted)
         return;
     // 整体替换 + 立即落盘（旧版 set_items 口径）。
@@ -3547,6 +3580,15 @@ bool AppController::showBubbleOrNotify(const QString &text, int durationMs,
 void AppController::showAlert(const AlertItem &item) {
     if (m_window == nullptr)
         return;
+    // 免打扰门（4.4.195，旧版 window_alerts.show_alert）：普通提醒在免打扰期间
+    // 不冒泡、转存暂存队列，结束（到期/提前/退出全屏）后统一汇报；审批/提问等
+    // 状态类（alertSurvivesSuppression）照常穿透。
+    if (m_quiet != nullptr && m_quiet->blocked()
+        && !alertSurvivesSuppression(item.alertType, item.sticky, !item.buttons.isEmpty(),
+                                     item.priority)) {
+        m_quiet->remember(item.text);
+        return;
+    }
     if (!m_alertQueue.enqueue(item))
         return;
     pumpAlerts();
@@ -3581,6 +3623,18 @@ void AppController::resolveInteractionAlerts(const QString &source,
 void AppController::pumpAlerts() {
     if (m_window == nullptr)
         return;
+    // 免打扰门（4.4.195，旧版 window_alerts.pump_alerts）：免打扰开始之前已入队的
+    // 普通提醒一并转存暂存队列，结束（到期/提前/退出全屏）后统一汇报；审批/提问
+    // 等状态类留在队列里照常推进。正在屏上展示的那条不动（旧版 pump 在 current
+    // 非空时直接返回）。
+    if (m_quiet != nullptr && m_quiet->blocked() && m_activeAlertId.isEmpty()) {
+        m_alertQueue.deferNonSurviving(
+            [](const AlertItem &queued) {
+                return alertSurvivesSuppression(queued.alertType, queued.sticky,
+                                                !queued.buttons.isEmpty(), queued.priority);
+            },
+            [this](const QString &text) { m_quiet->remember(text); });
+    }
     const auto current = m_alertQueue.current();
     if (!current.has_value()) {
         m_activeAlertId.clear();

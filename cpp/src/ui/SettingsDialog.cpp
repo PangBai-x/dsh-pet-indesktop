@@ -45,6 +45,7 @@
 #include <cmath>
 #include <functional>
 
+#include "core/AppIcon.h"
 #include "core/ChatBackground.h"
 #include "core/ClickTalk.h"
 #include "core/BubbleStyle.h"
@@ -324,6 +325,8 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     : QDialog(parent), m_base(current), m_assetsDir(assetsDir),
       m_userDataDir(userDataDir), m_legacyRoots(legacyRoots), m_theme(theme) {
     setWindowTitle(QStringLiteral("鲸鱼娘 · 设置"));
+    // 标题栏图标（4.4.195，旧版 modern_settings_dialog → load_application_icon）。
+    setWindowIcon(loadApplicationIcon(m_assetsDir));
     resize(760, 640);
     setMinimumSize(680, 540);
     // 二次元样式（M4-T11R）：底座 + 侧栏导航/白卡片（分类对齐旧版一级域）

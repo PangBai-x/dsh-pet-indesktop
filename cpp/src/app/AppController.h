@@ -362,6 +362,7 @@ private:
     QString m_bubbleSpeakText;      ///< D97：当前正在朗读的气泡原文（空 = 未在气泡朗读）
     QTimer m_bubbleSpeakWatch;      ///< 400ms 双拍空闲检测，念完自动复位 🔊 图标
     int m_bubbleSpeakIdleTicks = 0;
+    QTimer m_clickSpeechWatch;      ///< 80ms 点击台词语音门禁轮询（4.4.195，旧版 _schedule_click_poll）
     /// 对话窗 ↔ 桌宠联动（M4-T81）：思考 / 流式 / 回复上屏 / 语音绑定 / 桌面通知的口径与时序。
     chatlink::ChatPetLink m_chatLink;
     /// 4.4.95：进行中的历史拉取目标入口（返回时与会话比对，用户切走了就丢弃）。

@@ -5,6 +5,7 @@
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QComboBox>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -75,13 +76,17 @@ todo::TodoItem editItemDialog(const todo::TodoItem &initial, bool *ok, QWidget *
 
 }  // namespace
 
-TodoPanelDialog::TodoPanelDialog(const QList<todo::TodoItem> &items, QWidget *parent)
-    : QDialog(parent), m_items(items) {
+TodoPanelDialog::TodoPanelDialog(const QList<todo::TodoItem> &items, QWidget *parent,
+                                 bool reminderEnabled)
+    : QDialog(parent), m_items(items), m_reminderEnabled(reminderEnabled) {
     setWindowTitle(QStringLiteral("待办提醒"));
     resize(420, 420);
     auto *layout = new QVBoxLayout(this);
     m_list = new QListWidget(this);
     layout->addWidget(m_list, 1);
+    m_nextLabel = new QLabel(this);
+    m_nextLabel->setObjectName(QStringLiteral("todoNextLabel"));
+    layout->addWidget(m_nextLabel);
     auto *buttons = new QHBoxLayout;
     m_add = new QPushButton(QStringLiteral("新建"), this);
     m_edit = new QPushButton(QStringLiteral("编辑"), this);
@@ -93,8 +98,10 @@ TodoPanelDialog::TodoPanelDialog(const QList<todo::TodoItem> &items, QWidget *pa
     buttons->addWidget(m_toggle);
     buttons->addStretch(1);
     layout->addLayout(buttons);
-    auto *box = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    // 4.4.195：确定/取消（此前只有 Close 按钮 → exec() 永远是 Rejected，整表保存丢失）。
+    auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     layout->addWidget(box);
+    connect(box, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_add, &QPushButton::clicked, this, &TodoPanelDialog::addItem);
     connect(m_edit, &QPushButton::clicked, this, &TodoPanelDialog::editItem);
@@ -112,6 +119,17 @@ void TodoPanelDialog::reloadList() {
     m_list->clear();
     for (const todo::TodoItem &item : m_items)
         m_list->addItem(itemLabel(item));
+    // 下一条摘要（旧版 todo/panel.py::_refresh_next_label 口径）。
+    if (m_nextLabel != nullptr) {
+        if (!m_reminderEnabled) {
+            m_nextLabel->setText(
+                QStringLiteral("提醒已关闭：可在 桌宠设置 → 功能 → 待办提醒 中开启"));
+        } else {
+            const QString summary = todo::summarizeNext(m_items, QDateTime::currentDateTime());
+            m_nextLabel->setText(summary.isEmpty() ? QString()
+                                                   : QStringLiteral("下一条：%1").arg(summary));
+        }
+    }
     m_dirty = true;
 }
 
@@ -137,7 +155,11 @@ void TodoPanelDialog::editItem() {
     const todo::TodoItem item = editItemDialog(m_items.at(row), &ok, this);
     if (!ok || item.title.isEmpty())
         return;
-    m_items[row] = item;
+    todo::TodoItem edited = item;
+    // 内容/时间变更后重新武装，避免沿用旧触发戳漏提醒（旧版 save_editor 口径）。
+    edited.firedLeadSlot.clear();
+    edited.firedDueSlot.clear();
+    m_items[row] = edited;
     reloadList();
 }
 

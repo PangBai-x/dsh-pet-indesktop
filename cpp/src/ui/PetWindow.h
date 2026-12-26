@@ -97,6 +97,12 @@ public:
     void lockClickInteraction(const QString &bubbleText) { m_clickLockText = bubbleText; }
     void clearClickInteractionLock() { m_clickLockText.clear(); }
     bool clickInteractionLocked() const;
+    /// 点击自言自语语音门禁（4.4.195，旧版 begin_click_interaction(speech_pending=True)）：
+    /// 点击台词开始朗读时暂停气泡自动隐藏并挡住新的点击互动，直到语音结束/失败或
+    /// 600s 兜底上限（endClickSelfTalkSpeech）；不朗读时仍由点击回应门禁守到气泡消失。
+    void beginClickSelfTalkSpeech(const QString &text);
+    void endClickSelfTalkSpeech(const QString &text = QString());
+    bool clickSpeechPending() const { return m_clickSpeechPending; }
 
     /// 全屏时整窗鼠标穿透（M4-T27，旧版 fullscreen_passthrough）：可见但点不到；
     /// 关闭即恢复。隐藏优先由控制器的 FullscreenPolicy 决定，这里只落窗口态。
@@ -143,8 +149,8 @@ public:
     /// 绘制与命中判定共用这一个判据（M4-T82）。
     bool frameMirrored() const;
 
-    /// 点击互动门禁是否生效（点击回应动画未播完 或 气泡还在屏上）。
-    bool clickGateActive() const { return m_clickReactionActive; }
+    /// 点击互动门禁是否生效（点击回应动画未播完 / 气泡还在屏上 / 点击台词语音未读完）。
+    bool clickGateActive() const { return m_clickReactionActive || m_clickSpeechPending; }
     /// 触发一次点击回应（门禁生效/无点击素材时返回 false）。
     bool triggerClickReaction();
     /// 窗口底边是否贴屏幕可用区底部（drop_gravity 贴地不触发下落）。
@@ -254,6 +260,9 @@ signals:
     void animationError(const QString &message);
     /// 自动自言自语显示了一句（日志/测试观察用）。
     void selfTalkShown(const QString &text);
+    /// 点击台词显示了一句（4.4.195：点击专用信号——控制器据此朗读并开启点击语音门禁；
+    /// 自动自言自语仍走 selfTalkShown）。
+    void clickSelfTalkShown(const QString &text);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -379,6 +388,7 @@ private:
     int m_ffmpegRecycleMinutes = 10;
     double m_lastMediaRecycleSec = 0.0;
     QTimer *m_selfTalkTimer = nullptr;
+    QTimer *m_clickSpeechTimer = nullptr;  ///< 点击语音门禁 600s 兜底（4.4.195）
     QTimer *m_physicsTimer = nullptr;
     QElapsedTimer m_clock;
     QImage m_frame;
@@ -403,6 +413,9 @@ private:
     bool m_clickReactionActive = false;
     bool m_clickBubbleActive = false;
     QString m_clickLockText;       ///< 语音绑定气泡的文本（空 = 未锁）
+    bool m_clickSpeechPending = false;  ///< 点击台词语音在生成/朗读中（4.4.195）
+    QString m_clickSpeechText;          ///< 点击台词语音绑定的气泡文本
+    double m_bubbleBusyUntil = 0.0;     ///< 重要气泡占用到此刻（单调秒，自言自语让路，4.4.195）
     int m_lastClickIndex = -1;
     bool m_fsPassthrough = false;   ///< 全屏穿透态（M4-T27）
     bool m_userMouseThrough = false;  ///< 用户手动鼠标穿透（M4-T42，旧版 mouse_through）

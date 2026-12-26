@@ -28,6 +28,7 @@
 #include <QtEndian>
 
 #include "app/AppController.h"
+#include "core/AppIcon.h"
 #include "core/AudioClip.h"
 #include "core/AuthorAccounts.h"
 #include "core/BubbleText.h"
@@ -50,6 +51,7 @@
 #include "core/EdgeTts.h"
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
+#include "core/ImageLimits.h"
 #include "core/LegacyConfigImport.h"
 #include "core/CrashDiagnostics.h"
 #include "core/Logging.h"
@@ -60,6 +62,7 @@
 #include "core/OcrService.h"
 #include "core/Paths.h"
 #include "core/Physics.h"
+#include "core/QtEnvSanitizer.h"
 #include "core/ReplySpeechReader.h"
 #include "core/SpeechText.h"
 #include "core/UninstallCleanup.h"
@@ -1012,7 +1015,13 @@ int main(int argc, char *argv[]) {
     QStringList rawArgs;
     for (int i = 0; i < argc; ++i)
         rawArgs.append(QString::fromLocal8Bit(argv[i]));
+    // Qt 插件路径消毒（4.4.195，旧版 pet/qt_plugin_sanitizer.py，issue #323）：
+    // 外部注入的 QT_PLUGIN_PATH / QT_QPA_PLATFORM_PLUGIN_PATH 会让 Qt 加载到
+    // 不匹配的平台插件而启动失败；必须在构造 QApplication 之前清掉。
+    const QStringList removedQtPluginVars = pet::sanitizeQtPluginEnv();
     QApplication app(argc, argv);
+    // 提高单图解码内存上限（4.4.195，旧版 pet/qt_image_limits.py）：只升不降。
+    pet::applyImageAllocationLimit();
     QCoreApplication::setOrganizationName(QStringLiteral("PangBai-x"));
     QCoreApplication::setApplicationName(QStringLiteral("dsh-pet-cpp"));
     QCoreApplication::setApplicationVersion(QStringLiteral(PET_CPP_VERSION));
@@ -1042,6 +1051,9 @@ int main(int argc, char *argv[]) {
 
     const pet::LaunchPaths paths{pet::resolveDataDir(parser.value(dataOpt)),
                                  pet::resolveAssetsDir(parser.value(assetsOpt))};
+    // 应用图标（4.4.195，旧版 pet/application_icon.py）：assets/icon.ico 存在时设为
+    // 应用级窗口图标（设置窗/对话框/直播捕获模式任务栏统一；缺失返回空图标不报错）。
+    QApplication::setWindowIcon(pet::loadApplicationIcon(paths.assetsDir));
 
     // 卸载清理（M4-T65）：必须在创建数据目录 / 加载日志 / 提权分流之前分流——
     // purge 模式要删除整个数据目录，绝不能先把目录重建或把日志文件捏在手里。
@@ -1060,6 +1072,9 @@ int main(int argc, char *argv[]) {
 
     QDir().mkpath(paths.dataDir);
     pet::installLogging(paths.dataDir);
+    if (!removedQtPluginVars.isEmpty())
+        qInfo().noquote() << "已清除外部 Qt 插件路径变量："
+                          << removedQtPluginVars.join(QStringLiteral(", "));
     // R37：崩溃取证挂在日志之后、任何业务之前；RAII 覆盖所有提前 return 分支。
     pet::crashdiag::Guard crashGuard(paths.dataDir);
 

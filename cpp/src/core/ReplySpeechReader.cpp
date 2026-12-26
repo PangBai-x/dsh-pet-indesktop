@@ -39,17 +39,18 @@ void ReplySpeechReader::feed(const QString &text, const QString &sessionId, cons
     pump();
 }
 
-void ReplySpeechReader::speakNow(const QString &text, const QString &sessionId,
+bool ReplySpeechReader::speakNow(const QString &text, const QString &sessionId,
                                  const QString &entry) {
     const QStringList sentences = speech::splitSentences(text, kMaxSentenceChars);
     if (sentences.isEmpty())
-        return;
+        return false;
     m_queue.clear();
     for (const QString &sentence : sentences)
         m_queue.append(QueuedSentence{sentence, sessionId, entry});
     m_manual = true;
     emit fed(static_cast<int>(sentences.size()));
     pump();
+    return true;
 }
 
 void ReplySpeechReader::pump() {

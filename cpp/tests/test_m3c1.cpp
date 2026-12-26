@@ -154,6 +154,7 @@ private slots:
     void dshClientProactiveClaim();
     void schedulerChimeAndFestivalSlots();
     void schedulerDivinationFlow();
+    void schedulerDivinationRespectsQuietDefer();
     void schedulerProactivePolling();
     void voiceChannelIntegration();
 };
@@ -952,6 +953,67 @@ void TestM3c1::schedulerDivinationFlow() {
     scheduler.drawDivinationNow();
     QTest::qWait(60);
     QCOMPARE(scheduler.divinationDraws(), 3);
+}
+
+void TestM3c1::schedulerDivinationRespectsQuietDefer() {
+    // 4.4.195（旧版 divination/service.py：_bubble → defer_quiet、_speak respect_quiet）：
+    // 免打扰期间每日一签的提示/抽签中/揭签气泡全部进暂存、语音静音，状态照常推进。
+    QDateTime fakeNow(QDate(2026, 1, 1), QTime(12, 0));
+    pet::ProactiveScheduler scheduler;
+    scheduler.setNowProvider([&fakeNow]() { return fakeNow; });
+    scheduler.setDivinationTiming(10, 5, 200);
+    QStringList bubbles;
+    scheduler.setBubbleHandler([&bubbles](const QString &text, int) { bubbles.append(text); });
+    QStringList deferred;
+    bool quiet = true;
+    scheduler.setQuietDeferHandler([&deferred, &quiet](const QString &text) {
+        if (!quiet)
+            return false;
+        deferred.append(text);
+        return true;
+    });
+    QSignalSpy drawnSpy(&scheduler, &pet::ProactiveScheduler::divinationDrawn);
+    QSignalSpy stateSpy(&scheduler, &pet::ProactiveScheduler::divinationStateChanged);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.divinationEnabled = true;
+    cfg.divinationSpeak = true;
+    scheduler.setConfig(cfg);
+
+    // 点击提示：免打扰期间进暂存，hint_date 照常落状态，一天仍只提示一次。
+    QVERIFY(scheduler.hintOnInteraction());
+    QVERIFY(!scheduler.hintOnInteraction());
+    QVERIFY(bubbles.isEmpty());
+    QCOMPARE(deferred.size(), 1);
+    QCOMPARE(deferred.at(0), QStringLiteral("今日的签还没看 · 右键点「抽支签」"));
+    QCOMPARE(stateSpy.last().at(0).toJsonObject().value(QStringLiteral("hint_date")).toString(),
+             QStringLiteral("2026-01-01"));
+
+    // 抽签：抽签中/揭签文案进暂存，不冒泡、不排语音（lastSpeechVolume 保持 -1）。
+    scheduler.drawDivinationNow();
+    QVERIFY(scheduler.divinationRevealing());
+    QCOMPARE(bubbles.size(), 0);
+    QCOMPARE(deferred.size(), 2);
+    QCOMPARE(deferred.at(1), QStringLiteral("抽签中..."));
+    QCOMPARE(scheduler.lastSpeechVolume(), -1);
+    QTRY_COMPARE_WITH_TIMEOUT(drawnSpy.count(), 1, 1000);
+    QCOMPARE(bubbles.size(), 0);
+    QCOMPARE(deferred.size(), 3);
+    QVERIFY(deferred.at(2).contains(QStringLiteral("〔中平〕朝三暮四")));
+    QVERIFY(deferred.at(2).contains(QStringLiteral("解签：")));
+    QCOMPARE(scheduler.lastSpeechVolume(), -1);
+    QCOMPARE(stateSpy.last().at(0).toJsonObject().value(QStringLiteral("quote_id")).toInt(), 37);
+    QVERIFY(scheduler.lastDivinationQuote() != nullptr);
+
+    // 免打扰结束：恢复正常冒泡与语音（跨天再抽一支新签）。
+    quiet = false;
+    fakeNow = QDateTime(QDate(2026, 1, 2), QTime(12, 0));
+    scheduler.drawDivinationNow();
+    QTRY_COMPARE_WITH_TIMEOUT(drawnSpy.count(), 2, 1000);
+    QVERIFY(bubbles.size() >= 2);
+    QCOMPARE(bubbles.first(), QStringLiteral("抽签中..."));
+    QVERIFY(bubbles.last().contains(QStringLiteral("解签：")));
+    QCOMPARE(scheduler.lastSpeechVolume(), 80);
+    QCOMPARE(deferred.size(), 3);  // 恢复后不再暂存
 }
 
 void TestM3c1::schedulerProactivePolling() {

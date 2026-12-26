@@ -36,7 +36,8 @@ public:
     void feed(const QString &text, const QString &sessionId = QString(),
               const QString &entry = QString());
     /// 手动朗读（对话窗「朗读」按钮）：无视自动朗读开关，强制念完这一条。
-    void speakNow(const QString &text, const QString &sessionId = QString(),
+    /// 返回是否排入了至少一句（空/拆不出句子返回 false；4.4.195 点击语音门禁用）。
+    bool speakNow(const QString &text, const QString &sessionId = QString(),
                   const QString &entry = QString());
     /// 通道空闲就送下一句；忙则排一次重试。
     void pump();

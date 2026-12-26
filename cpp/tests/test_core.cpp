@@ -17,6 +17,9 @@
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QIcon>
+#include <QImageReader>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -126,6 +129,9 @@
 #include "core/LegacyConfigImport.h"
 #include "core/MemoryTrim.h"
 #include "core/Movement.h"
+#include "core/AppIcon.h"
+#include "core/ImageLimits.h"
+#include "core/QtEnvSanitizer.h"
 #include "core/Paths.h"
 #include "core/AgentLink.h"
 #include "core/MenuLayout.h"
@@ -157,7 +163,9 @@
 #include "ui/SettingsDialog.h"
 #include "ui/PacksPanel.h"
 #include "ui/FileInterpretPrompt.h"
+#include "ui/NotificationPopup.h"
 #include "ui/SpeechBubble.h"
+#include "ui/TodoPanelDialog.h"
 
 namespace {
 
@@ -473,6 +481,11 @@ private slots:
     void bubbleSubtitleQuietHideAndModelAlertDismiss();
     void crashDiagnosticsWritesReportAndRestores();
     void mediaCacheAndPerfTuningConfig();
+    // 4.4.195 第七轮旧版差距收尾：启动辅助 / 待办面板 / 气泡占用 / 点击语音门禁 / 提醒免打扰
+    void legacyStartupHelpersIconLimitsAndEnv();
+    void todoPanelSavesAndResetsFiredSlots();
+    void petWindowSelfTalkBusyAndClickSpeechGate();
+    void alertQueueQuietDeferKeepsSurviving();
 };
 
 void TestCore::initTestCase() {
@@ -2215,7 +2228,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.94"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.95"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -12816,6 +12829,215 @@ void TestCore::mediaCacheAndPerfTuningConfig() {
     QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
     QVERIFY(frames.count() >= 1);
     mediacache::configure(true, 8);
+}
+
+void TestCore::legacyStartupHelpersIconLimitsAndEnv() {
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    // G1 应用图标（旧版 pet/application_icon.py）：素材目录 icon.ico 可加载。
+    const QIcon icon = pet::loadApplicationIcon(assets);
+    QVERIFY(!icon.isNull());
+    QVERIFY(!icon.availableSizes().isEmpty());
+    pet::SettingsDialog dialog(pet::uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                               assets, pet::Config::defaults());
+    QVERIFY(!dialog.windowIcon().isNull());
+
+    // G9 桌面通知：macOS 工具窗常显属性（旧版 desktop_notify.py WA_MacAlwaysShowToolWindow）。
+    pet::NotificationPopup popup(QStringLiteral("标题"), QStringLiteral("内容"), 1500);
+    QVERIFY(popup.testAttribute(Qt::WA_MacAlwaysShowToolWindow));
+    QVERIFY(popup.testAttribute(Qt::WA_ShowWithoutActivating));
+
+    // G2 图片解码上限（旧版 pet/qt_image_limits.py）：只升不降；返回旧值。
+    const int savedLimit = QImageReader::allocationLimit();
+    QImageReader::setAllocationLimit(64);
+    QCOMPARE(pet::applyImageAllocationLimit(1024), 64);
+    QCOMPARE(QImageReader::allocationLimit(), 1024);
+    QCOMPARE(pet::applyImageAllocationLimit(1024), 1024);  // 已达目标：原样返回
+    QImageReader::setAllocationLimit(2048);
+    QCOMPARE(pet::applyImageAllocationLimit(1024), 2048);  // 不降
+    QCOMPARE(QImageReader::allocationLimit(), 2048);
+    QImageReader::setAllocationLimit(0);  // 无限制：不降
+    QCOMPARE(pet::applyImageAllocationLimit(1024), 0);
+    QCOMPARE(QImageReader::allocationLimit(), 0);
+    QImageReader::setAllocationLimit(savedLimit);
+
+    // G3 Qt 插件路径消毒（旧版 pet/qt_plugin_sanitizer.py）：只清两个变量、返回变量名。
+    const bool hadPlugin = qEnvironmentVariableIsSet("QT_PLUGIN_PATH");
+    const bool hadQpa = qEnvironmentVariableIsSet("QT_QPA_PLATFORM_PLUGIN_PATH");
+    const QByteArray savedPlugin = qgetenv("QT_PLUGIN_PATH");
+    const QByteArray savedQpa = qgetenv("QT_QPA_PLATFORM_PLUGIN_PATH");
+    qputenv("QT_PLUGIN_PATH", "C:/bad/plugins");
+    qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", "C:/bad/platforms");
+    QCOMPARE(pet::qtPluginPathVars(),
+             QStringList({QStringLiteral("QT_PLUGIN_PATH"),
+                          QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH")}));
+    const QStringList removed = pet::sanitizeQtPluginEnv();
+    QVERIFY(removed.contains(QStringLiteral("QT_PLUGIN_PATH")));
+    QVERIFY(removed.contains(QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH")));
+    QVERIFY(!qEnvironmentVariableIsSet("QT_PLUGIN_PATH"));
+    QVERIFY(!qEnvironmentVariableIsSet("QT_QPA_PLATFORM_PLUGIN_PATH"));
+    QVERIFY(pet::sanitizeQtPluginEnv().isEmpty());  // 幂等：已清不再报
+    if (hadPlugin)
+        qputenv("QT_PLUGIN_PATH", savedPlugin);
+    else
+        qunsetenv("QT_PLUGIN_PATH");
+    if (hadQpa)
+        qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", savedQpa);
+    else
+        qunsetenv("QT_QPA_PLATFORM_PLUGIN_PATH");
+}
+
+void TestCore::todoPanelSavesAndResetsFiredSlots() {
+    QList<pet::todo::TodoItem> items;
+    pet::todo::TodoItem item = pet::todo::newTodoItem(
+        QStringLiteral("提交周报"), QStringLiteral("once"), QStringLiteral("09:30"));
+    item.firedLeadSlot = QStringLiteral("slot-lead");
+    item.firedDueSlot = QStringLiteral("slot-due");
+    items.append(item);
+
+    pet::TodoPanelDialog dialog(items, nullptr, true);
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(box != nullptr);
+    QVERIFY(box->button(QDialogButtonBox::Ok) != nullptr);
+    QVERIFY(box->button(QDialogButtonBox::Cancel) != nullptr);
+    auto *next = dialog.findChild<QLabel *>(QStringLiteral("todoNextLabel"));
+    QVERIFY(next != nullptr);
+    QVERIFY(next->text().startsWith(QStringLiteral("下一条：")));
+
+    // 编辑条目：通过模态编辑窗改标题并确定 → 触发戳清空（旧版 save_editor 口径）。
+    auto *list = dialog.findChild<QListWidget *>();
+    QVERIFY(list != nullptr);
+    list->setCurrentRow(0);
+    bool edited = false;
+    QTimer::singleShot(0, [&edited]() {
+        QDialog *target = nullptr;
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            auto *d = qobject_cast<QDialog *>(w);
+            if (d != nullptr && d->isVisible()
+                && d->windowTitle() == QStringLiteral("编辑待办")) {
+                target = d;
+                break;
+            }
+        }
+        if (target == nullptr)
+            return;
+        if (auto *title = target->findChild<QLineEdit *>())
+            title->setText(QStringLiteral("提交周报（改）"));
+        edited = true;
+        target->accept();
+    });
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "editItem", Qt::DirectConnection));
+    QVERIFY(edited);
+    QCOMPARE(dialog.items().size(), 1);
+    QCOMPARE(dialog.items().first().title, QStringLiteral("提交周报（改）"));
+    QVERIFY(dialog.items().first().firedLeadSlot.isEmpty());
+    QVERIFY(dialog.items().first().firedDueSlot.isEmpty());
+
+    // 确定按钮 → Accepted（此前只有 Close，exec() 永远 Rejected、保存丢失）。
+    box->button(QDialogButtonBox::Ok)->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+
+    // 取消 → Rejected；提醒关闭时「下一条」文案（旧版 _refresh_next_label）。
+    pet::TodoPanelDialog disabled(items, nullptr, false);
+    auto *disabledLabel = disabled.findChild<QLabel *>(QStringLiteral("todoNextLabel"));
+    QVERIFY(disabledLabel != nullptr);
+    QVERIFY(disabledLabel->text().contains(QStringLiteral("提醒已关闭")));
+    auto *disabledBox = disabled.findChild<QDialogButtonBox *>();
+    QVERIFY(disabledBox != nullptr);
+    disabledBox->button(QDialogButtonBox::Cancel)->click();
+    QCOMPARE(disabled.result(), int(QDialog::Rejected));
+}
+
+void TestCore::petWindowSelfTalkBusyAndClickSpeechGate() {
+    const QString assets =
+        QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    pet::PetWindow window(assets);
+    pet::Config cfg = pet::Config::defaults();
+    cfg.clickSoundEnabled = false;
+    cfg.selfTalkEnabled = true;
+    cfg.selfTalkTexts = {QStringLiteral("自动一句")};
+    cfg.selfTalkImageChance = 0;
+    cfg.selfTalkMinInterval = 5.0;
+    cfg.selfTalkMaxInterval = 5.0;
+    cfg.selfTalkDurationSeconds = 30.0;
+    cfg.clickShowSelfTalk = true;
+    window.applyConfig(cfg);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.animationReady(), 5000);
+
+    // G6：重要气泡占用期（旧版 hold_bubble(duration_ms/1000+2)）自言自语让路。
+    QVERIFY(window.showBubbleNotice(QStringLiteral("重要气泡"), false, 5000));
+    QSignalSpy selfTalkSpy(&window, &pet::PetWindow::selfTalkShown);
+    QVERIFY(QMetaObject::invokeMethod(&window, "onSelfTalkTimeout", Qt::DirectConnection));
+    QCOMPARE(selfTalkSpy.count(), 0);
+    QCOMPARE(window.bubble()->text(), QStringLiteral("重要气泡"));
+    QVERIFY(window.selfTalkScheduled());
+
+    // G7：点击台词语音门禁（旧版 begin_click_interaction(speech_pending=True)）。
+    window.bubble()->dismiss();
+    QVERIFY(QMetaObject::invokeMethod(&window, "onClipFinished", Qt::DirectConnection));
+    QSignalSpy clickSpy(&window, &pet::PetWindow::clickSelfTalkShown);
+    QVERIFY(window.triggerClickReaction());
+    QTRY_COMPARE_WITH_TIMEOUT(clickSpy.count(), 1, 1000);
+    const QString clickText = window.bubble()->text();
+    QVERIFY(!clickText.isEmpty());
+    QVERIFY(!window.clickSpeechPending());  // 未朗读：没有语音门禁
+    window.beginClickSelfTalkSpeech(clickText);
+    QVERIFY(window.clickSpeechPending());
+    QVERIFY(window.bubble()->isHoldingAutoHide());  // 语音期间气泡不先消失
+    QVERIFY(window.clickGateActive());
+    QVERIFY(QMetaObject::invokeMethod(&window, "onClipFinished", Qt::DirectConnection));
+    QVERIFY(window.clickGateActive());
+    QVERIFY(!window.triggerClickReaction());
+    // 语音念完/失败/被停：恢复倒计时并放行。
+    window.endClickSelfTalkSpeech(clickText);
+    QVERIFY(!window.clickSpeechPending());
+    QVERIFY(!window.bubble()->isHoldingAutoHide());
+    window.bubble()->dismiss();
+    QVERIFY(!window.clickGateActive());
+    QVERIFY(window.triggerClickReaction());
+    window.close();
+}
+
+void TestCore::alertQueueQuietDeferKeepsSurviving() {
+    pet::AlertQueue queue;
+    pet::AlertItem approval;
+    approval.id = QStringLiteral("approval:1");
+    approval.text = QStringLiteral("审批提醒");
+    approval.priority = 0;
+    approval.sticky = true;
+    approval.alertType = QStringLiteral("approval");
+    QVERIFY(queue.enqueue(approval));
+    pet::AlertItem normal;
+    normal.id = QStringLiteral("watchdog:1");
+    normal.text = QStringLiteral("普通提醒一");
+    normal.priority = 3;
+    normal.alertType = QStringLiteral("watchdog");
+    QVERIFY(queue.enqueue(normal));
+    pet::AlertItem normal2 = normal;
+    normal2.id = QStringLiteral("watchdog:2");
+    normal2.text = QStringLiteral("普通提醒二");
+    QVERIFY(queue.enqueue(normal2));
+    QCOMPARE(queue.current()->id, approval.id);
+
+    // 免打扰门（旧版 pump_alerts 口径）：当前审批穿透，不转存。
+    QStringList deferred;
+    const auto survives = [](const pet::AlertItem &item) {
+        return pet::alertSurvivesSuppression(item.alertType, item.sticky,
+                                             !item.buttons.isEmpty(), item.priority);
+    };
+    QCOMPARE(queue.deferNonSurviving(
+                 survives, [&](const QString &text) { deferred.append(text); }),
+             0);
+    QVERIFY(queue.resolve(approval.id).has_value());
+    QCOMPARE(queue.current()->id, normal.id);
+    // 轮到普通提醒：依次转存暂存队列，直到队列空。
+    QCOMPARE(queue.deferNonSurviving(
+                 survives, [&](const QString &text) { deferred.append(text); }),
+             2);
+    QCOMPARE(deferred, QStringList({QStringLiteral("普通提醒一"), QStringLiteral("普通提醒二")}));
+    QVERIFY(!queue.hasActive());
+    QCOMPARE(queue.pendingCount(), 0);
 }
 
 QTEST_MAIN(TestCore)
