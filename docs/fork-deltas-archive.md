@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 359 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 360 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -372,6 +372,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T97——识屏纯视觉 / 多屏虚拟画布 / 768 JPEG（4.4.185） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.185 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T98——角色显示名读 manifest 与菜单别名刷新（4.4.186） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.186 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T99——托盘按 chat.enabled 收敛对话入口（4.4.187） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.187 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T100——功能页模块卡信息对齐与勾选禁用联动（4.4.188） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.188 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2906,6 +2907,12 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 **R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T99——托盘按 chat.enabled 收敛对话入口（4.4.187）**。承接第四轮差距审计 B11：C++ 托盘菜单无论如何都挂着「AI 对话」「快速对话（气泡）」「打开 DSH 界面」，与旧版 `app.py::_build_tray` 的 `if self.enable_chat` 门控不符（no-chat / 关闭对话时给出点了必然失败的入口）。
 - **入口收敛**：`AppController` 托盘四项动作存成员（m_chatAct / m_quickChatAct / m_openDshAct / m_deepseekWebAct），`syncTrayChatActions()` 按 `Config::chatEnabled` 调纯函数 `applyTrayChatVisibility`：chat 开时显示前三项、隐藏「打开网页版 DeepSeek」；chat 关时反之（仅留网页版入口，与旧版 else 分支同口径）。`syncTrayChatActions()` 挂在 `syncPetTrayActions()` 内，故构建托盘、aboutToShow、applySettings、生成/关闭桌宠均即时收敛。
 - **验证**：`test_core` 139 passed（新增 `trayChatEntriesFollowChatEnabled` 直接验纯函数两种配置与空指针安全）；十二套 286 passed / 0 failed / 4 skipped（139/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：真机 QSystemTrayIcon 弹出时的可见性未自动化（纯收敛逻辑已自动化覆盖）。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T100——功能页模块卡信息对齐与勾选禁用联动（4.4.188）**。承接第四轮差距审计 C12（含 M4-T95 遗留）：C++ 功能页此前只把可停用模块画成一行行裸勾选框，缺徽标 / 一句话说明 / 「对应：」/「· 待重启生效」/ 依赖提示小字，且「看看屏幕」关掉时「主动识屏」勾选框仍可点。对齐旧版 `pet/settings_features.py::FeatureCard` 与 `pet/features.py::FEATURES`。
+- **清单元数据补全**：`FeatureSpec` 增 `searchAliases` / `needsBrain` / `needsPaid` / `needsExternalProcess`，13 个模块的 `desc` 与 `entryNames` 按旧版 `FEATURES` 全量补齐；`resolveDependenciesDetailed` 除 `active` 外输出`blocked`（模块 id → 缺失的直接硬依赖 id），`resolveDependencies` 委托它（M4-T95 语义不变）。
+- **模块卡与联动**：`SettingsDialog`「功能模块激活」页每模块一张卡（`featureCard_<id>`）：名称 +「· 待重启生效」（勾选与打开本页基准不同才点亮）+ 徽标（对接 / 联网 / 可能要花钱/凭据 / 会拉起外部程序）+ 一句话说明 +「对应：」入口名 + 依赖提示小字（「X」需要它才能用，挂在被依赖者卡下）；勾选与打开本页基准不同点亮「· 待重启生效」；D89「看看屏幕」未勾时「主动识屏」勾选框禁用，重勾即恢复；底部说明改为「硬依赖没满足的模块不可用，不会自动替你启用前置」（M4-T95 语义）。`feature_<id>` 勾选框对象名保留。
+- **验证**：`test_core` 140 passed（新增 `featureCardsBadgesDepHintsAndPendingMark`：徽标 / desc / 对应行、待重启生效标记、依赖提示与主动识屏禁用联动、详细 blocked 解算；`featureActivationAndNetworkInfo` 原有用例全绿）；十二套 287 passed / 0 failed / 4 skipped（140/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。
+
 
 
 

@@ -434,6 +434,8 @@ private slots:
     void characterDisplayNameFromManifestAndAlias();
     // M4-T99 托盘按 chat.enabled 收敛 AI 对话 / 快速对话 / 打开 DSH 界面
     void trayChatEntriesFollowChatEnabled();
+    // M4-T100 功能页模块卡徽标 / 说明 / 对应 / 待重启生效 / 依赖提示与勾选禁用联动
+    void featureCardsBadgesDepHintsAndPendingMark();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2201,7 +2203,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.87"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.88"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9714,6 +9716,64 @@ void TestCore::trayChatEntriesFollowChatEnabled() {
     QVERIFY(chat->isVisible() && quick->isVisible() && dsh->isVisible());
     QVERIFY(!web->isVisible());
     pet::AppController::applyTrayChatVisibility(false, nullptr, nullptr, nullptr, nullptr);
+}
+
+void TestCore::featureCardsBadgesDepHintsAndPendingMark() {
+    using namespace pet;
+    Config cfg = Config::defaults();
+    cfg.featureActivation = featureactivation::makeActivationBlock(
+        QStringList{QStringLiteral("vision"), QStringLiteral("proactive")});
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          QString(), cfg);
+    auto *visionCard = dialog.findChild<QFrame *>(QStringLiteral("featureCard_vision"));
+    auto *proCard = dialog.findChild<QFrame *>(QStringLiteral("featureCard_proactive"));
+    QVERIFY(visionCard != nullptr);
+    QVERIFY(proCard != nullptr);
+    auto labels = [](QFrame *frame) {
+        QStringList out;
+        for (QLabel *l : frame->findChildren<QLabel *>())
+            if (!l->isHidden())
+                out.append(l->text());
+        return out;
+    };
+    const QStringList visionTexts = labels(visionCard);
+    QVERIFY(visionTexts.contains(QStringLiteral("看看屏幕")));
+    QVERIFY(visionTexts.contains(QStringLiteral("对接 · 可能要花钱/凭据 · 会拉起外部程序")));
+    QVERIFY(visionTexts.contains(QStringLiteral("看一眼屏幕或框选一块区域截图，让 AI 描述、翻译或回答问题。")));
+    QCOMPARE(visionTexts.filter(QStringLiteral("对应：")).size(), 1);
+    QVERIFY(visionTexts.filter(QStringLiteral("对应：")).first().contains(QStringLiteral("看看屏幕")));
+
+    auto *vision = dialog.findChild<QCheckBox *>(QStringLiteral("feature_vision"));
+    auto *proactive = dialog.findChild<QCheckBox *>(QStringLiteral("feature_proactive"));
+    QVERIFY(vision != nullptr && proactive != nullptr);
+    QVERIFY(vision->isChecked() && proactive->isChecked());
+    QVERIFY(proactive->isEnabled());
+    QVERIFY(!labels(visionCard).contains(QStringLiteral("· 待重启生效")));
+    QVERIFY(!labels(proCard).contains(QStringLiteral("· 待重启生效")));
+
+    // 取消看看屏幕 → 主动识屏勾选框禁用 + 依赖提示挂在看看屏幕卡下 + 两卡点亮「待重启生效」。
+    vision->setChecked(false);
+    QVERIFY(!proactive->isEnabled());
+    QVERIFY(labels(visionCard).contains(QStringLiteral("「主动识屏」需要它才能用")));
+    QVERIFY(labels(visionCard).contains(QStringLiteral("· 待重启生效")));
+    // 主动识屏自己的开关没被拨动（只是被前置禁用），不点亮「待重启生效」。
+    QVERIFY(!labels(proCard).contains(QStringLiteral("· 待重启生效")));
+
+    // 重勾后回到打开本页时的基准：提示与待重启标记消失，主动识屏恢复可选。
+    vision->setChecked(true);
+    QVERIFY2(proactive->isEnabled(),
+             qPrintable(QStringLiteral("vision=%1 proactive=%2")
+                            .arg(vision->isChecked())
+                            .arg(proactive->isEnabled())));
+    QVERIFY(!labels(visionCard).contains(QStringLiteral("「主动识屏」需要它才能用")));
+    QVERIFY(!labels(visionCard).contains(QStringLiteral("· 待重启生效")));
+
+    // 详细解算：blocked 记缺失的直接硬依赖（chat 是 pinned，只缺 vision）。
+    const auto resolved = featureactivation::resolveDependenciesDetailed(
+        QStringList{QStringLiteral("proactive")});
+    QVERIFY(!resolved.active.contains(QStringLiteral("proactive")));
+    QCOMPARE(resolved.blocked.value(QStringLiteral("proactive")),
+             QStringList{QStringLiteral("vision")});
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {

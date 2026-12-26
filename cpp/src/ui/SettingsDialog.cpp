@@ -2134,31 +2134,139 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
                 [this, syncProEnabled](bool) { syncProEnabled(m_proScreenEnabled->isChecked()); });
         syncProEnabled(current.proactiveScreenEnabled);
 
-        // 功能模块激活（M4-T37，对齐旧版 feature_activation）：只列可停用模块，
-        // pinned 模块（天气/抽签/待办/节日/语音/AI 对话/语音输入/系统工具）恒激活，
-        // 开关归各自设置页；改动重启后生效。
+        // 功能模块激活（M4-T37，对齐旧版 feature_activation / settings_features）：只列可停用模块，
+        // pinned 模块恒激活，开关归各自设置页；改动重启后生效。
+        // M4-T100：一张模块一张卡（徽标 / 一句话说明 / 「对应：」/「· 待重启生效」/
+        // 依赖小字），看看屏幕关掉时主动识屏勾选框禁用（D89）。
         QWidget *featureHost = formHost(this);
-        auto *featureForm = new QFormLayout(featureHost);
+        auto *featureForm = new QVBoxLayout(featureHost);
+        featureForm->setContentsMargins(0, 0, 0, 0);
+        featureForm->setSpacing(8);
         const QStringList enabledFeatures =
             featureactivation::normalizeEnabled(current.featureActivation.value(
                                                     QStringLiteral("enabled"))).enabled;
+        const QStringList baselineFeatures = enabledFeatures;
+        struct FeatureCardWidgets {
+            QCheckBox *check = nullptr;
+            QLabel *pending = nullptr;
+            QLabel *depHint = nullptr;
+        };
+        QHash<QString, FeatureCardWidgets> featureCards;
+        auto badgeText = [](const featureactivation::FeatureSpec &spec) {
+            QStringList badges;
+            if (spec.needsBrain)
+                badges.append(QStringLiteral("对接"));
+            else if (spec.needsNetwork)
+                badges.append(QStringLiteral("联网"));
+            if (spec.needsPaid)
+                badges.append(QStringLiteral("可能要花钱/凭据"));
+            if (spec.needsExternalProcess)
+                badges.append(QStringLiteral("会拉起外部程序"));
+            return badges.join(QStringLiteral(" · "));
+        };
+        auto specName = [](const QString &id) {
+            for (const featureactivation::FeatureSpec &s : featureactivation::features())
+                if (s.id == id)
+                    return s.name;
+            return id;
+        };
         for (const featureactivation::FeatureSpec &spec : featureactivation::features()) {
             if (spec.pinned)
                 continue;
-            auto *check = new QCheckBox(
-                QStringLiteral("%1（%2）%3").arg(spec.name, spec.category,
-                    spec.hardRequires.isEmpty() ? QString()
-                                            : QStringLiteral(" · 依赖：%1").arg(spec.hardRequires.join(QStringLiteral("、")))),
-                featureHost);
+            auto *frame = new QFrame(featureHost);
+            frame->setObjectName(QStringLiteral("featureCard_") + spec.id);
+            frame->setStyleSheet(QStringLiteral(
+                "QFrame{background:#fafbff;border:1px solid #e6e8ef;border-radius:8px;}"));
+            auto *outer = new QHBoxLayout(frame);
+            outer->setContentsMargins(14, 12, 14, 12);
+            outer->setSpacing(12);
+            auto *main = new QVBoxLayout;
+            main->setContentsMargins(0, 0, 0, 0);
+            main->setSpacing(4);
+            auto *head = new QHBoxLayout;
+            head->setSpacing(8);
+            auto *label = new QLabel(spec.name, frame);
+            label->setObjectName(QStringLiteral("settingLabel"));
+            head->addWidget(label, 0);
+            auto *pending = new QLabel(QStringLiteral("· 待重启生效"), frame);
+            pending->setObjectName(QStringLiteral("settingHint"));
+            pending->hide();
+            head->addWidget(pending, 0);
+            const QString badge = badgeText(spec);
+            if (!badge.isEmpty()) {
+                auto *badgeLabel = new QLabel(badge, frame);
+                badgeLabel->setObjectName(QStringLiteral("settingHint"));
+                head->addWidget(badgeLabel, 0);
+            }
+            head->addStretch(1);
+            main->addLayout(head);
+            auto *desc = new QLabel(spec.desc, frame);
+            desc->setObjectName(QStringLiteral("settingHint"));
+            desc->setWordWrap(true);
+            main->addWidget(desc);
+            if (!spec.entryNames.isEmpty()) {
+                auto *entries = new QLabel(
+                    QStringLiteral("对应：") + spec.entryNames.join(QStringLiteral("、")), frame);
+                entries->setObjectName(QStringLiteral("settingHint"));
+                entries->setWordWrap(true);
+                main->addWidget(entries);
+            }
+            auto *depHint = new QLabel(frame);
+            depHint->setObjectName(QStringLiteral("settingHint"));
+            depHint->setWordWrap(true);
+            depHint->hide();
+            main->addWidget(depHint);
+            outer->addLayout(main, 1);
+            auto *check = new QCheckBox(frame);
             check->setObjectName(QStringLiteral("feature_") + spec.id);
+            check->setAccessibleName(QStringLiteral("启用") + spec.name);
             check->setChecked(enabledFeatures.contains(spec.id));
             check->setToolTip(spec.desc);
             m_featureChecks.insert(spec.id, check);
-            featureForm->addRow(check);
+            outer->addWidget(check, 0, Qt::AlignTop);
+            featureForm->addWidget(frame);
+            featureCards.insert(spec.id, FeatureCardWidgets{check, pending, depHint});
         }
-        featureForm->addRow(makeHint(QStringLiteral(
+        auto refreshFeatureHints = [this, featureCards, baselineFeatures, specName]() {
+            QStringList enabled;
+            for (auto it = featureCards.constBegin(); it != featureCards.constEnd(); ++it) {
+                if (it.value().check != nullptr && it.value().check->isChecked())
+                    enabled.append(it.key());
+            }
+            const auto resolved = featureactivation::resolveDependenciesDetailed(enabled);
+            QHash<QString, QStringList> dependents;
+            for (auto it = resolved.blocked.constBegin(); it != resolved.blocked.constEnd(); ++it) {
+                const QString name = specName(it.key());
+                for (const QString &missing : it.value())
+                    dependents[missing].append(QStringLiteral("「%1」").arg(name));
+            }
+            for (auto it = featureCards.constBegin(); it != featureCards.constEnd(); ++it) {
+                const FeatureCardWidgets &w = it.value();
+                const bool checked = w.check != nullptr && w.check->isChecked();
+                if (w.pending != nullptr)
+                    w.pending->setVisible(checked != baselineFeatures.contains(it.key()));
+                if (w.depHint != nullptr) {
+                    const QStringList deps = dependents.value(it.key());
+                    const QString depText = deps.isEmpty()
+                                                ? QString()
+                                                : deps.join(QStringLiteral("、"))
+                                                      + QStringLiteral("需要它才能用");
+                    w.depHint->setText(depText);
+                    w.depHint->setVisible(!depText.isEmpty());
+                }
+            }
+            // D89：看看屏幕是主动识屏的前置——关掉前者，后者的开关不可选。
+            auto vision = featureCards.value(QStringLiteral("vision")).check;
+            auto proactive = featureCards.value(QStringLiteral("proactive")).check;
+            if (vision != nullptr && proactive != nullptr)
+                proactive->setEnabled(vision->isChecked());
+        };
+        for (auto it = featureCards.constBegin(); it != featureCards.constEnd(); ++it)
+            connect(it.value().check, &QCheckBox::toggled, this, refreshFeatureHints);
+        refreshFeatureHints();
+        featureForm->addWidget(makeHint(QStringLiteral(
             "模块激活与功能开关是两层语义：关掉某模块后对应入口不再出现，重启后生效；"
-            "硬依赖会自动补齐（如「主动识屏」需要「看看屏幕」与「AI 对话」）。"
+            "硬依赖没满足的模块不可用，不会自动替你启用前置（如「主动识屏」需要同时勾选「看看屏幕」）。"
             "天气 / 抽签 / 待办 / 节日 / 语音 / AI 对话 / 语音输入 / 系统工具为常驻核心模块。")));
 
         m_pages->addWidget(makePage(

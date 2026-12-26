@@ -9,6 +9,7 @@
 ///   未冻结时（测试/工具）恒 true；pinned 与不在清单中的 id 恒 true；
 ///   可停用模块 = 快照里有 ∧ 硬依赖全满足（旧版 `features.py::resolve_dependencies`
 ///   的 `active` 口径：缺前置进 blocked 不可用，**启用 A 不等于替用户启用 B**）。
+#include <QHash>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
@@ -25,8 +26,12 @@ struct FeatureSpec {
     QString category;
     QStringList hardRequires;
     QStringList entryNames;
+    QStringList searchAliases;
     bool pinned = false;
     bool needsNetwork = false;
+    bool needsBrain = false;     ///< 对接 DSH 大脑（功能页徽标「对接」）
+    bool needsPaid = false;      ///< 可能要花钱/凭据
+    bool needsExternalProcess = false;  ///< 会拉起外部程序
 };
 
 const QList<FeatureSpec> &features();
@@ -43,6 +48,12 @@ Normalized normalizeEnabled(const QJsonValue &raw);
 /// requested = 归一化已知 id（保序去重）；satisfied = requested ∪ pinned；
 /// 任一硬依赖不在 satisfied 里的模块进 blocked 不计入 active——**不替用户启用前置**
 /// （启用 A 依赖 B ≠ 自动启用 B；A 仍不可用，直到用户自己也勾了 B）。
+struct DependencyResolution {
+    QStringList active;
+    /// 模块 id → 缺失的**直接**硬依赖 id（功能页「依赖提示小字」用，旧版 blocked 口径）。
+    QHash<QString, QStringList> blocked;
+};
+DependencyResolution resolveDependenciesDetailed(const QStringList &enabled);
 QStringList resolveDependencies(const QStringList &enabled);
 
 /// 启动早期判定并冻结本次运行快照（不主动写盘，随下一次自然配置保存落盘）。

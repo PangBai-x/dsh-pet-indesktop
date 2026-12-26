@@ -45,37 +45,134 @@ bool isUpgradeInstall(const QString &dataDir)
 const QList<FeatureSpec> &features()
 {
     static const QList<FeatureSpec> list = {
-        {QStringLiteral("weather"), QStringLiteral("天气"), QStringLiteral("天气查询与提醒"),
-         QStringLiteral("生活"), {}, {QStringLiteral("查看天气"), QStringLiteral("天气城市")},
-         true, true},
-        {QStringLiteral("divination"), QStringLiteral("抽签"), QStringLiteral("抽签求签趣味互动"),
-         QStringLiteral("生活"), {}, {QStringLiteral("抽支签")}, true, false},
-        {QStringLiteral("todo"), QStringLiteral("待办提醒"), QStringLiteral("待办面板与到点通知"),
-         QStringLiteral("生活"), {}, {QStringLiteral("待办提醒")}, true, false},
-        {QStringLiteral("festival"), QStringLiteral("节日提醒"), QStringLiteral("节日与生日祝福"),
-         QStringLiteral("生活"), {}, {QStringLiteral("节日提醒")}, true, false},
-        {QStringLiteral("voice"), QStringLiteral("语音"), QStringLiteral("报时/台词朗读/回复朗读"),
-         QStringLiteral("声音"), {},
-         {QStringLiteral("语音报时"), QStringLiteral("点击台词朗读"), QStringLiteral("助手回复朗读")},
-         true, true},
-        {QStringLiteral("voice_input"), QStringLiteral("语音输入"), QStringLiteral("录音与语音发送"),
-         QStringLiteral("声音"), {QStringLiteral("chat")}, {QStringLiteral("三热键")}, true, true},
-        {QStringLiteral("chat"), QStringLiteral("AI 对话"), QStringLiteral("聊天气泡与快捷对话"),
-         QStringLiteral("智能"), {}, {QStringLiteral("AI 对话")}, true, true},
-        {QStringLiteral("file_interpret"), QStringLiteral("文件解读"), QStringLiteral("拖文件到桌宠身上解读"),
-         QStringLiteral("智能"), {QStringLiteral("chat")}, {QStringLiteral("文件解读")}, false, true},
-        {QStringLiteral("vision"), QStringLiteral("看看屏幕"), QStringLiteral("看看屏幕与截图提问"),
-         QStringLiteral("智能"), {QStringLiteral("chat")},
-         {QStringLiteral("看看屏幕"), QStringLiteral("截图提问")}, false, true},
-        {QStringLiteral("proactive"), QStringLiteral("主动识屏"), QStringLiteral("主动识屏与停留建议"),
-         QStringLiteral("智能"), {QStringLiteral("chat"), QStringLiteral("vision")},
-         {QStringLiteral("主动识屏")}, false, true},
-        {QStringLiteral("agent_link"), QStringLiteral("Agent 联动"), QStringLiteral("多 Agent 状态联动"),
-         QStringLiteral("联动"), {}, {QStringLiteral("Agent 联动")}, false, true},
-        {QStringLiteral("system_tools"), QStringLiteral("系统工具"), QStringLiteral("回收内存"),
-         QStringLiteral("系统"), {}, {QStringLiteral("回收内存")}, true, false},
-        {QStringLiteral("live"), QStringLiteral("直播弹幕"), QStringLiteral("直播回复气泡与朗读"),
-         QStringLiteral("联动"), {QStringLiteral("chat")}, {QStringLiteral("直播弹幕")}, false, true},
+        FeatureSpec{
+            .id = QStringLiteral("weather"), .name = QStringLiteral("天气"),
+            .desc = QStringLiteral("按城市查看实时天气，右键菜单里切换城市。"),
+            .category = QStringLiteral("生活"),
+            .entryNames = {QStringLiteral("「查看天气」「天气城市」")},
+            .searchAliases = {QStringLiteral("天气"), QStringLiteral("天气预报"),
+                              QStringLiteral("气温"), QStringLiteral("城市"),
+                              QStringLiteral("weather"), QStringLiteral("forecast")},
+            .pinned = true, .needsNetwork = true},
+        FeatureSpec{
+            .id = QStringLiteral("divination"), .name = QStringLiteral("抽签"),
+            .desc = QStringLiteral("每天抽一支签，可以念出来，也可以每天提醒一次。"),
+            .category = QStringLiteral("生活"),
+            .entryNames = {QStringLiteral("「抽支签」")},
+            .searchAliases = {QStringLiteral("抽签"), QStringLiteral("每日一签"),
+                              QStringLiteral("求签"), QStringLiteral("运势"),
+                              QStringLiteral("divination"), QStringLiteral("fortune")},
+            .pinned = true},
+        FeatureSpec{
+            .id = QStringLiteral("todo"), .name = QStringLiteral("待办提醒"),
+            .desc = QStringLiteral("到点提醒待办事项，可提前几分钟通知并语音播报。"),
+            .category = QStringLiteral("生活"),
+            .entryNames = {QStringLiteral("「待办提醒」面板与到点通知")},
+            .searchAliases = {QStringLiteral("待办"), QStringLiteral("提醒"),
+                              QStringLiteral("任务"), QStringLiteral("todo"),
+                              QStringLiteral("reminder")},
+            .pinned = true},
+        FeatureSpec{
+            .id = QStringLiteral("festival"), .name = QStringLiteral("节日提醒"),
+            .desc = QStringLiteral("节日与节气提醒，支持自定义文案和生日提醒。"),
+            .category = QStringLiteral("生活"),
+            .entryNames = {QStringLiteral("「节日提醒」设置组与提醒气泡")},
+            .searchAliases = {QStringLiteral("节日"), QStringLiteral("节气"),
+                              QStringLiteral("生日"), QStringLiteral("农历"),
+                              QStringLiteral("festival"), QStringLiteral("holiday")},
+            .pinned = true},
+        FeatureSpec{
+            .id = QStringLiteral("voice"), .name = QStringLiteral("语音"),
+            .desc = QStringLiteral("语音报时与台词朗读：优先用插件合成（音色在插件里配），本地引擎只留 edge。"),
+            .category = QStringLiteral("声音"),
+            .entryNames = {QStringLiteral("「语音报时」「点击台词朗读」「助手回复朗读」")},
+            .searchAliases = {QStringLiteral("语音"), QStringLiteral("报时"),
+                              QStringLiteral("朗读"), QStringLiteral("朗读台词"),
+                              QStringLiteral("音色"), QStringLiteral("TTS"),
+                              QStringLiteral("voice"), QStringLiteral("speech")},
+            .pinned = true, .needsNetwork = true, .needsBrain = true},
+        FeatureSpec{
+            .id = QStringLiteral("voice_input"), .name = QStringLiteral("语音输入"),
+            .desc = QStringLiteral("在「常规 → 快捷键」给录音/发送/截图并发送各绑一个键；录音键空闲时连按两下开始录音。"),
+            .category = QStringLiteral("声音"),
+            .hardRequires = {QStringLiteral("chat")},
+            .entryNames = {QStringLiteral("三热键（录音 / 发送 / 截图并发送，出厂不绑、可自配）")},
+            .searchAliases = {QStringLiteral("语音输入"), QStringLiteral("录音"),
+                              QStringLiteral("麦克风"), QStringLiteral("说话"),
+                              QStringLiteral("语音识别"), QStringLiteral("voice input"),
+                              QStringLiteral("STT"), QStringLiteral("microphone")},
+            .pinned = true, .needsNetwork = true, .needsBrain = true},
+        FeatureSpec{
+            .id = QStringLiteral("chat"), .name = QStringLiteral("AI 对话"),
+            .desc = QStringLiteral("和桌宠聊天；会话、人格、记忆、模型与工具都在 DSH 侧。"),
+            .category = QStringLiteral("智能"),
+            .entryNames = {QStringLiteral("「AI 对话」聊天窗口与快捷聊天")},
+            .searchAliases = {QStringLiteral("对话"), QStringLiteral("AI"),
+                              QStringLiteral("聊天"), QStringLiteral("模型"),
+                              QStringLiteral("API"), QStringLiteral("chat"),
+                              QStringLiteral("llm")},
+            .pinned = true, .needsNetwork = true, .needsBrain = true, .needsPaid = true},
+        FeatureSpec{
+            .id = QStringLiteral("file_interpret"), .name = QStringLiteral("文件解读"),
+            .desc = QStringLiteral("把文件拖到桌宠身上，让它读一遍并告诉你里面写了什么。"),
+            .category = QStringLiteral("智能"),
+            .hardRequires = {QStringLiteral("chat")},
+            .entryNames = {QStringLiteral("拖文件到桌宠身上解读")},
+            .searchAliases = {QStringLiteral("文件解读"), QStringLiteral("拖文件"),
+                              QStringLiteral("读文件"), QStringLiteral("文件识别"),
+                              QStringLiteral("file"), QStringLiteral("document")},
+            .needsNetwork = true, .needsBrain = true, .needsPaid = true},
+        FeatureSpec{
+            .id = QStringLiteral("vision"), .name = QStringLiteral("看看屏幕"),
+            .desc = QStringLiteral("看一眼屏幕或框选一块区域截图，让 AI 描述、翻译或回答问题。"),
+            .category = QStringLiteral("智能"),
+            .hardRequires = {QStringLiteral("chat")},
+            .entryNames = {QStringLiteral("「看看屏幕」「截图提问」及对应全局快捷键")},
+            .searchAliases = {QStringLiteral("看看屏幕"), QStringLiteral("截图"),
+                              QStringLiteral("识屏"), QStringLiteral("视觉"),
+                              QStringLiteral("看图"), QStringLiteral("vision"),
+                              QStringLiteral("screenshot"), QStringLiteral("OCR")},
+            .needsNetwork = true, .needsBrain = true, .needsPaid = true,
+            .needsExternalProcess = true},
+        FeatureSpec{
+            .id = QStringLiteral("proactive"), .name = QStringLiteral("主动识屏"),
+            .desc = QStringLiteral("你在某个窗口停留久了，它会主动看一眼并给出建议。"),
+            .category = QStringLiteral("智能"),
+            .hardRequires = {QStringLiteral("chat"), QStringLiteral("vision")},
+            .entryNames = {QStringLiteral("「主动识屏」与停留建议气泡")},
+            .searchAliases = {QStringLiteral("主动识屏"), QStringLiteral("主动"),
+                              QStringLiteral("看一眼"), QStringLiteral("建议"),
+                              QStringLiteral("proactive")},
+            .needsNetwork = true, .needsBrain = true, .needsPaid = true},
+        FeatureSpec{
+            .id = QStringLiteral("agent_link"), .name = QStringLiteral("Agent 联动"),
+            .desc = QStringLiteral("把 DSH、Claude Code、Cursor、OpenCode 的工作进度接到桌宠气泡与动作。"),
+            .category = QStringLiteral("联动"),
+            .entryNames = {QStringLiteral("「Agent 联动」与状态气泡")},
+            .searchAliases = {QStringLiteral("Agent"), QStringLiteral("联动"),
+                              QStringLiteral("DSH"), QStringLiteral("Claude"),
+                              QStringLiteral("Cursor"), QStringLiteral("OpenCode"),
+                              QStringLiteral("harness")},
+            .needsNetwork = true, .needsBrain = true, .needsExternalProcess = true},
+        FeatureSpec{
+            .id = QStringLiteral("system_tools"), .name = QStringLiteral("系统工具"),
+            .desc = QStringLiteral("把其它程序暂时用不到的物理内存交还系统（Windows）。"),
+            .category = QStringLiteral("系统"),
+            .entryNames = {QStringLiteral("「回收内存」")},
+            .searchAliases = {QStringLiteral("系统工具"), QStringLiteral("回收内存"),
+                              QStringLiteral("内存"), QStringLiteral("memory")},
+            .pinned = true},
+        FeatureSpec{
+            .id = QStringLiteral("live"), .name = QStringLiteral("直播弹幕"),
+            .desc = QStringLiteral("直播间的谢礼/主人/弹幕回复送到桌宠头顶（气泡 + 朗读），聊天窗不动。"),
+            .category = QStringLiteral("联动"),
+            .hardRequires = {QStringLiteral("chat")},
+            .entryNames = {QStringLiteral("直播回复的头顶气泡与朗读（配置在 DSH 插件 live 页）")},
+            .searchAliases = {QStringLiteral("直播"), QStringLiteral("弹幕"),
+                              QStringLiteral("B站"), QStringLiteral("bilibili"),
+                              QStringLiteral("谢礼"), QStringLiteral("live"),
+                              QStringLiteral("danmaku")},
+            .needsNetwork = true, .needsBrain = true, .needsPaid = true},
     };
     return list;
 }
@@ -120,7 +217,7 @@ Normalized normalizeEnabled(const QJsonValue &raw)
     return out;
 }
 
-QStringList resolveDependencies(const QStringList &enabled)
+DependencyResolution resolveDependenciesDetailed(const QStringList &enabled)
 {
     // M4-T95：对齐旧版 features.py::resolve_dependencies —— requested 原样（归一化已知
     // id、保序去重），satisfied = requested ∪ pinned；任一硬依赖不在 satisfied 的模块
@@ -139,24 +236,29 @@ QStringList resolveDependencies(const QStringList &enabled)
         if (spec.pinned)
             satisfied.insert(spec.id);
     }
-    QStringList active;
+    DependencyResolution out;
     for (const QString &id : requested) {
         for (const FeatureSpec &spec : features()) {
             if (spec.id != id)
                 continue;
-            bool blocked = false;
+            QStringList missing;
             for (const QString &req : spec.hardRequires) {
-                if (!satisfied.contains(req)) {
-                    blocked = true;
-                    break;
-                }
+                if (!satisfied.contains(req))
+                    missing.append(req);
             }
-            if (!blocked)
-                active.append(id);
+            if (missing.isEmpty())
+                out.active.append(id);
+            else
+                out.blocked.insert(id, missing);
             break;
         }
     }
-    return active;
+    return out;
+}
+
+QStringList resolveDependencies(const QStringList &enabled)
+{
+    return resolveDependenciesDetailed(enabled).active;
 }
 
 QStringList decideAndFreeze(const QString &dataDir, const QJsonValue &raw)
