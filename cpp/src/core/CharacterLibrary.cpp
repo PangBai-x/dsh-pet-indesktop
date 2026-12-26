@@ -1,6 +1,7 @@
 #include "core/CharacterLibrary.h"
 
 #include "core/CharacterPack.h"
+#include "core/CharacterRoots.h"
 
 #include <QDir>
 #include <QFile>
@@ -105,53 +106,122 @@ int CharacterLibrary::totalClipCount() const {
 }
 
 bool CharacterLibrary::load(const QString &assetsDir, const QString &characterId,
-                            QString *error, const QString &userDataDir) {
+                            QString *error, const QString &userDataDir,
+                            const QStringList &legacyRoots) {
     *this = CharacterLibrary();
     m_characterId = canonicalId(characterId);
     if (m_characterId.isEmpty())
         m_characterId = QStringLiteral("dafeiyu");
-    if (assetsDir.isEmpty() && userDataDir.isEmpty()) {
+    if (assetsDir.isEmpty() && userDataDir.isEmpty() && legacyRoots.isEmpty()) {
         if (error != nullptr)
             *error = QStringLiteral("素材目录为空");
         return false;
     }
-    // 角色目录搜索顺序：用户导入包（M4-T10-7）优先，回退内置素材库。
-    QString charDir;
-    const QString userBase = userDataDir.isEmpty()
-                                 ? QString()
-                                 : QDir(userDataDir)
-                                       .filePath(QStringLiteral("characters/%1")
-                                                     .arg(m_characterId));
-    if (!userBase.isEmpty()
-        && (QDir(QDir(userBase).filePath(QStringLiteral("videos"))).exists()
-            || QFileInfo::exists(QDir(userBase).filePath(charpack::kActiveName))))
-        charDir = userBase;
-    if (charDir.isEmpty() && !assetsDir.isEmpty())
-        charDir = QDir(assetsDir)
-                      .filePath(QStringLiteral("characters/%1").arg(m_characterId));
-    // M4-T45：无源帧序列包优先——按活动包指针（active.json）或包根 character.json
-    // 发现；命中且通过 core 闭包/采纳闸门则走帧序列播放，否则回退传统 webm 树。
-    QString packDir;
-    if (!userBase.isEmpty())
-        packDir = charpack::activeVersionDir(userBase);
-    if (packDir.isEmpty() && !charDir.isEmpty()
-        && QFileInfo::exists(QDir(charDir).filePath(charpack::kIndexName)))
-        packDir = charDir;
-    if (!packDir.isEmpty()) {
-        QString packError;
-        if (loadFromPack(packDir, &packError))
-            return true;
-        if (error != nullptr)
-            *error = packError;
-        // 索引存在但不可采纳：不回退 webm（失败关闭），如实报错。
-        return false;
+    // 角色根目录搜索顺序（M4-T93）：用户导入包（M4-T10-7）→ 旧版数据目录已装的角色 /
+    // 角色包（只读发现）→ 内置素材库。用户目录与内置素材库保持原口径（包存在但不可
+    // 采纳 = 失败关闭，不回退）；旧版根目录里的坏包 / 残缺素材不阻塞回退下一项（旧版
+    // resolve_character_video_dir 的「外部失败回退内置」口径）。
+    struct Root {
+        QString charactersDir;
+        bool legacy = false;
+    };
+    QList<Root> roots;
+    if (!userDataDir.isEmpty())
+        roots.append({QDir(userDataDir).filePath(QStringLiteral("characters")), false});
+    for (const QString &legacyRoot : legacyRoots)
+        roots.append({legacyRoot, true});
+    if (!assetsDir.isEmpty())
+        roots.append({QDir(assetsDir).filePath(QStringLiteral("characters")), false});
+
+    const QStringList dirNames = charroots::characterDirNames(m_characterId);
+    const QString keepId = m_characterId;
+    const auto reset = [this, &keepId]() {
+        *this = CharacterLibrary();
+        m_characterId = keepId;
+    };
+    QString firstError;
+    for (const Root &root : roots) {
+        // 该根下该角色的目录：当前 id 在前、旧 id（shenshen）兜底（旧版 character_dir_names）。
+        for (const QString &dirName : dirNames) {
+            const QString base = QDir(root.charactersDir).filePath(dirName);
+            if (!QDir(QDir(base).filePath(QStringLiteral("videos"))).exists()
+                && !QFileInfo::exists(QDir(base).filePath(charpack::kActiveName)))
+                continue;
+            // M4-T45：无源帧序列包优先——按活动包指针（active.json）或包根 character.json
+            // 发现；命中且通过 core 闭包/采纳闸门则走帧序列播放，否则回退传统 webm 树。
+            QString packDir = charpack::activeVersionDir(base);
+            if (packDir.isEmpty() && QFileInfo::exists(QDir(base).filePath(charpack::kIndexName)))
+                packDir = base;
+            if (!packDir.isEmpty()) {
+                QString packError;
+                if (loadFromPack(packDir, &packError))
+                    return true;
+                if (firstError.isEmpty())
+                    firstError = packError;
+                if (!root.legacy) {
+                    // 索引存在但不可采纳：不回退 webm（失败关闭），如实报错。
+                    if (error != nullptr)
+                        *error = packError;
+                    return false;
+                }
+                reset();  // 旧版根里的坏包：清掉半成品，继续下一项
+                continue;
+            }
+            const QString videosDir = QDir(base).filePath(QStringLiteral("videos"));
+            QString treeError;
+            if (loadWebmTree(videosDir, &treeError))
+                return true;
+            if (firstError.isEmpty())
+                firstError = treeError;
+            if (!root.legacy) {
+                if (error != nullptr)
+                    *error = treeError;
+                return false;
+            }
+            reset();
+        }
     }
-    if (charDir.isEmpty()) {
-        if (error != nullptr)
-            *error = QStringLiteral("角色 %1 的素材目录不存在").arg(m_characterId);
-        return false;
+    if (error != nullptr) {
+        *error = firstError.isEmpty()
+                     ? QStringLiteral("角色 %1 的素材目录不存在").arg(m_characterId)
+                     : firstError;
     }
-    m_videosDir = QDir(charDir).filePath(QStringLiteral("videos"));
+    return false;
+}
+
+QStringList CharacterLibrary::discoverCharacterIds(const QString &assetsDir,
+                                                   const QString &userDataDir,
+                                                   const QStringList &legacyRoots) {
+    QStringList roots;
+    if (!assetsDir.isEmpty())
+        roots.append(QDir(assetsDir).filePath(QStringLiteral("characters")));
+    if (!userDataDir.isEmpty())
+        roots.append(QDir(userDataDir).filePath(QStringLiteral("characters")));
+    for (const QString &legacyRoot : legacyRoots)
+        roots.append(legacyRoot);
+    QStringList ids;
+    QSet<QString> seen;
+    for (const QString &root : roots) {
+        const QDir charsDir(root);
+        if (!charsDir.exists())
+            continue;
+        const QFileInfoList dirs =
+            charsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo &dirInfo : dirs) {
+            const QString id = canonicalId(dirInfo.fileName());
+            if (id.isEmpty() || seen.contains(id))
+                continue;
+            if (!charroots::isUsableCharacterDir(dirInfo.absoluteFilePath()))
+                continue;
+            seen.insert(id);
+            ids.append(id);
+        }
+    }
+    return ids;
+}
+
+bool CharacterLibrary::loadWebmTree(const QString &videosDir, QString *error) {
+    m_videosDir = videosDir;
     if (!QDir(m_videosDir).exists()) {
         if (error != nullptr)
             *error = QStringLiteral("角色视频目录不存在：%1").arg(m_videosDir);

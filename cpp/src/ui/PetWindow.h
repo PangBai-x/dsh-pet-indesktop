@@ -51,7 +51,8 @@ public:
     enum class Mode { Idle, Click, Drag, Turn, Move, Action, Thrown };
 
     explicit PetWindow(QString assetsDir, QWidget *parent = nullptr,
-                       const QString &userDataDir = QString());
+                       const QString &userDataDir = QString(),
+                       const QStringList &legacyRoots = QStringList());
     ~PetWindow() override;
 
     /// 收口：停动画解码线程、收起气泡、停全部定时器（退出/关闭时调用，幂等）。
@@ -356,6 +357,7 @@ private:
 
     QString m_assetsDir;
     QString m_userDataDir;  ///< 用户角色包根（M4-T10-7；CharacterLibrary 搜索顺序第一位）
+    QStringList m_legacyRoots;  ///< 旧版数据目录的角色根（M4-T93；只读发现）
     QPixmap m_icon;
     Config m_cfg;
     QuietService *m_quiet = nullptr;  ///< 免打扰运行态（M4-T18，控制器注入，不拥有）

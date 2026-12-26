@@ -57,6 +57,7 @@
 #include "core/PersonaTemplate.h"
 #include "core/AgentLinkMonitors.h"
 #include "core/CharacterLibrary.h"
+#include "core/CharacterRoots.h"
 #include "core/ClickSound.h"
 #include "core/DshProtocol.h"
 #include "core/EdgeTts.h"
@@ -318,9 +319,9 @@ QWidget *SettingsDialog::makeHint(const QString &text) {
 
 SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &assetsDir,
                                const Config &current, const QString &userDataDir,
-                               QWidget *parent)
+                               const QStringList &legacyRoots, QWidget *parent)
     : QDialog(parent), m_base(current), m_assetsDir(assetsDir),
-      m_userDataDir(userDataDir), m_theme(theme) {
+      m_userDataDir(userDataDir), m_legacyRoots(legacyRoots), m_theme(theme) {
     setWindowTitle(QStringLiteral("鲸鱼娘 · 设置"));
     resize(760, 640);
     setMinimumSize(680, 540);
@@ -480,6 +481,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         QWidget *displayHost = formHost(this);
         auto *displayForm = new QFormLayout(displayHost);
         m_character = new QComboBox(displayHost);
+        m_character->setObjectName(QStringLiteral("characterCombo"));
         collectCharacters(assetsDir, current.character);
         displayForm->addRow(QStringLiteral("角色"), m_character);
         // 桌宠大小（M4-T23，旧版 scale：SCALE_STEPS 四档，标签按 640 画布宽换算 px）。
@@ -2756,20 +2758,30 @@ void SettingsDialog::addAgentRow(const QString &key, const QString &name, const 
 }
 
 void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &currentId) {
-    // 内置素材库在前（同 id 内置优先）；用户导入的角色包根在后（M4-T10-7）。
-    QStringList roots;
+    // 内置素材库在前（同 id 内置优先）；用户导入的角色包根（M4-T10-7）；旧版数据目录
+    // 已装的角色 / 角色包（M4-T93，只读发现，带 [旧版] 标记）。
+    struct Root {
+        QString path;
+        QString tag;
+    };
+    QList<Root> roots;
     if (!assetsDir.isEmpty())
-        roots.append(QDir(assetsDir).filePath(QStringLiteral("characters")));
+        roots.append({QDir(assetsDir).filePath(QStringLiteral("characters")), QString()});
     if (!m_userDataDir.isEmpty())
-        roots.append(QDir(m_userDataDir).filePath(QStringLiteral("characters")));
+        roots.append({QDir(m_userDataDir).filePath(QStringLiteral("characters")),
+                      assetsDir.isEmpty() ? QString() : QStringLiteral("[导入]")});
+    for (const QString &legacyRoot : m_legacyRoots)
+        roots.append({legacyRoot, QStringLiteral("[旧版]")});
     QSet<QString> seen;
-    for (const QString &rootPath : roots) {
-        const QDir charsDir(rootPath);
+    for (const Root &root : roots) {
+        const QDir charsDir(root.path);
         const QFileInfoList dirs =
             charsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const QFileInfo &dirInfo : dirs) {
-            const QString id = dirInfo.fileName();
-            if (seen.contains(id))
+            const QString id = CharacterLibrary::canonicalId(dirInfo.fileName());
+            if (id.isEmpty() || seen.contains(id))
+                continue;
+            if (!charroots::isUsableCharacterDir(dirInfo.absoluteFilePath()))
                 continue;
             seen.insert(id);
             QString display = id;
@@ -2783,11 +2795,7 @@ void SettingsDialog::collectCharacters(const QString &assetsDir, const QString &
                         display = name;
                 }
             }
-            const bool imported = rootPath == roots.last() && roots.size() > 1;
-            m_character->addItem(QStringLiteral("%1（%2）%3")
-                                     .arg(display, id,
-                                          imported ? QStringLiteral("[导入]") : QString()),
-                                 id);
+            m_character->addItem(QStringLiteral("%1（%2）%3").arg(display, id, root.tag), id);
         }
     }
     const QString canonical = CharacterLibrary::canonicalId(currentId);

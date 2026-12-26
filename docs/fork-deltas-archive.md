@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 352 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 353 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -365,6 +365,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T90——桥接安装坏依赖自动修正（4.4.178） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.178 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T91——设置保存前读盘吸收外部改动 + 保存失败留在窗口（4.4.179） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.179 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T92——对话窗发图回显缩略图 + 点击放大查看（4.4.180） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.180 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T93——旧版数据目录已装角色 / 角色包发现（4.4.181） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.181 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2857,6 +2858,14 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **点击放大**：`ChatWindow::openImageViewer(QImage)` —— 非模态 `QDialog`（`chatImageViewer`，`WA_DeleteOnClose`），`QScrollArea` 里放原尺寸图（可滚动看大图），初始尺寸按屏幕可用区 80% 封顶；**点击图片任意处 / Esc 关闭**（旧版 `ChatImageViewer` 口径）。事件走 `ChatWindow::eventFilter`（缩略图 `MouseButtonRelease` 开查看器；带 `chatImageViewerClose` 属性的控件点一下关窗）。
 - **与旧版的差异**：旧版把发送的图片复制到会话附件目录并随消息落盘（会话缓存带 `images` 路径，重开窗还在）；C++ 的历史消息来自 DSH（图片行只有 `[图片 名]` 占位），缩略图只在本次会话的这条气泡里、窗关即随窗销毁（T89 关闭即销毁口径）。这是 DSH 投影架构下的取舍，未改会话缓存格式。
 - **验证**：`test_core` 132 passed（新增 `chatUserImageEchoAndViewer`：无图消息不挂缩略图；发图后 1 张 ≤96px 缩略图、正文进转写行；点缩略图开查看器且为原尺寸 200×120；点图片任意处关闭并销毁；Esc 也能关）。自检 +1（120 PASS）。十二套 279 passed / 0 failed / 4 skipped。未打包。
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T93——旧版数据目录已装角色 / 角色包发现（4.4.181）**。承接第三轮差距审计第 3 条（旧版 `pet/catalog.py` 的 `external_character_dirs` / `character_dir_names` / `list_available_characters` / `resolve_character_video_dir`）。现场：旧版把角色包装在 `%APPDATA%/whale-pet-standalone-<变体>/characters/` 或 `%APPDATA%/dsh-pet-standalone/characters/`；C++ 数据目录是 `%APPDATA%/dsh-pet-cpp`，只认自己的 `characters/` 与内置素材库——升级后旧版装好的角色（如 xiaoke）与活动角色包（如 dafeiyu 2.0.0）在「切换角色」菜单 / 设置页角色下拉里消失，配了旧版角色包的角色直接回退内置素材。
+
+- **旧版角色根发现**：新 `core/CharacterRoots`（`pet::charroots`）——`legacyRoots(baseDir)` 按与 `legacy::candidatePaths` 相同的顺序列旧版数据目录的角色根：`whale-pet-standalone-*/characters`（按目录名排序）→ `dsh-pet-standalone/characters` → `dsh-pet-standalone-webm-chat/characters`（上游变体兜底），只返回存在的目录；`characterDirNames(id)` 当前 id 在前、旧 id `shenshen` 兜底；`isUsableCharacterDir(dir)` 有 webm/gif 或包索引（旧版 `list_available_characters` 口径）。
+- **角色加载接入**：`CharacterLibrary::load(assetsDir, id, error, userDataDir, legacyRoots = {})` 搜索顺序 = C++ 用户目录 → 旧版角色根（只读发现）→ 内置素材库；旧版根里支持活动包指针（`active.json` → `character.json` 包）、包根 `character.json`、传统 `videos/` 树与 `shenshen` 旧目录名。旧版根里的坏包 / 残缺素材不阻塞回退下一项（旧版 `resolve_character_video_dir` 回退口径）；用户目录与内置素材库保持原口径（包存在但不可采纳 = 失败关闭）。`load()` 的 webm 树加载抽成私有 `loadWebmTree`。
+- **角色列表统一发现**：`CharacterLibrary::discoverCharacterIds(assetsDir, userDataDir, legacyRoots = {})`——内置 → 用户目录 → 旧版根，只收可用目录、旧 id 归一到当前 id、同名只留第一个。托盘 / 桌宠右键「切换角色」子菜单与设置页角色下拉都改用它；设置页下拉旧版根里的角色带 `[旧版]` 标记（用户目录仍 `[导入]`，角色下拉加 objectName `characterCombo`）。
+- **接线**：`AppController::start()` 启动时发现一次 `m_legacyCharacterRoots`（有内容打日志），传 `PetWindow` 与 `SettingsDialog`。`legacyRoots` 默认空 = 不扫旧版目录——测试 / 自检 / 老调用方不受本机 `%APPDATA%` 里真实旧版角色影响。
+- **与旧版的差异**：旧版 `external_character_dirs()` 还扫 exe 旁 / cwd 的 `characters/`——旧 Python 的 exe 目录与 C++ 不同（扫 C++ 自己的 exe 旁不恢复旧数据）、cwd 对桌面应用不可靠，C++ 不扫这两处（数据目录三类根全覆盖）；旧版角色包页「已安装」只扫自己变体的用户数据目录，C++ `PacksPanel` 同样只扫 `<dataDir>/characters`（旧版根里的包按 active.json 参与加载与角色列表，不列进「已安装」）；旧版启动时收口旧版根里的未完成安装事务（`character_pack_pending_dirs`），C++ 只在 `<dataDir>/characters` 做 `recoverInstalls`（不写旧版目录）。
+- **验证**：`test_core` 133 passed（新增 `legacyCharacterRootsDiscovery`：三类旧版根排序与存在性；`characterDirNames` 别名；只装在旧版根里的 videos 角色可加载、不传 legacyRoots 找不到；旧版根里的 `shenshen` 优先于内置素材而默认仍是内置；用户目录优先于旧版根；旧版根里活动包指针指向 core 闭环包被采用、坏包回退内置；`discoverCharacterIds` 含旧版角色且 `shenshen` 归一到 `dafeiyu` 不重复；设置页下拉带 `[旧版]` 标记；桌宠右键「切换角色」子菜单出现旧版角色）。自检 +4（124 PASS）。十二套 280 passed / 0 failed / 4 skipped。未打包。
 
 
 ## ▌语音与视觉（桌宠 + 插件）

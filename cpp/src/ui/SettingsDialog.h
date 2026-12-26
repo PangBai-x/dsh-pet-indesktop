@@ -43,9 +43,11 @@ class SettingsDialog : public QDialog {
 
 public:
     /// ``userDataDir`` = 用户角色包根（M4-T10-7：「导入角色包…」拷贝目标 + 角色下拉额外来源）。
+    /// ``legacyRoots`` = 旧版数据目录的角色根（M4-T93：角色下拉额外来源，只读发现）。
     /// ``theme`` = 当前角色主题（M4-T11：设置窗配色自适应——大肥鱼蓝白 / 小克橙白）。
     SettingsDialog(const uitheme::Theme &theme, const QString &assetsDir,
                    const Config &current, const QString &userDataDir = QString(),
+                   const QStringList &legacyRoots = QStringList(),
                    QWidget *parent = nullptr);
     /// 设置文件路径（M4-T36 重置/导入导出直接写盘；空则禁用这些命令）。
     void setConfigFilePath(const QString &path) { m_configFilePath = path; }
@@ -233,6 +235,7 @@ private:
     Config m_base;
     QString m_assetsDir;
     QString m_userDataDir;
+    QStringList m_legacyRoots;  ///< 旧版数据目录的角色根（M4-T93）
     uitheme::Theme m_theme;
     QListWidget *m_sidebar = nullptr;
     QStackedWidget *m_pages = nullptr;

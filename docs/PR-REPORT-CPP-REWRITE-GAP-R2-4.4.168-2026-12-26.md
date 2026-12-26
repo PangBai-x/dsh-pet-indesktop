@@ -1636,3 +1636,116 @@ pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 black
 初始尺寸；用例在 offscreen 下验的是控件与查看器行为。
 
 **未打包、未发 Release**。
+---
+## 十八、第三轮追加 · M4-T93（4.4.181）· 旧版数据目录已装角色 / 角色包发现
+
+> **基线**：`65a5c4f5`（M4-T92，4.4.180）　**分支**：`main`　**日期**：2026-12-26
+> **范围**：第三轮差距审计确认缺口 3/3
+> **关联**：旧版 `pet/catalog.py`（`external_character_dirs` / `character_dir_names` / `list_available_characters` / `resolve_character_video_dir`）
+
+### 18.1 核心特性
+
+**解决什么**：旧版 Python（打包变体 / 源码运行）把角色包装在
+`%APPDATA%/whale-pet-standalone-<变体>/characters/` 或 `%APPDATA%/dsh-pet-standalone/characters/`；
+C++ 数据目录是 `%APPDATA%/dsh-pet-cpp`，只认自己的 `characters/` 与内置素材库。升级到 C++ 后，
+旧版装好的角色（如 xiaoke）与活动角色包（如 dafeiyu 2.0.0）在「切换角色」菜单 / 设置页角色
+下拉里全部消失，配了旧版角色包的角色直接回退内置素材。旧版发现链 `external_character_dirs()`
+覆盖：变体数据目录、共享目录、上游变体兜底（外加 exe 旁 / cwd 的 `characters/`）。
+
+| # | 能力 | 说明 |
+|---|---|---|
+| 1 | 旧版角色根发现 | `charroots::legacyRoots(baseDir)`：`whale-pet-standalone-*/characters`（按名排序）→ `dsh-pet-standalone/characters` → `dsh-pet-standalone-webm-chat/characters`，只返回存在的目录（与 `legacy::candidatePaths` 同序） |
+| 2 | 角色加载接入 | `CharacterLibrary::load(..., legacyRoots)`：搜索顺序 用户目录 → 旧版根 → 内置素材库；旧版根支持活动包指针 / 包根 `character.json` / 传统 `videos` 树与旧 id 目录名 `shenshen`；旧版根里的坏包 / 残缺素材不阻塞回退内置（旧版回退口径），用户目录与内置素材库仍失败关闭 |
+| 3 | 角色列表统一发现 | `CharacterLibrary::discoverCharacterIds(assetsDir, userDataDir, legacyRoots)`：内置 → 用户目录 → 旧版根，只收有 webm/gif 或包索引的目录，旧 id 归一；右键「切换角色」（桌宠 / 托盘）与设置页角色下拉（旧版根角色带 `[旧版]` 标记）都用它 |
+| 4 | 控制器接线 | `AppController::start()` 启动时发现一次 `m_legacyCharacterRoots` 并传 `PetWindow` / `SettingsDialog`；默认空 `legacyRoots` = 不扫旧版目录（测试 / 老调用方不受本机 APPDATA 影响） |
+
+**红线 / 不变量**：旧版目录只读发现、不迁移不写回；C++ 自己的 `<dataDir>/characters` 优先级最高；
+不传 `legacyRoots` 时行为与 M4-T92 完全一致。
+
+### 18.2 修改文件说明
+
+| 文件 | 增删 | 改动意图 |
+|---|---|---|
+| `cpp/src/core/CharacterRoots.h/.cpp` | 新增 +110 / −0 | `legacyRoots` / `characterDirNames` / `isUsableCharacterDir` |
+| `cpp/src/core/CharacterLibrary.h/.cpp` | +124 / −40 | load 增 `legacyRoots` 与候选循环；`discoverCharacterIds`；`loadWebmTree` 抽出 |
+| `cpp/src/ui/PetWindow.h/.cpp` | +16 / −18 | 构造增 `legacyRoots`；三处 `load` 传入；「切换角色」子菜单走 `discoverCharacterIds` |
+| `cpp/src/ui/SettingsDialog.h/.cpp` | +26 / −15 | 构造增 `legacyRoots`；`collectCharacters` 扩旧版根 + `[旧版]` 标记 + 可用性过滤；角色下拉 `characterCombo` objectName |
+| `cpp/src/app/AppController.h/.cpp` | +16 / −14 | `m_legacyCharacterRoots` 启动发现；菜单走 `discoverCharacterIds`；传 `PetWindow` / `SettingsDialog` |
+| `cpp/src/main.cpp` | +31 / −0 | 自检 +4（旧版角色根 / 加载 / discoverCharacterIds） |
+| `cpp/tests/test_core.cpp` | +199 / −1 | 新增 `legacyCharacterRootsDiscovery`；版本断言 0.15.81 |
+| `cpp/CMakeLists.txt` / `pet/__init__.py` | +3 / −1、+1 / −1 | CharacterRoots 进 core 源；0.15.80 → 0.15.81、4.4.180 → 4.4.181 |
+| `AGENTS.md` | +2 / −2 | 版本快照 v4.4.181、M4-T93 |
+
+### 文档
+
+`AGENTS.md`、`cpp/README.md`、`docs/fork-deltas-archive.md`（R36 追加 M4-T93 段）、
+`docs/fork-deltas.md`、本报告、`docs/INDEX.md`。
+
+### 与旧版的差异
+
+- 旧版 `external_character_dirs()` 还扫 exe 旁 / cwd 的 `characters/`：旧 Python 的 exe 目录与
+  C++ 不同（扫 C++ 自己的 exe 旁不恢复旧数据）、cwd 对桌面应用不可靠，C++ 不扫这两处；
+  数据目录三类根（变体目录 / 共享目录 / 上游变体兜底）全覆盖。
+- 旧版 `list_available_characters` 内置在前、外部根在后；C++ 同序（assets → userData → 旧版根），
+  设置页下拉沿用内置在前。
+- 旧版角色包页「已安装」只扫自己变体的用户数据目录（`characters_root()`）；C++ `PacksPanel`
+  同样只扫 `<dataDir>/characters`（旧版根里的包按 active.json 参与加载与角色列表，不列进「已安装」）。
+- 旧版启动时收口旧版根里的未完成安装事务（`character_pack_pending_dirs`）；C++ 只在
+  `<dataDir>/characters` 做 `recoverInstalls`（不写旧版目录）。
+
+### 18.3 实现要点
+
+- **为什么 `legacyRoots` 显式传参而不是 `load()` 内部读 APPDATA**：测试 / 自检默认不传即空，
+  不受本机 `%APPDATA%` 里真实旧版角色影响（本机 `dsh-pet-standalone/characters` 就装着 dafeiyu
+  活动包与 xiaoke）；生产接线只有 `AppController::start()` 一处，与配置导入
+  `legacy::candidatePaths(legacy::roamingBaseDir())` 同构。
+- **为什么旧版根失败回退、用户目录 / 内置失败关闭**：旧版 `resolve_character_video_dir` 外部
+  加载失败会回退内置；用户目录与内置保持 C++ 原口径（坏包不静默回退，如实报错）。
+- **每根 × 每个目录名逐个试**：`characterDirNames` 给出 `[dafeiyu, shenshen]`，同一根下
+  `dafeiyu` 坏了还能试 `shenshen`（旧版 `character_pack_active` 逐个目录名找指针的口径）。
+
+### 18.4 性能分析
+
+| 指标 | 估算 | 归属 |
+|---|---|---|
+| 启动一次 | 3 类旧版数据目录的存在性检查 + 一次 `entryInfoList` | 启动一次（`AppController::start`） |
+| 角色列表 / 菜单打开 | 每次扫 1–3 个角色根，仅目录列举 + 浅层探测 | 打开菜单 / 设置窗时 |
+
+- **稳态开销**：零（无计时器 / 线程）。
+- **新增路径成本与触发频率**：`discoverCharacterIds` 只在打开右键「切换角色」子菜单 / 设置窗
+  角色下拉 / 包安装后刷新时调用；`load` 只在启动 / 切角色时多试几个不存在的根（`exists()` 失败即跳过）。
+- **内存**：可忽略。
+
+### 18.5 实机运行记录
+
+**十二套测试**（`QT_QPA_PLATFORM=offscreen`，PowerShell 硬超时启动器，记录真实退出码）：
+
+```
+pet_cpp_tests            exit=0  Totals: 133 passed, 0 failed, 1 skipped, 0 blacklisted, 26052ms
+pet_cpp_voice_tests      exit=0  Totals: 9 passed, 0 failed, 1 skipped, 0 blacklisted, 1829ms
+pet_cpp_m3b_tests        exit=0  Totals: 12 passed, 0 failed, 1 skipped, 0 blacklisted, 856ms
+pet_cpp_m3b2_tests       exit=0  Totals: 11 passed, 0 failed, 1 skipped, 0 blacklisted, 4906ms
+pet_cpp_m3c1_tests       exit=0  Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 2032ms
+pet_cpp_m3c2_tests       exit=0  Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 6555ms
+pet_cpp_weather_tests    exit=0  Totals: 18 passed, 0 failed, 0 skipped, 0 blacklisted, 134ms
+pet_cpp_todo_tests       exit=0  Totals: 12 passed, 0 failed, 0 skipped, 0 blacklisted, 7ms
+pet_cpp_proactive_tests  exit=0  Totals: 15 passed, 0 failed, 0 skipped, 0 blacklisted, 98ms
+pet_cpp_agent_link_tests exit=0  Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted, 113ms
+pet_cpp_hdr_tests        exit=0  Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+pet_cpp_uninstall_tests  exit=0  Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 67ms
+```
+
+十二套合计 280 passed / 0 failed / 4 skipped（4 条跳过都是需要真实服务的探针），进程退出码全部为 0。
+
+**自检**（`./build/Release/whale-pet-cpp.exe --self-test`，真实桌面平台，退出码 0）：124 条 PASS /
+0 FAIL，新增 4 条「旧版角色发现：…」。版本 `whale-pet-cpp 0.15.81`。
+
+**本机现场**：`%APPDATA%/dsh-pet-standalone/characters/` 下有 `dafeiyu/2.0.0-base-640x360`
+（带 `active.json`）与 `xiaoke/1.0.0-base-640x360`；`%APPDATA%/dsh-pet-standalone-webm-chat/characters/shenshen/2.0.0-base-640x360`
+也在。用例按同一布局（包目录 + `character.json` + `active.json`）在临时目录里验证；**未启动
+C++ 桌宠真机确认**（本机有运行中的桌宠进程，未重启 / 未动 `%APPDATA%`）。
+
+**未能自动验证的**：真机上 C++ 桌宠从 `%APPDATA%` 旧版目录加载角色包后的画面 / 菜单观感；
+旧版 `whale-pet-standalone-*` 变体目录本机不存在（用例用临时目录覆盖）。
+
+**未打包、未发 Release**。

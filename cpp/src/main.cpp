@@ -32,6 +32,7 @@
 #include "core/AuthorAccounts.h"
 #include "core/BubbleText.h"
 #include "core/CharacterLibrary.h"
+#include "core/CharacterRoots.h"
 #include "core/ChatBackground.h"
 #include "core/ChatLink.h"
 #include "core/Chime.h"
@@ -611,6 +612,36 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                   importReloaded.config().dshBaseUrl ==
                       QStringLiteral("http://192.168.1.170:3001"),
               QStringLiteral("旧版导入：重启读 cpp-config.json（不再重导）"));
+    }
+
+    // ---- M4-T93：旧版数据目录已装角色 / 角色包发现 ----
+    {
+        QTemporaryDir legacyCharsBase;
+        QDir(legacyCharsBase.path()).mkpath(QStringLiteral("dsh-pet-standalone/characters"));
+        const QString legacyCharsRoot = QDir(legacyCharsBase.path())
+                                            .filePath(QStringLiteral("dsh-pet-standalone/characters"));
+        const QString legacyVideos =
+            QDir(legacyCharsRoot).filePath(QStringLiteral("legacyonly/videos"));
+        QDir().mkpath(QDir(legacyVideos).filePath(QStringLiteral("idle")));
+        QFile legacyIdle(QDir(legacyVideos).filePath(QStringLiteral("idle/待机呼吸.webm")));
+        check(legacyIdle.open(QIODevice::WriteOnly) && legacyIdle.write("x") == 1,
+              QStringLiteral("旧版角色发现：写入样例旧版角色"));
+        legacyIdle.close();
+        const QStringList legacyRoots = pet::charroots::legacyRoots(legacyCharsBase.path());
+        check(legacyRoots.size() == 1 &&
+                  legacyRoots.first().endsWith(QStringLiteral("dsh-pet-standalone/characters")),
+              QStringLiteral("旧版角色发现：旧版数据目录 characters/ 根"));
+        pet::CharacterLibrary legacyLib;
+        QString legacyErr;
+        check(legacyLib.load(paths.assetsDir, QStringLiteral("legacyonly"), &legacyErr,
+                             QString(), legacyRoots) &&
+                  legacyLib.idleClip().name == QStringLiteral("待机呼吸"),
+              QStringLiteral("旧版角色发现：只装在旧版数据目录的角色可加载"));
+        const QStringList discovered = pet::CharacterLibrary::discoverCharacterIds(
+            paths.assetsDir, QString(), legacyRoots);
+        check(discovered.contains(QStringLiteral("legacyonly")) &&
+                  discovered.contains(QStringLiteral("dafeiyu")),
+              QStringLiteral("旧版角色发现：discoverCharacterIds 含旧版角色与内置角色"));
     }
 
     pet::dsh::SseFrameParser sseParser;

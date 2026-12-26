@@ -37,6 +37,8 @@
 #endif
 
 #include "core/CharacterAlias.h"
+#include "core/CharacterLibrary.h"
+#include "core/CharacterRoots.h"
 #include "core/DshClient.h"
 #include "core/EdgeTts.h"
 #include "core/Feeding.h"
@@ -179,6 +181,12 @@ bool AppController::start() {
     // 4.4.79 旧角色 id 磁盘数据迁移（shenshen → dafeiyu，幂等、冲突保留新内容）。
     charmigration::migrateLegacyCharacterData(m_paths.dataDir);
 
+    // 旧版数据目录已装角色 / 角色包发现（M4-T93）：只读发现，不迁移不写回。
+    m_legacyCharacterRoots = charroots::legacyRoots(legacy::roamingBaseDir());
+    if (!m_legacyCharacterRoots.isEmpty())
+        qInfo().noquote() << "旧版角色目录："
+                          << m_legacyCharacterRoots.join(QStringLiteral(" | "));
+
     // 在线角色包安装事务崩溃恢复（M4-T46）：逐角色目录收口 .__old__ 与暂存。
     {
         const QDir charsRoot(QDir(m_paths.dataDir).filePath(QStringLiteral("characters")));
@@ -281,7 +289,8 @@ bool AppController::start() {
                                       gates.agentLink ? QStringLiteral("开") : QStringLiteral("关"),
                                       gates.live ? QStringLiteral("开") : QStringLiteral("关"));
     }
-    m_window = new PetWindow(m_paths.assetsDir, nullptr, m_paths.dataDir);
+    m_window = new PetWindow(m_paths.assetsDir, nullptr, m_paths.dataDir,
+                             m_legacyCharacterRoots);
     m_window->applyConfig(m_config.config());
     m_window->setMouseThrough(m_config.config().mouseThrough);
     connect(m_window, &PetWindow::positionCommitted, this, &AppController::savePosition);
@@ -1313,18 +1322,9 @@ void AppController::setupTray() {
     QMenu *charMenu = menu->addMenu(QStringLiteral("切换角色"));
     charMenu->setFont(menu->font());
     QList<QPair<QString, QAction *>> charActions;
-    QStringList characterIds;
-    for (const QString &root :
-         {QDir(m_paths.assetsDir).filePath(QStringLiteral("characters")),
-          QDir(m_paths.dataDir).filePath(QStringLiteral("characters"))}) {
-        if (root.isEmpty() || !QDir(root).exists())
-            continue;
-        for (const QString &cid : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot,
-                                                      QDir::Name)) {
-            if (!characterIds.contains(cid))
-                characterIds.append(cid);
-        }
-    }
+    // M4-T93：内置 / 用户目录 / 旧版数据目录下的全部可用角色（统一发现口径）。
+    const QStringList characterIds = CharacterLibrary::discoverCharacterIds(
+        m_paths.assetsDir, m_paths.dataDir, m_legacyCharacterRoots);
     if (characterIds.isEmpty()) {
         QAction *empty = charMenu->addAction(QStringLiteral("（没有可用角色）"));
         empty->setEnabled(false);
@@ -1590,7 +1590,8 @@ void AppController::openSettings() {
         return;
     }
     m_settings = new SettingsDialog(currentTheme(), m_paths.assetsDir,
-                                    m_config.config(), m_paths.dataDir);
+                                    m_config.config(), m_paths.dataDir,
+                                    m_legacyCharacterRoots);
     m_settings->setConfigFilePath(m_config.filePath());
     m_settings->setAttribute(Qt::WA_DeleteOnClose);
     if (m_window != nullptr)

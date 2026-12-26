@@ -458,10 +458,12 @@ void PetWindow::applyProbePose() {
     update();
 }
 
-PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userDataDir)
+PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userDataDir,
+                     const QStringList &legacyRoots)
     : QWidget(parent),
       m_assetsDir(std::move(assetsDir)),
       m_userDataDir(userDataDir),
+      m_legacyRoots(legacyRoots),
       m_player(new ClipPlayer(this)),
       m_idleTimer(new QTimer(this)),
       m_lowFpsTimer(new QTimer(this)),
@@ -503,7 +505,7 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
     connect(m_player, &ClipPlayer::failed, this, &PetWindow::onClipFailed);
 
     QString error;
-    if (!m_library.load(m_assetsDir, m_cfg.character, &error, m_userDataDir))
+    if (!m_library.load(m_assetsDir, m_cfg.character, &error, m_userDataDir, m_legacyRoots))
         qWarning().noquote() << "角色动画素材加载失败：" << error;
 }
 
@@ -731,7 +733,7 @@ void PetWindow::applyConfig(const Config &cfg) {
     // 换角色时重扫素材。
     if (CharacterLibrary::canonicalId(cfg.character) != m_library.characterId()) {
         QString error;
-        if (!m_library.load(m_assetsDir, cfg.character, &error, m_userDataDir))
+        if (!m_library.load(m_assetsDir, cfg.character, &error, m_userDataDir, m_legacyRoots))
             qWarning().noquote() << "切换角色素材失败：" << error;
         m_frame = QImage();
         m_movePlan.active = false;
@@ -2409,18 +2411,11 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
             return act;
         }
         if (id == QLatin1String("character")) {
-            // 切换角色（动态子菜单）：assets 与用户目录下全部角色包，当前角色打勾。
-            QStringList characterIds;
-            for (const QString &root :
-                 {QDir(m_assetsDir).filePath(QStringLiteral("characters")),
-                  QDir(m_userDataDir).filePath(QStringLiteral("characters"))}) {
-                if (root.isEmpty() || !QDir(root).exists())
-                    continue;
-                for (const QString &cid :
-                     QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
-                    if (!characterIds.contains(cid))
-                        characterIds.append(cid);
-            }
+            // 切换角色（动态子菜单）：内置 / 用户目录 / 旧版数据目录下的全部可用角色，
+            // 当前角色打勾（M4-T93：discoverCharacterIds 统一发现口径）。
+            const QStringList characterIds = CharacterLibrary::discoverCharacterIds(
+                m_assetsDir, m_userDataDir, m_legacyRoots);
+            const QString currentId = CharacterLibrary::canonicalId(m_cfg.character);
             QAction *act = target->addAction(displayText(node, QStringLiteral("切换角色")));
             QMenu *sub = new QMenu(target);
             if (characterIds.isEmpty()) {
@@ -2431,7 +2426,7 @@ void PetWindow::showContextMenu(const QPoint &globalPos) {
                 const QString label = charalias::displayName(cid, cid, m_cfg.characterAliases);
                 QAction *item = sub->addAction(label);
                 item->setCheckable(true);
-                item->setChecked(cid == m_cfg.character);
+                item->setChecked(cid == currentId);
                 connect(item, &QAction::triggered, this, [this, cid]() {
                     emit characterSwitchRequested(cid);
                 });
@@ -2779,7 +2774,8 @@ void PetWindow::showEvent(QShowEvent *event) {
             m_started = true;
             if (!m_library.isValid()) {
                 QString error;
-                m_library.load(m_assetsDir, m_cfg.character, &error, m_userDataDir);
+                m_library.load(m_assetsDir, m_cfg.character, &error, m_userDataDir,
+                               m_legacyRoots);
             }
         if (m_library.isValid())
             playIdle();
