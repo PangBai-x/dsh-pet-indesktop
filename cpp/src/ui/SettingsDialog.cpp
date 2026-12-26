@@ -655,9 +655,9 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_animationGap->setDecimals(1);
         m_animationGap->setSuffix(QStringLiteral(" 秒"));
         m_animationGap->setToolTip(QStringLiteral(
-            "动作/移动播完后强制插入一段待机/转向氛围步、抑制自动掷骰；0 = 关闭。"));
+            "非待机动作之间的休息时间；0 秒表示连续播放。"));
         m_animationGap->setValue(qBound(0.0, current.animationGapSeconds, 3600.0));
-        animForm->addRow(QStringLiteral("动画间隔"), m_animationGap);
+        animForm->addRow(QStringLiteral("动作等待间隔"), m_animationGap);
 
         m_idleLowFpsCheck = new QCheckBox(
             QStringLiteral("闲置省电降帧（一段时间不操作桌宠时按半帧率呈现，交互即恢复）"),
@@ -959,13 +959,13 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         m_selfTalkMax->setSingleStep(5.0);
         m_selfTalkMax->setSuffix(QStringLiteral(" 秒"));
         m_selfTalkMax->setValue(qBound(5.0, current.selfTalkMaxInterval, 3600.0));
-        intervalLayout->addWidget(new QLabel(QStringLiteral("最小间隔"), intervalRow));
+        intervalLayout->addWidget(new QLabel(QStringLiteral("最短间隔"), intervalRow));
         intervalLayout->addWidget(m_selfTalkMin);
         intervalLayout->addSpacing(12);
-        intervalLayout->addWidget(new QLabel(QStringLiteral("最大间隔"), intervalRow));
+        intervalLayout->addWidget(new QLabel(QStringLiteral("最长间隔"), intervalRow));
         intervalLayout->addWidget(m_selfTalkMax);
         intervalLayout->addStretch(1);
-        talkForm->addRow(QStringLiteral("随机间隔"), intervalRow);
+        talkForm->addRow(intervalRow);
 
         m_selfTalkDuration = new QDoubleSpinBox(talkHost);
         m_selfTalkDuration->setRange(1.0, 300.0);
@@ -977,10 +977,10 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
 
         m_selfTalkTexts = new QPlainTextEdit(talkHost);
         m_selfTalkTexts->setPlaceholderText(
-            QStringLiteral("每行一句台词（留空使用默认五句，单句最长 120 字）"));
+            QStringLiteral("每行一条；留空时恢复内置文本。"));
         m_selfTalkTexts->setPlainText(current.selfTalkTexts.join(QLatin1Char('\n')));
         m_selfTalkTexts->setMinimumHeight(96);
-        talkForm->addRow(QStringLiteral("台词"), m_selfTalkTexts);
+        talkForm->addRow(QStringLiteral("候选内容"), m_selfTalkTexts);
 
         // 气泡配图（M4-T11R，旧版自言自语/点击回应共读同三项）
         m_selfTalkImageDir = new QLineEdit(talkHost);
@@ -2034,7 +2034,7 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
         proParamsLayout->addWidget(new QLabel(QStringLiteral("停留"), proParamsRow));
         proParamsLayout->addWidget(m_proScreenDwell);
         proParamsLayout->addSpacing(8);
-        proParamsLayout->addWidget(new QLabel(QStringLiteral("冷却"), proParamsRow));
+        proParamsLayout->addWidget(new QLabel(QStringLiteral("两次搭话至少间隔"), proParamsRow));
         proParamsLayout->addWidget(m_proScreenCooldown);
         proParamsLayout->addSpacing(8);
         proParamsLayout->addWidget(m_proScreenCap);

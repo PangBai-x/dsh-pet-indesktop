@@ -436,6 +436,8 @@ private slots:
     void trayChatEntriesFollowChatEnabled();
     // M4-T100 功能页模块卡徽标 / 说明 / 对应 / 待重启生效 / 依赖提示与勾选禁用联动
     void featureCardsBadgesDepHintsAndPendingMark();
+    // M4-T101 设置行标签对齐旧版
+    void settingsRowLabelsMatchOldVersion();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2203,7 +2205,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.88"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.89"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9774,6 +9776,24 @@ void TestCore::featureCardsBadgesDepHintsAndPendingMark() {
     QVERIFY(!resolved.active.contains(QStringLiteral("proactive")));
     QCOMPARE(resolved.blocked.value(QStringLiteral("proactive")),
              QStringList{QStringLiteral("vision")});
+}
+
+void TestCore::settingsRowLabelsMatchOldVersion() {
+    using namespace pet;
+    SettingsDialog dialog(uitheme::themeForCharacter(QStringLiteral("dafeiyu"), {}, {}),
+                          QString(), Config::defaults());
+    QStringList labels;
+    for (QLabel *l : dialog.findChildren<QLabel *>())
+        labels.append(l->text());
+    for (const QString &want : {QStringLiteral("动作等待间隔"),
+                                QStringLiteral("两次搭话至少间隔"),
+                                QStringLiteral("最短间隔"), QStringLiteral("最长间隔"),
+                                QStringLiteral("候选内容")})
+        QVERIFY2(labels.contains(want), qPrintable(want));
+    for (const QString &drift : {QStringLiteral("动画间隔"), QStringLiteral("冷却"),
+                                 QStringLiteral("最小间隔"), QStringLiteral("最大间隔"),
+                                 QStringLiteral("随机间隔")})
+        QVERIFY2(!labels.contains(drift), qPrintable(drift));
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {

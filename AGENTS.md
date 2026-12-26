@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.188` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.189` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T100) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T101) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.189: C++ M4-T101 - settings row label parity (user: 请继续执行任务; fourth-round gap audit C13): SettingsDialog restores 动作等待间隔 (animation_gap), 两次搭话至少间隔 (proactive_cooldown), 最短间隔/最长间隔 (self_talk_min/max, drop 随机间隔 row title), 候选内容 (self_talk_texts) + tooltips/placeholder parity; test_core 141 passed (new settingsRowLabelsMatchOldVersion), twelve suites 141/9/12/11/13/18/12/15/27/9/11/10 = 288 passed, self-test 124 PASS, 0.15.89 assert; see ledger R36 T101;
   (a000000000) 4.4.188: C++ M4-T100 - feature module cards and dependency/disable linkage (user: 请继续执行任务; fourth-round gap audit C12 + M4-T95 leftover): FeatureSpec gains searchAliases/needsBrain/needsPaid/needsExternalProcess + full FEATURES desc/entryNames parity; resolveDependenciesDetailed exposes blocked (module -> missing direct hardRequires); SettingsDialog feature page renders one featureCard_<id> per module with badge, desc, 对应： entry names, · 待重启生效 pending mark, dependency hint, and disables proactive toggle while vision unchecked (D89); feature_<id> objectNames preserved; test_core 140 passed (new featureCardsBadgesDepHintsAndPendingMark), twelve suites 140/9/12/11/13/18/12/15/27/9/11/10 = 287 passed, self-test 124 PASS, 0.15.88 assert; see ledger R36 T100;
   (a000000000) 4.4.187: C++ M4-T99 - tray chat entries gated by chat.enabled (user: 继续; fourth-round gap audit B11): AppController tray actions stored as members (m_chatAct/m_quickChatAct/m_openDshAct/m_deepseekWebAct), syncTrayChatActions -> pure applyTrayChatVisibility(chatEnabled) hides AI chat / quick chat / open DSH when chat disabled and shows only DeepSeek web entry, wired through syncPetTrayActions (build, aboutToShow, applySettings, spawn/close); test_core 139 passed (new trayChatEntriesFollowChatEnabled), twelve suites 139/9/12/11/13/18/12/15/27/9/11/10 = 286 passed, self-test 124 PASS, 0.15.87 assert; known limits: real QSystemTrayIcon popup visibility not automated (pure gating logic automated); see ledger R36 T99;
   (a000000000) 4.4.186: C++ M4-T98 - character display name from manifest + tray alias refresh (user: 继续; fourth-round gap audit B10): CharacterLibrary::manifestDisplayName (alias > active-pack/videos manifest name > cid across user/legacy/assets roots, display-only active.json lookup); AppController tray charMenu displayFor shared by build and aboutToShow (refresh text + check state on every popup), characterDisplayName and spawn log unified; PetWindow right-click char menu and SettingsDialog characterCombo use the same alias > manifest > cid rule; test_core 138 passed (new characterDisplayNameFromManifestAndAlias, legacyCharacterRootsDiscovery expects manifest name), twelve suites 138/9/12/11/13/18/12/15/27/9/11/10 = 285 passed, self-test 124 PASS, 0.15.86 assert; known limits: tray aboutToShow text refresh not automated on real QSystemTrayIcon (right-click menu rerender automated); see ledger R36 T98;
