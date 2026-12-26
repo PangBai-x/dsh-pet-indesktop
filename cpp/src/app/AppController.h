@@ -84,6 +84,11 @@ public:
     bool start();
 
     bool trayAvailable() const;
+    /// 托盘按 `chat.enabled` 收敛 AI 对话 / 快速对话 / 打开 DSH 界面（no-chat 只留网页版入口）。
+    /// 纯函数形式便于单测，成员接线在 `syncTrayChatActions()`。
+    static void applyTrayChatVisibility(bool chatEnabled, QAction *chatAct,
+                                        QAction *quickChatAct, QAction *openDshAct,
+                                        QAction *deepseekWebAct);
     PetWindow *window() const { return m_window; }
     DshClient *dshClient() const { return m_dsh; }
     ChatWindow *chatWindow() const { return m_chat; }
@@ -97,6 +102,7 @@ private:
     void spawnPet();
     void closePet();
     void syncPetTrayActions();
+    void syncTrayChatActions();
     bool showCorruptConfigRecovery(const QString &error);
     void savePosition(const QPoint &pos);
     void saveFacing(const QString &facing);
@@ -291,6 +297,10 @@ private:
     QSystemTrayIcon *m_tray = nullptr;
     QAction *m_spawnPetAct = nullptr;   ///< 托盘「生成 / 恢复桌宠」
     QAction *m_closePetAct = nullptr;   ///< 托盘「关闭这只桌宠」
+    QAction *m_chatAct = nullptr;       ///< 托盘「AI 对话」（chat.enabled 门控）
+    QAction *m_quickChatAct = nullptr;  ///< 托盘「快速对话（气泡）」（chat.enabled 门控）
+    QAction *m_openDshAct = nullptr;    ///< 托盘「打开 DSH 界面」（chat.enabled 门控）
+    QAction *m_deepseekWebAct = nullptr;  ///< 托盘「打开网页版 DeepSeek」（no-chat 兜底）
     bool m_petSpawned = true;           ///< 单宠活跃态（M4-T72）
     SettingsDialog *m_settings = nullptr;
     QPointer<NetworkInfoDialog> m_networkInfoDialog;  ///< 网络信息弹窗（M4-T37，非模态单例）

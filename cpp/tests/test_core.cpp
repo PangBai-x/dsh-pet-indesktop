@@ -52,6 +52,7 @@
 #include <QtEndian>
 #include <QtMath>
 
+#include "app/AppController.h"
 #include "platform/AutoStart.h"
 #include "platform/SecretStore.h"
 
@@ -431,6 +432,8 @@ private slots:
     void multiScreenVirtualCanvasAndVisionJpeg();
     // M4-T98 角色显示名（manifest name / 用户别名 / 托盘与右键刷新）
     void characterDisplayNameFromManifestAndAlias();
+    // M4-T99 托盘按 chat.enabled 收敛 AI 对话 / 快速对话 / 打开 DSH 界面
+    void trayChatEntriesFollowChatEnabled();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2198,7 +2201,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.86"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.87"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9696,6 +9699,21 @@ void TestCore::characterDisplayNameFromManifestAndAlias() {
     QVERIFY(idx >= 0);
     QVERIFY2(combo->itemText(idx).contains(QStringLiteral("小克酱")),
              qPrintable(combo->itemText(idx)));
+}
+
+void TestCore::trayChatEntriesFollowChatEnabled() {
+    QMenu menu;
+    QAction *chat = menu.addAction(QStringLiteral("AI 对话"));
+    QAction *quick = menu.addAction(QStringLiteral("快速对话（气泡）"));
+    QAction *dsh = menu.addAction(QStringLiteral("打开 DSH 界面"));
+    QAction *web = menu.addAction(QStringLiteral("打开网页版 DeepSeek"));
+    pet::AppController::applyTrayChatVisibility(false, chat, quick, dsh, web);
+    QVERIFY(!chat->isVisible() && !quick->isVisible() && !dsh->isVisible());
+    QVERIFY(web->isVisible());
+    pet::AppController::applyTrayChatVisibility(true, chat, quick, dsh, web);
+    QVERIFY(chat->isVisible() && quick->isVisible() && dsh->isVisible());
+    QVERIFY(!web->isVisible());
+    pet::AppController::applyTrayChatVisibility(false, nullptr, nullptr, nullptr, nullptr);
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {

@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 358 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 359 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -371,6 +371,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T96——角色与素材页整包改造（4.4.184） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.184 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T97——识屏纯视觉 / 多屏虚拟画布 / 768 JPEG（4.4.185） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.185 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T98——角色显示名读 manifest 与菜单别名刷新（4.4.186） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.186 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T99——托盘按 chat.enabled 收敛对话入口（4.4.187） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.187 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2901,6 +2902,11 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **显示名解析**：`CharacterLibrary::manifestDisplayName(assetsDir, userDataDir, characterId, legacyRoots)`（用户目录 → 旧版根 → 内置；活动包 `active.json` 指向的版本目录 `manifest.json` 优先，其次 `videos/manifest.json` 与角色根 `manifest.json`；名称展示只读 active.json 指向，不要求索引/帧完全可播；找不到返回空串，调用方回退 cid）。
 - **菜单接线**：`AppController` 托盘「切换角色」构建与 `aboutToShow` 共用 `displayFor(cid)`（别名 > manifest name > cid，弹出前逐项 `setText` 刷新别名与勾选态），`characterDisplayName()` / 生成桌宠日志同源；`PetWindow` 右键角色菜单与`SettingsDialog::collectCharacters` 角色下拉统一走同一口径（别名 > manifest name > cid）。
 - **验证**：`test_core` 138 passed（新增 `characterDisplayNameFromManifestAndAlias`：videos/manifest.json 与活动包 sidecar manifest.json、别名优先、右键菜单显示「小克」并在改名后重铺为「小克酱」、设置页下拉同口径；更新 `legacyCharacterRootsDiscovery` 对旧版根角色显示「旧版角色」manifest name 的断言）；十二套 285 passed / 0 failed / 4 skipped（138/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：托盘 `aboutToShow` 的文字刷新未做真机QSystemTrayIcon 自动化验证（右键菜单 aboutToShow 重铺已自动化覆盖）。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T99——托盘按 chat.enabled 收敛对话入口（4.4.187）**。承接第四轮差距审计 B11：C++ 托盘菜单无论如何都挂着「AI 对话」「快速对话（气泡）」「打开 DSH 界面」，与旧版 `app.py::_build_tray` 的 `if self.enable_chat` 门控不符（no-chat / 关闭对话时给出点了必然失败的入口）。
+- **入口收敛**：`AppController` 托盘四项动作存成员（m_chatAct / m_quickChatAct / m_openDshAct / m_deepseekWebAct），`syncTrayChatActions()` 按 `Config::chatEnabled` 调纯函数 `applyTrayChatVisibility`：chat 开时显示前三项、隐藏「打开网页版 DeepSeek」；chat 关时反之（仅留网页版入口，与旧版 else 分支同口径）。`syncTrayChatActions()` 挂在 `syncPetTrayActions()` 内，故构建托盘、aboutToShow、applySettings、生成/关闭桌宠均即时收敛。
+- **验证**：`test_core` 139 passed（新增 `trayChatEntriesFollowChatEnabled` 直接验纯函数两种配置与空指针安全）；十二套 286 passed / 0 failed / 4 skipped（139/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：真机 QSystemTrayIcon 弹出时的可见性未自动化（纯收敛逻辑已自动化覆盖）。
+
 
 
 

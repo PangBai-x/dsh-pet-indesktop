@@ -1306,6 +1306,8 @@ void AppController::setupTray() {
     menu->setFont(uitheme::menuFont(m_config.config().menuAppearance));
     QAction *chatAct = menu->addAction(QStringLiteral("AI 对话"));
     QAction *quickChatAct = menu->addAction(QStringLiteral("快速对话（气泡）"));
+    m_chatAct = chatAct;
+    m_quickChatAct = quickChatAct;
     QAction *toggleAct = menu->addAction(QStringLiteral("显示 / 隐藏"));
     menu->addSeparator();
     QAction *lookAct = menu->addAction(QStringLiteral("看看屏幕"));
@@ -1357,6 +1359,8 @@ void AppController::setupTray() {
     menu->addSeparator();
     QAction *openDshAct = menu->addAction(QStringLiteral("打开 DSH 界面"));
     QAction *deepseekWebAct = menu->addAction(QStringLiteral("打开网页版 DeepSeek"));
+    m_openDshAct = openDshAct;
+    m_deepseekWebAct = deepseekWebAct;
     QAction *updateAct = menu->addAction(QStringLiteral("检查更新"));
     QAction *cornerAct = menu->addAction(QStringLiteral("回到右下角"));
     menu->addSeparator();
@@ -1468,6 +1472,28 @@ void AppController::syncPetTrayActions() {
         m_spawnPetAct->setEnabled(!m_petSpawned);
     if (m_closePetAct != nullptr)
         m_closePetAct->setEnabled(m_petSpawned);
+    syncTrayChatActions();
+}
+
+void AppController::applyTrayChatVisibility(bool chatEnabled, QAction *chatAct,
+                                            QAction *quickChatAct, QAction *openDshAct,
+                                            QAction *deepseekWebAct) {
+    // B11：与旧版 app.py::_build_tray 同口径——`chat.enabled` 关掉时托盘不提供
+    // AI 对话 / 快速对话 / 打开 DSH 界面（点开必然失败的入口没有意义），
+    // 改只留「打开网页版 DeepSeek」；配置在设置页改过也能随下次弹出即时收敛。
+    if (chatAct != nullptr)
+        chatAct->setVisible(chatEnabled);
+    if (quickChatAct != nullptr)
+        quickChatAct->setVisible(chatEnabled);
+    if (openDshAct != nullptr)
+        openDshAct->setVisible(chatEnabled);
+    if (deepseekWebAct != nullptr)
+        deepseekWebAct->setVisible(!chatEnabled);
+}
+
+void AppController::syncTrayChatActions() {
+    applyTrayChatVisibility(m_config.config().chatEnabled, m_chatAct, m_quickChatAct,
+                            m_openDshAct, m_deepseekWebAct);
 }
 
 bool AppController::showCorruptConfigRecovery(const QString &error) {
