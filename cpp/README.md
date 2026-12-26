@@ -542,9 +542,10 @@ cpp/
 | M4-T102 | 设置搜索接模块别名与未激活重定向（第四轮差距 C14）：FeatureSpec.search_aliases 入索引、未激活模块设置键重定向到功能卡（或可点前置）、修匿名键按卡重置冲突；test_core 142 passed | ✅ 4.4.190 |
 | M4-T103 | 菜单布局编辑器「移动到」与状态列细分（第四轮差距 C15）：非拖拽跨子菜单移动、五态状态列 + 位置列；test_core 143 passed | ✅ 4.4.191 |
 | M4-T104 | EdgeTts 失败分类人话与诊断行（第四轮差距 C16）：TtsDiagnostics::describe_failure（403/超时/代理/无音频/HTTP N + type/version/http/route）接入 EdgeTts；m3b2 12 passed | ✅ 4.4.192 |
+| M4-T105 | 第四轮差距收尾 / 工程验收清单（C17）：跨平台静态核查 + 全量验证快照 + 真机验收清单（不 bump 版本，与既有排查轮一致） | ✅ 4.4.192 |
 | M4-T9-3 | Linux / macOS 打包与 CI（T68–T71 已实现 `package_posix.py` + `cpp-build-platforms.yml`，目标机实跑待验） | ✅ 4.4.161 |
 
-> M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；当前收尾：Windows 0.15.81 真机交互验收 + Linux/macOS 目标机编译与 `package_posix.py` 实跑。
+> M3c 全部完成（M3c-1 4.4.93 + M3c-2 4.4.94）；M4-T7（4.4.95）/ M4-T8（4.4.96）/ M4-T9-1（4.4.97）/ M4-T9-2（4.4.98）/ M4-T10（4.4.99，7 项周边功能移植：开机自启、桌面通知、趣图弹窗、弹弓+扔蛋彩蛋、文件投喂、live 半表达、角色包导入、自动更新器——overlay 拓扑评估后单独立项）/ M4-T11R4（4.4.104）对话窗贴底与会话投影完成；M4-T12（4.4.105–4.4.108）旧版缺失功能逐项移植（趣图 image_dir / 天气 / 待办提醒 / 主动识屏）完成；第四轮差距审计 A1–A6 / B6–B11 / C12–C16 已随 M4-T94–T104 全部收口，余 C17 真机验收项见下节。
 
 > 与 M0/M1 路线图的差异：原 M2 把「全局热键」和「档/会话/DSH 桥接」都列在一起。热键的五个动作
 > （看看屏幕、截图提问、语音录音/发送/截图发送）全部依赖 M3 的语音与 OCR/截图能力，
@@ -587,6 +588,27 @@ cpp/
 - 现役旧 Python 已无 403 校时重试，C++ 同口径；本机时钟偏差过大时令牌会被拒，表现为「本地 edge 语音合成失败：被服务拒绝（403）」，需手动校时。
 - 单次合成看门狗 12 秒、最多重试 2 次 + 1 次默认音色回落（累计最多 6 次尝试）；长文本按 4096 字节切分逐片连接，片数多时耗时线性增加。
 - 音色列表内置 36 项兜底，M4-T77 起后台刷新微软在线音色表（TTL 6h），所选音色被下架时改用默认音色并给出中文提示。
+
+### M4-T105 工程收尾 / 真机验收清单（第四轮差距 C17）
+
+第四轮差距审计 A1–A6、B6–B11、C12–C16 已由 M4-T94–T104 全部落地；C17 属目标机实跑验收，本机不能替代，故分「本机已核」与「待真机」如实登记，不伪造验收结论。本轮为收尾核查，不 bump 版本（与既有排查 / 验收轮次口径一致）。
+
+**本机已核（2026-12-26，4.4.192 / 0.15.92）**
+
+- 全量编译 `cmake --build cpp/build --config Release --parallel` 全绿；12 套 QtTest **291 passed / 0 failed / 4 skipped**（143/9/12/12/13/18/12/15/27/9/11/10，用 `-o <file>` 取结果）。
+- 部署目录真实平台自检：`unset QT_QPA_PLATFORM && ./cpp/build/deploy/whale-pet-cpp.exe --data-dir <tmp> --self-test` **124 PASS / OK**（离屏变量会让部署自检以 rc=127/0xC0000409 异常退出，真实平台运行即正常）。
+- 跨平台静态核查：Windows 专有头 / API 全部由 `#ifdef Q_OS_WIN` 包裹（`AppController.cpp`、`PackLock.cpp`，`platform/win/` 由 CMake 按平台选择）；`PackLock` 的 POSIX `flock` 分支齐备；`CMakeLists.txt` 源文件清单 167/167 与磁盘 `.cpp` 一一对应；版本锚点 `pet/__init__.py` 4.4.192、`cpp/CMakeLists.txt` 0.15.92、生成头 `ClientVersion.h`、`test_core.cpp` 版本断言 0.15.92、`AGENTS.md`、`cpp/README.md` 全一致；本轮新增核心文件无 `TODO` / `FIXME` / `qDebug` 残留。
+
+**待真机验收（需目标环境，勿标已完成）**
+
+1. macOS（含 Apple Silicon）：手动触发 `.github/workflows/cpp-build-platforms.yml`（`source_ref` 填 main SHA），再按 `QT_QPA_PLATFORM=offscreen python3 cpp/scripts/package_posix.py --platform macos --qt-bin "$QT_ROOT_DIR/bin" --skip-appimage` 编译、打包并跑部署自检；Linux 用同一 workflow 的 `ubuntu-22.04` 矩阵项。
+2. Windows UAC：管理员权限游戏 / 进程的 Raw Input 与低级键盘钩子热键、`run_elevated` 提权路径。
+3. 在线角色包真下载：`PacksPanel` 整包下载、缺分件修复重下、磁盘空间预检、并发目录锁、装完删压缩包、`PET_PACK_DIR` 覆盖与本地 zip 安装（需真实在线清单源与网络）。
+4. Inno 一键更新：`cpp/packaging/whale-pet-cpp.iss` 安装 / 覆盖更新 / 卸载清理 / 安装前停进程（需真实安装器环境）。
+5. OBS / 直播姬捕获：主窗 + 气泡 + 快速对话 + 头顶透明余量的捕获观感，以及多屏混合 DPI / HDR 下的 `captureAllScreens` 拼接效果。
+6. 多 Agent 真联动：DSH + pet-suite 桥接的真实事件、审批排队、动作链与模型失败提醒。
+
+**保留的已知限制**：多屏混合 DPI / HDR 仅在物理像素几何上拼接、未做逐屏独立色彩校正；本地 zip 安装只支持 ZIP_STORED 成员；离线依赖阻断策略下未激活模块设置行通过功能卡重定向而非就地编辑；托盘 `aboutToShow` 真实 `QSystemTrayIcon` 交互无法自动化覆盖。
 
 ## 约束
 

@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 364 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 365 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -377,6 +377,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T102——设置搜索接模块别名与未激活重定向（4.4.190） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.190 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T103——菜单布局编辑器「移动到」与状态列细分（4.4.191） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.191 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T104——EdgeTts 失败分类人话与诊断行（4.4.192） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.192 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T105——第四轮差距收尾 / 工程验收清单（C17，4.4.192，不 bump 版本） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.192 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2934,6 +2935,11 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **纯逻辑补件**：新增 `core/TtsDiagnostics`：`describeFailure(errorType, httpStatus, proxyUsed, version)`（route = unknown / system_proxy / direct，http 无值记 None）与 `httpStatusFromError`（从 Qt 错误串抽 403/HTTP 404/status 502）。
 - **EdgeTts 接线**：`attemptFailedClassified` 在 socket 错误 / 超时 / 无音频 / 不可播音频时按类型 + HTTP 状态分类，用 `describeFailure` 的人话作 `result.message` 前缀并保留细节（如「不是可播放音频（120 字节）」），`failFinal` 同时打诊断行（含 `PET_CPP_VERSION`）；直连口径 route=direct；_category 保持既有兼容值（连不上 / 请求超时 / 没返回音频 / 写入失败 等）。
 - **验证**：`m3b2` 12 passed（新增 `ttsDiagnosticsClassification` 覆盖 403 / 超时 / 代理 / 无音频 / HTTP 502 / 兜底与 HTTP 抽值；`edgeTtsFailsExplicitly` 补断言「在线语音未返回音频」人话）；十二套 291 passed / 0 failed / 4 skipped（143/9/12/12/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T105——第四轮差距收尾 / 工程验收清单（C17，4.4.192，不 bump 版本）**。第四轮差距审计 A1–A6 / B6–B11 / C12–C16 已由 M4-T94–T104 全部落地；C17 为「macOS 新增代码未目标机编译验证；Windows UAC、在线包真下载、Inno 一键更新、OBS 捕获、多 Agent 真联动未实跑验收」，属目标机实跑项，本机不能替代，按既有排查 / 验收轮次口径做静态与自动化收尾核查并如实登记真机清单（不伪造验收结论，不 bump 版本）。
+- **跨平台静态核查**：`AppController.cpp` / `PackLock.cpp` 的 Windows 专有头与 API 全部 `#ifdef Q_OS_WIN` 包裹、`PackLock` 的 POSIX `flock` 分支齐备，`platform/win|linux|macos/` 由 CMake 按平台选择；`cpp/CMakeLists.txt` 源文件清单 167/167 与磁盘 `.cpp` 一一对应；版本锚点（`pet/__init__.py` 4.4.192 / `cpp/CMakeLists.txt` 0.15.92 / `ClientVersion.h` / `test_core.cpp` 断言 0.15.92 / `AGENTS.md` / `cpp/README.md`）全一致；M4-T94–T104 新增核心文件无 `TODO` / `FIXME` / `qDebug` 残留。
+- **最终验证快照**：全量 `cmake --build cpp/build --config Release --parallel` 全绿；十二套 QtTest 291 passed / 0 failed / 4 skipped（143/9/12/12/13/18/12/15/27/9/11/10，用 `-o <file>` 取结果）；部署目录真实平台 `unset QT_QPA_PLATFORM && ./cpp/build/deploy/whale-pet-cpp.exe --data-dir <tmp> --self-test` 124 PASS / OK（离屏变量下会 rc=127/0xC0000409 异常退出，真实平台正常）。`scripts/ledger_index.py --check` 一致，`git diff --check` 净。
+- **真机验收清单（写入 `cpp/README.md` 新小节，勿标已完成）**：① macOS / Linux 手动触发 `.github/workflows/cpp-build-platforms.yml` 并跑 `cpp/scripts/package_posix.py`；② Windows UAC 下 Raw Input / 低级键盘钩子热键与 `run_elevated`；③ 在线角色包真下载（整包 / 修复重下 / 磁盘预检 / 目录锁 / 删 zip / `PET_PACK_DIR` / 本地 zip）；④ Inno 一键更新 / 覆盖安装 / 卸载清理；⑤ OBS / 直播姬捕获与多屏混合 DPI / HDR 观感；⑥ DSH + pet-suite 多 Agent 真联动。保留限制：多屏混合 DPI/HDR 未逐屏色彩校正、本地 zip 仅 ZIP_STORED、未激活模块设置行走功能卡重定向、托盘 `aboutToShow` 无法自动化覆盖。未打包、未发 Release。
 
 
 
