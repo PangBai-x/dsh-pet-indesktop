@@ -83,6 +83,7 @@
 #include "core/PackRegistry.h"
 #include "core/PackZip.h"
 #include "core/PackInstall.h"
+#include "core/PackLock.h"
 #include "core/PersonaTemplate.h"
 #include "core/WindowPlacement.h"
 #include "core/ConfigWatcher.h"
@@ -421,6 +422,9 @@ private slots:
     // M4-T84 进程关停安全：阻塞抓取可取消 / 面板认领后台线程
     void packFetchCancelStopsPromptly();
     void packsPanelOwnsWorkersAndFetchesWhenShown();
+    // M4-T96 角色与素材页整包改造（第四轮差距 A1 / B7 / B8）
+    void packRegistryHelpersIdentityAndLock();
+    void packsPanelWholePackAndLocalInstall();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2188,7 +2192,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.83"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.84"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9164,10 +9168,390 @@ void TestCore::packsPanelOwnsWorkersAndFetchesWhenShown() {
     bool sawError = false;
     for (int i = 0; i < 50 && !sawError; ++i) {
         QTest::qWait(20);
-        for (const QLabel *label : fed.findChildren<QLabel *>(QStringLiteral("packMeta")))
-            sawError = sawError || label->text().startsWith(QStringLiteral("拉取清单失败"));
+        for (const QLabel *label : fed.findChildren<QLabel *>())
+            sawError = sawError || label->text() == QStringLiteral("暂时拉不到素材清单");
     }
-    QVERIFY2(sawError, "清单抓取失败应显示在卡片区");
+    QVERIFY2(sawError, "清单抓取失败应显示人话提示（暂时拉不到素材清单）");
+    // 拉不到清单时「从本地文件安装…」入口也必须在（手动安装不依赖清单）。
+    bool sawLocal = false;
+    for (const QPushButton *btn : fed.findChildren<QPushButton *>())
+        sawLocal = sawLocal || btn->text() == QStringLiteral("从本地文件安装…");
+    QVERIFY2(sawLocal, "清单失败时仍应显示本地安装入口");
+}
+
+void TestCore::packRegistryHelpersIdentityAndLock() {
+    using namespace pet::packinst;
+    using namespace pet::packreg;
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    // 1) charactersRoot：默认 <userDataDir>/characters；PET_PACK_DIR 覆盖。
+    qunsetenv("PET_PACK_DIR");
+    QCOMPARE(charactersRoot(tmp.path()), QDir(tmp.path()).filePath(QStringLiteral("characters")));
+    qputenv("PET_PACK_DIR", QDir(tmp.path()).filePath(QStringLiteral("custom-packs")).toUtf8());
+    QCOMPARE(charactersRoot(tmp.path()), QDir(tmp.path()).filePath(QStringLiteral("custom-packs")));
+    qunsetenv("PET_PACK_DIR");
+
+    // 2) 画质档名 / 四舍五入体积 / 人话错误。
+    QCOMPARE(qualityLabel(640, 360), QStringLiteral("标清"));
+    QCOMPARE(qualityLabel(1280, 720), QStringLiteral("高清"));
+    QCOMPARE(qualityLabel(800, 600), QStringLiteral("800×600"));
+    QCOMPARE(fmtMbRounded(0), QStringLiteral("—"));
+    QCOMPARE(fmtMbRounded(5 * 1024 * 1024), QStringLiteral("5 MB"));
+    QCOMPARE(fmtMbRounded(5 * 1024 * 1024 + 600 * 1024), QStringLiteral("6 MB"));
+    const QString diskFull = QStringLiteral("磁盘空间不足：约需 900 MB，剩余 100 MB");
+    QCOMPARE(friendlyError(diskFull), diskFull);
+    QVERIFY(friendlyError(QStringLiteral("另一个下载正在进行（锁 C:/x）"))
+                .contains(QStringLiteral("另一个下载任务正在进行")));
+    QVERIFY(friendlyError(QStringLiteral("另一个安装正在进行"))
+                .contains(QStringLiteral("另一个下载任务正在进行")));
+    QVERIFY(friendlyError(QStringLiteral("未完成的安装事务：x"))
+                .contains(QStringLiteral("上次安装未收尾")));
+    QVERIFY(friendlyError(QStringLiteral("sha256 不符：期望 a 实得 b"))
+                .contains(QStringLiteral("下载内容校验失败")));
+    QVERIFY(friendlyError(QStringLiteral("分件校验失败，未安装：x"))
+                .contains(QStringLiteral("下载内容校验失败")));
+    QVERIFY(friendlyError(QStringLiteral("字节数不符：期望 1 实收 0"))
+                .contains(QStringLiteral("网络连接多次中断")));
+    const QString masked = friendlyError(QStringLiteral("https://a.example/x.zip: 404 not found"));
+    QVERIFY(!masked.contains(QStringLiteral("http")));
+    QVERIFY(masked.contains(QStringLiteral("下载源")));
+    QVERIFY(friendlyError(QString(200, QLatin1Char('x'))).size() <= 80);
+
+    // 3) readZipMember + archiveIdentity：part.json 带 version → 文件名随意也能认。
+    QJsonObject partDoc{
+        {QStringLiteral("id"), QStringLiteral("xiaoke")},
+        {QStringLiteral("name"), QStringLiteral("小克")},
+        {QStringLiteral("version"), QStringLiteral("2.0.0")},
+        {QStringLiteral("variant"), QStringLiteral("base")},
+        {QStringLiteral("canvas"), QJsonArray{64, 36}},
+    };
+    auto makeZip = [&tmp](const QJsonObject &doc, const QString &zipName) -> QString {
+        StoredZipBuilder zip;
+        zip.add(QStringLiteral("part.json"), QJsonDocument(doc).toJson());
+        const QString path = QDir(tmp.path()).filePath(zipName);
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return QString();
+        f.write(zip.build());
+        f.close();
+        return path;
+    };
+    ArchiveIdentity ident;
+    const QString arbitrary = makeZip(partDoc, QStringLiteral("random-name.zip"));
+    QVERIFY(!arbitrary.isEmpty());
+    QVERIFY(archiveIdentity(arbitrary, &ident));
+    QCOMPARE(ident.id, QStringLiteral("xiaoke"));
+    QCOMPARE(ident.version, QStringLiteral("2.0.0"));
+    QCOMPARE(ident.variant, QStringLiteral("base"));
+    QCOMPARE(ident.canvasW, 64);
+    QCOMPARE(ident.canvasH, 36);
+    QCOMPARE(identityFolder(ident), QStringLiteral("2.0.0-base-64x36"));
+
+    // part.json 没有 version → 退回文件名解析；文件名与包内身份打架 / 乱名 → 认不出。
+    QJsonObject oldDoc = partDoc;
+    oldDoc.remove(QStringLiteral("version"));
+    oldDoc.remove(QStringLiteral("variant"));
+    const QString oldRight = makeZip(
+        oldDoc, QStringLiteral("xiaoke-2.0.0-base-64x36.full.zip"));
+    QVERIFY(archiveIdentity(oldRight, &ident));
+    QCOMPARE(ident.version, QStringLiteral("2.0.0"));
+    QCOMPARE(ident.variant, QStringLiteral("base"));
+    const QString oldWrong = makeZip(
+        oldDoc, QStringLiteral("xiaoke-2.0.0-base-1280x720.full.zip"));
+    QVERIFY(!archiveIdentity(oldWrong, &ident));
+    const QString oldRandom = makeZip(oldDoc, QStringLiteral("鲸鱼娘女仆标清2.0.zip"));
+    QVERIFY(!archiveIdentity(oldRandom, &ident));
+    {
+        StoredZipBuilder zip;
+        zip.add(QStringLiteral("readme.json"), QByteArray("{}"));
+        const QString path = QDir(tmp.path()).filePath(QStringLiteral("no-part.zip"));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(zip.build());
+        f.close();
+        QVERIFY(!archiveIdentity(path, &ident));
+    }
+    QByteArray member;
+    QString memberErr;
+    QVERIFY(pet::packzip::readZipMember(arbitrary, QStringLiteral("part.json"), &member, &memberErr));
+    QCOMPARE(QJsonDocument::fromJson(member).object().value(QStringLiteral("id")).toString(),
+             QStringLiteral("xiaoke"));
+    QVERIFY(!pet::packzip::readZipMember(arbitrary, QStringLiteral("nope.json"), &member,
+                                         &memberErr));
+
+    // 4) TargetLock：同目标并发互斥；释放后可再拿；downloadPart 撞锁不调 fetcher。
+    {
+        TargetLock held(tmp.path(), 0.1, QStringLiteral(".install.lock"), QStringLiteral("安装"));
+        QVERIFY(held.locked());
+        TargetLock second(tmp.path(), 0.15, QStringLiteral(".install.lock"),
+                          QStringLiteral("安装"));
+        QVERIFY(!second.locked());
+        QVERIFY2(second.error().contains(QStringLiteral("另一个安装正在进行")),
+                 qPrintable(second.error()));
+    }
+    {
+        TargetLock again(tmp.path(), 0.1, QStringLiteral(".install.lock"), QStringLiteral("安装"));
+        QVERIFY2(again.locked(), qPrintable(again.error()));
+    }
+    const QString dlDir = QDir(tmp.path()).filePath(QStringLiteral("locked-dl"));
+    QVERIFY(QDir().mkpath(dlDir));
+    const QString fakeSha(64, QLatin1Char('a'));
+    const PackPart lockedPart{QStringLiteral("core"),
+                              {QStringLiteral("https://cdn.jsdelivr.net/x/core.zip")},
+                              10, fakeSha, 0, QStringLiteral("core.zip"), 1};
+    {
+        TargetLock dlHeld(dlDir, 0.1, QStringLiteral("core.zip.dl.lock"), QStringLiteral("下载"));
+        QVERIFY(dlHeld.locked());
+        int calls = 0;
+        const Fetcher fake = [&calls](const QString &, qint64, QIODevice *, int *, QString *) {
+            ++calls;
+            return false;
+        };
+        QString err;
+        const QString got = downloadPart(lockedPart, dlDir, nullptr, fake, &err);
+        QVERIFY(got.isEmpty());
+        QCOMPARE(calls, 0);
+        QVERIFY2(err.contains(QStringLiteral("另一个下载正在进行")), qPrintable(err));
+        QVERIFY(friendlyError(err).contains(QStringLiteral("另一个下载任务正在进行")));
+    }
+}
+
+void TestCore::packsPanelWholePackAndLocalInstall() {
+    using namespace pet::packinst;
+    using namespace pet::packreg;
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    qunsetenv("PET_PACK_DIR");
+
+    // 造一套完整 core 闭环的角色包 zip（part.json 带 version/variant：本地文件名随意）。
+    const QByteArray frame = makeWebpFrame(64, 36);
+    QCryptographicHash fh(QCryptographicHash::Sha256);
+    const QByteArray fname("f_0001.webp");
+    fh.addData(QByteArrayView(fname.constData(), fname.size()));
+    fh.addData(QByteArrayView("\0", 1));
+    fh.addData(QByteArrayView(frame.constData(), frame.size()));
+    const QString clipSha = QString::fromLatin1(fh.result().toHex());
+    auto buildPackZip = [&](const QString &id, const QString &name) -> QByteArray {
+        QJsonArray clips;
+        StoredZipBuilder zip;
+        const QList<QPair<QString, QString>> specs = {
+            {QStringLiteral("idle"), QStringLiteral("待机呼吸")},
+            {QStringLiteral("move"), QStringLiteral("螃蟹走路")},
+            {QStringLiteral("turn"), QStringLiteral("东张西望")},
+            {QStringLiteral("click"), QStringLiteral("戳一下")},
+            {QStringLiteral("drag"), QStringLiteral("提起来")},
+        };
+        for (const auto &spec : specs) {
+            const QString dir = QStringLiteral("anim/%1/c1").arg(spec.first);
+            clips.append(QJsonObject{
+                {QStringLiteral("name"), spec.second},
+                {QStringLiteral("category"), spec.first},
+                {QStringLiteral("dir"), dir},
+                {QStringLiteral("frames"), 1},
+                {QStringLiteral("key_every"), 1},
+                {QStringLiteral("part"), QStringLiteral("core")},
+                {QStringLiteral("content_sha"), clipSha},
+                {QStringLiteral("bytes"), frame.size()}});
+            zip.add(dir + QStringLiteral("/f_0001.webp"), frame);
+            const QJsonObject meta{{QStringLiteral("frames"), 1},
+                                   {QStringLiteral("fps"), 24},
+                                   {QStringLiteral("encoder"), pet::charpack::kEncoderDesc},
+                                   {QStringLiteral("content_sha"), clipSha}};
+            zip.add(dir + QStringLiteral("/meta.json"), QJsonDocument(meta).toJson());
+        }
+        const QJsonObject partDoc{
+            {QStringLiteral("schema"), 1},
+            {QStringLiteral("id"), id},
+            {QStringLiteral("name"), name},
+            {QStringLiteral("version"), QStringLiteral("2.0.0")},
+            {QStringLiteral("variant"), QStringLiteral("base")},
+            {QStringLiteral("canvas"), QJsonArray{64, 36}},
+            {QStringLiteral("fps"), 24},
+            {QStringLiteral("pipeline"), QStringLiteral("unblend-white-v6")},
+            {QStringLiteral("format"), QStringLiteral("lossless-frame-v1")},
+            {QStringLiteral("parts"), QJsonArray{QStringLiteral("core")}},
+            {QStringLiteral("clips"), clips},
+        };
+        zip.add(QStringLiteral("part.json"), QJsonDocument(partDoc).toJson());
+        return zip.build();
+    };
+    auto makeEntry = [](const QString &id, const QString &name, const QString &file,
+                        const QByteArray &zipBytes) -> PackEntry {
+        PackEntry entry;
+        entry.id = id;
+        entry.name = name;
+        entry.variant = QStringLiteral("base");
+        entry.version = QStringLiteral("2.0.0");
+        entry.canvasW = 64;
+        entry.canvasH = 36;
+        entry.pipeline = QStringLiteral("unblend-white-v6");
+        entry.format = QStringLiteral("lossless-frame-v1");
+        entry.appMin = QStringLiteral("0");
+        PackPart part;
+        part.name = QStringLiteral("full");
+        part.urls = {QStringLiteral(
+            "https://cdn.jsdelivr.net/gh/PangBai-x/dsh-pet-indesktop@main/x.zip")};
+        part.bytes = zipBytes.size();
+        part.sha256 = QString::fromLatin1(
+            QCryptographicHash::hash(zipBytes, QCryptographicHash::Sha256).toHex());
+        part.file = file;
+        part.clips = 5;
+        entry.parts = {part};
+        return entry;
+    };
+
+    const QByteArray xiaokeZip = buildPackZip(QStringLiteral("xiaoke"), QStringLiteral("小克"));
+    const QByteArray dafeiyuZip = buildPackZip(QStringLiteral("dafeiyu"), QStringLiteral("鲸鱼娘"));
+    const QString localZip = QDir(tmp.path()).filePath(QStringLiteral("小克-本地.zip"));
+    {
+        QFile f(localZip);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(xiaokeZip);
+        f.close();
+    }
+    const QList<PackEntry> entries{
+        makeEntry(QStringLiteral("xiaoke"), QStringLiteral("小克"), QStringLiteral("小克.zip"),
+                  xiaokeZip),
+        makeEntry(QStringLiteral("dafeiyu"), QStringLiteral("鲸鱼娘"),
+                  QStringLiteral("鲸鱼娘.zip"), dafeiyuZip),
+    };
+    pet::PacksPanel::RegistryFetch fetch =
+        [entries](const QStringList &, QList<PackEntry> *out, QString *,
+                  const Cancel &) {
+            *out = entries;
+            return true;
+        };
+    pet::PacksPanel panel(tmp.path(), QStringLiteral("dafeiyu"), QStringLiteral("0.15.84"),
+                          fetch);
+    panel.resize(640, 900);
+    panel.show();
+    auto waitForLabel = [&panel](const QString &text, int timeoutMs = 4000) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < timeoutMs) {
+            for (const QLabel *label : panel.findChildren<QLabel *>()) {
+                if (label->text().contains(text))
+                    return true;
+            }
+            QTest::qWait(20);
+        }
+        return false;
+    };
+    auto findButton = [&panel](const QString &text) -> QPushButton * {
+        for (QPushButton *b : panel.findChildren<QPushButton *>()) {
+            if (b->text() == text)
+                return b;
+        }
+        return nullptr;
+    };
+    auto findButtons = [&panel](const QString &text) {
+        QList<QPushButton *> out;
+        for (QPushButton *b : panel.findChildren<QPushButton *>()) {
+            if (b->text() == text)
+                out.append(b);
+        }
+        return out;
+    };
+
+    // 整包一卡：标题 = 压缩包名（不是分件名）；初始未安装、下载按钮带体积。
+    QVERIFY2(waitForLabel(QStringLiteral("小克.zip")), "在线卡片标题应为压缩包名");
+    QVERIFY2(waitForLabel(QStringLiteral("鲸鱼娘.zip")), "第二张在线卡片标题应为压缩包名");
+    QVERIFY(waitForLabel(QStringLiteral("未安装")));
+    QVERIFY(waitForLabel(QStringLiteral("暂无已安装的角色包")));
+    QCOMPARE(findButtons(QStringLiteral("下载（0 MB）")).size(), 2);
+
+    const QString xiaokeDir =
+        QDir(QDir(tmp.path()).filePath(QStringLiteral("characters/xiaoke")))
+            .filePath(QStringLiteral("2.0.0-base-64x36"));
+    const QString dafeiyuDir =
+        QDir(QDir(tmp.path()).filePath(QStringLiteral("characters/dafeiyu")))
+            .filePath(QStringLiteral("2.0.0-base-64x36"));
+
+    // A1：下载撞同目标锁 → 失败说人话，重试按钮保持可点、文案还原。
+    {
+        TargetLock held(xiaokeDir, 0.1, QStringLiteral("小克.zip.dl.lock"),
+                        QStringLiteral("下载"));
+        QVERIFY(held.locked());
+        QPushButton *dl = findButtons(QStringLiteral("下载（0 MB）")).first();
+        dl->click();
+        QVERIFY2(waitForLabel(QStringLiteral("失败：另一个下载任务正在进行，请稍候")),
+                 "下载失败应显示人话错误");
+        QPushButton *retry = findButton(QStringLiteral("下载（0 MB）"));
+        QVERIFY2(retry != nullptr, "失败后按钮应恢复原文案");
+        QVERIFY2(retry->isEnabled(), "失败后重试按钮必须仍可点（A1）");
+    }
+
+    // B7：从本地文件安装（文件名随意，按包内 part.json 定向）；装完提示段数并刷新两段。
+    panel.installLocalFile(localZip);
+    QVERIFY2(waitForLabel(QStringLiteral("已安装 5 段，重启后生效")), "本地安装完成提示");
+    QVERIFY(QFileInfo::exists(QDir(xiaokeDir).filePath(QStringLiteral("character.json"))));
+    const QString receiptPath = QDir(xiaokeDir).filePath(QStringLiteral("install-receipt.json"));
+    QVERIFY(QFileInfo::exists(receiptPath));
+    {
+        QFile rf(receiptPath);
+        QVERIFY(rf.open(QIODevice::ReadOnly));
+        const QJsonObject receipt = QJsonDocument::fromJson(rf.readAll()).object();
+        QCOMPARE(receipt.value(QStringLiteral("archive")).toString(),
+                 QStringLiteral("小克-本地.zip"));
+        QCOMPARE(receipt.value(QStringLiteral("part")).toString(),
+                 QStringLiteral("小克-本地"));
+        QCOMPARE(receipt.value(QStringLiteral("archive_sha256")).toString(),
+                 entries.at(0).parts.at(0).sha256);
+        QVERIFY(receipt.value(QStringLiteral("installed_at")).toDouble() > 0);
+    }
+    QVERIFY2(QFileInfo::exists(localZip), "本地安装不删用户的 zip");
+    // 已装卡片标题 = 角色名 · 包名（包名取安装凭证里的压缩包名，去 .zip）。
+    QVERIFY2(waitForLabel(QStringLiteral("小克 · 小克-本地")), "已装卡片标题 = 角色名 · 包名");
+    // 在线卡片凭安装凭证 sha256 认出已装（整包形态）：给「使用这套」，不再给下载按钮。
+    QVERIFY2(waitForLabel(QStringLiteral("已安装")), "在线卡片应显示已安装徽标");
+    QList<QPushButton *> useBtns = findButtons(QStringLiteral("使用这套"));
+    QCOMPARE(useBtns.size(), 2);  // 已安装区一张 + 在线卡片一张
+    useBtns.first()->click();
+    QVERIFY(QFileInfo::exists(QDir(QDir(tmp.path()).filePath(QStringLiteral("characters/xiaoke")))
+                                  .filePath(QStringLiteral("active.json"))));
+    QVERIFY(pet::packinst::isActive(xiaokeDir));
+    QVERIFY2(waitForLabel(QStringLiteral("已选择，切到这个角色后生效")),
+             "别的角色的包：徽标提示已选择、切到该角色后生效");
+    QTest::qWait(30);  // 让 deleteLater 的旧卡片退场
+    QVERIFY(findButtons(QStringLiteral("使用这套")).isEmpty());
+
+    // 旧版 pack_name / installedPacks 口径。
+    const QList<InstalledPack> rows =
+        installedPacks(charactersRoot(tmp.path()), QStringLiteral("dafeiyu"));
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.at(0).id, QStringLiteral("xiaoke"));
+    QCOMPARE(rows.at(0).name, QStringLiteral("小克"));
+    QCOMPARE(rows.at(0).packName, QStringLiteral("小克-本地"));
+    QVERIFY(rows.at(0).active);
+    QVERIFY(!rows.at(0).inUse);
+    QVERIFY(packInstalled(xiaokeDir, entries.at(0).parts));
+    QList<PackPart> changed = entries.at(0).parts;
+    changed[0].sha256 = QString(64, QLatin1Char('b'));
+    QVERIFY(!packInstalled(xiaokeDir, changed));  // 新包 sha 变了 → 必须给下载按钮留修复入口
+
+    // 下载成功路径（注入假 fetcher）：整包下载 → 校验 → 安装 → 删压缩包 → 卡片转已安装。
+    panel.setPartFetcher([dafeiyuZip](const QString &, qint64 rangeFrom, QIODevice *out,
+                                      int *statusOut, QString *) {
+        if (rangeFrom != 0)
+            return false;
+        out->write(dafeiyuZip);
+        *statusOut = 200;
+        return true;
+    });
+    QPushButton *dyDl = findButton(QStringLiteral("下载（0 MB）"));
+    QVERIFY2(dyDl != nullptr, "鲸鱼娘卡片应仍给下载按钮");
+    dyDl->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(QDir(dafeiyuDir).filePath(QStringLiteral("character.json"))), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(findButton(QStringLiteral("使用这套")) != nullptr, 5000);
+    QVERIFY2(QDir(dafeiyuDir)
+                 .entryList(QStringList{QStringLiteral("*.zip"), QStringLiteral("*.part")},
+                            QDir::Files)
+                 .isEmpty(),
+             "装完应删掉下载的压缩包（不留 .zip / .part）");
+    QVERIFY(QFileInfo::exists(QDir(dafeiyuDir).filePath(QStringLiteral("install-receipt.json"))));
+    QVERIFY(findButtons(QStringLiteral("下载（0 MB）")).isEmpty());
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {

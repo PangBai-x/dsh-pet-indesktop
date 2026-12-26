@@ -12,6 +12,8 @@
 #include <cmath>
 #include <set>
 
+#include <QtMath>
+
 #include "core/Updater.h"
 
 namespace pet::packreg {
@@ -98,6 +100,13 @@ QStringList registryUrls() {
         QStringLiteral("https://github.com/%1/releases/download/assets-v1/packs-index.json")
             .arg(kUpdateRepo),
     };
+}
+
+QString charactersRoot(const QString &userDataDir) {
+    const QString override = QString::fromUtf8(qgetenv("PET_PACK_DIR")).trimmed();
+    if (!override.isEmpty())
+        return override;
+    return QDir(userDataDir).filePath(QStringLiteral("characters"));
 }
 
 bool isTrustedPackUrl(const QString &url) {
@@ -192,6 +201,39 @@ bool appSupports(const QString &appMin, const QString &currentVersion) {
 
 QString fmtMb(qint64 bytes) {
     return QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+}
+
+QString fmtMbRounded(qint64 bytes) {
+    if (bytes <= 0)
+        return QStringLiteral("—");
+    return QStringLiteral("%1 MB").arg(qRound64(bytes / (1024.0 * 1024.0)));
+}
+
+QString qualityLabel(int w, int h) {
+    if (w == 640 && h == 360)
+        return QStringLiteral("标清");
+    if (w == 1280 && h == 720)
+        return QStringLiteral("高清");
+    return QStringLiteral("%1×%2").arg(w).arg(h);
+}
+
+QString friendlyError(const QString &text) {
+    if (text.contains(QStringLiteral("磁盘空间不足")))
+        return text;
+    if (text.contains(QStringLiteral("另一个下载")) || text.contains(QStringLiteral("另一个安装")))
+        return QStringLiteral("另一个下载任务正在进行，请稍候");
+    if (text.contains(QStringLiteral("未完成的安装事务")))
+        return QStringLiteral("上次安装未收尾，请重启应用后重试");
+    if (text.contains(QStringLiteral("sha256 不符")) || text.contains(QStringLiteral("校验失败")))
+        return QStringLiteral("下载内容校验失败，请重试");
+    if (text.contains(QStringLiteral("字节数不符"))
+        || text.contains(QStringLiteral("没有可用的下载地址"))
+        || text.toLower().contains(QStringLiteral("urlopen")))
+        return QStringLiteral("网络连接多次中断（已保留断点），请重试");
+    static const QRegularExpression urlRe(QStringLiteral("https?://\\S+"));
+    QString out = text;
+    out.replace(urlRe, QStringLiteral("下载源"));
+    return out.left(80);
 }
 
 bool parseRegistry(const QJsonObject &data, QList<PackEntry> *out, QString *error) {

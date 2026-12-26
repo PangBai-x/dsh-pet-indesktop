@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QList>
 #include <QString>
 
@@ -26,6 +27,11 @@ bool inspectZip(const QString &archivePath, QList<ZipEntry> *out, QString *error
 /// 任一校验或 CRC32 不符则返回 false（调用方清理 staging，不落地）。
 bool unpackZipStored(const QString &archivePath, const QString &destDir,
                      QString *error = nullptr);
+
+/// 读 zip 内单个成员（仅 STORED；本地包身份识别读 `part.json` 用）：
+/// 校验本地头、长度与 CRC32；成员不存在 / 非 STORED / 损坏返回 false 并写 error。
+bool readZipMember(const QString &archivePath, const QString &memberName, QByteArray *out,
+                   QString *error = nullptr);
 
 /// 标准 CRC32（IEEE 802.3），供打包/校验共用。
 quint32 crc32(const char *data, qint64 length);

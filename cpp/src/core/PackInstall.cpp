@@ -3,6 +3,7 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -20,6 +21,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
+#include <QStorageInfo>
 #include <QTimer>
 #include <QUrl>
 
@@ -28,6 +30,7 @@
 #include <memory>
 
 #include "core/CharacterPack.h"
+#include "core/PackLock.h"
 #include "core/PackZip.h"
 #include "core/Logging.h"
 
@@ -408,6 +411,14 @@ QString downloadPart(const packreg::PackPart &part, const QString &targetDir,
     };
     if (cancelledNow())
         return QString();
+    // 同目录并发下载互斥（旧版 `_TargetLock`）：两个任务写同一个 `.part` 会互相踩坏。
+    TargetLock lock(targetDir, 0.1,
+                    QFileInfo(final).fileName() + QStringLiteral(".dl.lock"),
+                    QStringLiteral("下载"));
+    if (!lock.locked()) {
+        if (error) *error = lock.error();
+        return QString();
+    }
     const Fetcher fn = fetcher ? fetcher : defaultFetcher(kFetchTimeoutMs, cancel);
     QStringList errors;
     for (const QString &url : part.urls) {
@@ -534,12 +545,17 @@ QString frameDigest(const QString &clipDir) {
     return QString::fromLatin1(hash.result().toHex());
 }
 
-bool installPart(const QString &archive, const QString &targetDir, bool verify, QString *error) {
+bool installPart(const QString &archive, const QString &targetDir, bool verify, QString *error,
+                 int *clipsOut) {
     auto fail = [error](const QString &msg) {
         if (error) *error = msg;
         return false;
     };
     QDir().mkpath(targetDir);
+    // 同目录并发安装互斥（旧版 `_TargetLock`）：等 120s，超时报「另一个安装正在进行」。
+    TargetLock lock(targetDir, 120.0, QStringLiteral(".install.lock"), QStringLiteral("安装"));
+    if (!lock.locked())
+        return fail(lock.error());
     recoverInstalls(targetDir);
     const QString stage = QDir(targetDir).filePath(
         QStringLiteral("%1%2-%3").arg(kStagePrefix, QString::number(QCoreApplication::applicationPid()),
@@ -678,14 +694,18 @@ bool installPart(const QString &archive, const QString &targetDir, bool verify, 
         else
             QFile::remove(old);
     }
-    // 安装凭证（来源/摘要/时间；仅用于更新检测与排查）。
+    // 安装凭证（来源/摘要/时间；仅用于更新检测、已装判定与排查）。
     const QJsonObject receipt{
+        {QStringLiteral("part"), QFileInfo(archive).completeBaseName()},
         {QStringLiteral("archive"), QFileInfo(archive).fileName()},
         {QStringLiteral("archive_sha256"), hashFile(archive)},
         {QStringLiteral("archive_bytes"), QFileInfo(archive).size()},
         {QStringLiteral("clips"), partDoc.value(QStringLiteral("clips")).toArray().size()},
+        {QStringLiteral("installed_at"), static_cast<double>(QDateTime::currentSecsSinceEpoch())},
     };
     writeJsonAtomic(QDir(targetDir).filePath(kReceiptName), receipt);
+    if (clipsOut)
+        *clipsOut = partDoc.value(QStringLiteral("clips")).toArray().size();
     cleanup();
     return true;
 }
@@ -714,6 +734,209 @@ void recoverInstalls(const QString &targetDir) {
             QFile::rename(old, dst);
         }
     }
+}
+
+namespace {
+
+QJsonObject receiptDoc(const QString &versionDir) {
+    return readJsonObject(QDir(versionDir).filePath(kReceiptName));
+}
+
+/// 压缩包主干去掉结尾的尺寸段：`dafeiyu-2.0.0-640x360` → `dafeiyu-2.0.0`（旧版 `_strip_archive_size`）。
+QString stripArchiveSize(const QString &stem) {
+    static const QRegularExpression re(QStringLiteral("-\\d+x\\d+$"));
+    QString out = stem;
+    out.remove(re);
+    return out;
+}
+
+}  // namespace
+
+QString packName(const QString &versionDir, const QString &declared, const QString &characterId) {
+    const QJsonObject receipt = receiptDoc(versionDir);
+    const QString archive = receipt.value(QStringLiteral("archive")).toString().trimmed();
+    if (!archive.isEmpty()) {
+        QString stem = archive.toLower().endsWith(QStringLiteral(".zip"))
+                           ? archive.left(archive.size() - 4)
+                           : archive;
+        const QString part = receipt.value(QStringLiteral("part")).toString().trimmed();
+        if (!part.isEmpty() && stem.endsWith(QLatin1Char('.') + part))  // 老分件命名
+            stem = stem.left(stem.size() - part.size() - 1);
+        const QString stripped = stripArchiveSize(stem);
+        return stripped.isEmpty() ? characterId : stripped;
+    }
+    if (!declared.isEmpty() && declared != characterId)
+        return declared;
+    return characterId;
+}
+
+QString packCharacterId(const QString &versionDir) {
+    const QDir dir(versionDir);
+    const QJsonObject index = readJsonObject(dir.filePath(charpack::kIndexName));
+    QString raw = index.value(QStringLiteral("id")).toString().trimmed();
+    if (raw.isEmpty())
+        raw = QFileInfo(QDir::cleanPath(versionDir)).dir().dirName();
+    return canonicalId(raw);
+}
+
+QSet<QString> installedPartNames(const QString &targetDir) {
+    QSet<QString> out;
+    const QJsonObject doc = readJsonObject(QDir(targetDir).filePath(charpack::kIndexName));
+    if (doc.isEmpty())
+        return out;
+    const QJsonValue partsVal = doc.value(QStringLiteral("parts"));
+    if (!partsVal.isArray())
+        return out;
+    QHash<QString, QStringList> clipParts;
+    for (const QJsonValue &cv : doc.value(QStringLiteral("clips")).toArray()) {
+        const QJsonObject clip = cv.toObject();
+        if (clip.isEmpty())
+            continue;
+        const QString part = clip.value(QStringLiteral("part")).toString(QStringLiteral("core"));
+        const QJsonValue relVal = clip.value(QStringLiteral("dir"));
+        if (relVal.isString())
+            clipParts[part].append(relVal.toString());
+    }
+    const QDir target(targetDir);
+    for (const QJsonValue &pv : partsVal.toArray()) {
+        const QString part = pv.toString();
+        const auto it = clipParts.constFind(part);
+        if (it == clipParts.constEnd())
+            continue;  // 索引里没有这个分件的 clip，按未装
+        bool all = true;
+        for (const QString &rel : it.value()) {
+            if (!QDir(target.filePath(rel)).exists()) {
+                all = false;
+                break;
+            }
+        }
+        if (all)
+            out.insert(part);
+    }
+    return out;
+}
+
+bool packInstalled(const QString &targetDir, const QList<packreg::PackPart> &parts) {
+    if (parts.isEmpty())
+        return false;
+    if (parts.size() == 1 && !parts.at(0).file.isEmpty()) {
+        // 整包形态只认安装凭证（换新包 sha 变了 → 必须给下载按钮留修复入口）。
+        const QString want = parts.at(0).sha256.trimmed().toLower();
+        if (want.isEmpty())
+            return false;
+        const QJsonObject receipt = receiptDoc(targetDir);
+        const QString have = receipt.value(QStringLiteral("archive_sha256")).toString().trimmed().toLower();
+        return have == want;
+    }
+    const QSet<QString> installed = installedPartNames(targetDir);
+    if (installed.isEmpty())
+        return false;
+    for (const packreg::PackPart &p : parts) {
+        if (!installed.contains(p.name))
+            return false;
+    }
+    return true;
+}
+
+bool checkDiskSpace(const QString &targetDir, const QList<packreg::PackPart> &parts, QString *error) {
+    QString probe = QDir::cleanPath(targetDir);
+    while (!QFileInfo::exists(probe)) {
+        const QString parent = QFileInfo(probe).dir().absolutePath();
+        if (parent == probe || parent.isEmpty())
+            break;
+        probe = parent;
+    }
+    const QStorageInfo storage(probe);
+    if (!storage.isValid() || storage.bytesAvailable() < 0)
+        return true;  // 拿不到容量信息：不拦，下载/安装自身仍会报错
+    const qint64 free = storage.bytesAvailable();
+    qint64 downloadBytes = 0;
+    double unpackBytes = 0.0;
+    for (const packreg::PackPart &p : parts) {
+        downloadBytes += p.bytes;
+        unpackBytes += static_cast<double>(p.unpackedBytes > 0 ? p.unpackedBytes : p.bytes);
+    }
+    const qint64 need = downloadBytes + static_cast<qint64>(unpackBytes * 1.2);
+    if (free < need) {
+        if (error) {
+            *error = QStringLiteral("磁盘空间不足：约需 %1 MB，剩余 %2 MB")
+                         .arg(need / (1024 * 1024))
+                         .arg(free / (1024 * 1024));
+        }
+        return false;
+    }
+    return true;
+}
+
+bool archiveIdentity(const QString &archivePath, ArchiveIdentity *out) {
+    if (out == nullptr)
+        return false;
+    QByteArray raw;
+    if (!packzip::readZipMember(archivePath, QStringLiteral("part.json"), &raw))
+        return false;
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject())
+        return false;
+    const QJsonObject obj = doc.object();
+    const QJsonValue canvasVal = obj.value(QStringLiteral("canvas"));
+    if (!canvasVal.isArray() || canvasVal.toArray().size() != 2)
+        return false;
+    qint64 dims[2] = {0, 0};
+    for (int i = 0; i < 2; ++i) {
+        const QJsonValue v = canvasVal.toArray().at(i);
+        if (!v.isDouble() || v.toVariant().typeId() == QMetaType::Bool || v.toDouble() <= 0
+            || std::floor(v.toDouble()) != v.toDouble())
+            return false;
+        dims[i] = static_cast<qint64>(v.toDouble());
+    }
+    const qint64 w = dims[0];
+    const qint64 h = dims[1];
+    const QString cid = canonicalId(obj.value(QStringLiteral("id")).toString().trimmed());
+    if (cid.isEmpty() || cid.contains(QLatin1Char('/')) || cid.contains(QLatin1Char('\\'))
+        || cid.contains(QLatin1Char(':')) || cid.startsWith(QStringLiteral("..")))
+        return false;  // id 直接拼进安装路径，必须是单段
+    const QString version = obj.value(QStringLiteral("version")).toString().trimmed();
+    QString variant = obj.value(QStringLiteral("variant")).toString().trimmed();
+    if (variant.isEmpty())
+        variant = QStringLiteral("base");
+    if (!version.isEmpty()) {
+        out->id = cid;
+        out->version = version;
+        out->variant = variant;
+        out->canvasW = static_cast<int>(w);
+        out->canvasH = static_cast<int>(h);
+        return true;
+    }
+    // 老包兜底：文件名 <id>-<version>-<variant>-<WxH>.<分件>.zip。
+    static const QRegularExpression nameRe(QStringLiteral(
+        "^([A-Za-z0-9_-]+)-([0-9][A-Za-z0-9._-]*)-([A-Za-z0-9_-]+)-(\\d+x\\d+)"
+        "\\.[A-Za-z0-9_-]+\\.zip$"));
+    const QRegularExpressionMatch m = nameRe.match(QFileInfo(archivePath).fileName());
+    if (!m.hasMatch())
+        return false;
+    const QString folder = QStringLiteral("%1-%2-%3")
+                               .arg(m.captured(2), m.captured(3), m.captured(4));
+    const int firstDash = folder.indexOf(QLatin1Char('-'));
+    const int lastDash = folder.lastIndexOf(QLatin1Char('-'));
+    if (firstDash < 0 || lastDash <= firstDash)
+        return false;
+    const QString versionFromName = folder.left(firstDash);
+    const QString variantFromName = folder.mid(firstDash + 1, lastDash - firstDash - 1);
+    const QString wh = folder.mid(lastDash + 1);
+    if (canonicalId(m.captured(1)) != cid || wh != QStringLiteral("%1x%2").arg(w).arg(h))
+        return false;  // 文件名与包内身份打架：不猜，直接拒
+    out->id = cid;
+    out->version = versionFromName;
+    out->variant = variantFromName;
+    out->canvasW = static_cast<int>(w);
+    out->canvasH = static_cast<int>(h);
+    return true;
+}
+
+QString identityFolder(const ArchiveIdentity &ident) {
+    return QStringLiteral("%1-%2-%3x%4").arg(ident.version, ident.variant)
+        .arg(ident.canvasW).arg(ident.canvasH);
 }
 
 QList<InstalledPack> installedPacks(const QString &root, const QString &currentCharacter) {
@@ -761,7 +984,7 @@ QList<InstalledPack> installedPacks(const QString &root, const QString &currentC
         p.clips = clips.size();
         p.bytes = totalBytes;
         p.archive = receipt.value(QStringLiteral("archive")).toString();
-        p.packName = p.name;
+        p.packName = packName(versionDir, declared, cid);
         p.active = isActive(versionDir);
         p.inUse = p.active && (currentCharacter.isEmpty() || cid == currentCharacter);
         out.append(p);

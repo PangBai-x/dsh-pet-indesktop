@@ -319,4 +319,43 @@ bool unpackZipStored(const QString &archivePath, const QString &destDir, QString
     return true;
 }
 
+bool readZipMember(const QString &archivePath, const QString &memberName, QByteArray *out,
+                   QString *error) {
+    auto fail = [error](const QString &msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    QFile file(archivePath);
+    if (!file.open(QIODevice::ReadOnly))
+        return fail(QStringLiteral("读不开 zip：%1").arg(file.errorString()));
+    const QByteArray data = file.readAll();
+    QList<CentralEntry> entries;
+    if (!parseCentralDirectory(data, &entries, error))
+        return false;
+    for (const CentralEntry &entry : entries) {
+        if (entry.name != memberName)
+            continue;
+        if (entry.method != 0)
+            return fail(QStringLiteral("zip 成员不是 STORED：%1").arg(memberName));
+        const quint64 lh = entry.localOffset;
+        if (lh + 30 > static_cast<quint64>(data.size())
+            || readU32(data, static_cast<int>(lh)) != kLocalHeaderSig)
+            return fail(QStringLiteral("zip 本地头损坏：%1").arg(memberName));
+        const quint16 nameLen = readU16(data, static_cast<int>(lh) + 26);
+        const quint16 extraLen = readU16(data, static_cast<int>(lh) + 28);
+        const qint64 bodyStart = static_cast<qint64>(lh) + 30 + nameLen + extraLen;
+        const qint64 bodySize = static_cast<qint64>(entry.compressedSize);
+        if (bodyStart < 0 || bodySize < 0 || bodyStart + bodySize > data.size())
+            return fail(QStringLiteral("zip 条目数据越界：%1").arg(memberName));
+        const QByteArray payload = data.mid(static_cast<int>(bodyStart), static_cast<int>(bodySize));
+        if (static_cast<quint64>(payload.size()) != entry.uncompressedSize
+            || crc32(payload.constData(), payload.size()) != entry.crc)
+            return fail(QStringLiteral("zip 条目 CRC32/长度校验失败：%1").arg(memberName));
+        if (out)
+            *out = payload;
+        return true;
+    }
+    return fail(QStringLiteral("zip 里没有 %1").arg(memberName));
+}
+
 }  // namespace pet::packzip

@@ -2,6 +2,7 @@
 
 #include <QDialog>
 #include <QHash>
+#include <QPointer>
 #include <QTimer>
 
 #include <functional>
@@ -266,7 +267,8 @@ private:
     QString m_configFilePath;
     std::function<bool(const Config &)> m_saveHandler;  ///< M4-T91：落盘回调（空=直接发信号）
     QList<settingssearch::Entry> m_searchEntries;
-    QHash<QString, QWidget *> m_searchWidgets;
+    // QPointer：动态页（角色与素材）会重铺卡片并 deleteLater 旧控件，裸指针会在搜索时悬空。
+    QHash<QString, QPointer<QWidget>> m_searchWidgets;
     QStringList m_searchMatchKeys;
     int m_searchIndex = -1;
     QComboBox *m_character = nullptr;

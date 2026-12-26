@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <functional>
@@ -69,11 +70,50 @@ QString frameDigest(const QString &clipDir);
 
 /// 解压一个分件到角色目录并合并索引；任一帧校验不过整个分件不落地。
 /// 返回是否已安装；失败写 error 且清理暂存、不污染 targetDir。
+/// `clipsOut` 非空时写本次分件的 clip 数（成功时）。
+/// 安装持 `.install.lock`（同目录并发安装互斥，等 120s）。
 bool installPart(const QString &archive, const QString &targetDir,
-                 bool verify = true, QString *error = nullptr);
+                 bool verify = true, QString *error = nullptr, int *clipsOut = nullptr);
 
 /// 启动期崩溃恢复：处理遗留 .__old__ 备份与 .install-staging 暂存。
 void recoverInstalls(const QString &targetDir);
+
+/// 一个本地素材包压缩包的身份（旧版 `archive_identity`）：先读包内 part.json
+/// （带 version 即可，文件名随意）；老包（part.json 无 version）才退回按文件名
+/// `<id>-<version>-<variant>-<WxH>.<分件>.zip` 解析；文件名与包内身份打架 = 认不出。
+struct ArchiveIdentity {
+    QString id;
+    QString version;
+    QString variant;
+    int canvasW = 0;
+    int canvasH = 0;
+};
+
+/// 认本地 zip 的身份；认不出（读不开 / 缺 part.json / 结构不对 / 身份冲突）返回 false。
+bool archiveIdentity(const QString &archivePath, ArchiveIdentity *out);
+/// 身份 → 版本目录名（`2.0.0-base-640x360`，与 PackEntry::folderName 同口径）。
+QString identityFolder(const ArchiveIdentity &ident);
+
+/// 目标目录里真正装好的分件名（索引 parts 里每个分件声明的 clip 目录都在盘上才算；
+/// 删过素材的分件不算装好 → 页面给下载按钮留重下修复入口）。
+QSet<QString> installedPartNames(const QString &targetDir);
+
+/// 这一套素材是否已经装好：整包形态（清单给了 `file`）只认安装凭证 `archive_sha256`
+/// 等于该包 sha256；老分件形态按分件名逐个查 `installedPartNames`。
+bool packInstalled(const QString &targetDir, const QList<packreg::PackPart> &parts);
+
+/// 已装角色包给人看的名字（旧版 `pack_name`）：安装凭证里的压缩包名（去 .zip、去老分件
+/// 后缀、去结尾尺寸段）→ 包自带 `name`（等于角色 id 的不算名字）→ 角色 id。
+QString packName(const QString &versionDir, const QString &declared = QString(),
+                 const QString &characterId = QString());
+
+/// 版本目录属于哪个角色（character.json 的 id → 上级目录名，归一旧 id）。
+QString packCharacterId(const QString &versionDir);
+
+/// 下载前磁盘空间预检：压缩包 + 解包余量（清单带 unpacked_bytes 按真实体积，×1.2）；
+/// 不足返回 false 并写「磁盘空间不足：约需 X MB，剩余 Y MB」。拿不到容量信息不拦。
+bool checkDiskSpace(const QString &targetDir, const QList<packreg::PackPart> &parts,
+                    QString *error = nullptr);
 
 /// 扫描 `<root>/<id>/<version>-<variant>-<WxH>/character.json` 的已安装包。
 QList<InstalledPack> installedPacks(const QString &root,

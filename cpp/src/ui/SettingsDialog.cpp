@@ -2435,6 +2435,38 @@ SettingsDialog::SettingsDialog(const uitheme::Theme &theme, const QString &asset
     {
         auto *packs = new PacksPanel(
             m_userDataDir, current.character, QStringLiteral(PET_CPP_VERSION), {}, this);
+        {
+            // 卡片标题里的角色显示名：用户别名 > 素材 manifest name（空 = 退回包自带 name）。
+            const QHash<QString, QString> aliases = current.characterAliases;
+            const QString assetsDir = m_assetsDir;
+            const QString userDataDir = m_userDataDir;
+            packs->setDisplayNameResolver([aliases, assetsDir, userDataDir](const QString &cid) {
+                const QString canon = packreg::canonicalCharacterId(cid);
+                const QString alias = aliases.value(canon).trimmed();
+                if (!alias.isEmpty())
+                    return alias;
+                for (const QString &root : {userDataDir, assetsDir}) {
+                    if (root.isEmpty())
+                        continue;
+                    const QDir base(
+                        QDir(root).filePath(QStringLiteral("characters/%1").arg(canon)));
+                    for (const QString &rel :
+                         {QStringLiteral("videos/manifest.json"), QStringLiteral("manifest.json")}) {
+                        QFile manifest(base.filePath(rel));
+                        if (!manifest.open(QIODevice::ReadOnly))
+                            continue;
+                        const QJsonDocument doc = QJsonDocument::fromJson(manifest.readAll());
+                        if (!doc.isObject())
+                            continue;
+                        const QString name =
+                            doc.object().value(QStringLiteral("name")).toString().trimmed();
+                        if (!name.isEmpty())
+                            return name;
+                    }
+                }
+                return QString();
+            });
+        }
         m_packsPanel = packs;
         connect(packs, &PacksPanel::packsChanged, this, [this]() {
             // 装/激活后角色 id 目录可能新增，同步「角色」下拉（保留当前选中）。
@@ -3851,8 +3883,10 @@ void SettingsDialog::rebuildSearchIndex() {
 }
 
 void SettingsDialog::onSearchChanged(const QString &query) {
-    for (QWidget *widget : m_searchWidgets.values())
-        widget->setProperty("searchMatch", false);
+    for (QPointer<QWidget> widget : m_searchWidgets.values()) {
+        if (widget)
+            widget->setProperty("searchMatch", false);
+    }
     m_searchMatchKeys = settingssearch::findMatches(m_searchEntries, query);
     m_searchIndex = -1;
     if (query.trimmed().isEmpty()) {
@@ -3877,7 +3911,7 @@ void SettingsDialog::jumpToSearchMatch(int delta) {
     const int count = m_searchMatchKeys.size();
     m_searchIndex = (m_searchIndex + delta + count) % count;
     const QString key = m_searchMatchKeys.at(m_searchIndex);
-    QWidget *widget = m_searchWidgets.value(key, nullptr);
+    QWidget *widget = m_searchWidgets.value(key).data();
     settingssearch::Entry entry;
     for (const settingssearch::Entry &item : m_searchEntries) {
         if (item.key == key) {
@@ -3887,8 +3921,10 @@ void SettingsDialog::jumpToSearchMatch(int delta) {
     }
     if (widget == nullptr)
         return;
-    for (QWidget *item : m_searchWidgets.values())
-        item->setProperty("searchMatch", false);
+    for (QPointer<QWidget> item : m_searchWidgets.values()) {
+        if (item)
+            item->setProperty("searchMatch", false);
+    }
     widget->setProperty("searchMatch", true);
     widget->style()->unpolish(widget);
     widget->style()->polish(widget);

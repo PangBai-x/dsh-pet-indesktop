@@ -48,6 +48,10 @@ struct PackEntry {
 /// 清单地址列表（按序尝试）；`PET_PACK_REGISTRY` 覆盖时只有一条。
 QStringList registryUrls();
 
+/// 角色包安装根目录（旧版 `character_packs_page.characters_root()`）：
+/// `PET_PACK_DIR` 环境变量覆盖（测试 / 自建源）→ `<userDataDir>/characters`。
+QString charactersRoot(const QString &userDataDir);
+
 /// 可信 https 地址（清单与分件共用同一信任链）：https + 白名单主机，
 /// github.com 还要求路径含本仓库。对齐旧版 `updater._trusted_https_url`。
 bool isTrustedPackUrl(const QString &url);
@@ -71,5 +75,14 @@ bool appSupports(const QString &appMin, const QString &currentVersion);
 
 /// 体积人类可读（MB，保留 1 位小数）。
 QString fmtMb(qint64 bytes);
+
+/// 体积（MB，四舍五入到整数；0 显示「—」）——卡片信息 / 按钮用的旧版 `_fmt_mb` 口径。
+QString fmtMbRounded(qint64 bytes);
+
+/// 画布 → 用户能读的画质档名（640×360 标清、1280×720 高清，其余 `W×H`）。
+QString qualityLabel(int w, int h);
+
+/// 下载 / 安装失败的人话版（旧版 `_friendly_error`：抹掉 URL 与异常细节）。
+QString friendlyError(const QString &text);
 
 }  // namespace pet::packreg

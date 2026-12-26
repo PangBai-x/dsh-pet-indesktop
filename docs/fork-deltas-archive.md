@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 355 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 356 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -368,6 +368,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T93——旧版数据目录已装角色 / 角色包发现（4.4.181） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.181 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T94——提醒队列 / 气泡副标题 / 托盘交互修复（4.4.182） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.182 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T95——功能模块激活依赖语义对齐（4.4.183） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.183 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T96——角色与素材页整包改造（4.4.184） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.184 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2881,6 +2882,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **解算与冻结**：`resolveDependencies(enabled)` 改为旧版 `active` 口径——requested = 归一化已知 id（保序去重），satisfied = requested ∪ pinned，任一硬依赖不在 satisfied 的模块进 blocked 不计入 active（不自动补前置）；`decideAndFreeze` 快照 = 归一化后的用户选择原样（新装空集 / 升级 baseline / 损坏保守 baseline），不再补 pinned 或前置；`isActive` = 清单外恒 true、未冻结恒 true、pinned 恒 true，其余 = `resolveDependencies(snapshot).contains(id)`（快照 ∧ 硬依赖满足）。
 - **落盘**：`makeActivationBlock` 只写归一化后的用户选择（未知 id 丢弃、去重；pinned 与前置不代写，旧版 `write_enabled` 同口径）。
 - **验证**：`test_core` 134 passed（更新 `featureActivationAndNetworkInfo`：只开 proactive 缺 vision → resolve 空、isActive 两者皆 false；只开 proactive 保存不把 vision 代写回启用集（SettingsDialog accept 捕获 settingsApplied 验证）；makeActivationBlock 不再写 chat；RuntimeGates 缺前置 blocked、用户勾了前置才可用）。十二套 281 passed / 0 failed / 4 skipped。自检 124 PASS。未打包。**已知限制**：功能页「看看屏幕未勾时主动识屏勾选框禁用 + 依赖提示小字」的 UI 联动留给 M4-T100（功能页卡片信息对齐）；既有配置若曾被旧版 C++ 代写过前置 id，本次不做清理（`normalizeEnabled` 保留已知 id，下次用户在功能页保存即回归用户选择）。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T96——角色与素材页整包改造（4.4.184）**。承接第四轮差距审计 A1 / B7 / B8：C++ 的角色与素材页此前把清单按分件摊平成「一分件一卡」（与旧版「整包一卡、整包一个下载按钮」不一致）、缺「从本地文件安装…」整条入口、下载失败还把重试按钮反手置灰（`setEnabled(ok)`，A1），且没有并发锁 / 磁盘预检 / 装完删压缩包 / 已装判定 / 人话错误 / 预览与包名标题。
+- **核心补件**：`packreg` 新增 `charactersRoot`（`PET_PACK_DIR` 覆盖 → `<userDataDir>/characters`）、`qualityLabel`（640×360 标清 / 1280×720 高清 / 其余 `W×H`）、`fmtMbRounded`（整数 MB、0 显示「—」）、`friendlyError`（旧版 `_friendly_error`：磁盘不足原样、另一个下载/安装、未收尾事务、校验失败、网络多次中断、URL 抹成「下载源」并截 80 字）；`packzip::readZipMember`（读单个 STORED 成员，校验本地头/长度/CRC32）；`packinst` 新增 `archiveIdentity` / `identityFolder`（先读包内 `part.json`，缺 version 才退回 `<id>-<version>-<variant>-<WxH>.<分件>.zip` 文件名解析，文件名与包内身份打架直接拒）、`installedPartNames`（分件声明的 clip 目录都在盘上才算装好）、`packInstalled`（整包形态只认安装凭证 `archive_sha256`、老分件形态按名逐个查）、`packName`（旧版 `pack_name`：凭证里的压缩包名去 .zip / 老分件后缀 / 结尾尺寸段 → 包自带 name → 角色 id）、`packCharacterId`、`checkDiskSpace`（压缩包 + 解包余量 ×1.2，不足报「磁盘空间不足：约需 X MB，剩余 Y MB」）；新增 `core/PackLock` 的 `TargetLock`（OS 级文件锁 Windows LockFileEx / POSIX flock + 进程内持有表；`downloadPart` 持 `<分件>.dl.lock` 等 0.1s、`installPart` 持 `.install.lock` 等 120s，撞锁报「另一个下载 / 安装正在进行」）；安装凭证补 `part` 与 `installed_at`，`installPart` 新增 `clipsOut`；`installedPacks` 的 `packName` 改走 `packName()`。
+- **角色与素材页（`ui/PacksPanel` 重写）**：在线区改**整包一卡**（标题 = 压缩包名；多分件才退回「画质角色包 · 版本」）、预览图 96×54（core idle 首段首帧，缺图显示「无预览」）、徽标（当前使用 / 已选择，切到这个角色后生效 / 已安装 / 未安装）、信息行（`共 X MB · N 段动作 · W×H [· 已安装]`）、按钮语义（未装「下载（X MB）」、已装未激活「使用这套」、已装且激活无按钮、不兼容包显示但置灰「需要应用 ≥ X 才能使用，请先升级应用」）；**整包一个按钮**：先判 `packInstalled` → 只下缺失分件 → 磁盘预检 → `downloadPart` + `installPart` → 装完删压缩包；进度文本 `下载中 a/b MB（p%）` + 真进度条（0..99，完成即藏）；**A1**：失败后按钮恢复原文案并**保持可点**（`setEnabled(!ok)`），信息行显示 `失败：<人话>`，成功重铺两段；**跨重铺存活**：`m_downloads` 按目标目录记进行中状态，另一个包装完重铺清单时续画「下载中…」/进度条；清单失败显示「暂时拉不到素材清单」+「网络不通或清单还没发布；已安装的素材不受影响。」（原始错误进日志），空清单只留「从本地安装」；**B7**：新增「从本地文件安装…」入口（选 zip → `installLocalFile`，认不出给提示文案；后台 `installPart`；成功「已安装 N 段，重启后生效」并刷新两段，失败「失败：<人话>」，按钮始终恢复可点）；已安装区卡片同款布局（标题 = 角色名 · 包名；信息行 `N 段动画 · 约 X MB · 版本 v[ · variant] · 画质角色包`）；「使用这套」成功按 `packCharacterId` 与当前角色是否一致提示「已选择，重启后生效」/「已选择，到托盘「切换角色」切到它后生效」，失败「使用这套（core 不完整，不可激活）」。
+- **设置页接线**：`SettingsDialog` 注入显示名解析器（别名 > manifest name）；`m_searchWidgets` 改 `QHash<QString, QPointer<QWidget>>` 并在搜索 / 跳转判空——修复动态重铺后搜索命中的悬空指针（`authorAccountsAndAboutSection` 在 `search->setText` 处堆损坏 0xC0000374）；`PacksPanel::setDisplayNameResolver` 仅在可见时立即重铺、首次 `showEvent` 带解析器重建已安装区。
+- **验证**：`test_core` 136 passed（新增 `packRegistryHelpersIdentityAndLock`：charactersRoot / 画质 / 体积 / 人话错误 / readZipMember / archiveIdentity 各分支 / TargetLock 互斥与 downloadPart 撞锁不调 fetcher；`packsPanelWholePackAndLocalInstall`：整包一卡标题、失败后重试按钮可点（A1）、本地安装认包与凭证字段、已装徽标 / 使用这套 / 切角色提示、packName / installedPacks、注入假 fetcher 下载成功并删压缩包）；十二套 283 passed / 0 failed / 4 skipped（136/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：`archiveIdentity` 的 `readZipMember` 仅支持 ZIP_STORED（与 `installPart` 既有闸门一致，deflate 压缩的本地 zip 会被判「认不出」）；下载进度条在假 fetcher 下瞬间完成，真机大文件观感未验收。
+
 
 
 ## ▌语音与视觉（桌宠 + 插件）
