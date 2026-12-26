@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QImage>
+#include <QList>
+#include <QPair>
 #include <QRect>
 #include <QString>
 
@@ -13,11 +15,19 @@ namespace pet {
 namespace ScreenCapture {
 QImage capturePrimaryScreen(QString *error = nullptr);
 
-/// 抓取屏幕上 `rect`（物理像素，主动识屏的窗口矩形）区域的当前显示内容
-/// （M4-T12d，旧版 vision.capture_window_rect 口径——抓屏幕区域而非窗口内容，
-/// 被遮挡部分照实截入）。多屏时选与 rect 相交最大的屏。失败返回空 QImage。
+/// 截取整个虚拟桌面（所有显示器按物理坐标拼到同一张画布，旧版
+/// `vision.capture_screen_bytes` 的 `ImageGrab.grab(all_screens=True)` 口径）。
+/// 单屏时直接委托 `capturePrimaryScreen`（保留 Windows HDR 通道）；多屏时逐屏
+/// 抓取后按物理几何拼到虚拟桌面画布（屏间空隙留黑），全灭返回空图并写 error。
+QImage captureAllScreens(QString *error = nullptr);
+
 QImage captureScreenRect(const QRect &rect, QString *error = nullptr);
 }  // namespace ScreenCapture
+
+/// 把多块（物理像素几何, 截图）拼到同一张虚拟桌面画布（屏间空隙留黑）。
+/// 拆成纯函数便于单测多屏布局；几何全部为空 / 尺寸越界返回空图并写 error。
+QImage composeVirtualDesktop(const QList<QPair<QRect, QImage>> &screens,
+                             QString *error = nullptr);
 
 }  // namespace pet
 

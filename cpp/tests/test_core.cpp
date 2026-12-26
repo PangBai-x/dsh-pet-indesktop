@@ -98,6 +98,7 @@
 #include "core/SettingsIO.h"
 #include "core/SettingsSearch.h"
 #include "core/FeatureActivation.h"
+#include "core/OcrService.h"
 #include "core/ScreenAskSession.h"
 #include "core/BubbleStyle.h"
 #include "core/DshBridge.h"
@@ -110,6 +111,7 @@
 #include "platform/Elevation.h"
 #include "platform/DockIcon.h"
 #include "platform/ForegroundWindow.h"
+#include "platform/ScreenCapture.h"
 #include "core/DshClient.h"
 #include "core/ChatHistoryCache.h"
 #include "core/DshProtocol.h"
@@ -425,6 +427,8 @@ private slots:
     // M4-T96 角色与素材页整包改造（第四轮差距 A1 / B7 / B8）
     void packRegistryHelpersIdentityAndLock();
     void packsPanelWholePackAndLocalInstall();
+    // M4-T97 识屏多屏虚拟画布 + 768 JPEG 纯视觉
+    void multiScreenVirtualCanvasAndVisionJpeg();
     void voiceChimeSettingsRowsAndPreview();
     void proactiveSettingsDetailsAndMemoryClear();
     void animationGapAndIdleLowFps();
@@ -2192,7 +2196,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.84"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.85"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9552,6 +9556,55 @@ void TestCore::packsPanelWholePackAndLocalInstall() {
              "装完应删掉下载的压缩包（不留 .zip / .part）");
     QVERIFY(QFileInfo::exists(QDir(dafeiyuDir).filePath(QStringLiteral("install-receipt.json"))));
     QVERIFY(findButtons(QStringLiteral("下载（0 MB）")).isEmpty());
+}
+
+void TestCore::multiScreenVirtualCanvasAndVisionJpeg() {
+    using namespace pet;
+    // 1) 多屏虚拟画布：两块物理屏 + 中间空隙留黑（旧版 ImageGrab(all_screens=True) 口径）。
+    QImage left(800, 600, QImage::Format_RGB32);
+    left.fill(QColor(220, 40, 40));
+    QImage right(400, 300, QImage::Format_RGB32);
+    right.fill(QColor(40, 80, 220));
+    const QList<QPair<QRect, QImage>> pieces{
+        {QRect(0, 0, 800, 600), left},
+        {QRect(1000, 200, 400, 300), right},
+    };
+    QString error;
+    const QImage canvas = composeVirtualDesktop(pieces, &error);
+    QVERIFY2(!canvas.isNull(), qPrintable(error));
+    QCOMPARE(canvas.size(), QSize(1400, 600));
+    QCOMPARE(canvas.pixelColor(10, 10), QColor(220, 40, 40));
+    QCOMPARE(canvas.pixelColor(1100, 300), QColor(40, 80, 220));
+    QCOMPARE(canvas.pixelColor(900, 300), QColor(0, 0, 0));  // 屏间空隙
+    QCOMPARE(canvas.pixelColor(1050, 100), QColor(0, 0, 0));  // 右屏上方
+
+    // 2) 空屏 / 越界尺寸显式报错。
+    QVERIFY(composeVirtualDesktop({}, &error).isNull());
+    QVERIFY(error.contains(QStringLiteral("虚拟桌面尺寸异常")));
+    QVERIFY(composeVirtualDesktop(
+                {{QRect(0, 0, 40000, 40000), left}}, &error).isNull());
+    QVERIFY(error.contains(QStringLiteral("虚拟桌面尺寸异常")));
+    QVERIFY(composeVirtualDesktop(
+                {{QRect(0, 0, 800, 600), QImage()}}, &error).isNull());
+    QVERIFY(error.contains(QStringLiteral("截屏返回空图像")));
+
+    // 3) 纯视觉输出：768px JPEG q70（不落盘），且提示词不含本地 OCR 文本。
+    const QByteArray jpeg = screenask::encodeJpeg(canvas, screenask::kMaxEdge,
+                                                  screenask::kJpegQuality);
+    QVERIFY(!jpeg.isEmpty());
+    QVERIFY(static_cast<unsigned char>(jpeg.at(0)) == 0xff
+            && static_cast<unsigned char>(jpeg.at(1)) == 0xd8);  // JPEG SOI
+    QImage decoded;
+    QVERIFY(decoded.loadFromData(jpeg, "JPEG"));
+    QCOMPARE(decoded.width(), screenask::kMaxEdge);
+    QCOMPARE(decoded.height(), screenask::kMaxEdge * 600 / 1400);
+    const QString prompt = pet::ocr::buildLookUserText(
+        QStringLiteral("code.exe | main.cpp"), QStringLiteral("鲸鱼娘"),
+        QStringLiteral("最近在写代码"));
+    QVERIFY(prompt.contains(QStringLiteral("code.exe | main.cpp")));
+    QVERIFY(prompt.contains(QStringLiteral("（陪伴记忆：最近在写代码）")));
+    QVERIFY(prompt.contains(QStringLiteral("「鲸鱼娘」")));
+    QVERIFY(!prompt.contains(QStringLiteral("本地 OCR")));
 }
 
 void TestCore::voiceChimeSettingsRowsAndPreview() {

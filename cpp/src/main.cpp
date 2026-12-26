@@ -991,11 +991,11 @@ bool runSelfTest(const pet::LaunchPaths &paths) {
                   QStringLiteral("你好 world\n第二行"),
               QStringLiteral("本地 OCR 阅读顺序与行内拼接（CJK 不插空格）"));
         const QString prompt = pet::ocr::buildLookUserText(
-            QStringLiteral("notepad.exe | 记事本"), QStringLiteral("鲸鱼娘"),
-            QStringLiteral("你好世界"));
-        check(prompt.contains(QStringLiteral("你好世界")) &&
-                  prompt.contains(QStringLiteral("「鲸鱼娘」")),
-              QStringLiteral("识屏提示词包含 OCR 文本与身份提示"));
+            QStringLiteral("notepad.exe | 记事本"), QStringLiteral("鲸鱼娘"));
+        check(prompt.contains(QStringLiteral("notepad.exe | 记事本")) &&
+                  prompt.contains(QStringLiteral("「鲸鱼娘」")) &&
+                  !prompt.contains(QStringLiteral("本地 OCR")),
+              QStringLiteral("识屏提示词为纯视觉口径（含元数据与身份提示、不附 OCR）"));
     }
 
     check(!pet::logFilePath().isEmpty(), QStringLiteral("日志文件已打开"));

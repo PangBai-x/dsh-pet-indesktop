@@ -166,7 +166,8 @@ private:
     void onTranscriptionFailed(const QString &message);
     void sendVoiceMessage(const QString &text, const QList<dsh::ImageAttachment> &images);
     void dispatchScreenshotOnly();
-    QByteArray captureScreenshotPng(QString *error);
+    QByteArray captureScreenshotJpeg(QString *error);
+    QImage captureAllScreens(QString *error);
     QImage capturePrimaryScreen(QString *error);
     void showBubble(const QString &text, bool hold = false);
     bool showBubbleFor(const QString &text, int durationMs);
@@ -176,9 +177,9 @@ private:
                             const QString &notifyMessage = QString(),
                             const std::function<void()> &onClick = {});
     void releaseBubbleHold();
-    // 识屏（M3c-2）：看看屏幕（pet-screen）/ 截图提问（pet-shot）= 截屏 → 本地 OCR →
-    // 附 OCR 文本与截图发 DSH → 气泡回复 + 投喂朗读。主动识屏（M4-T12d）复用
-    // 同一条管线（kind = "proactive"，图像来自窗口矩形抓图）。
+    // 识屏（M3c-2 / M4-T97）：看看屏幕（pet-screen）/ 主动识屏（proactive）=
+    // 全显示器虚拟画布 → 768px JPEG q70 → 纯视觉直发 DSH（不跑本地 OCR）→
+    // 气泡回复 + 投喂朗读。框选「提取文字 / 翻译」仍走本地 OCR（与识屏互不占用）。
     void lookAtScreen();
     void screenCaptureAsk();
     void startVisionAsk(const QString &kind);
@@ -203,6 +204,8 @@ private:
     void startVisionPipeline(const QString &kind, const QImage &screen,
                              const QString &memoryContext, const QString &process,
                              const QString &activity);
+    /// 纯视觉请求（编码/额度/DSH 守卫齐备后发 DSH，不再等本地 OCR）。
+    void sendVisionRequest();
     void onOcrRecognized(const pet::OcrResult &result);
     // 主动识屏（M4-T12d）：观察器触发后的视觉请求入口与留痕。
     void onProactiveLook(const QImage &image, const QString &appInfo,
@@ -370,10 +373,9 @@ private:
     QList<todo::TodoItem> m_todoItems;
     QTimer *m_todoTimer = nullptr;
     bool m_visionBusy = false;
-    bool m_visionWaitingOcr = false;
     QString m_visionKind;   ///< "look"（看看屏幕）/ "shot"（截图提问）/ "proactive"（主动识屏）
     QString m_visionEntry;  ///< "pet-screen" / "pet-shot"
-    QByteArray m_visionPng;
+    QByteArray m_visionJpeg;
     QString m_visionMemoryContext;  ///< 主动识屏：陪伴记忆上下文（进 prompt）
     QString m_visionProcess;        ///< 主动识屏：前台进程名（成功后写陪伴记忆）
     QString m_visionActivity;       ///< 主动识屏：活动分类（成功后写陪伴记忆）

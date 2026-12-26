@@ -207,18 +207,19 @@ void TestM3c2::modelResolutionAndProblem() {
 }
 
 void TestM3c2::promptBuilders() {
-    const QString look = pet::ocr::buildLookUserText(QString(), QString(), QString());
+    const QString look = pet::ocr::buildLookUserText(QString(), QString());
     QVERIFY(look.contains(QStringLiteral("（拿不到前台窗口信息）")));
     QVERIFY(!look.contains(QStringLiteral("OCR")));
     QVERIFY(look.contains(QStringLiteral("身份提示")));
 
-    const QString lookWithOcr = pet::ocr::buildLookUserText(
+    // M4-T97：纯视觉口径，不再附本地 OCR 文字；第三参是主动识屏的陪伴记忆。
+    const QString lookFull = pet::ocr::buildLookUserText(
         QStringLiteral("notepad.exe | 记事本"), QStringLiteral("鲸鱼娘"),
-        QStringLiteral("你好世界 鲸鱼娘"));
-    QVERIFY(lookWithOcr.contains(QStringLiteral("notepad.exe | 记事本")));
-    QVERIFY(lookWithOcr.contains(QStringLiteral("本地 OCR 识别出的文字")));
-    QVERIFY(lookWithOcr.contains(QStringLiteral("你好世界 鲸鱼娘")));
-    QVERIFY(lookWithOcr.contains(QStringLiteral("「鲸鱼娘」")));
+        QStringLiteral("最近在写代码"));
+    QVERIFY(lookFull.contains(QStringLiteral("notepad.exe | 记事本")));
+    QVERIFY(lookFull.contains(QStringLiteral("（陪伴记忆：最近在写代码）")));
+    QVERIFY(!lookFull.contains(QStringLiteral("本地 OCR 识别出的文字")));
+    QVERIFY(lookFull.contains(QStringLiteral("「鲸鱼娘」")));
 
     const QString shot = pet::ocr::buildScreenCaptureUserText(
         QStringLiteral("code.exe | main.cpp"), QStringLiteral("int main()"), QStringLiteral("肥鱼"));
@@ -333,7 +334,7 @@ void TestM3c2::dshVisionRequestUsesEntryAndAttachment() {
             path == QLatin1String("/pet/v1/sessions/s-screen/attachments")) {
             return httpResponse(
                 201, "application/json",
-                QByteArray(R"({"ok":true,"kind":"image","attachment":{"attachmentId":"att-screen","mediaType":"image/png"}})"));
+                QByteArray(R"({"ok":true,"kind":"image","attachment":{"attachmentId":"att-screen","mediaType":"image/jpeg"}})"));
         }
         if (method == QLatin1String("POST") &&
             path == QLatin1String("/pet/v1/sessions/s-screen/messages"))
@@ -349,11 +350,10 @@ void TestM3c2::dshVisionRequestUsesEntryAndAttachment() {
     QSignalSpy failed(&client, &pet::DshClient::streamFailed);
 
     const QString prompt = pet::ocr::buildLookUserText(
-        QStringLiteral("notepad.exe | 记事本"), QStringLiteral("鲸鱼娘"),
-        QStringLiteral("你好世界 鲸鱼娘"));
+        QStringLiteral("notepad.exe | 记事本"), QStringLiteral("鲸鱼娘"));
     QVERIFY(client.sendMessage(
         prompt, QStringLiteral("pet-screen"),
-        {pet::dsh::ImageAttachment{QStringLiteral("screenshot.png"), QByteArray("PNGDATA")}}));
+        {pet::dsh::ImageAttachment{QStringLiteral("screenshot.jpg"), QByteArray("JPEGDATA")}}));
 
     QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
     QCOMPARE(failed.count(), 0);
@@ -361,7 +361,7 @@ void TestM3c2::dshVisionRequestUsesEntryAndAttachment() {
     QCOMPARE(tokens.count(), 1);
     QCOMPARE(tokens.at(0).at(0).toString(), QStringLiteral("我看到屏幕上写着你好世界"));
 
-    // 入口 pet-screen 走独立会话；附件走 /sessions/{id}/attachments；文本带 OCR 结果。
+    // 入口 pet-screen 走独立会话；附件走 /sessions/{id}/attachments；文本为纯视觉话术（不附 OCR）。
     QCOMPARE(srv.requests.size(), 3);
     QCOMPARE(srv.requests.at(0).second, QStringLiteral("/pet/v1/sessions"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/s-screen/attachments"));
@@ -372,13 +372,14 @@ void TestM3c2::dshVisionRequestUsesEntryAndAttachment() {
 
     const QJsonObject uploadBody = QJsonDocument::fromJson(srv.bodies.at(1)).object();
     QCOMPARE(uploadBody.value(QStringLiteral("kind")).toString(), QStringLiteral("image"));
-    QCOMPARE(uploadBody.value(QStringLiteral("name")).toString(), QStringLiteral("screenshot.png"));
+    QCOMPARE(uploadBody.value(QStringLiteral("name")).toString(), QStringLiteral("screenshot.jpg"));
     QCOMPARE(uploadBody.value(QStringLiteral("data")).toString(),
-             QString::fromLatin1(QByteArray("PNGDATA").toBase64()));
+             QString::fromLatin1(QByteArray("JPEGDATA").toBase64()));
 
     const QJsonObject messageBody = QJsonDocument::fromJson(srv.bodies.at(2)).object();
     QCOMPARE(messageBody.value(QStringLiteral("text")).toString(), prompt);
-    QVERIFY(messageBody.value(QStringLiteral("text")).toString().contains(QStringLiteral("你好世界 鲸鱼娘")));
+    QVERIFY(messageBody.value(QStringLiteral("text")).toString().contains(QStringLiteral("身份提示")));
+    QVERIFY(!messageBody.value(QStringLiteral("text")).toString().contains(QStringLiteral("本地 OCR")));
     QCOMPARE(messageBody.value(QStringLiteral("attachments")).toArray().size(), 1);
 }
 

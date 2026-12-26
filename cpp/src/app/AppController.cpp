@@ -452,7 +452,6 @@ bool AppController::start() {
             const QString kind = m_visionKind;
             m_replyFromVision = false;
             m_visionBusy = false;
-            m_visionWaitingOcr = false;
             m_replyText.clear();
             if (reason == QLatin1String("completed")) {
                 if (text.isEmpty()) {
@@ -578,7 +577,6 @@ bool AppController::start() {
         if (m_replyFromVision) {
             m_replyFromVision = false;
             m_visionBusy = false;
-            m_visionWaitingOcr = false;
             m_replyText.clear();
             showBubbleFor(QStringLiteral("看不清啊…%1")
                               .arg(pet::ocr::truncateForBubble(message, 60)),
@@ -3330,11 +3328,11 @@ void AppController::onTranscribed(const QString &text) {
     QList<dsh::ImageAttachment> images;
     if (m_pendingCapture) {
         QString error;
-        const QByteArray png = captureScreenshotPng(&error);
-        if (!png.isEmpty()) {
+        const QByteArray jpeg = captureScreenshotJpeg(&error);
+        if (!jpeg.isEmpty()) {
             dsh::ImageAttachment image;
-            image.name = QStringLiteral("screenshot.png");
-            image.data = png;
+            image.name = QStringLiteral("screenshot.jpg");
+            image.data = jpeg;
             images.append(image);
         } else {
             qWarning().noquote() << "语音输入：截图失败：" << error;
@@ -3404,8 +3402,8 @@ void AppController::sendVoiceMessage(const QString &text,
 
 void AppController::dispatchScreenshotOnly() {
     QString error;
-    const QByteArray png = captureScreenshotPng(&error);
-    if (png.isEmpty()) {
+    const QByteArray jpeg = captureScreenshotJpeg(&error);
+    if (jpeg.isEmpty()) {
         showBubble(QStringLiteral("截图失败：%1").arg(error));
         return;
     }
@@ -3419,8 +3417,8 @@ void AppController::dispatchScreenshotOnly() {
         return;
     }
     dsh::ImageAttachment image;
-    image.name = QStringLiteral("screenshot.png");
-    image.data = png;
+    image.name = QStringLiteral("screenshot.jpg");
+    image.data = jpeg;
     const QList<dsh::ImageAttachment> images{image};
     // M4-T89：对话窗关闭即销毁；截图回合要写进窗，所以先按需重建。
     showChatWindow(false);
@@ -3430,7 +3428,7 @@ void AppController::dispatchScreenshotOnly() {
     }
     m_chat->switchSession(cfg.dshEntry);  // 截图回合固定写进「AI 对话」会话
     m_chat->setBusy(true);
-    m_chat->appendUserMessage(QStringLiteral("📷 截图（%1 KB）").arg(png.size() / 1024),
+    m_chat->appendUserMessage(QStringLiteral("📷 截图（%1 KB）").arg(jpeg.size() / 1024),
                               imagesFromAttachments(images));
     m_chat->beginAssistantReply();
     m_replyText.clear();
@@ -3448,7 +3446,12 @@ void AppController::dispatchScreenshotOnly() {
     m_pendingVoiceWav.clear();
     m_pendingCapture = false;
     showBubble(QStringLiteral("已发送截图"));
-    qInfo() << "语音输入：未录音，仅发送截图" << png.size() << "字节";
+    qInfo() << "语音输入：未录音，仅发送截图" << jpeg.size() << "字节";
+}
+
+QImage AppController::captureAllScreens(QString *error) {
+    // 全显示器虚拟画布（M4-T97，旧版 vision.capture_screen_bytes 口径）。
+    return ScreenCapture::captureAllScreens(error);
 }
 
 QImage AppController::capturePrimaryScreen(QString *error) {
@@ -3456,17 +3459,16 @@ QImage AppController::capturePrimaryScreen(QString *error) {
     return ScreenCapture::capturePrimaryScreen(error);
 }
 
-QByteArray AppController::captureScreenshotPng(QString *error) {
-    const QImage image = capturePrimaryScreen(error);
+QByteArray AppController::captureScreenshotJpeg(QString *error) {
+    // 旧版 vision.capture_screen_bytes：全屏（含多显示器）→ 缩到最长边 768 → JPEG q70，
+    // 全程内存不落盘；不再发全尺寸 PNG（token 贵且多屏只抓主屏）。
+    const QImage image = captureAllScreens(error);
     if (image.isNull())
         return QByteArray();
-    QByteArray bytes;
-    QBuffer buffer(&bytes);
-    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG")) {
-        if (error != nullptr)
-            *error = QStringLiteral("截图编码 PNG 失败");
-        return QByteArray();
-    }
+    const QByteArray bytes = screenask::encodeJpeg(image, screenask::kMaxEdge,
+                                                   screenask::kJpegQuality);
+    if (bytes.isEmpty() && error != nullptr)
+        *error = QStringLiteral("截图编码 JPEG 失败");
     return bytes;
 }
 
@@ -3680,18 +3682,14 @@ void AppController::screenCaptureAsk() {
 void AppController::startVisionAsk(const QString &kind) {
     if (!featureactivation::isActive(QStringLiteral("vision")))
         return;
-    if (m_ocr == nullptr) {
-        showBubbleFor(QStringLiteral("看不清啊…本地 OCR 服务未初始化"), 5000);
-        return;
-    }
     // 截图提问走框选（M4-T17）：冻结帧 → 框选覆盖层 → 动作条；看看屏幕
-    // 保持整屏直抓（旧版口径：look 无框选）。
+    // 保持全屏直抓（旧版口径：look 无框选，纯视觉不再依赖本地 OCR）。
     if (kind == QLatin1String("shot")) {
         startScreenshotSelection();
         return;
     }
     QString error;
-    const QImage screen = capturePrimaryScreen(&error);
+    const QImage screen = captureAllScreens(&error);
     if (screen.isNull()) {
         showBubbleFor(QStringLiteral("看不清啊…%1")
                           .arg(pet::ocr::truncateForBubble(error, 60)),
@@ -3971,30 +3969,26 @@ void AppController::startVisionPipeline(const QString &kind, const QImage &scree
             m_screenWatcher->abortRequest();
         return;
     }
-    if (m_ocr == nullptr) {
-        showBubbleFor(QStringLiteral("看不清啊…本地 OCR 服务未初始化"), 5000);
-        if (kind == QLatin1String("proactive"))
+    const auto abortProactive = [this, kind]() {
+        if (kind == QLatin1String("proactive") && m_screenWatcher != nullptr) {
+            releaseBubbleHold();
             m_screenWatcher->abortRequest();
+        }
+    };
+    // M4-T97：纯视觉管线，不跑本地 OCR、不把 OCR 文本塞进提示词
+    //（旧版 D81/D124：capture_screen_bytes → 768px JPEG q70 → ask_about_screen_via_dsh）。
+    const QByteArray jpeg = screenask::encodeJpeg(screen, screenask::kMaxEdge,
+                                                  screenask::kJpegQuality);
+    if (jpeg.isEmpty()) {
+        showBubbleFor(QStringLiteral("看不清啊…截图编码 JPEG 失败"), 5000);
+        abortProactive();
         return;
     }
-    QByteArray png;
-    {
-        QBuffer buffer(&png);
-        if (!buffer.open(QIODevice::WriteOnly) || !screen.save(&buffer, "PNG")) {
-            showBubbleFor(QStringLiteral("看不清啊…截图编码 PNG 失败"), 5000);
-            if (kind == QLatin1String("proactive")) {
-                releaseBubbleHold();
-                m_screenWatcher->abortRequest();
-            }
-            return;
-        }
-    }
     m_visionBusy = true;
-    m_visionWaitingOcr = true;
     m_visionKind = kind;
     m_visionEntry = kind == QLatin1String("shot") ? QStringLiteral("pet-shot")
                                                   : QStringLiteral("pet-screen");
-    m_visionPng = png;
+    m_visionJpeg = jpeg;
     m_visionMemoryContext = memoryContext;
     m_visionProcess = process;
     m_visionActivity = activity;
@@ -4003,21 +3997,12 @@ void AppController::startVisionPipeline(const QString &kind, const QImage &scree
                                                     : QStringLiteral("让我看看这张图…"),
                       6000);
     }
-    qInfo().noquote() << QStringLiteral("识屏：开始本地 OCR（%1，%2×%3，%4 KB）")
+    qInfo().noquote() << QStringLiteral("识屏：截图编码 JPEG（%1，%2×%3，%4 KB）")
                              .arg(kind)
                              .arg(screen.width())
                              .arg(screen.height())
-                             .arg(png.size() / 1024);
-    if (!m_ocr->recognizeAsync(screen)) {
-        m_visionBusy = false;
-        m_visionWaitingOcr = false;
-        m_visionPng.clear();
-        showBubbleFor(QStringLiteral("看不清啊…本地 OCR 正忙，请稍后再试"), 5000);
-        if (kind == QLatin1String("proactive")) {
-            releaseBubbleHold();
-            m_screenWatcher->abortRequest();
-        }
-    }
+                             .arg(jpeg.size() / 1024);
+    sendVisionRequest();
 }
 
 void AppController::onOcrRecognized(const pet::OcrResult &result) {
@@ -4051,29 +4036,15 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
         showOcrResultDialog(result.text);
         return;
     }
-    if (!m_visionWaitingOcr)
-        return;
-    m_visionWaitingOcr = false;
+}
+
+void AppController::sendVisionRequest() {
     const bool proactive = m_visionKind == QLatin1String("proactive");
-    if (!result.ok) {
-        m_visionBusy = false;
-        m_visionPng.clear();
-        showBubbleFor(QStringLiteral("看不清啊…%1")
-                          .arg(pet::ocr::truncateForBubble(result.error, 60)),
-                      5000);
-        qWarning().noquote() << "识屏：本地 OCR 失败：" << result.error;
-        if (proactive) {
-            // OCR 失败发生在真实请求前（额度未消耗）：中止不计熔断（资源状态）
-            releaseBubbleHold();
-            m_screenWatcher->abortRequest();
-        }
-        return;
-    }
     const Config &cfg = m_config.config();
     // 识屏回合不依赖对话窗（回复走气泡；有窗才顺带写进会话视图）。
     if (m_dsh == nullptr || !cfg.dshEnabled || !cfg.chatEnabled) {
         m_visionBusy = false;
-        m_visionPng.clear();
+        m_visionJpeg.clear();
         if (proactive) {
             releaseBubbleHold();
             m_screenWatcher->abortRequest();
@@ -4084,7 +4055,7 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
     }
     if (m_dsh->isBusy()) {
         m_visionBusy = false;
-        m_visionPng.clear();
+        m_visionJpeg.clear();
         if (proactive) {
             releaseBubbleHold();
             m_screenWatcher->abortRequest();
@@ -4098,7 +4069,7 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
         // fail-closed；超额 = 当日额度用完，按旧版语义记熔断计数）
         if (m_screenWatcher->limiter()->consumeBudget() == false) {
             m_visionBusy = false;
-            m_visionPng.clear();
+            m_visionJpeg.clear();
             releaseBubbleHold();
             m_screenWatcher->finishRequest(false, m_visionProcess, m_visionActivity);
             qWarning().noquote() << "主动识屏：今日额度已用完，本次中止";
@@ -4107,19 +4078,14 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
     }
     const QString appInfo = foregroundAppInfo();
     const QString petName = characterDisplayName();
-    QString prompt;
-    if (m_visionKind == QLatin1String("shot")) {
-        prompt = pet::ocr::buildScreenCaptureUserText(appInfo, result.text, petName);
-    } else if (proactive) {
-        prompt = pet::ocr::buildLookUserText(appInfo, petName, result.text,
-                                             m_visionMemoryContext);
-    } else {
-        prompt = pet::ocr::buildLookUserText(appInfo, petName, result.text);
-    }
+    const QString prompt = m_visionKind == QLatin1String("shot")
+                               ? screenask::defaultQuestion()
+                               : pet::ocr::buildLookUserText(appInfo, petName,
+                                                             m_visionMemoryContext);
 
     dsh::ImageAttachment image;
-    image.name = QStringLiteral("screenshot.png");
-    image.data = m_visionPng;
+    image.name = QStringLiteral("screenshot.jpg");
+    image.data = m_visionJpeg;
     const QList<dsh::ImageAttachment> images{image};
 
     m_replyText.clear();
@@ -4130,7 +4096,7 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
     if (!m_dsh->sendMessage(prompt, m_visionEntry, images)) {
         m_replyFromVision = false;
         m_visionBusy = false;
-        m_visionPng.clear();
+        m_visionJpeg.clear();
         showBubbleFor(QStringLiteral("看不清啊…DSH 客户端正忙"), 5000);
         if (proactive) {
             // 额度已消耗但请求没发出（DSH 忙）：按旧版语义记失败（熔断计数）
@@ -4139,11 +4105,11 @@ void AppController::onOcrRecognized(const pet::OcrResult &result) {
         }
         return;
     }
-    m_visionPng.clear();
-    qInfo().noquote() << QStringLiteral("识屏：OCR 完成（%1 字），已发送 DSH（入口 %2，%3 张图）")
-                             .arg(result.text.size())
+    m_visionJpeg.clear();
+    qInfo().noquote() << QStringLiteral("识屏：已发送 DSH（入口 %1，%2 张图，%3 KB）")
                              .arg(m_visionEntry)
-                             .arg(images.size());
+                             .arg(images.size())
+                             .arg(image.data.size() / 1024);
 }
 
 void AppController::onProactiveLook(const QImage &image, const QString &appInfo,

@@ -1172,7 +1172,7 @@ QString appNote(const QString &appInfo) {
 }  // namespace
 
 QString buildLookUserText(const QString &appInfo, const QString &petName,
-                          const QString &ocrText, const QString &memoryContext) {
+                          const QString &memoryContext) {
     QString text = QStringLiteral(
                        "（参考元数据：主人当前前台应用为 %1）\n"
                        "这是主人当前的屏幕截图。用你的人设口吻回应一两句就好"
@@ -1180,7 +1180,6 @@ QString buildLookUserText(const QString &appInfo, const QString &petName,
                        "窗口标题只是参考信息，不要逐字念出，更不要只围绕标题发挥；"
                        "也不要把画面内容逐条罗列出来。")
                        .arg(appNote(appInfo));
-    text += ocrNote(ocrText);
     // 陪伴记忆（旧版 build_look_user_text 的 memory_context 位）
     const QString memory = memoryContext.trimmed();
     if (!memory.isEmpty())

@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 356 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 357 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -369,6 +369,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T94——提醒队列 / 气泡副标题 / 托盘交互修复（4.4.182） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.182 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T95——功能模块激活依赖语义对齐（4.4.183） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.183 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T96——角色与素材页整包改造（4.4.184） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.184 |
+| R36 / 12-26 · C++（Qt 6.12）重构 M4-T97——识屏纯视觉 / 多屏虚拟画布 / 768 JPEG（4.4.185） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.185 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2888,6 +2889,13 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 - **角色与素材页（`ui/PacksPanel` 重写）**：在线区改**整包一卡**（标题 = 压缩包名；多分件才退回「画质角色包 · 版本」）、预览图 96×54（core idle 首段首帧，缺图显示「无预览」）、徽标（当前使用 / 已选择，切到这个角色后生效 / 已安装 / 未安装）、信息行（`共 X MB · N 段动作 · W×H [· 已安装]`）、按钮语义（未装「下载（X MB）」、已装未激活「使用这套」、已装且激活无按钮、不兼容包显示但置灰「需要应用 ≥ X 才能使用，请先升级应用」）；**整包一个按钮**：先判 `packInstalled` → 只下缺失分件 → 磁盘预检 → `downloadPart` + `installPart` → 装完删压缩包；进度文本 `下载中 a/b MB（p%）` + 真进度条（0..99，完成即藏）；**A1**：失败后按钮恢复原文案并**保持可点**（`setEnabled(!ok)`），信息行显示 `失败：<人话>`，成功重铺两段；**跨重铺存活**：`m_downloads` 按目标目录记进行中状态，另一个包装完重铺清单时续画「下载中…」/进度条；清单失败显示「暂时拉不到素材清单」+「网络不通或清单还没发布；已安装的素材不受影响。」（原始错误进日志），空清单只留「从本地安装」；**B7**：新增「从本地文件安装…」入口（选 zip → `installLocalFile`，认不出给提示文案；后台 `installPart`；成功「已安装 N 段，重启后生效」并刷新两段，失败「失败：<人话>」，按钮始终恢复可点）；已安装区卡片同款布局（标题 = 角色名 · 包名；信息行 `N 段动画 · 约 X MB · 版本 v[ · variant] · 画质角色包`）；「使用这套」成功按 `packCharacterId` 与当前角色是否一致提示「已选择，重启后生效」/「已选择，到托盘「切换角色」切到它后生效」，失败「使用这套（core 不完整，不可激活）」。
 - **设置页接线**：`SettingsDialog` 注入显示名解析器（别名 > manifest name）；`m_searchWidgets` 改 `QHash<QString, QPointer<QWidget>>` 并在搜索 / 跳转判空——修复动态重铺后搜索命中的悬空指针（`authorAccountsAndAboutSection` 在 `search->setText` 处堆损坏 0xC0000374）；`PacksPanel::setDisplayNameResolver` 仅在可见时立即重铺、首次 `showEvent` 带解析器重建已安装区。
 - **验证**：`test_core` 136 passed（新增 `packRegistryHelpersIdentityAndLock`：charactersRoot / 画质 / 体积 / 人话错误 / readZipMember / archiveIdentity 各分支 / TargetLock 互斥与 downloadPart 撞锁不调 fetcher；`packsPanelWholePackAndLocalInstall`：整包一卡标题、失败后重试按钮可点（A1）、本地安装认包与凭证字段、已装徽标 / 使用这套 / 切角色提示、packName / installedPacks、注入假 fetcher 下载成功并删压缩包）；十二套 283 passed / 0 failed / 4 skipped（136/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：`archiveIdentity` 的 `readZipMember` 仅支持 ZIP_STORED（与 `installPart` 既有闸门一致，deflate 压缩的本地 zip 会被判「认不出」）；下载进度条在假 fetcher 下瞬间完成，真机大文件观感未验收。
+
+**R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T97——识屏纯视觉 / 多屏虚拟画布 / 768 JPEG（4.4.185）**。承接第四轮差距审计 B9：C++ 的「看看屏幕」与语音「截图并发送」只抓主屏、编码全尺寸 PNG、且识屏管线先跑本地 OCR 再把 OCR 文本塞进提示词；旧版 `pet/vision.py` 是`ImageGrab.grab(all_screens=True)` 全显示器虚拟画布 → 缩到最长边 768px → JPEG q70 内存字节 → `ask_about_screen_via_dsh` 纯视觉直发 DSH（D81/D124 起无本地视觉、无 OCR 文本注入）。
+- **多屏抓图**：`platform/ScreenCapture.h` 增 `captureAllScreens` 与可单测纯函数 `composeVirtualDesktop`（新文件 `platform/ScreenCaptureAll.cpp` 全平台通用）：单屏委托 `capturePrimaryScreen`（保留 Windows HDR 通道），多屏逐屏 `grabWindow(0)` 按物理像素几何拼到虚拟桌面画布、屏间空隙留黑，全灭显式写 error；与旧版 PIL GDI 口径一致（多屏不走 HDR）。
+- **768 JPEG 纯视觉**：`AppController` 增 `captureAllScreens` / `captureScreenshotJpeg`（`screenask::encodeJpeg`，`kMaxEdge=768`、`kJpegQuality=70`、内存不落盘），语音「截图并发送」（含只截图不录音与带录音两条路径）改发 `screenshot.jpg`；`startVisionAsk("look")` 改抓全显示器；`startVisionPipeline` 去掉 `m_ocr` 依赖与`m_visionWaitingOcr` / `m_visionPng` 状态，编码 JPEG 后直接 `sendVisionRequest()`（原 onOcrRecognized 的DSH 守卫 / 主动识屏额度 / 出网与收口语义原样保留）；框选「提取文字 / 翻译」仍走本地 OCR（m3c2 11 项全绿）。
+- **提示词**：`ocr::buildLookUserText(appInfo, petName, memoryContext)` 去掉 `ocrText` 参数与「本地 OCR 识别出的文字」段，与旧版 `vision.build_look_user_text` 对齐（元数据 + 纯视觉话术 + 陪伴记忆 + 身份提示）；自检与 `test_m3c2` 断言同步改纯视觉口径；`dshVisionRequestUsesEntryAndAttachment` 改测 `screenshot.jpg`。
+- **验证**：`test_core` 137 passed（新增 `multiScreenVirtualCanvasAndVisionJpeg`：双屏物理几何拼接 / 屏间与上方留黑 / 空屏与越界显式报错 / JPEG SOI 与 768px 解码 / 提示词无 OCR）；十二套 284 passed / 0 failed / 4 skipped（137/9/12/11/13/18/12/15/27/9/11/10）。自检 124 PASS。未打包。**已知限制**：多屏虚拟画布在真机混合 DPI / HDR 下的观感未验收；主动识屏的图像仍由 `ProactiveWatcher` 按窗口矩形抓取（旧版 proactive 口径），编码与提示词已统一到 768 JPEG 纯视觉。
+
 
 
 
