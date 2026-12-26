@@ -274,6 +274,7 @@ private slots:
     void onBubbleHidden();
     void onIdleRollTimeout();
     void onLowFpsTick();
+    void onMediaPrewarmTimeout();
     void onSelfTalkTimeout();
     void onPhysicsTick();
 
@@ -313,6 +314,8 @@ private:
     void playIdle();
     void scheduleIdleRoll(int durationMs);
     void rescheduleIdleRollFromCurrent();
+    void prewarmMedia();
+    QString pickPrewarmCandidate() const;
     void rollNextAction();
     QString pickLinkAnim();
     bool isOneShotLinkPlaying() const;
@@ -367,6 +370,12 @@ private:
     SpeechBubble *m_bubble = nullptr;
     QTimer *m_idleTimer = nullptr;
     QTimer *m_lowFpsTimer = nullptr;   ///< 闲置省电降帧周期判定（M4-T49）
+    QTimer *m_mediaPrewarmTimer = nullptr;  ///< 预测式接力预热（R37）
+    QString m_mediaPrewarmCandidate;
+    QString m_mediaPrewarm = QStringLiteral("balanced");
+    int m_predictPrewarmLeadMs = 350;
+    int m_ffmpegRecycleMinutes = 10;
+    double m_lastMediaRecycleSec = 0.0;
     QTimer *m_selfTalkTimer = nullptr;
     QTimer *m_physicsTimer = nullptr;
     QElapsedTimer m_clock;

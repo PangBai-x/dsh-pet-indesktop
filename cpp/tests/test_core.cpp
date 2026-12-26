@@ -92,6 +92,7 @@
 #include "core/AutoStartSpec.h"
 #include "core/HotkeySpec.h"
 #include "core/ClipPlayer.h"
+#include "core/MediaCache.h"
 #include "core/FrameSeqClip.h"
 #include "core/ClickSound.h"
 #include "core/ClickTalk.h"
@@ -106,6 +107,7 @@
 #include "core/SessionGuard.h"
 #include "core/NetworkInfo.h"
 #include "core/Config.h"
+#include "core/CrashDiagnostics.h"
 #include "core/EdgeProbe.h"
 #include "core/Elevation.h"
 #include "core/FullscreenPolicy.h"
@@ -228,36 +230,38 @@ QByteArray httpResponse(int status, const QByteArray &contentType, const QByteAr
            "Connection: close\r\n\r\n" + body;
 }
 
-/// 构造一个最小的 ZIP_STORED 归档（测试 installPart / packzip 用）。
+/// 构造一个最小的 ZIP_STORED / ZIP_DEFLATED 归档（测试 installPart / packzip 用）。
 struct StoredZipBuilder {
-    struct Item { QString name; QByteArray data; quint32 externalAttr = 0; };
+    struct Item { QString name; QByteArray data; quint32 externalAttr = 0; quint16 method = 0; };
     QList<Item> items;
-    void add(const QString &name, const QByteArray &data, quint32 externalAttr = 0) {
-        items.append({name, data, externalAttr});
+    void add(const QString &name, const QByteArray &data, quint32 externalAttr = 0,
+             quint16 method = 0) {
+        items.append({name, data, externalAttr, method});
     }
     QByteArray build() const {
         QByteArray local, central;
         quint32 offset = 0;
         for (const Item &it : items) {
             const QByteArray name = it.name.toUtf8();
+            const QByteArray body = it.method == 8 ? qCompress(it.data, 6).mid(4) : it.data;
             const quint32 crc = pet::packzip::crc32(it.data.constData(), it.data.size());
             QByteArray lh;
             QDataStream ds(&lh, QIODevice::WriteOnly);
             ds.setByteOrder(QDataStream::LittleEndian);
-            ds << quint32(0x04034b50) << quint16(20) << quint16(0) << quint16(0)
+            ds << quint32(0x04034b50) << quint16(20) << quint16(0) << it.method
                << quint16(0) << quint16(0) << crc
-               << quint32(it.data.size()) << quint32(it.data.size())
+               << quint32(body.size()) << quint32(it.data.size())
                << quint16(name.size()) << quint16(0);
             lh.append(name);
-            lh.append(it.data);
+            lh.append(body);
             local.append(lh);
 
             QByteArray ch;
             QDataStream cs(&ch, QIODevice::WriteOnly);
             cs.setByteOrder(QDataStream::LittleEndian);
-            cs << quint32(0x02014b50) << quint16(20) << quint16(20) << quint16(0) << quint16(0)
-               << quint16(0) << quint16(0) << crc
-               << quint32(it.data.size()) << quint32(it.data.size())
+            cs << quint32(0x02014b50) << quint16(20) << quint16(20) << quint16(0)
+               << it.method << quint16(0) << quint16(0) << crc
+               << quint32(body.size()) << quint32(it.data.size())
                << quint16(name.size()) << quint16(0) << quint16(0)
                << quint16(0) << quint16(0) << it.externalAttr << offset;
             ch.append(name);
@@ -467,6 +471,8 @@ private slots:
     void legacyCharacterRootsDiscovery();
     // M4-T94 气泡副标题 / 静默让位 / 提醒队列让行 / 模型告警摘轮次
     void bubbleSubtitleQuietHideAndModelAlertDismiss();
+    void crashDiagnosticsWritesReportAndRestores();
+    void mediaCacheAndPerfTuningConfig();
 };
 
 void TestCore::initTestCase() {
@@ -2209,7 +2215,7 @@ void TestCore::dshClientFakeServerResolveAndStream() {
     const QByteArray firstHead = srv.rawRequests.at(0).toLower();
     QVERIFY(firstHead.contains("authorization: bearer tok"));
     QVERIFY(firstHead.contains("x-pet-client-id: pet"));
-    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.92"));
+    QVERIFY(firstHead.contains("x-pet-client-version: 0.15.93"));
     QCOMPARE(srv.requests.at(1).second, QStringLiteral("/pet/v1/sessions/sess-1/messages"));
 
     // 拉历史：已缓存会话（不再请求 /sessions）。
@@ -9297,6 +9303,32 @@ void TestCore::packRegistryHelpersIdentityAndLock() {
     QVERIFY(!pet::packzip::readZipMember(arbitrary, QStringLiteral("nope.json"), &member,
                                          &memberErr));
 
+    // R37：标准压缩工具生成的 DEFLATE 本地 zip 同样能认身份、读成员、解包并校验 CRC。
+    {
+        StoredZipBuilder zip;
+        zip.add(QStringLiteral("part.json"), QJsonDocument(partDoc).toJson(), 0, 8);
+        const QByteArray frameBytes(4096, 'Z');
+        zip.add(QStringLiteral("f_0001.webp"), frameBytes, 0, 8);
+        const QString deflated = QDir(tmp.path()).filePath(QStringLiteral("deflated.zip"));
+        QFile f(deflated);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(zip.build());
+        f.close();
+        QVERIFY(archiveIdentity(deflated, &ident));
+        QCOMPARE(ident.id, QStringLiteral("xiaoke"));
+        QVERIFY2(pet::packzip::readZipMember(deflated, QStringLiteral("part.json"), &member,
+                                             &memberErr), qPrintable(memberErr));
+        QCOMPARE(QJsonDocument::fromJson(member).object().value(QStringLiteral("id")).toString(),
+                 QStringLiteral("xiaoke"));
+        const QString unpackDir = QDir(tmp.path()).filePath(QStringLiteral("deflated-out"));
+        QVERIFY(QDir().mkpath(unpackDir));
+        QVERIFY2(pet::packzip::unpackZipStored(deflated, unpackDir, &memberErr),
+                 qPrintable(memberErr));
+        QFile frame(QDir(unpackDir).filePath(QStringLiteral("f_0001.webp")));
+        QVERIFY(frame.open(QIODevice::ReadOnly));
+        QCOMPARE(frame.readAll(), frameBytes);
+    }
+
     // 4) TargetLock：同目标并发互斥；释放后可再拿；downloadPart 撞锁不调 fetcher。
     {
         TargetLock held(tmp.path(), 0.1, QStringLiteral(".install.lock"), QStringLiteral("安装"));
@@ -12594,6 +12626,135 @@ void TestCore::bubbleSubtitleQuietHideAndModelAlertDismiss() {
     window.setBubbleSuppressed(false);
     QVERIFY(window.showBubbleNotice(QStringLiteral("恢复显示"), false, 1000));
     window.bubble()->dismiss();
+}
+
+void TestCore::crashDiagnosticsWritesReportAndRestores() {
+    using namespace pet;
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QVERIFY(crashdiag::crashLogPath().isEmpty());
+    {
+        crashdiag::Guard guard(tmp.path());
+        QVERIFY(guard.installed());
+        const QString path = guard.crashLogPath();
+        QCOMPARE(path, crashdiag::crashLogPath());
+        QVERIFY(path.contains(QStringLiteral("pet-crash-")));
+        QCOMPARE(crashdiag::reportCount(), 0);
+        const int before = crashdiag::reportCount();
+        QVERIFY(crashdiag::writeReport(QStringLiteral("test crash reason"),
+                                       {0x1234, 0xabcd}));
+        QCOMPARE(crashdiag::reportCount(), before + 1);
+        QCOMPARE(crashdiag::lastReport(), QStringLiteral("test crash reason"));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(f.readAll());
+        QVERIFY(text.contains(QStringLiteral("crash diagnostics start")));
+        QVERIFY(text.contains(QStringLiteral("test crash reason")));
+        QVERIFY(text.contains(QStringLiteral("frame[0]=0x1234")));
+        QVERIFY(text.contains(QStringLiteral("frame[1]=0xabcd")));
+        QVERIFY(text.contains(QStringLiteral("pid=")));
+        QVERIFY(text.contains(QStringLiteral("timestamp_epoch=")));
+    }
+    QVERIFY(crashdiag::crashLogPath().isEmpty());
+}
+
+void TestCore::mediaCacheAndPerfTuningConfig() {
+    using namespace pet;
+    // 1) 5 个性能键默认值 / 归一化 / 旧版导入白名单（R37）
+    Config cfg = Config::defaults();
+    QCOMPARE(cfg.mediaPrewarm, QStringLiteral("balanced"));
+    QCOMPARE(cfg.firstFrameCacheMaxMb, 8);
+    QCOMPARE(cfg.predictPrewarmLeadMs, 350);
+    QCOMPARE(cfg.ffmpegRecycleMinutes, 10);
+    QVERIFY(cfg.experimentalSharedDecode);
+    const Config round = Config::fromJson(cfg.toJson());
+    QCOMPARE(round.mediaPrewarm, QStringLiteral("balanced"));
+    QCOMPARE(round.firstFrameCacheMaxMb, 8);
+    QCOMPARE(round.predictPrewarmLeadMs, 350);
+    QCOMPARE(round.ffmpegRecycleMinutes, 10);
+    QVERIFY(round.experimentalSharedDecode);
+
+    QJsonObject dirty = cfg.toJson();
+    dirty.insert(QStringLiteral("media_prewarm"), QStringLiteral("invalid"));
+    dirty.insert(QStringLiteral("first_frame_cache_max_mb"), 32);  // 旧哨兵值 → 8
+    dirty.insert(QStringLiteral("predict_prewarm_lead_ms"), 9999);
+    dirty.insert(QStringLiteral("ffmpeg_recycle_minutes"), 1);     // 非 0 → 至少 2
+    dirty.insert(QStringLiteral("experimental_shared_decode"), false);
+    const Config cleaned = Config::fromJson(dirty);
+    QCOMPARE(cleaned.mediaPrewarm, QStringLiteral("balanced"));
+    QCOMPARE(cleaned.firstFrameCacheMaxMb, 8);
+    QCOMPARE(cleaned.predictPrewarmLeadMs, 600);
+    QCOMPARE(cleaned.ffmpegRecycleMinutes, 2);
+    QVERIFY(!cleaned.experimentalSharedDecode);
+    dirty.insert(QStringLiteral("ffmpeg_recycle_minutes"), 0);
+    QCOMPARE(Config::fromJson(dirty).ffmpegRecycleMinutes, 0);
+    dirty.insert(QStringLiteral("media_prewarm"), QStringLiteral("FULL"));
+    QCOMPARE(Config::fromJson(dirty).mediaPrewarm, QStringLiteral("full"));
+
+    QJsonObject legacy{
+        {QStringLiteral("media_prewarm"), QStringLiteral("minimal")},
+        {QStringLiteral("first_frame_cache_max_mb"), 16},
+        {QStringLiteral("predict_prewarm_lead_ms"), 500},
+        {QStringLiteral("ffmpeg_recycle_minutes"), 30},
+        {QStringLiteral("experimental_shared_decode"), false},
+    };
+    int imported = 0;
+    int ignored = 0;
+    const Config importedCfg = legacy::importConfig(legacy, &imported, &ignored);
+    QCOMPARE(imported, 5);
+    QCOMPARE(ignored, 0);
+    QCOMPARE(importedCfg.mediaPrewarm, QStringLiteral("minimal"));
+    QCOMPARE(importedCfg.firstFrameCacheMaxMb, 16);
+    QCOMPARE(importedCfg.predictPrewarmLeadMs, 500);
+    QCOMPARE(importedCfg.ffmpegRecycleMinutes, 30);
+    QVERIFY(!importedCfg.experimentalSharedDecode);
+
+    // 2) 首帧 LRU 缓存：配置、命中、预算淘汰、sharedDecode 关闭时禁用。
+    const QString assets = QDir(QStringLiteral(PET_CPP_REPO_ROOT)).filePath(QStringLiteral("assets"));
+    CharacterLibrary lib;
+    QVERIFY(lib.load(assets, QStringLiteral("dafeiyu")));
+    mediacache::configure(true, 4);
+    QCOMPARE(mediacache::maxMb(), 4);
+    QVERIFY(mediacache::sharedDecodeEnabled());
+    const QString idle = lib.idleClip().path;
+    QVERIFY(!idle.isEmpty());
+    media::ClipInfo info;
+    QString err;
+    const QImage first = mediacache::firstFrame(idle, &info, &err);
+    QVERIFY2(!first.isNull(), qPrintable(err));
+    QCOMPARE(first.size(), QSize(640, 360));
+    QVERIFY(mediacache::frameCount() >= 1);
+    const QImage again = mediacache::firstFrame(idle, &info, &err);
+    QCOMPARE(again.size(), first.size());
+    const int before = mediacache::frameCount();
+    QVERIFY(mediacache::bytesUsed() > 0);
+    // 预算内运行与 prewarm 幂等（重复预热不增条目）
+    mediacache::prewarm({idle, idle, QString()});
+    QCOMPARE(mediacache::frameCount(), before);
+    // sharedDecode 关闭 → 进程内缓存清空并禁用
+    mediacache::configure(false, 4);
+    QVERIFY(!mediacache::sharedDecodeEnabled());
+    QCOMPARE(mediacache::frameCount(), 0);
+    QCOMPARE(mediacache::bytesUsed(), 0);
+    QVERIFY(!mediacache::firstFrame(idle, &info, &err).isNull());
+    QCOMPARE(mediacache::frameCount(), 0);
+    // 恢复缓存 + clear
+    mediacache::configure(true, 8);
+    QVERIFY(!mediacache::firstFrame(idle).isNull());
+    QVERIFY(mediacache::frameCount() >= 1);
+    mediacache::clear();
+    QCOMPARE(mediacache::frameCount(), 0);
+    QCOMPARE(mediacache::bytesUsed(), 0);
+
+    // 3) ClipPlayer 在缓存禁用时仍能正常播放（首回退到 worker 解码）
+    mediacache::configure(false, 8);
+    ClipPlayer player;
+    QSignalSpy frames(&player, &ClipPlayer::frameReady);
+    QSignalSpy finished(&player, &ClipPlayer::clipFinished);
+    QVERIFY2(player.playFile(idle, false, 2, &err), qPrintable(err));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+    QVERIFY(frames.count() >= 1);
+    mediacache::configure(true, 8);
 }
 
 QTEST_MAIN(TestCore)

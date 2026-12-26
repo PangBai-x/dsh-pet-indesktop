@@ -145,15 +145,15 @@ def step_models() -> None:
 
 #: C++ 运行期读取的视频分类（M1/M2a）：待机/走动/转向/点击回应/拖拽/随机动作。
 #: `events` 与 `frameseq/`（旧 Python 帧序列模式，~1.5 GB）C++ 不读，绝不随包。
-CORE_VIDEO_DIRS = ("click", "drag", "idle", "move", "random", "turn")
+CORE_VIDEO_DIRS = ("click", "drag", "idle", "move", "random", "turn", "events")
 CORE_VIDEO_FILES = ("manifest.json", "move_strides.json", "text_clips.json")
 
 
 def step_assets() -> None:
     """角色素材随包（对齐旧 Python 发布口径）：只带 `pet.catalog.CHARACTERS` 的内置
-    角色的 videos 核心分类 + manifest 文件 + sounds；`frameseq`（旧 Python 帧序列，
-    GB 级）与 `events`/`random` 之外的按需素材不随包。C++ 素材定位首选 exe 旁
-    `assets/`（`Paths.cpp` 第 1 优先级）。"""
+    角色的 videos 核心分类 + `events`（M4-T82 已并入随机动作池，自检亦校验）
+    + manifest 文件 + sounds；`frameseq`（旧 Python 帧序列，GB 级）不随包。
+    C++ 素材定位首选 exe 旁 `assets/`（`Paths.cpp` 第 1 优先级）。"""
     sys.path.insert(0, str(REPO_ROOT))
     from pet.catalog import CHARACTERS  # noqa: E402  内置角色清单唯一来源
 

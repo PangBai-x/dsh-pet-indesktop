@@ -41,6 +41,7 @@
 #include "core/AnimationMenu.h"
 #include "core/AnimationThumbnail.h"
 #include "core/ClipPlayer.h"
+#include "core/MediaCache.h"
 #include "core/ClickSound.h"
 #include "core/ClickTalk.h"
 #include "core/BubbleStyle.h"
@@ -467,6 +468,7 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
       m_player(new ClipPlayer(this)),
       m_idleTimer(new QTimer(this)),
       m_lowFpsTimer(new QTimer(this)),
+      m_mediaPrewarmTimer(new QTimer(this)),
       m_selfTalkTimer(new QTimer(this)),
       m_physicsTimer(new QTimer(this)),
       m_probeTimer(new QTimer(this)) {
@@ -487,6 +489,8 @@ PetWindow::PetWindow(QString assetsDir, QWidget *parent, const QString &userData
 
     m_idleTimer->setSingleShot(true);
     m_lowFpsTimer->setInterval(1000);  // 每秒判定一次闲置降帧
+    m_mediaPrewarmTimer->setSingleShot(true);
+    connect(m_mediaPrewarmTimer, &QTimer::timeout, this, &PetWindow::onMediaPrewarmTimeout);
     connect(m_lowFpsTimer, &QTimer::timeout, this, &PetWindow::onLowFpsTick);
     m_selfTalkTimer->setSingleShot(true);
     m_physicsTimer->setTimerType(Qt::PreciseTimer);
@@ -520,6 +524,7 @@ PetWindow::~PetWindow() {
 
 void PetWindow::shutdown() {
     m_idleTimer->stop();
+    m_mediaPrewarmTimer->stop();
     m_lowFpsTimer->stop();
     m_selfTalkTimer->stop();
     m_physicsTimer->stop();
@@ -648,6 +653,7 @@ void PetWindow::setSuspended(bool suspended) {
     if (suspended) {
         // 锁屏/挂起：窗口仍 isVisible()，主动压到 T3 档位并停播放节拍。
         m_idleTimer->stop();
+        m_mediaPrewarmTimer->stop();
         m_lowFpsTimer->stop();
         m_selfTalkTimer->stop();
         m_physicsTimer->stop();
@@ -688,6 +694,13 @@ void PetWindow::applyConfig(const Config &cfg) {
     m_animationGapSeconds = qBound(0.0, cfg.animationGapSeconds, 3600.0);
     m_idleLowFpsEnabled = cfg.idleLowFpsEnabled;
     m_idleLowFpsThreshold = qBound(1.0, cfg.idleLowFpsThreshold, 3600.0);
+    // R37：首帧缓存 / 预热力度 / 预测预热提前量 / FFmpeg 定期回收（旧版 5 个性能键）。
+    mediacache::configure(cfg.experimentalSharedDecode, cfg.firstFrameCacheMaxMb);
+    m_mediaPrewarm = cfg.mediaPrewarm;
+    m_predictPrewarmLeadMs = cfg.predictPrewarmLeadMs;
+    m_ffmpegRecycleMinutes = cfg.ffmpegRecycleMinutes;
+    m_lastMediaRecycleSec = nowSeconds();
+    prewarmMedia();
     noteInteraction();
     if (m_idleLowFpsEnabled && isVisible()) {
         if (!m_lowFpsTimer->isActive())
@@ -975,6 +988,7 @@ bool PetWindow::playClip(const QString &path, bool loop, Mode mode) {
     if (path.isEmpty())
         return false;
     m_idleTimer->stop();
+    m_mediaPrewarmTimer->stop();
     QString error;
     if (!m_player->playFile(path, loop, 0, &error)) {
         qWarning().noquote() << "播放动画失败：" << error;
@@ -993,11 +1007,64 @@ bool PetWindow::frameMirrored() const {
     return m_facing == QLatin1String("right") && !m_library.noMirror().contains(m_currentClipName);
 }
 
+void PetWindow::prewarmMedia() {
+    m_mediaPrewarmTimer->stop();
+    if (m_mediaPrewarm == QLatin1String("minimal") || !mediacache::sharedDecodeEnabled())
+        return;
+    QStringList paths;
+    if (!m_library.idleClip().path.isEmpty())
+        paths << m_library.idleClip().path;
+    if (m_mediaPrewarm == QLatin1String("full")) {
+        for (const auto &clip : m_library.clickClips())
+            paths << clip.path;
+        if (!m_library.dragClip().path.isEmpty())
+            paths << m_library.dragClip().path;
+        for (const auto &clip : m_library.turnClips())
+            paths << clip.path;
+        for (const auto &clip : m_library.moveClips())
+            paths << clip.path;
+        for (const auto &clip : m_library.randomClips())
+            paths << clip.path;
+    } else {
+        // balanced：瞬时交互核（click/turn/drag）+ 待机首帧，其余交给预测预热与 LRU 热度。
+        if (!m_library.clickClips().isEmpty())
+            paths << m_library.clickClips().first().path;
+        if (!m_library.turnClips().isEmpty())
+            paths << m_library.turnClips().first().path;
+        if (!m_library.dragClip().path.isEmpty())
+            paths << m_library.dragClip().path;
+    }
+    mediacache::prewarm(paths);
+}
+
+QString PetWindow::pickPrewarmCandidate() const {
+    if (!m_library.turnClips().isEmpty())
+        return m_library.turnClips().first().path;
+    if (!m_library.randomClips().isEmpty())
+        return m_library.randomClips().first().path;
+    if (!m_library.clickClips().isEmpty())
+        return m_library.clickClips().first().path;
+    return m_library.idleClip().path;
+}
+
+void PetWindow::onMediaPrewarmTimeout() {
+    if (!m_mediaPrewarmCandidate.isEmpty())
+        mediacache::prewarm({m_mediaPrewarmCandidate});
+    m_mediaPrewarmCandidate.clear();
+}
+
 void PetWindow::scheduleIdleRoll(int durationMs) {
     m_idleTimer->stop();
+    m_mediaPrewarmTimer->stop();
     if (durationMs <= 0 || !isVisible() || m_dragging || m_mode != Mode::Idle)
         return;
     m_idleTimer->start(qMax(200, durationMs));
+    // R37：当前动作剩余 ≤ 提前量时预解下一动作首帧（minimal 或 lead=0 关闭）。
+    if (m_predictPrewarmLeadMs > 0 && m_mediaPrewarm != QLatin1String("minimal")
+        && mediacache::sharedDecodeEnabled() && durationMs > m_predictPrewarmLeadMs + 100) {
+        m_mediaPrewarmCandidate = pickPrewarmCandidate();
+        m_mediaPrewarmTimer->start(qMax(50, durationMs - m_predictPrewarmLeadMs));
+    }
 }
 
 void PetWindow::rescheduleIdleRollFromCurrent() {
@@ -1030,6 +1097,14 @@ void PetWindow::onIdleRollTimeout() {
         // 边缘探头会话期间不掷骰（旧版行为门禁：等点击拉直或拖走）。
         scheduleIdleRoll(1000);
         return;
+    }
+    // R37：FFmpeg 解码器定期回收只在动作圈边界做（清缓存并停当前解码器，
+    // 后续 rollNextAction / playIdle 自然重开 fresh decoder）。
+    if (m_ffmpegRecycleMinutes > 0
+        && (nowSeconds() - m_lastMediaRecycleSec) >= m_ffmpegRecycleMinutes * 60.0) {
+        m_lastMediaRecycleSec = nowSeconds();
+        mediacache::clear();
+        m_player->stop();
     }
     if (m_gapStartedAt >= 0.0) {
         // 动画间隔到点：退出氛围步，恢复常规待机掷骰链。
@@ -1712,6 +1787,7 @@ bool PetWindow::triggerClickReaction() {
 void PetWindow::interruptAutoBehavior() {
     m_movePlan.active = false;
     m_idleTimer->stop();
+    m_mediaPrewarmTimer->stop();
     if (m_mode == Mode::Thrown) {
         m_physicsTimer->stop();
         m_mode = Mode::Idle;

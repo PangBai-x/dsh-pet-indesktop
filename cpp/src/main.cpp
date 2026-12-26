@@ -51,6 +51,7 @@
 #include "core/FileInterpret.h"
 #include "core/HotkeySpec.h"
 #include "core/LegacyConfigImport.h"
+#include "core/CrashDiagnostics.h"
 #include "core/Logging.h"
 #include "core/MenuIcons.h"
 #include "core/MenuLayout.h"
@@ -1059,6 +1060,8 @@ int main(int argc, char *argv[]) {
 
     QDir().mkpath(paths.dataDir);
     pet::installLogging(paths.dataDir);
+    // R37：崩溃取证挂在日志之后、任何业务之前；RAII 覆盖所有提前 return 分支。
+    pet::crashdiag::Guard crashGuard(paths.dataDir);
 
     qInfo().noquote() << QStringLiteral("whale-pet-cpp %1 启动 | %2")
                              .arg(QStringLiteral(PET_CPP_VERSION), pet::platformDescription());

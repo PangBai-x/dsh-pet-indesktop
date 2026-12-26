@@ -115,6 +115,32 @@ void TestM3b::hotkeySpecParseNormalize() {
              QStringLiteral("Ctrl+Alt+P"));
     QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_F9, Qt::NoModifier), QStringLiteral("F9"));
     QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_Control, Qt::ControlModifier), QString());
+    // R37：小键盘录制（KeypadModifier）与主键盘数字/运算符区分开，且可经 normalize 往返
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_5,
+                                       Qt::ControlModifier | Qt::KeypadModifier),
+             QStringLiteral("Ctrl+num5"));
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_5, Qt::ControlModifier),
+             QStringLiteral("Ctrl+5"));
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_Plus,
+                                       Qt::AltModifier | Qt::KeypadModifier),
+             QStringLiteral("Alt+numplus"));
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_multiply,
+                                       Qt::ControlModifier | Qt::KeypadModifier),
+             QStringLiteral("Ctrl+num*"));
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_Minus,
+                                       Qt::ControlModifier | Qt::KeypadModifier),
+             QStringLiteral("Ctrl+num-"));
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_Period,
+                                       Qt::ControlModifier | Qt::KeypadModifier),
+             QStringLiteral("Ctrl+num."));
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_Slash,
+                                       Qt::ControlModifier | Qt::KeypadModifier),
+             QStringLiteral("Ctrl+num/"));
+    QCOMPARE(pet::hotkey::normalize(QStringLiteral("Ctrl+num5")),
+             QStringLiteral("Ctrl+num5"));
+    QCOMPARE(pet::hotkey::fromKeyEvent(Qt::Key_A,
+                                       Qt::ControlModifier | Qt::KeypadModifier),
+             QStringLiteral("Ctrl+A"));  // 非小键盘按键带 KeypadModifier 回退主键盘
     QCOMPARE(pet::hotkey::actionLabel(QStringLiteral("voice_record")),
              QStringLiteral("语音输入·录音开关"));
     QCOMPARE(pet::hotkey::configKey(QStringLiteral("voice_capture_send")),

@@ -137,6 +137,11 @@ QJsonObject Config::toJson() const {
     root.insert(QStringLiteral("animation_gap_seconds"), animationGapSeconds);
     root.insert(QStringLiteral("idle_low_fps_enabled"), idleLowFpsEnabled);
     root.insert(QStringLiteral("idle_low_fps_threshold"), idleLowFpsThreshold);
+    root.insert(QStringLiteral("media_prewarm"), mediaPrewarm);
+    root.insert(QStringLiteral("first_frame_cache_max_mb"), firstFrameCacheMaxMb);
+    root.insert(QStringLiteral("predict_prewarm_lead_ms"), predictPrewarmLeadMs);
+    root.insert(QStringLiteral("ffmpeg_recycle_minutes"), ffmpegRecycleMinutes);
+    root.insert(QStringLiteral("experimental_shared_decode"), experimentalSharedDecode);
     root.insert(QStringLiteral("scale"), scale);
     root.insert(QStringLiteral("lock_position"), lockPosition);
     root.insert(QStringLiteral("shift_drag"), shiftDrag);
@@ -536,6 +541,23 @@ Config Config::fromJson(const QJsonObject &obj) {
         cfg.idleLowFpsEnabled = obj.value(QStringLiteral("idle_low_fps_enabled")).toBool();
     cfg.idleLowFpsThreshold =
         finiteDoubleOr(QStringLiteral("idle_low_fps_threshold"), 30.0, 1.0, 3600.0);
+    {
+        const QString prewarm = obj.value(QStringLiteral("media_prewarm")).toString().trimmed().toLower();
+        cfg.mediaPrewarm = (prewarm == QLatin1String("full") || prewarm == QLatin1String("minimal"))
+                               ? prewarm
+                               : QStringLiteral("balanced");
+    }
+    const int ffb = static_cast<int>(finiteDoubleOr(
+        QStringLiteral("first_frame_cache_max_mb"), 8.0, 4.0, 64.0));
+    cfg.firstFrameCacheMaxMb = ffb == 32 ? 8 : ffb;  // 旧默认 32 视为迁移哨兵值
+    cfg.predictPrewarmLeadMs = static_cast<int>(finiteDoubleOr(
+        QStringLiteral("predict_prewarm_lead_ms"), 350.0, 200.0, 600.0));
+    const double recycle = finiteDoubleOr(
+        QStringLiteral("ffmpeg_recycle_minutes"), 10.0, 0.0, 120.0);
+    cfg.ffmpegRecycleMinutes = recycle <= 0.0 ? 0 : static_cast<int>(qMax(2.0, recycle));
+    if (obj.value(QStringLiteral("experimental_shared_decode")).isBool())
+        cfg.experimentalSharedDecode =
+            obj.value(QStringLiteral("experimental_shared_decode")).toBool();
     cfg.scale = finiteDoubleOr(QStringLiteral("scale"), 0.72, 0.1, 4.0);
     if (obj.value(QStringLiteral("lock_position")).isBool())
         cfg.lockPosition = obj.value(QStringLiteral("lock_position")).toBool();

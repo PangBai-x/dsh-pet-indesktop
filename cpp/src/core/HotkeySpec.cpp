@@ -230,35 +230,54 @@ QString fromKeyEvent(int qtKey, Qt::KeyboardModifiers modifiers) {
         mods |= kModWin;
 
     int vk = 0;
-    if (qtKey >= Qt::Key_A && qtKey <= Qt::Key_Z)
-        vk = 'A' + (qtKey - Qt::Key_A);
-    else if (qtKey >= Qt::Key_0 && qtKey <= Qt::Key_9)
-        vk = '0' + (qtKey - Qt::Key_0);
-    else if (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F24)
-        vk = 0x70 + (qtKey - Qt::Key_F1);
-    else {
-        switch (qtKey) {
-        case Qt::Key_Space: vk = 0x20; break;
-        case Qt::Key_Tab: vk = 0x09; break;
-        case Qt::Key_Return: case Qt::Key_Enter: vk = 0x0D; break;
-        case Qt::Key_Escape: vk = 0x1B; break;
-        case Qt::Key_Backspace: vk = 0x08; break;
-        case Qt::Key_Insert: vk = 0x2D; break;
-        case Qt::Key_Delete: vk = 0x2E; break;
-        case Qt::Key_Home: vk = 0x24; break;
-        case Qt::Key_End: vk = 0x23; break;
-        case Qt::Key_PageUp: vk = 0x21; break;
-        case Qt::Key_PageDown: vk = 0x22; break;
-        case Qt::Key_Left: vk = 0x25; break;
-        case Qt::Key_Up: vk = 0x26; break;
-        case Qt::Key_Right: vk = 0x27; break;
-        case Qt::Key_Down: vk = 0x28; break;
-        case Qt::Key_Print: vk = 0x2C; break;
-        case Qt::Key_Pause: vk = 0x13; break;
-        case Qt::Key_CapsLock: vk = 0x14; break;
-        case Qt::Key_NumLock: vk = 0x90; break;
-        case Qt::Key_ScrollLock: vk = 0x91; break;
-        default: break;
+    // 小键盘按键在 Qt 侧靠 KeypadModifier 表达，但虚拟键码与主键盘不同
+    // （对齐旧版 pet/settings_hotkeys.py::chord_to_text）；namedKey 已能解析
+    // num0..num9 / num* / numplus 等，录制端也要能录出来。
+    if (modifiers & Qt::KeypadModifier) {
+        if (qtKey >= Qt::Key_0 && qtKey <= Qt::Key_9)
+            vk = 0x60 + (qtKey - Qt::Key_0);
+        else {
+            switch (qtKey) {
+            case Qt::Key_multiply: case Qt::Key_Asterisk: vk = 0x6A; break;
+            case Qt::Key_Plus: vk = 0x6B; break;
+            case Qt::Key_Minus: vk = 0x6D; break;
+            case Qt::Key_Period: vk = 0x6E; break;
+            case Qt::Key_Slash: vk = 0x6F; break;
+            default: break;
+            }
+        }
+    }
+    if (vk == 0) {
+        if (qtKey >= Qt::Key_A && qtKey <= Qt::Key_Z)
+            vk = 'A' + (qtKey - Qt::Key_A);
+        else if (qtKey >= Qt::Key_0 && qtKey <= Qt::Key_9)
+            vk = '0' + (qtKey - Qt::Key_0);
+        else if (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F24)
+            vk = 0x70 + (qtKey - Qt::Key_F1);
+        else {
+            switch (qtKey) {
+            case Qt::Key_Space: vk = 0x20; break;
+            case Qt::Key_Tab: vk = 0x09; break;
+            case Qt::Key_Return: case Qt::Key_Enter: vk = 0x0D; break;
+            case Qt::Key_Escape: vk = 0x1B; break;
+            case Qt::Key_Backspace: vk = 0x08; break;
+            case Qt::Key_Insert: vk = 0x2D; break;
+            case Qt::Key_Delete: vk = 0x2E; break;
+            case Qt::Key_Home: vk = 0x24; break;
+            case Qt::Key_End: vk = 0x23; break;
+            case Qt::Key_PageUp: vk = 0x21; break;
+            case Qt::Key_PageDown: vk = 0x22; break;
+            case Qt::Key_Left: vk = 0x25; break;
+            case Qt::Key_Up: vk = 0x26; break;
+            case Qt::Key_Right: vk = 0x27; break;
+            case Qt::Key_Down: vk = 0x28; break;
+            case Qt::Key_Print: vk = 0x2C; break;
+            case Qt::Key_Pause: vk = 0x13; break;
+            case Qt::Key_CapsLock: vk = 0x14; break;
+            case Qt::Key_NumLock: vk = 0x90; break;
+            case Qt::Key_ScrollLock: vk = 0x91; break;
+            default: break;
+            }
         }
     }
     if (vk == 0)

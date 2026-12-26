@@ -8,7 +8,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 365 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 366 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -378,6 +378,7 @@
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T103——菜单布局编辑器「移动到」与状态列细分（4.4.191） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.191 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T104——EdgeTts 失败分类人话与诊断行（4.4.192） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.192 |
 | R36 / 12-26 · C++（Qt 6.12）重构 M4-T105——第四轮差距收尾 / 工程验收清单（C17，4.4.192，不 bump 版本） | 2026-12-26 | R36 C++ 重构版旧版差距二轮修复 | v4.4.192 |
+| R37 / 12-26 · C++（Qt 6.12）重构 M4-T106——第五轮旧版差距审计余下 4 项代码差异逐项落地（4.4.193） | 2026-12-26 | R37 第五轮旧版差距 4 项代码收尾（4.4.193） | v4.4.193 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2939,7 +2940,7 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 **R36 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T105——第四轮差距收尾 / 工程验收清单（C17，4.4.192，不 bump 版本）**。第四轮差距审计 A1–A6 / B6–B11 / C12–C16 已由 M4-T94–T104 全部落地；C17 为「macOS 新增代码未目标机编译验证；Windows UAC、在线包真下载、Inno 一键更新、OBS 捕获、多 Agent 真联动未实跑验收」，属目标机实跑项，本机不能替代，按既有排查 / 验收轮次口径做静态与自动化收尾核查并如实登记真机清单（不伪造验收结论，不 bump 版本）。
 - **跨平台静态核查**：`AppController.cpp` / `PackLock.cpp` 的 Windows 专有头与 API 全部 `#ifdef Q_OS_WIN` 包裹、`PackLock` 的 POSIX `flock` 分支齐备，`platform/win|linux|macos/` 由 CMake 按平台选择；`cpp/CMakeLists.txt` 源文件清单 167/167 与磁盘 `.cpp` 一一对应；版本锚点（`pet/__init__.py` 4.4.192 / `cpp/CMakeLists.txt` 0.15.92 / `ClientVersion.h` / `test_core.cpp` 断言 0.15.92 / `AGENTS.md` / `cpp/README.md`）全一致；M4-T94–T104 新增核心文件无 `TODO` / `FIXME` / `qDebug` 残留。
 - **最终验证快照**：全量 `cmake --build cpp/build --config Release --parallel` 全绿；十二套 QtTest 291 passed / 0 failed / 4 skipped（143/9/12/12/13/18/12/15/27/9/11/10，用 `-o <file>` 取结果）；部署目录真实平台 `unset QT_QPA_PLATFORM && ./cpp/build/deploy/whale-pet-cpp.exe --data-dir <tmp> --self-test` 124 PASS / OK（离屏变量下会 rc=127/0xC0000409 异常退出，真实平台正常）。`scripts/ledger_index.py --check` 一致，`git diff --check` 净。
-- **真机验收清单（写入 `cpp/README.md` 新小节，勿标已完成）**：① macOS / Linux 手动触发 `.github/workflows/cpp-build-platforms.yml` 并跑 `cpp/scripts/package_posix.py`；② Windows UAC 下 Raw Input / 低级键盘钩子热键与 `run_elevated`；③ 在线角色包真下载（整包 / 修复重下 / 磁盘预检 / 目录锁 / 删 zip / `PET_PACK_DIR` / 本地 zip）；④ Inno 一键更新 / 覆盖安装 / 卸载清理；⑤ OBS / 直播姬捕获与多屏混合 DPI / HDR 观感；⑥ DSH + pet-suite 多 Agent 真联动。保留限制：多屏混合 DPI/HDR 未逐屏色彩校正、本地 zip 仅 ZIP_STORED、未激活模块设置行走功能卡重定向、托盘 `aboutToShow` 无法自动化覆盖。未打包、未发 Release。
+- **真机验收清单（写入 `cpp/README.md` 新小节，勿标已完成）**：① macOS / Linux 手动触发 `.github/workflows/cpp-build-platforms.yml` 并跑 `cpp/scripts/package_posix.py`；② Windows UAC 下 Raw Input / 低级键盘钩子热键与 `run_elevated`；③ 在线角色包真下载（整包 / 修复重下 / 磁盘预检 / 目录锁 / 删 zip / `PET_PACK_DIR` / 本地 zip）；④ Inno 一键更新 / 覆盖安装 / 卸载清理；⑤ OBS / 直播姬捕获与多屏混合 DPI / HDR 观感；⑥ DSH + pet-suite 多 Agent 真联动。保留限制：多屏混合 DPI/HDR 未逐屏色彩校正、本地 zip 仅 ZIP_STORED（R37 已解除）、未激活模块设置行走功能卡重定向、托盘 `aboutToShow` 无法自动化覆盖。未打包、未发 Release。
 
 
 
@@ -2950,6 +2951,19 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 
 
 
+
+### ▌R37 · 第五轮旧版差距 4 项代码收尾（4.4.193）
+
+---
+
+**R37 / 2026-12-26 追加：C++（Qt 6.12）重构 M4-T106——第五轮旧版差距审计余下 4 项代码差异逐项落地（4.4.193）**。用户口径「排查现在还差哪些旧版(不包含被删过的)的功能」→「做吧」。本轮承接 R36 收尾后的第五轮只读差集（128 默认配置键 / 143 C++ 配置字段 / 33 菜单动作 / 14 功能模块 / 5 热键动作），关闭余下全部可落地代码项。
+
+- **`core/HotkeySpec.cpp::fromKeyEvent`**：按 `Qt::KeypadModifier` 区分小键盘数字与运算符（`num0..num9` / `num*` / `numplus` / `num-` / `num.` / `num/`），对齐旧版 `pet/settings_hotkeys.py::chord_to_text`；此前 `namedKey` 已能解析这些键但设置页录制端录不出来。
+- **`core/PackZip.{h,cpp}`**：`validateEntries` / `unpackZipStored` / `readZipMember` 支持 ZIP_DEFLATED（method 8），经 Qt 自带 zlib 的 `qUncompress` 补 4 字节大端长度前缀解裸 deflate 流，保留单文件 64 MiB 与总字节上限、路径清洗、CRC32/长度校验；标准压缩工具生成的本地角色包 zip 不再被判「认不出」。
+- **`core/CrashDiagnostics.{h,cpp}` + `main.cpp`**：移植旧版 `pet/app.py::_setup_crash_diagnostics`——RAII `Guard` 在日志之后、业务之前挂 `std::set_terminate` / 致命信号（SIGSEGV/SIGABRT/SIGFPE/SIGILL）/ Windows SEH 过滤器，写 `<dataDir>/pet-crash-<pid>.log`（时间戳、pid、原因、异常地址、栈帧），只用 async-signal-safe 裸 fd 写入，写完后恢复原处理让 WER 继续；正常退出同步 `事件循环结束，退出码` 留痕。
+- **5 个解码/预热性能键**：`Config` / `LegacyConfigImport` / `SettingsIO` 接入 `media_prewarm`（full/balanced/minimal）、`first_frame_cache_max_mb`（4–64，旧哨兵 32→8）、`predict_prewarm_lead_ms`（200–600）、`ffmpeg_recycle_minutes`（0=关，否则 2–120）、`experimental_shared_decode`（默认开）；新增 `core/MediaCache.{h,cpp}` 进程内首帧字节预算 LRU，`ClipPlayer::playFile` 命中缓存时用缓存首帧直接起播（共享解码关闭时退回只探容器 + worker 解码），`PetWindow` 按预热力度预解首帧、按提前量预解候选动作、在动作圈边界定期清缓存并重开解码器。
+- **`cpp/README.md` 过期口径同步 + 打包修正**：修正 6 处与现状矛盾的旧限制（Linux/macOS 桩、events/frameseq、包体 178 MB、只截主屏、deploy 未复制模型、SoundPlayer 桩说明）；`cpp/scripts/package_windows.py` 的 `CORE_VIDEO_DIRS` 补 `events`（M4-T82 已并入随机动作池、自检亦校验，否则干净部署自检修 1 项不过）。
+- **验证**：`test_core` 145 passed / 0 failed / 1 skipped（新增 `crashDiagnosticsWritesReportAndRestores`、`mediaCacheAndPerfTuningConfig`），`test_m3b` 扩 `hotkeySpecParseNormalize`、`test_core` 扩 `packRegistryHelpersIdentityAndLock`；十二套 QtTest **293 passed / 0 failed / 4 skipped**（145/9/12/12/13/18/12/15/27/9/11/10），部署自检 124 PASS，WIN 安装包 0.15.93 构建通过（115.3 MB）。**剩余仅** R36 C17 真机/目标机验收项。
 
 ## ▌语音与视觉（桌宠 + 插件）
 

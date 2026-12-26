@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "core/FrameSeqClip.h"
+#include "core/MediaCache.h"
 
 namespace pet {
 
@@ -138,11 +139,17 @@ bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QStrin
         return false;
     }
 
-    // 先在 GUI 线程同步读元信息（只打开容器，不解码帧，毫秒级）：拿到 fps
-    // 才能定下取帧定时器；解码仍在 worker 线程里做。
+    // 先在 GUI 线程同步取元信息；共享解码开启时顺便命中/填充首帧缓存并直接起播，
+    // 关掉时只探容器（首帧解码留给 worker，minimal 档零额外主线程解码）。
     media::ClipInfo info;
     QString probeError;
-    if (!probe(path, &info, nullptr, &probeError)) {
+    QImage cachedFirst;
+    if (mediacache::sharedDecodeEnabled()) {
+        cachedFirst = mediacache::firstFrame(path, &info, &probeError);
+    } else if (!probe(path, &info, nullptr, &probeError)) {
+        cachedFirst = QImage();
+    }
+    if (!probeError.isEmpty()) {
         if (error != nullptr)
             *error = probeError;
         return false;
@@ -157,9 +164,12 @@ bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QStrin
     state->path = path;
     state->loop = loop;
     state->frameLimit = frameLimit;
+    const bool seeded = !cachedFirst.isNull();
+    if (seeded)
+        state->queue.push_back(cachedFirst);
     m_state = state;
 
-    m_worker = std::thread([state]() {
+    m_worker = std::thread([state, seeded]() {
         auto clip = makeDecoder(state->path);
         QString openError;
         bool opened = clip->open(state->path, &openError);
@@ -170,7 +180,31 @@ bool ClipPlayer::playFile(const QString &path, bool loop, int frameLimit, QStrin
             state->cv.notify_all();
             return;
         }
-        int produced = 0;
+        int produced = seeded ? 1 : 0;
+        if (seeded) {
+            QImage skipped;
+            if (!clip->decodeNext(&skipped)) {
+                if (state->loop) {
+                    if (!clip->rewind()) {
+                        clip->close();
+                        QString reopenError;
+                        if (!clip->open(state->path, &reopenError)) {
+                            std::lock_guard<std::mutex> lock(state->mutex);
+                            state->failed = true;
+                            state->error = reopenError;
+                            state->cv.notify_all();
+                            return;
+                        }
+                    }
+                } else {
+                    // 单帧素材：首帧已由缓存起播，worker 无需再产出。
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->eof = true;
+                    state->cv.notify_all();
+                    return;
+                }
+            }
+        }
         for (;;) {
             {
                 std::lock_guard<std::mutex> lock(state->mutex);

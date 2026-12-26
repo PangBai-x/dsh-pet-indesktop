@@ -152,6 +152,16 @@ struct Config {
     bool idleLowFpsEnabled = false;
     /// 闲置判定秒数（旧版键 idle_low_fps_threshold，1–3600，默认 30）。
     double idleLowFpsThreshold = 30.0;
+    /// 素材首帧预热力度（R37，旧版键 media_prewarm：full / balanced / minimal，默认 balanced）。
+    QString mediaPrewarm = QStringLiteral("balanced");
+    /// 首帧缓存全局预算 MB（旧版键 first_frame_cache_max_mb，4–64，默认 8；旧值 32 迁移为 8）。
+    int firstFrameCacheMaxMb = 8;
+    /// 预测式接力预热提前量毫秒（旧版键 predict_prewarm_lead_ms，200–600，默认 350）。
+    int predictPrewarmLeadMs = 350;
+    /// 解码器定期回收阈值分钟（旧版键 ffmpeg_recycle_minutes，0=关，否则 2–120，默认 10）。
+    int ffmpegRecycleMinutes = 10;
+    /// 共享解码 / 首帧缓存开关（旧版键 experimental_shared_decode，默认开）。
+    bool experimentalSharedDecode = true;
     /// 动画播放速率（M4-T23，旧版键 playback_speed，0.1–8.0，默认 1.0）。
     double playbackSpeed = 1.0;
     /// 桌宠显示大小（M4-T23，旧版键 scale，0.1–4.0，默认 0.72）。

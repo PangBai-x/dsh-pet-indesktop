@@ -1,5 +1,6 @@
 #include "core/PackZip.h"
 
+#include <QByteArray>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -212,8 +213,8 @@ bool validateEntries(const QList<CentralEntry> &entries, QString *error) {
         }
         if (name.endsWith(QLatin1Char('/')))
             continue;  // 目录项不占预算
-        if (entry.method != 0)
-            return fail(QStringLiteral("分件含非 STORED 条目（仅支持 ZIP_STORED 角色包）：%1").arg(name));
+        if (entry.method != 0 && entry.method != 8)
+            return fail(QStringLiteral("分件含不支持的压缩方式（仅 STORED/DEFLATE）：%1").arg(name));
         if ((entry.externalAttr >> 16) & 0xf000) {
             const quint32 mode = (entry.externalAttr >> 16) & 0xf000;
             if (mode == 0xa000u)
@@ -243,6 +244,40 @@ quint32 crc32(const char *data, qint64 length) {
     for (qint64 i = 0; i < length; ++i)
         c = tbl[(c ^ static_cast<unsigned char>(data[i])) & 0xff] ^ (c >> 8);
     return c ^ 0xffffffffu;
+}
+
+/// 解出并校验单个成员（STORED / DEFLATE）。Qt 自带 zlib 的 qUncompress 需要
+/// 4 字节大端未压缩长度前缀，ZIP deflate 是裸流，因此补前缀后调用。
+bool decodeMemberPayload(quint16 method, const QByteArray &raw, quint64 expectedSize,
+                         quint32 expectedCrc, const QString &name, QByteArray *out,
+                         QString *error) {
+    auto fail = [error](const QString &msg) {
+        if (error) *error = msg;
+        return false;
+    };
+    if (expectedSize > static_cast<quint64>(kMaxMemberBytes))
+        return fail(QStringLiteral("zip 条目解压后超限：%1").arg(name));
+    QByteArray payload;
+    if (method == 0) {
+        payload = raw;
+    } else if (method == 8) {
+        QByteArray wrapped;
+        wrapped.reserve(raw.size() + 4);
+        wrapped.append(static_cast<char>((expectedSize >> 24) & 0xff));
+        wrapped.append(static_cast<char>((expectedSize >> 16) & 0xff));
+        wrapped.append(static_cast<char>((expectedSize >> 8) & 0xff));
+        wrapped.append(static_cast<char>(expectedSize & 0xff));
+        wrapped.append(raw);
+        payload = qUncompress(wrapped);
+    } else {
+        return fail(QStringLiteral("zip 成员压缩方式不支持（仅 STORED/DEFLATE）：%1").arg(name));
+    }
+    if (static_cast<quint64>(payload.size()) != expectedSize
+        || crc32(payload.constData(), payload.size()) != expectedCrc)
+        return fail(QStringLiteral("zip 条目 CRC32/长度校验失败：%1").arg(name));
+    if (out)
+        *out = payload;
+    return true;
 }
 
 bool inspectZip(const QString &archivePath, QList<ZipEntry> *out, QString *error) {
@@ -303,16 +338,17 @@ bool unpackZipStored(const QString &archivePath, const QString &destDir, QString
         if (bodyStart < 0 || bodySize < 0 || bodyStart + bodySize > data.size())
             return fail(QStringLiteral("zip 条目数据越界：%1").arg(entry.name));
         const QByteArray payload = data.mid(bodyStart, bodySize);
-        if (static_cast<quint64>(payload.size()) != entry.uncompressedSize
-            || crc32(payload.constData(), payload.size()) != entry.crc)
-            return fail(QStringLiteral("zip 条目 CRC32/长度校验失败：%1").arg(entry.name));
+        QByteArray decoded;
+        if (!decodeMemberPayload(entry.method, payload, entry.uncompressedSize,
+                                 entry.crc, entry.name, &decoded, error))
+            return false;
         const QString outPath = dest.filePath(entry.name);
         const QFileInfo outInfo(outPath);
         if (!QDir().mkpath(outInfo.absolutePath()))
             return fail(QStringLiteral("创建目录失败：%1").arg(outInfo.absolutePath()));
         QFile out(outPath);
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)
-            || out.write(payload) != payload.size())
+            || out.write(decoded) != decoded.size())
             return fail(QStringLiteral("写出 zip 条目失败：%1").arg(entry.name));
         out.close();
     }
@@ -335,8 +371,8 @@ bool readZipMember(const QString &archivePath, const QString &memberName, QByteA
     for (const CentralEntry &entry : entries) {
         if (entry.name != memberName)
             continue;
-        if (entry.method != 0)
-            return fail(QStringLiteral("zip 成员不是 STORED：%1").arg(memberName));
+        if (entry.method != 0 && entry.method != 8)
+            return fail(QStringLiteral("zip 成员压缩方式不支持（仅 STORED/DEFLATE）：%1").arg(memberName));
         const quint64 lh = entry.localOffset;
         if (lh + 30 > static_cast<quint64>(data.size())
             || readU32(data, static_cast<int>(lh)) != kLocalHeaderSig)
@@ -348,12 +384,8 @@ bool readZipMember(const QString &archivePath, const QString &memberName, QByteA
         if (bodyStart < 0 || bodySize < 0 || bodyStart + bodySize > data.size())
             return fail(QStringLiteral("zip 条目数据越界：%1").arg(memberName));
         const QByteArray payload = data.mid(static_cast<int>(bodyStart), static_cast<int>(bodySize));
-        if (static_cast<quint64>(payload.size()) != entry.uncompressedSize
-            || crc32(payload.constData(), payload.size()) != entry.crc)
-            return fail(QStringLiteral("zip 条目 CRC32/长度校验失败：%1").arg(memberName));
-        if (out)
-            *out = payload;
-        return true;
+        return decodeMemberPayload(entry.method, payload, entry.uncompressedSize,
+                                   entry.crc, memberName, out, error);
     }
     return fail(QStringLiteral("zip 里没有 %1").arg(memberName));
 }

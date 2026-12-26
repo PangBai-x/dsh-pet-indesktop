@@ -233,7 +233,7 @@ permission rather than treating errno 1 as a product failure.
   period; **plugin / workspace-doc changes after 2026-12-17 live in the sibling
   `dsh-pet-suite` repo (`docs/pet-suite-changes.md`) and are not appended here**.
 - **Status snapshot** (update this line in place when the fork changes; do not
-  grow a changelog here): version `v4.4.192` (`pet/__init__.py` `__version__`);
+  grow a changelog here): version `v4.4.193` (`pet/__init__.py` `__version__`);
   full pytest baseline **7495 passed / 0 failed / 15 skipped** (collected 7510,
   full parallel rerun on 4.4.96, 2026-12-23, 158.1 s; 4.4.97 only bumps
   version markers, cpp-only packaging additions rerun cpp suites + self-test);
@@ -243,7 +243,7 @@ permission rather than treating errno 1 as a product failure.
   name; M4-T9-1 builds a local C++ installer `whale-pet-cpp-0.12.0-setup.exe`
   78.5 MB via cpp/scripts/package_windows.py, not published);
   license = AGPL-3.0-or-later from 4.4.82 (same as `dsh-pet-suite`);
-  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T105; fourth-round gap audit C1–C16 all closed, C17 real-hardware acceptance pending) beside the untouched
+  C++ rewrite: `cpp/` (CMake + Qt 6.12.1 LTS + Network + WebSockets + FFmpeg 8.1 LGPL `libvpx-vp9` (trimmed self-build) + ONNXRuntime 1.32.0 MIT + Qt6::Sql, M4-T106; fourth-round gap audit C17 real-hardware acceptance pending) beside the untouched
   Python version, sharing assets read-only, separate data dir;
   upstream MerZlin MIT copyright + licence text kept verbatim in `NOTICE` and
   `THIRD_PARTY_NOTICES.md` §0; repository history was reset to a single AGPL
@@ -253,6 +253,7 @@ permission rather than treating errno 1 as a product failure.
   removed until the next real Release; character assets (CC BY-NC-SA family)
   and the xiaoke pack (CC BY-NC-SA 4.0) are NOT under the AGPL;
   next = install the next packaged build and verify on real hardware:
+  (a000000000) 4.4.193: C++ M4-T106 - fifth-round gap audit four residual code items closed (user: 做吧): keypad recording in hotkey::fromKeyEvent, ZIP_DEFLATE local pack install via Qt qUncompress, core/CrashDiagnostics (pet-crash-<pid>.log + signal/terminate/SEH), 5 performance/prewarm config keys (media_prewarm / first_frame_cache_max_mb / predict_prewarm_lead_ms / ffmpeg_recycle_minutes / experimental_shared_decode) with core/MediaCache first-frame LRU + ClipPlayer seeding + PetWindow prewarm/recycle; README stale limits synced; see ledger R37 T106;
   (a000000000) 4.4.192: C++ M4-T105 - fourth-round gap audit wrap-up / engineering acceptance checklist (C17, no version bump): cross-platform static audit (Q_OS_WIN guards, POSIX flock, CMake 167/167 sources, version anchors), full build + twelve QtTest suites 291 passed / deploy self-test 124 PASS; real-machine checklist (macOS/Linux CI, Windows UAC, online pack download, Inno updater, OBS capture, multi-Agent linkage) documented in cpp/README.md without claiming completion; see ledger R36 T105;
   (a000000000) 4.4.192: C++ M4-T104 - EdgeTts failure classification and diagnostic line (user: 请继续执行任务; fourth-round gap audit C16): new core/TtsDiagnostics::describeFailure / httpStatusFromError aligned with old tts_diagnostics.py (HTTP 403 / TimeoutError / ProxyError / NoAudioReceived / HTTP N / RuntimeError + diagnostic route/version); EdgeTts attemptFailedClassified + failFinal uses human phrase as result.message prefix and logs diagnostic line (PET_CPP_VERSION, route=direct); existing category values kept; m3b2 12 passed (new ttsDiagnosticsClassification), twelve suites 143/9/12/12/13/18/12/15/27/9/11/10 = 291 passed, self-test 124 PASS, 0.15.92 assert; see ledger R36 T104;
   (a000000000) 4.4.191: C++ M4-T103 - menu layout editor move-to and status column parity (user: 请继续执行任务; fourth-round gap audit C15): MenuLayoutEditor adds non-drag 移动到 button/menu (root + top-level submenus) and moveSelectedTo(targetId) with empty-submenu cleanup and index fix; tree gains 位置 column and 5-state 状态 column (布局/此平台不可用/已停用/已隐藏/已启用) via setStatusProvider wired in SettingsDialog (non-Windows memory_trim/proactive_screen, inactive vision/proactive/agent_link); test_core 143 passed (new menuEditorMoveToAndStatusColumn), twelve suites 143/9/12/11/13/18/12/15/27/9/11/10 = 290 passed, self-test 124 PASS, 0.15.91 assert; see ledger R36 T103;
